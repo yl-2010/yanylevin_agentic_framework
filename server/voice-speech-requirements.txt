@@ -1,8 +1,13 @@
 # Local packages for server/voice-speech.py on the Mac Studio.
 # The venv lives under Application Support, next to the weights, not in git.
-# These are not a hosted speech API. Runtime sets HF_HUB_OFFLINE=1.
-torch
-nemo_toolkit[asr]>=2.2.0
-kokoro>=0.9.4
+# mlx is Apple silicon only. Do not install this file on a cloud VM.
+# Runtime sets HF_HUB_OFFLINE=1. The checkpoint is already on disk.
+#
+# Exact install, from the repo, on the Mac Studio:
+#   "$VENV/bin/python3" -m pip install -r server/voice-speech-requirements.txt
+#
+# haru-speech-mlx 0.1.0 at Haru commit 7fe6b7665f8bf035998f401f8cb779fbe53f2751.
+# Apache-2.0. That commit is the MLX loop this process calls.
+haru-speech-mlx @ git+https://github.com/higurashi-ai/Haru.git@7fe6b7665f8bf035998f401f8cb779fbe53f2751#subdirectory=haru_mlx
 numpy
 huggingface_hub>=0.26

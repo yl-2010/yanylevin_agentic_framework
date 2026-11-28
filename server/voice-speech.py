@@ -1,20 +1,33 @@
 #!/usr/bin/env python3
-"""Local speech process for the Personal Agent voice call.
+"""Local mouth for the Personal Agent voice call.
 
-Binds to 127.0.0.1 only. Parakeet and Kokoro load once and stay loaded.
-Nothing in this process calls a hosted speech API.
+Binds to 127.0.0.1 only. One model hears and speaks. That model is
+higurashi-ai/Haru-4B, Apache-2.0, through haru_mlx on Apple silicon.
+https://huggingface.co/higurashi-ai/Haru-4B
+https://github.com/higurashi-ai/Haru
 
-The words Grok hears come from NVIDIA Parakeet TDT 0.6B v3,
-nvidia/parakeet-tdt-0.6b-v3, CC-BY-4.0.
-https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3
-Attribution is required if those weights are shared. This app does not ship them.
+Every 133 ms the loop takes one frame of the caller and emits one frame
+of speech and text. User audio, model audio, and model text are one
+language-model position. The model learned when to stop. This process
+does not time a silence gap and does not read a route word.
 
-The voice he hears is Kokoro-82M, hexgrad/Kokoro-82M, Apache-2.0, preset af_heart.
-https://huggingface.co/hexgrad/Kokoro-82M
+Weights are not in git. On the Mac Studio, from the repo:
 
-Weights live in ~/Library/Application Support/yanylevin/voice-models/.
-On his account that is
-/Users/yanlevin/Library/Application Support/yanylevin/voice-models/.
+  python3 server/download-voice-models.py
+
+That writes the checkpoint under
+~/Library/Application Support/yanylevin/voice-models/haru/.
+Haru ships no voice. Put one clip beside the checkpoint:
+
+  ~/Library/Application Support/yanylevin/voice-models/haru/voice.wav
+
+Mono 16-bit WAV, 24 kHz, 3 seconds to 3 minutes. The LaunchAgent venv
+installs the MLX package. The exact pip line is in
+server/voice-speech-requirements.txt. Do not run the download anywhere
+except the Mac Studio.
+
+Nothing in this process calls a hosted speech API. Nothing here is a
+second speaker.
 """
 
 from __future__ import annotations
@@ -23,52 +36,41 @@ import argparse
 import base64
 import json
 import os
-import secrets
+import queue
+import struct
 import sys
 import threading
 import traceback
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from io import BytesIO
 from pathlib import Path
 
 DEFAULT_PORT = 3016
 BIND_HOST = "127.0.0.1"
-SAMPLE_RATE = 16000
-SPEAK_RATE = 24000
-# 100 ms at SPEAK_RATE. Each chunk is whole little-endian 16-bit frames.
-FRAME_SAMPLES = 2400
-VOICE = "af_heart"
-PARAKEET_REPO = "nvidia/parakeet-tdt-0.6b-v3"
-KOKORO_REPO = "hexgrad/Kokoro-82M"
-PARAKEET_PAGE = "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3"
+SAMPLE_RATE = 24000
+FRAME_SAMPLES = 3200
+FRAME_MS = 133
+# One user frame is loud when its RMS is at least this. Used only to tell
+# a model yield during the caller's frame from a yield during silence.
+SPEAK_FLOOR = 0.02
+MODEL_REPO = "higurashi-ai/Haru-4B"
+MODEL_PAGE = "https://huggingface.co/higurashi-ai/Haru-4B"
+MODEL_LICENSE = "Apache-2.0"
+HARU_REV = "7fe6b7665f8bf035998f401f8cb779fbe53f2751"
+QUANTIZE = 8
 MAX_PCM_BYTES = 2_500_000
-MAX_SPEAK_CHARS = 4000
-MAX_JSON_BYTES = 64_000
+# Character card. Haru speaks this voice. It is not the Personal Agent.
+CARD = (
+    "You are the voice on Yan's phone call. "
+    "Talk in short spoken sentences. "
+    "You hold the conversation. You do not look things up."
+)
 
 
 class SpeechError(Exception):
     def __init__(self, code: str):
         super().__init__(code)
         self.code = code
-
-
-class SpeakGate:
-    def __init__(self) -> None:
-        self._gen = 0
-        self._lock = threading.Lock()
-
-    def begin(self) -> int:
-        with self._lock:
-            self._gen += 1
-            return self._gen
-
-    def cancel(self) -> None:
-        self.begin()
-
-    def cancelled(self, gen: int) -> bool:
-        with self._lock:
-            return gen != self._gen
 
 
 def weights_dir() -> Path:
@@ -78,6 +80,20 @@ def weights_dir() -> Path:
     return Path.home() / "Library" / "Application Support" / "yanylevin" / "voice-models"
 
 
+def haru_dir() -> Path:
+    return weights_dir() / "haru"
+
+
+def quantize_bits() -> int | None:
+    raw = os.environ.get("VOICE_HARU_QUANTIZE", str(QUANTIZE)).strip().lower()
+    if raw in ("", "none", "bf16", "0"):
+        return None
+    if raw == "8":
+        return 8
+    print(f"voice-speech quantize {raw} is not 8 or none, using 8", file=sys.stderr)
+    return 8
+
+
 def force_offline() -> None:
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
@@ -85,60 +101,73 @@ def force_offline() -> None:
     os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
 
 
-def hypothesis_text(output) -> str:
-    if output is None:
-        return ""
-    if isinstance(output, str):
-        return output.strip()
-    if isinstance(output, (list, tuple)):
-        if not output:
-            return ""
-        head = output[0]
-        if len(output) == 1 and isinstance(head, (list, tuple)):
-            return hypothesis_text(head)
-        return hypothesis_text(head)
-    text = getattr(output, "text", None)
-    if isinstance(text, str):
-        return text.strip()
-    return ""
-
-
-def iter_pcm_frames(pcm: bytes, frame_samples: int = FRAME_SAMPLES):
-    """Yield s16le slices. The last slice can be short. Odd lengths are refused."""
-    if frame_samples < 1:
-        raise SpeechError("bad-frame")
+def s16le_to_floats(pcm: bytes) -> list[float]:
     if len(pcm) % 2 != 0:
         raise SpeechError("odd-pcm")
-    frame_bytes = frame_samples * 2
-    start = 0
-    limit = len(pcm)
-    while start < limit:
-        yield pcm[start : start + frame_bytes]
-        start += frame_bytes
+    count = len(pcm) // 2
+    return [struct.unpack_from("<h", pcm, i * 2)[0] / 32768.0 for i in range(count)]
 
 
-def samples_to_s16le(samples) -> bytes:
-    import numpy as np
+def floats_to_s16le(samples) -> bytes:
+    out = bytearray(len(samples) * 2)
+    for i, sample in enumerate(samples):
+        value = float(sample)
+        if value != value or value == float("inf") or value == float("-inf"):
+            value = 0.0
+        if value > 1.0:
+            value = 1.0
+        elif value < -1.0:
+            value = -1.0
+        struct.pack_into("<h", out, i * 2, int(round(value * 32767.0)))
+    return bytes(out)
 
-    audio = np.asarray(samples, dtype=np.float32).reshape(-1)
-    audio = np.nan_to_num(audio, nan=0.0, posinf=0.0, neginf=0.0)
-    audio = np.clip(audio, -1.0, 1.0)
-    pcm = np.rint(audio * 32767.0).astype("<i2")
-    return np.ascontiguousarray(pcm).tobytes()
+
+def pcm_rms(samples) -> float:
+    count = len(samples)
+    if count < 1:
+        return 0.0
+    total = 0.0
+    for sample in samples:
+        total += float(sample) * float(sample)
+    return (total / count) ** 0.5
 
 
-def wav_to_pcm(data: bytes) -> bytes:
+def resample(samples, src_rate: int, dst_rate: int) -> list[float]:
+    if src_rate == dst_rate or not samples:
+        return list(samples)
+    if src_rate < 1 or dst_rate < 1:
+        raise SpeechError("bad-sample-rate")
+    out_len = int(round(len(samples) * dst_rate / src_rate))
+    if out_len < 1:
+        return []
+    if len(samples) == 1:
+        return [float(samples[0])] * out_len
+    last = len(samples) - 1
+    scale = last / (out_len - 1)
+    out = []
+    for i in range(out_len):
+        pos = i * scale
+        left = int(pos)
+        if left >= last:
+            out.append(float(samples[last]))
+            continue
+        frac = pos - left
+        out.append(float(samples[left]) * (1.0 - frac) + float(samples[left + 1]) * frac)
+    return out
+
+
+def reference_ok(path: Path) -> bool:
     try:
-        with wave.open(BytesIO(data), "rb") as handle:
-            channels = handle.getnchannels()
-            width = handle.getsampwidth()
+        with wave.open(str(path), "rb") as handle:
+            if handle.getnchannels() != 1 or handle.getsampwidth() != 2:
+                return False
             rate = handle.getframerate()
-            frames = handle.readframes(handle.getnframes())
-    except wave.Error as exc:
-        raise SpeechError("bad-wav") from exc
-    if channels != 1 or width != 2 or rate != SAMPLE_RATE:
-        raise SpeechError("bad-wav")
-    return frames
+            if rate < 1:
+                return False
+            seconds = handle.getnframes() / float(rate)
+    except (wave.Error, OSError):
+        return False
+    return 3.0 <= seconds <= 180.0
 
 
 def resolve_host(raw: str | None) -> str:
@@ -152,171 +181,261 @@ def resolve_host(raw: str | None) -> str:
     return host
 
 
-class FakeEngine:
-    """In-process stand-in for tests. The LaunchAgent never passes --fake."""
+def pack_frame(index: int, audio, text: str, speaking: bool, yielded: bool, cut: bool) -> dict:
+    payload = {
+        "index": index,
+        "text": text or "",
+        "sampleRate": SAMPLE_RATE,
+        "speaking": bool(speaking),
+        "yielded": bool(yielded),
+        "cut": bool(cut),
+        "audio": "",
+    }
+    if speaking and audio is not None:
+        payload["audio"] = base64.b64encode(floats_to_s16le(audio)).decode("ascii")
+    return payload
 
-    fake = True
+
+class FrameLoop:
+    """Shared frame buffer. Subclasses only implement one 3200-sample step."""
 
     def __init__(self) -> None:
-        self.gate = SpeakGate()
-        self.loading = False
-        self.error = ""
-        self.parakeet_ready = True
-        self.kokoro_ready = True
+        self.pending: list[float] = []
+        self.was_speaking = False
+        self.index = 0
 
-    def transcribe(self, pcm: bytes) -> str:
-        if not pcm:
-            return ""
-        return "from-parakeet"
+    def reset_buffer(self) -> None:
+        self.pending = []
+        self.was_speaking = False
+        self.index = 0
 
-    def speak_pcm(self, text: str, gen: int):
-        if self.gate.cancelled(gen):
-            return
-        yield b"\x00\x00" * 480
+    def open(self) -> list[dict]:
+        raise NotImplementedError
+
+    def close(self) -> None:
+        self.reset_buffer()
+
+    def step_frame(self, samples: list[float], user_rms: float) -> dict:
+        raise NotImplementedError
+
+    def push(self, pcm: bytes, sample_rate: int) -> list[dict]:
+        if sample_rate < 1:
+            raise SpeechError("bad-sample-rate")
+        floats = resample(s16le_to_floats(pcm), sample_rate, SAMPLE_RATE)
+        self.pending.extend(floats)
+        frames = []
+        while len(self.pending) >= FRAME_SAMPLES:
+            chunk = self.pending[:FRAME_SAMPLES]
+            del self.pending[:FRAME_SAMPLES]
+            frames.append(self.step_frame(chunk, pcm_rms(chunk)))
+        return frames
+
+    def note(self, audio, text: str, user_rms: float) -> dict:
+        samples = list(audio) if audio is not None else [0.0] * FRAME_SAMPLES
+        model_rms = pcm_rms(samples)
+        speaking = bool(text) or model_rms >= SPEAK_FLOOR
+        yielded = self.was_speaking and not speaking
+        cut = yielded and user_rms >= SPEAK_FLOOR
+        self.was_speaking = speaking
+        frame = pack_frame(self.index, samples if speaking else None, text, speaking, yielded, cut)
+        self.index += 1
+        return frame
 
 
-class LocalEngine:
-    fake = False
+class FakeLoop(FrameLoop):
+    """Same shape as Haru's step, with no weights. Tests only."""
 
+    reply_frames = 3
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.heard = False
+        self.replied = False
+        self.reply_left = 0
+
+    def open(self) -> list[dict]:
+        self.reset_buffer()
+        self.heard = False
+        self.replied = False
+        self.reply_left = 0
+        return [self.note([0.0] * FRAME_SAMPLES, "", 0.0)]
+
+    def close(self) -> None:
+        self.heard = False
+        self.replied = False
+        self.reply_left = 0
+        super().close()
+
+    def step_frame(self, samples: list[float], user_rms: float) -> dict:
+        loud = user_rms >= SPEAK_FLOOR
+        if loud and self.was_speaking:
+            self.reply_left = 0
+            self.heard = True
+            self.replied = False
+            return self.note([0.0] * FRAME_SAMPLES, "", user_rms)
+        if loud:
+            self.heard = True
+            self.replied = False
+            self.reply_left = 0
+            return self.note([0.0] * FRAME_SAMPLES, "", user_rms)
+        if self.heard and not self.replied and self.reply_left == 0:
+            self.reply_left = self.reply_frames
+            self.replied = True
+        if self.reply_left > 0:
+            place = self.reply_frames - self.reply_left
+            self.reply_left -= 1
+            text = "from-haru" if place == 0 else ""
+            tone = [0.2] * FRAME_SAMPLES
+            return self.note(tone, text, user_rms)
+        return self.note([0.0] * FRAME_SAMPLES, "", user_rms)
+
+
+class RealLoop(FrameLoop):
     def __init__(self, root: Path):
+        super().__init__()
         self.root = root
-        self.gate = SpeakGate()
-        self.loading = True
-        self.error = ""
-        self.parakeet = None
-        self.pipeline = None
-        self._parakeet_lock = threading.Lock()
-        self._kokoro_lock = threading.Lock()
-        self.parakeet_ready = False
-        self.kokoro_ready = False
+        self.model = None
+        self.session = None
+        self._load()
 
-    def load(self) -> None:
+    def _load(self) -> None:
         force_offline()
-        problems = []
-        try:
-            self._load_parakeet()
-            self.parakeet_ready = True
-        except Exception as exc:
-            problems.append(f"parakeet: {exc}")
-            print(f"parakeet load failed: {exc}", file=sys.stderr)
-            traceback.print_exc()
-        try:
-            self._load_kokoro()
-            self.kokoro_ready = True
-        except Exception as exc:
-            problems.append(f"kokoro: {exc}")
-            print(f"kokoro load failed: {exc}", file=sys.stderr)
-            traceback.print_exc()
-        self.error = "; ".join(problems)
-        self.loading = False
-        print(
-            "voice-speech models "
-            f"parakeet={'yes' if self.parakeet_ready else 'no'} "
-            f"kokoro={'yes' if self.kokoro_ready else 'no'}",
-            flush=True,
-        )
-
-    def _load_parakeet(self) -> None:
-        nemo_path = self.root / "parakeet" / "parakeet-tdt-0.6b-v3.nemo"
-        if not nemo_path.is_file():
-            raise FileNotFoundError(nemo_path)
-        import nemo.collections.asr as nemo_asr
-
-        try:
-            model = nemo_asr.models.ASRModel.restore_from(
-                restore_path=str(nemo_path),
-                map_location="cpu",
-            )
-        except TypeError:
-            model = nemo_asr.models.ASRModel.restore_from(str(nemo_path))
-        model.freeze()
-        model.eval()
-        import numpy as np
-
-        silence = np.zeros(SAMPLE_RATE // 5, dtype=np.float32)
-        try:
-            model.transcribe([silence], batch_size=1, verbose=False)
-        except TypeError:
-            model.transcribe([silence], batch_size=1)
-        self.parakeet = model
-
-    def _load_kokoro(self) -> None:
-        root = self.root / "kokoro"
+        root = self.root / "haru"
+        weights = root / "model.safetensors"
         config = root / "config.json"
-        model_path = root / "kokoro-v1_0.pth"
-        voice_path = root / "voices" / "af_heart.pt"
-        for path in (config, model_path, voice_path):
+        tokenizer = root / "tokenizer.json"
+        voice = root / "voice.wav"
+        for path in (weights, config, tokenizer):
             if not path.is_file():
-                raise FileNotFoundError(path)
-        import torch
-        from kokoro import KModel, KPipeline
+                raise SpeechError("haru-not-loaded")
+        if not reference_ok(voice):
+            raise SpeechError("voice-missing")
+        from haru_mlx import DuplexConfig, DuplexSession, HaruModel
+        from haru_mlx.audio import load_audio, prepare_reference
 
-        device = "cpu"
-        if os.environ.get("VOICE_SPEECH_DEVICE"):
-            device = os.environ["VOICE_SPEECH_DEVICE"]
-        elif torch.backends.mps.is_available():
-            device = "mps"
-        try:
-            model = KModel(config=str(config), model=str(model_path)).to(device).eval()
-        except Exception:
-            if device == "cpu":
-                raise
-            print("kokoro mps load failed, using cpu", file=sys.stderr)
-            device = "cpu"
-            model = KModel(config=str(config), model=str(model_path)).to(device).eval()
-        pipeline = KPipeline(lang_code="a", model=model, repo_id=KOKORO_REPO)
-        pipeline.voices[VOICE] = torch.load(str(voice_path), weights_only=True)
-        with torch.inference_mode():
-            next(iter(pipeline("Okay.", voice=VOICE, speed=1.0)), None)
-        self.pipeline = pipeline
+        bits = quantize_bits()
+        kwargs = {"quantize": bits} if bits else {}
+        self.model = HaruModel.from_pretrained(str(root), **kwargs)
+        self.reference = prepare_reference(load_audio(str(voice)))
+        self.DuplexSession = DuplexSession
+        self.DuplexConfig = DuplexConfig
+        if len(self.reference) < SAMPLE_RATE:
+            raise SpeechError("voice-missing")
 
-    def transcribe(self, pcm: bytes) -> str:
-        if not self.parakeet_ready or self.parakeet is None:
-            raise SpeechError("parakeet-not-loaded")
+    def open(self) -> list[dict]:
+        self.reset_buffer()
+        self.session = self.DuplexSession(
+            self.model,
+            system_prompt=CARD,
+            reference=self.reference,
+            config=self.DuplexConfig(seed=0),
+        )
+        return [self._from_model(self.session.start(), 0.0)]
+
+    def close(self) -> None:
+        self.session = None
+        super().close()
+
+    def step_frame(self, samples: list[float], user_rms: float) -> dict:
+        if self.session is None:
+            raise SpeechError("no-session")
         import numpy as np
 
-        audio = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
-        with self._parakeet_lock:
+        audio = np.asarray(samples, dtype=np.float32)
+        return self._from_model(self.session.step(audio), user_rms)
+
+    def _from_model(self, frame, user_rms: float) -> dict:
+        audio = getattr(frame, "audio", None)
+        if audio is not None and hasattr(audio, "reshape"):
+            audio = audio.reshape(-1).tolist()
+        text = getattr(frame, "text", "") or ""
+        return self.note(audio, text, user_rms)
+
+
+class Mouth:
+    """One MLX thread owns the session. HTTP handlers only enqueue."""
+
+    def __init__(self, root: Path, fake: bool):
+        self.root = root
+        self.fake = fake
+        self.loading = True
+        self.ready = False
+        self.reference = False
+        self.error = ""
+        self._loop = FakeLoop() if fake else None
+        self._q: queue.Queue = queue.Queue()
+        if fake:
+            self.reference = True
+            self.ready = True
+            self.loading = False
+        self._thread = threading.Thread(target=self._run, name="haru-mouth", daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        if not self.fake:
             try:
-                outputs = self.parakeet.transcribe([audio], batch_size=1, verbose=False)
-            except TypeError:
-                outputs = self.parakeet.transcribe([audio], batch_size=1)
-        return hypothesis_text(outputs)
+                self._loop = RealLoop(self.root)
+                self.reference = True
+                self.ready = True
+            except SpeechError as exc:
+                self.error = exc.code
+                print(f"haru load failed: {exc.code}", file=sys.stderr)
+            except Exception as exc:
+                self.error = "haru-not-loaded"
+                print(f"haru load failed: {exc}", file=sys.stderr)
+                traceback.print_exc()
+            self.loading = False
+            print(
+                "voice-speech model "
+                f"haru={'yes' if self.ready else 'no'} "
+                f"reference={'yes' if self.reference else 'no'}",
+                flush=True,
+            )
+        while True:
+            fn, box = self._q.get()
+            try:
+                box.put((fn(), None))
+            except Exception as exc:
+                box.put((None, exc))
 
-    def speak_pcm(self, text: str, gen: int):
-        if not self.kokoro_ready or self.pipeline is None:
-            raise SpeechError("kokoro-not-loaded")
-        import torch
+    def call(self, fn):
+        box: queue.Queue = queue.Queue(1)
+        self._q.put((fn, box))
+        value, err = box.get()
+        if err is not None:
+            raise err
+        return value
 
-        frame_bytes = FRAME_SAMPLES * 2
-        pending = bytearray()
-        self._kokoro_lock.acquire()
-        try:
-            with torch.inference_mode():
-                produced = self.pipeline(text, voice=VOICE, speed=1.0)
-                for _gs, _ps, audio in produced:
-                    if self.gate.cancelled(gen):
-                        produced.close()
-                        return
-                    if hasattr(audio, "detach"):
-                        audio = audio.detach().float().cpu().numpy()
-                    pcm = samples_to_s16le(audio)
-                    if not pcm:
-                        continue
-                    pending.extend(pcm)
-                    while len(pending) >= frame_bytes:
-                        if self.gate.cancelled(gen):
-                            produced.close()
-                            return
-                        yield bytes(pending[:frame_bytes])
-                        del pending[:frame_bytes]
-                if pending and not self.gate.cancelled(gen):
-                    yield bytes(pending)
-        finally:
-            self._kokoro_lock.release()
+    def open(self) -> list[dict]:
+        if not self.ready or self._loop is None:
+            raise SpeechError(self.error or "haru-not-loaded")
+
+        def run():
+            return self._loop.open()
+
+        return self.call(run)
+
+    def push(self, pcm: bytes, sample_rate: int) -> list[dict]:
+        if not self.ready or self._loop is None:
+            raise SpeechError(self.error or "haru-not-loaded")
+
+        def run():
+            return self._loop.push(pcm, sample_rate)
+
+        return self.call(run)
+
+    def close(self) -> None:
+        if self._loop is None:
+            return
+
+        def run():
+            self._loop.close()
+            return None
+
+        self.call(run)
 
 
-def make_handler(engine, bound: dict):
+def make_handler(mouth: Mouth, bound: dict):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -366,6 +485,28 @@ def make_handler(engine, bound: dict):
             self._send_json(403, {"error": "localhost-only"})
             return True
 
+        def _health(self) -> dict:
+            return {
+                "ok": True,
+                "host": BIND_HOST,
+                "port": bound["port"],
+                "loading": bool(mouth.loading),
+                "ready": bool(mouth.ready),
+                "model": MODEL_REPO,
+                "license": MODEL_LICENSE,
+                "page": MODEL_PAGE,
+                "runtime": "haru_mlx",
+                "revision": HARU_REV,
+                "quantize": quantize_bits() or 0,
+                "sampleRate": SAMPLE_RATE,
+                "frameSamples": FRAME_SAMPLES,
+                "frameMs": FRAME_MS,
+                "voice": "reference",
+                "reference": bool(mouth.reference),
+                "fake": bool(mouth.fake),
+                "reason": mouth.error,
+            }
+
         def do_GET(self) -> None:
             if self._reject_remote():
                 return
@@ -373,165 +514,84 @@ def make_handler(engine, bound: dict):
             if path != "/health":
                 self._send_json(404, {"error": "not-found"})
                 return
-            self._send_json(
-                200,
-                {
-                    "ok": True,
-                    "host": BIND_HOST,
-                    "port": bound["port"],
-                    "loading": bool(engine.loading),
-                    "parakeet": bool(engine.parakeet_ready),
-                    "kokoro": bool(engine.kokoro_ready),
-                    "parakeetModel": PARAKEET_REPO,
-                    "kokoroModel": KOKORO_REPO,
-                    "parakeetPage": PARAKEET_PAGE,
-                    "voice": VOICE,
-                    "fake": bool(engine.fake),
-                    "reason": engine.error,
-                },
-            )
+            self._send_json(200, self._health())
 
         def do_POST(self) -> None:
             if self._reject_remote():
                 return
             path = self.path.split("?", 1)[0]
-            if path == "/speak/cancel":
-                engine.gate.cancel()
-                self._send_empty(204)
+            if path == "/mouth/open":
+                self._open()
                 return
-            if path == "/transcribe":
-                self._transcribe()
+            if path == "/mouth/step":
+                self._step()
                 return
-            if path == "/speak":
-                self._speak()
+            if path == "/mouth/close":
+                self._close()
                 return
             self._send_json(404, {"error": "not-found"})
 
-        def _pcm_from_request(self, data: bytes) -> bytes | None:
-            kind = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-            if kind in ("audio/wav", "audio/wave", "audio/x-wav"):
-                try:
-                    return wav_to_pcm(data)
-                except SpeechError:
-                    self._send_json(400, {"error": "bad-wav"})
-                    return None
-            rate = self.headers.get("X-Sample-Rate")
-            if rate is not None and rate.strip() != str(SAMPLE_RATE):
-                self._send_json(400, {"error": "bad-sample-rate"})
-                return None
-            if len(data) % 2 != 0:
-                self._send_json(400, {"error": "odd-pcm"})
-                return None
-            return data
+        def _open(self) -> None:
+            if self._read_body(0) is None:
+                return
+            try:
+                frames = mouth.open()
+            except SpeechError as exc:
+                self._send_json(503, {"error": exc.code})
+                return
+            except Exception:
+                traceback.print_exc()
+                self._send_json(500, {"error": "haru-failed"})
+                return
+            self._send_json(200, {"ok": True, "frames": frames})
 
-        def _transcribe(self) -> None:
+        def _step(self) -> None:
             data = self._read_body(MAX_PCM_BYTES)
             if data is None:
                 return
-            pcm = self._pcm_from_request(data)
-            if pcm is None:
-                return
-            if not pcm:
+            if not data:
                 self._send_json(400, {"error": "empty-audio"})
                 return
+            rate_raw = self.headers.get("X-Sample-Rate")
             try:
-                text = engine.transcribe(pcm)
+                rate = int(rate_raw) if rate_raw else SAMPLE_RATE
+            except ValueError:
+                self._send_json(400, {"error": "bad-sample-rate"})
+                return
+            try:
+                frames = mouth.push(data, rate)
+            except SpeechError as exc:
+                status = 409 if exc.code == "no-session" else 503
+                if exc.code == "odd-pcm":
+                    status = 400
+                self._send_json(status, {"error": exc.code})
+                return
+            except Exception:
+                traceback.print_exc()
+                self._send_json(500, {"error": "haru-failed"})
+                return
+            self._send_json(200, {"ok": True, "frames": frames})
+
+        def _close(self) -> None:
+            if self._read_body(0) is None:
+                return
+            try:
+                mouth.close()
             except SpeechError as exc:
                 self._send_json(503, {"error": exc.code})
                 return
             except Exception:
                 traceback.print_exc()
-                self._send_json(500, {"error": "speech-failed"})
+                self._send_json(500, {"error": "haru-failed"})
                 return
-            self._send_json(200, {"text": text})
-
-        def _speak(self) -> None:
-            data = self._read_body(MAX_JSON_BYTES)
-            if data is None:
-                return
-            try:
-                payload = json.loads(data.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                self._send_json(400, {"error": "bad-json"})
-                return
-            text = payload.get("text") if isinstance(payload, dict) else None
-            if not isinstance(text, str) or not text.strip():
-                self._send_json(400, {"error": "empty-text"})
-                return
-            if len(text) > MAX_SPEAK_CHARS:
-                self._send_json(400, {"error": "text-too-long"})
-                return
-            gen = engine.gate.begin()
-            produced = engine.speak_pcm(text.strip(), gen)
-            try:
-                first = next(produced, None)
-            except SpeechError as exc:
-                produced.close()
-                self._send_json(503, {"error": exc.code})
-                return
-            except Exception:
-                produced.close()
-                traceback.print_exc()
-                self._send_json(500, {"error": "speech-failed"})
-                return
-            self._start_chunked()
-            count = 0
-            try:
-                if first and not engine.gate.cancelled(gen):
-                    self._write_audio(first)
-                    count = 1
-                for pcm in produced:
-                    if engine.gate.cancelled(gen):
-                        break
-                    if pcm:
-                        self._write_audio(pcm)
-                        count += 1
-                self._write_event({"event": "done", "chunks": count, "voice": VOICE})
-            except Exception:
-                traceback.print_exc()
-                self._write_event({"event": "error", "error": "speech-failed"})
-            finally:
-                produced.close()
-                self._end_chunked()
-
-        def _start_chunked(self) -> None:
-            self.send_response(200)
-            self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
-            self.send_header("Transfer-Encoding", "chunked")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Voice", VOICE)
-            self.end_headers()
-
-        def _write_event(self, payload: dict) -> None:
-            raw = json.dumps(payload, separators=(",", ":")).encode("utf-8") + b"\n"
-            self.wfile.write(f"{len(raw):X}\r\n".encode("ascii"))
-            self.wfile.write(raw)
-            self.wfile.write(b"\r\n")
-            self.wfile.flush()
-
-        def _write_audio(self, pcm: bytes) -> None:
-            self._write_event(
-                {
-                    "event": "chunk",
-                    "id": secrets.token_hex(8),
-                    "sampleRate": SPEAK_RATE,
-                    "channels": 1,
-                    "encoding": "pcm_s16le",
-                    "voice": VOICE,
-                    "audio": base64.b64encode(pcm).decode("ascii"),
-                }
-            )
-
-        def _end_chunked(self) -> None:
-            self.wfile.write(b"0\r\n\r\n")
-            self.wfile.flush()
+            self._send_empty(204)
 
     return Handler
 
 
-def serve(host: str, port: int, engine) -> None:
+def serve(host: str, port: int, mouth: Mouth) -> None:
     bound = {"port": port}
-    httpd = ThreadingHTTPServer((host, port), make_handler(engine, bound))
+    httpd = ThreadingHTTPServer((host, port), make_handler(mouth, bound))
     httpd.daemon_threads = True
     bound["port"] = httpd.server_address[1]
     print(f"voice-speech listening on {host}:{bound['port']}", flush=True)
@@ -550,23 +610,18 @@ def serve(host: str, port: int, engine) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Local Parakeet and Kokoro on 127.0.0.1")
+    parser = argparse.ArgumentParser(description="Haru duplex mouth on 127.0.0.1")
     parser.add_argument("--host", default=None)
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument(
         "--fake",
         action="store_true",
-        help="Skip the real models. Tests only. Do not use this in the LaunchAgent.",
+        help="Skip the real model. Tests only. Do not use this in the LaunchAgent.",
     )
     args = parser.parse_args(argv)
     host = resolve_host(args.host)
     force_offline()
-    if args.fake:
-        engine = FakeEngine()
-    else:
-        engine = LocalEngine(weights_dir())
-        threading.Thread(target=engine.load, name="voice-load", daemon=True).start()
-    serve(host, args.port, engine)
+    serve(host, args.port, Mouth(weights_dir(), fake=args.fake))
     return 0
 
 

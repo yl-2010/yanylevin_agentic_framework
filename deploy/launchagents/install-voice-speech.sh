@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the warm Parakeet and Kokoro process on 127.0.0.1:3016.
+# Install the Haru mouth on 127.0.0.1:3016.
 # Mac Studio only. Weights download only from this script, into
 # ~/Library/Application Support/yanylevin/voice-models/.
 # Does not restart the Express API.
@@ -36,10 +36,6 @@ fi
 if ! "$PY" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)'; then
   echo "voice speech needs Python 3.10 or newer" >&2
   exit 1
-fi
-
-if ! command -v espeak-ng >/dev/null 2>&1; then
-  echo "espeak-ng is not on PATH. Kokoro needs it. brew install espeak-ng" >&2
 fi
 
 # shellcheck source=service-log-dir.sh

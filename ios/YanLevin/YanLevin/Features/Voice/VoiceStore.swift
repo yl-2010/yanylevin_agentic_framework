@@ -5,8 +5,8 @@ import UIKit
 /// Live voice call on the Mac. Uses `APIClient` and the same bearer as
 /// `POST api/home/agent/message`. The phone does not classify the phrase.
 /// The first sound is the Mac clip for the voice model's first sentence.
-/// The phone does not speak it with the system voice. Parakeet and Kokoro
-/// run on the server. Composer does not gate the first line.
+/// The phone does not speak it with the system voice. Haru runs on the Mac.
+/// Composer does not gate the first line.
 @MainActor
 final class VoiceStore {
     static let shared = VoiceStore()
@@ -600,7 +600,21 @@ final class VoiceStore {
         if agentRunning, captureCaptionEmpty, let label = Self.cleaned(state.workingLabel) {
             VoiceCapture.shared.noteServerCaption(label)
         }
-        playSpeak(state.speak ?? [])
+        if state.mouthYielded == true {
+            for task in audioTasks.values {
+                task.cancel()
+            }
+            audioTasks.removeAll()
+            for chunk in state.speak ?? [] {
+                var track = speakTrack[chunk.id] ?? SpeakTrack()
+                track.spoke = true
+                track.audioDone = true
+                speakTrack[chunk.id] = track
+            }
+            VoiceCapture.shared.speaker.stopModelAudio()
+        } else {
+            playSpeak(state.speak ?? [])
+        }
         if state.summarized == true {
             sessionId = nil
             holding = false
@@ -935,5 +949,6 @@ private struct VoiceStateResponse: Decodable {
     var summarizing: Bool?
     var summarized: Bool?
     var summarySaved: Bool?
+    var mouthYielded: Bool?
     var speak: [VoiceSpeakChunk]?
 }

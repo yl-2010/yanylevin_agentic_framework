@@ -13,7 +13,11 @@ import {
   mailFamilyIds,
   channelAnswerNote,
   mailTurnNote,
+  isOrchestratorStatusLine,
   orchestratorMailNote,
+  orchestratorSendDecision,
+  relayMailBody,
+  relaySendMatchesMail,
   rolePrompt,
   unpinOrchestratorForMention,
 } from "./agent-mail.js";
@@ -261,6 +265,59 @@ describe("mailTurnNote", () => {
     assert.match(note, /send_chat_message now/);
     assert.match(note, /Do not wait for other subagents/);
     assert.equal(note.includes("message_agent to that sessionId"), false);
+    assert.match(note, /that text was dropped/);
+  });
+});
+
+describe("orchestrator send gate", () => {
+  const nikita =
+    "Bellevue Apple Store display page is in progress, no live link yet. Stripe and the two month trial went live Fri. Still open from last night: your full product dump, whether we match the org artifact in the app, and Michael hooking the bank to Stripe";
+
+  it("allows one short status on a mention and drops an answer", () => {
+    assert.equal(isOrchestratorStatusLine("Building a site about Windows laptops"), true);
+    assert.equal(isOrchestratorStatusLine("Switching it to Macs"), true);
+    assert.equal(isOrchestratorStatusLine(nikita), false);
+    assert.equal(isOrchestratorStatusLine("Delivered the progress check to the group"), false);
+
+    const status = orchestratorSendDecision({
+      relay: false,
+      text: "Building a site about Windows laptops",
+    });
+    assert.equal(status.ok, true);
+
+    const answer = orchestratorSendDecision({ relay: false, text: nikita });
+    assert.equal(answer.ok, false);
+    assert.match(answer.reason, /has not heard this/);
+    assert.match(answer.reason, /wait for its mail/);
+  });
+
+  it("posts a subagent mail and drops a note that it was already sent", () => {
+    const bubble = `From "Subagent: Nikita asked for a progress check on":\n\n${nikita}`;
+    assert.equal(relayMailBody(bubble), nikita);
+    assert.equal(relayMailBody("not a mail"), "");
+
+    const posted = orchestratorSendDecision({
+      relay: true,
+      text: nikita,
+      mailBody: nikita,
+    });
+    assert.equal(posted.ok, true);
+
+    const cut = orchestratorSendDecision({
+      relay: true,
+      text: "Bellevue Apple Store display page is in progress, no live link yet",
+      mailBody: nikita,
+    });
+    assert.equal(cut.ok, true);
+
+    const note = orchestratorSendDecision({
+      relay: true,
+      text: "Already posted that update to the group, no second send",
+      mailBody: nikita,
+    });
+    assert.equal(note.ok, false);
+    assert.match(note.reason, /has not heard the answer/);
+    assert.equal(relaySendMatchesMail("On it", "On it"), true);
   });
 });
 

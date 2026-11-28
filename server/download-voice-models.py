@@ -1,15 +1,25 @@
 #!/usr/bin/env python3
-"""Download Parakeet and Kokoro once, on the Mac Studio only.
+"""Download Haru-4B once, on the Mac Studio only.
 
-Weights go to ~/Library/Application Support/yanylevin/voice-models/.
+Exact command, from the repo, on the Mac Studio:
+
+  python3 server/download-voice-models.py
+
+Weights go to ~/Library/Application Support/yanylevin/voice-models/haru/.
 On his account that is
-/Users/yanlevin/Library/Application Support/yanylevin/voice-models/.
+/Users/yanlevin/Library/Application Support/yanylevin/voice-models/haru/.
 They are not committed and they are not copied to the public mirror.
 
-NVIDIA Parakeet TDT 0.6B v3, nvidia/parakeet-tdt-0.6b-v3, CC-BY-4.0.
-https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3
-Kokoro-82M, hexgrad/Kokoro-82M, Apache-2.0, voice af_heart only.
-https://huggingface.co/hexgrad/Kokoro-82M
+higurashi-ai/Haru-4B, Apache-2.0, about 10 GB.
+https://huggingface.co/higurashi-ai/Haru-4B
+
+Haru ships no voice clip. After the download, put one file beside it:
+
+  ~/Library/Application Support/yanylevin/voice-models/haru/voice.wav
+
+Mono 16-bit WAV, 24 kHz, 3 seconds to 3 minutes. One speaker. A voice
+he has the right to use. The mouth will not start without that file,
+and it will not substitute another speaker.
 
 Any other machine, including this repo's cloud agents, exits without
 touching the network.
@@ -25,10 +35,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-PARAKEET_REPO = "nvidia/parakeet-tdt-0.6b-v3"
-KOKORO_REPO = "hexgrad/Kokoro-82M"
-PARAKEET_PAGE = "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3"
-VOICE = "af_heart"
+MODEL_REPO = "higurashi-ai/Haru-4B"
+MODEL_PAGE = "https://huggingface.co/higurashi-ai/Haru-4B"
+MODEL_LICENSE = "Apache-2.0"
+HARU_FILES = ("config.json", "model.safetensors", "tokenizer.json")
+# bfloat16 checkpoint is about 10 GB. A Git LFS pointer is a few hundred bytes.
+MIN_WEIGHT_BYTES = 5_000_000_000
 
 
 def read_computer_name() -> str:
@@ -65,19 +77,12 @@ def weights_dir() -> Path:
 
 
 def weights_ready(root: Path) -> bool:
-    nemo = root / "parakeet" / "parakeet-tdt-0.6b-v3.nemo"
-    checkpoint = root / "kokoro" / "kokoro-v1_0.pth"
-    voice = root / "kokoro" / "voices" / f"{VOICE}.pt"
-    config = root / "kokoro" / "config.json"
+    haru = root / "haru"
+    model = haru / "model.safetensors"
     try:
         return (
-            nemo.is_file()
-            and nemo.stat().st_size > 1_000_000_000
-            and checkpoint.is_file()
-            and checkpoint.stat().st_size > 100_000_000
-            and voice.is_file()
-            and voice.stat().st_size > 100_000
-            and config.is_file()
+            all((haru / name).is_file() for name in HARU_FILES)
+            and model.stat().st_size > MIN_WEIGHT_BYTES
         )
     except OSError:
         return False
@@ -88,35 +93,26 @@ def download(root: Path) -> None:
         raise SystemExit("refusing to download voice weights off the Mac Studio")
     from huggingface_hub import snapshot_download
 
-    root.mkdir(parents=True, exist_ok=True)
+    dest = root / "haru"
+    dest.mkdir(parents=True, exist_ok=True)
     snapshot_download(
-        repo_id=PARAKEET_REPO,
-        local_dir=str(root / "parakeet"),
-        allow_patterns=["parakeet-tdt-0.6b-v3.nemo", "README.md"],
-    )
-    snapshot_download(
-        repo_id=KOKORO_REPO,
-        local_dir=str(root / "kokoro"),
-        allow_patterns=[
-            "config.json",
-            "kokoro-v1_0.pth",
-            f"voices/{VOICE}.pt",
-            "README.md",
-        ],
+        repo_id=MODEL_REPO,
+        local_dir=str(dest),
+        allow_patterns=[*HARU_FILES, "README.md"],
     )
     manifest = {
-        "parakeet": PARAKEET_REPO,
-        "parakeetLicense": "CC-BY-4.0",
-        "parakeetPage": PARAKEET_PAGE,
-        "kokoro": KOKORO_REPO,
-        "kokoroLicense": "Apache-2.0",
-        "voice": VOICE,
+        "model": MODEL_REPO,
+        "license": MODEL_LICENSE,
+        "page": MODEL_PAGE,
+        "runtime": "haru_mlx",
+        "voice": "voice.wav",
+        "voiceNote": "Mono 16-bit WAV, 24 kHz, 3 seconds to 3 minutes. Not downloaded.",
     }
     (root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Download local voice weights on the Mac Studio")
+    parser = argparse.ArgumentParser(description="Download Haru-4B on the Mac Studio")
     parser.add_argument(
         "--check",
         action="store_true",
@@ -126,20 +122,23 @@ def main(argv: list[str] | None = None) -> int:
     if not is_mac_studio():
         print("download=no")
         print("reason=not-mac-studio")
+        print(f"command=python3 server/download-voice-models.py")
         return 0
     root = weights_dir()
     if weights_ready(root):
         print("download=no")
         print("reason=already-present")
-        print(f"path={root}")
+        print(f"path={root / 'haru'}")
         return 0
     if args.check:
         print("download=yes")
-        print(f"path={root}")
+        print(f"path={root / 'haru'}")
+        print(f"repo={MODEL_REPO}")
         return 0
     download(root)
     print("download=done")
-    print(f"path={root}")
+    print(f"path={root / 'haru'}")
+    print("voice=put voice.wav next to the checkpoint")
     return 0
 
 

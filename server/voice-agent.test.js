@@ -5,18 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseChatHistoryMessages, persistChatHistory } from "./home-chat-history.js";
 import {
-  VOICE_CONVERSATION_PROMPT,
   VOICE_TURN_NOTE,
   VOICE_COOLDOWN_MS,
   VOICE_HEARTBEAT_MS,
   VOICE_HEARTBEAT_MISSES,
-  compressAgentReply,
   createVoiceBook,
-  firstSentences,
-  modelSpeech,
   parseSummaryBubbles,
-  readVoiceSide,
-  spokenLineAddsNoun,
 } from "./voice-agent.js";
 
 const YAN = "you@example.com";
@@ -55,7 +49,6 @@ function bookWith(overrides = {}) {
       writes += 1;
       saved = bubbles;
     },
-    streamSpoken: overrides.streamSpoken,
     ...overrides.deps,
   });
   return {
@@ -87,57 +80,29 @@ function bookWith(overrides = {}) {
 }
 
 describe("voice turn note", () => {
-  it("tells Composer it may start the hard subagent", () => {
+  it("tells Composer it talks and may start the hard subagent", () => {
     assert.match(VOICE_TURN_NOTE, /start the hard subagent/);
-    assert.match(VOICE_TURN_NOTE, /normal chat answer/);
+    assert.match(VOICE_TURN_NOTE, /short spoken sentences/);
+    assert.match(VOICE_TURN_NOTE, /Personal Agent work/);
+    assert.equal(/tool channel/i.test(VOICE_TURN_NOTE), false);
+    assert.equal(/\btool\b/i.test(VOICE_TURN_NOTE), false);
+    assert.equal(/checking/i.test(VOICE_TURN_NOTE), false);
+    assert.equal(/one second/i.test(VOICE_TURN_NOTE), false);
   });
 });
 
-describe("voice model judgment", () => {
-  it("keeps speech and treats a tool line as the side channel", () => {
-    assert.deepEqual(readVoiceSide("to"), { tools: false, speech: "", pending: true });
-    assert.deepEqual(readVoiceSide("tool"), { tools: false, speech: "", pending: true });
-    assert.deepEqual(readVoiceSide("tool\nLooking at Friday."), {
-      tools: true,
-      speech: "Looking at Friday.",
-      pending: false,
-    });
-    assert.deepEqual(readVoiceSide("Hello there."), {
-      tools: false,
-      speech: "Hello there.",
-      pending: false,
-    });
-    assert.equal(readVoiceSide("tool", true).tools, true);
-    assert.equal(readVoiceSide("tool", true).speech, "");
-    const harmony =
-      "<|channel|>analysis<|message|>tool<|end|><|channel|>final<|message|>Looking at Friday. The mail can wait.";
-    assert.equal(modelSpeech(harmony).includes("tool"), false);
-    const side = readVoiceSide(harmony);
-    assert.equal(side.tools, true);
-    assert.match(side.speech, /Looking at Friday/);
-    assert.match(side.speech, /mail can wait/);
-    assert.equal(side.speech.includes("tool"), false);
-  });
-
-  it("has no hello list and no canned holding line", () => {
-    assert.equal(/checking/i.test(VOICE_CONVERSATION_PROMPT), false);
-    assert.equal(/one second/i.test(VOICE_CONVERSATION_PROMPT), false);
-    assert.equal(/yeah/i.test(VOICE_CONVERSATION_PROMPT), false);
-    assert.equal(/\bhello\b/i.test(VOICE_CONVERSATION_PROMPT), false);
-    assert.match(VOICE_CONVERSATION_PROMPT, /keep going/);
-    assert.match(VOICE_CONVERSATION_PROMPT, /line by itself that is exactly tool/);
-  });
-
-  it("stays on the voice model unless the side channel asks for tools", async () => {
-    /** @type {string[][]} */
-    const prompts = [];
+describe("live voice goes to Composer", () => {
+  it("starts Composer on every utterance and does not call a local chat model", async () => {
+    let localCalls = 0;
     const harness = bookWith({
       deps: {
-        async *streamVoice(messages) {
-          prompts.push(messages.map((row) => row.content));
-          const heard = messages.at(-1).content;
-          if (heard === "thanks") yield "I'll take a look.\nThe folder is the one from yesterday.\ntool\n";
-          else yield "Hey.\n";
+        streamVoice() {
+          localCalls += 1;
+          return (async function* () {})();
+        },
+        streamSpoken() {
+          localCalls += 1;
+          return "";
         },
       },
     });
@@ -147,80 +112,25 @@ describe("voice model judgment", () => {
       sessionId: "voice-sess1",
       device: "phone",
       text: "move my calc homework to Friday",
-      clientUtteranceId: "u-stay",
+      clientUtteranceId: "u-hello",
     });
-    await harness.flush();
-    assert.equal(hello.route, "stay");
-    assert.equal(hello.speak[0].kind, "voice");
-    assert.equal(hello.speak[0].text, "Hey.");
-    assert.equal(harness.overrides.sends || 0, 0);
-    const call = harness.book.bySession.get("voice-sess1");
-    assert.equal(call.turns.at(-1).spoken, "Hey.");
+    assert.equal(hello.route, "agent");
+    assert.equal(hello.lines.length, 0);
+    assert.equal(harness.overrides.sends, 1);
+    assert.equal(localCalls, 0);
     const thanks = await harness.book.utterance({
       email: YAN,
       sessionId: "voice-sess1",
       device: "phone",
       text: "thanks",
-      clientUtteranceId: "u-agent",
+      clientUtteranceId: "u-thanks",
     });
-    assert.equal(thanks.route, "tool");
-    assert.equal(thanks.speak[0].text, "I'll take a look.");
-    assert.equal(thanks.speak[1].text, "The folder is the one from yesterday.");
-    assert.equal(thanks.speak.every((chunk) => chunk.kind === "voice"), true);
-    assert.equal(harness.overrides.sends, 1);
-    assert.match(prompts[1].join("\n"), /Hey/);
-    assert.equal(prompts[1].some((line) => line === "Checking."), false);
-    assert.equal(prompts[1].some((line) => /one second/i.test(line)), false);
+    assert.equal(thanks.route, "agent");
+    assert.equal(harness.overrides.sends, 2);
+    assert.equal(localCalls, 0);
   });
 
-  it("keeps speaking while the tool channel runs", async () => {
-    let releaseSend;
-    const sendGate = new Promise((resolve) => {
-      releaseSend = resolve;
-    });
-    let started = false;
-    const harness = bookWith({
-      streamSpoken: async () => "Calc is due tomorrow.",
-      deps: {
-        async messageAgent() {
-          started = true;
-          await sendGate;
-          return { ok: true };
-        },
-        async *streamVoice() {
-          yield "Looking at Friday.\nI filed the college mail.\ntool\n";
-        },
-      },
-    });
-    await harness.book.start({ email: YAN, device: "phone" });
-    const pending = harness.book.utterance({
-      email: YAN,
-      sessionId: "voice-sess1",
-      device: "phone",
-      text: "what's due tomorrow",
-      clientUtteranceId: "u-hold",
-    });
-    const result = await pending;
-    assert.equal(started, true);
-    assert.equal(result.route, "tool");
-    assert.equal(result.speak.length, 2);
-    assert.equal(result.speak[0].text, "Looking at Friday.");
-    assert.equal(result.speak[1].text, "I filed the college mail.");
-    assert.equal(result.speak.every((chunk) => chunk.kind === "voice"), true);
-    await harness.book.grokFinished({
-      sessionId: "voice-sess1",
-      utteranceId: "u-hold",
-      content: "Calc is due tomorrow.",
-    });
-    const call = harness.book.bySession.get("voice-sess1");
-    assert.equal(call.speak.filter((chunk) => chunk.kind === "voice").length, 3);
-    assert.equal(call.speak.some((chunk) => chunk.kind === "answer"), false);
-    assert.equal(call.speak[0].text, "Looking at Friday.");
-    assert.match(call.speak.at(-1).text, /Calc is due tomorrow/);
-    releaseSend();
-  });
-
-  it("does not start Composer when the local model is missing", async () => {
+  it("speaks Composer's own sentences when the turn finishes", async () => {
     const harness = bookWith();
     await harness.book.start({ email: YAN, device: "phone" });
     const result = await harness.book.utterance({
@@ -228,30 +138,24 @@ describe("voice model judgment", () => {
       sessionId: "voice-sess1",
       device: "phone",
       text: "what's due tomorrow",
-      clientUtteranceId: "u-down",
+      clientUtteranceId: "u-hold",
     });
-    assert.equal(result.route, "stay");
-    assert.equal(result.speak.length, 0);
-    assert.equal(harness.overrides.sends || 0, 0);
-  });
-});
-
-describe("spoken answer", () => {
-  it("uses the first two sentences when LM Studio is down", async () => {
-    const reply = "I filed the college mail. The scan is in the folder. Extra detail stays out.";
-    const line = await compressAgentReply(reply, {
-      streamSpoken: async () => {
-        throw new Error("LM Studio down");
-      },
+    assert.equal(result.route, "agent");
+    assert.equal(harness.overrides.sends, 1);
+    await harness.book.grokFinished({
+      sessionId: "voice-sess1",
+      utteranceId: "u-hold",
+      content: "Calc is due tomorrow. Bring the notebook. Extra detail stays out.",
     });
-    assert.equal(line, firstSentences(reply, 2));
-    assert.equal(line.includes("Extra"), false);
-  });
-
-  it("rejects a spoken line that adds a noun", () => {
-    const reply = "I filed the college mail.";
-    assert.equal(spokenLineAddsNoun(reply, "I filed the college mail."), false);
-    assert.equal(spokenLineAddsNoun(reply, "I bought groceries today."), true);
+    const call = harness.book.bySession.get("voice-sess1");
+    const lines = call.lines.filter((row) => row.kind === "voice");
+    assert.equal(lines.length, 3);
+    assert.equal(lines[0].text, "Calc is due tomorrow.");
+    assert.equal(lines[1].text, "Bring the notebook.");
+    assert.equal(lines[2].text, "Extra detail stays out.");
+    assert.equal(call.lines.some((row) => row.kind === "answer"), false);
+    assert.equal(call.turns.at(-1).spoken.includes("Extra detail"), true);
+    assert.equal(call.speak.length, 0);
   });
 });
 
@@ -349,9 +253,7 @@ describe("one device and the summary wait", () => {
   });
 
   it("starts the minute when the agents go idle, not when he leaves", async () => {
-    const harness = bookWith({
-      streamSpoken: async () => "I filed the college mail.",
-    });
+    const harness = bookWith();
     harness.session.status = "running";
     await harness.book.start({ email: YAN, device: "phone" });
     await harness.book.utterance({
@@ -384,6 +286,11 @@ describe("one device and the summary wait", () => {
       text: "thanks",
       clientUtteranceId: "u-thanks",
     });
+    await harness.book.grokFinished({
+      sessionId: "voice-sess1",
+      utteranceId: "u-thanks",
+      content: "You're welcome.",
+    });
     await harness.book.dormant({ email: YAN, sessionId: "voice-sess1", device: "phone" });
     await harness.flush();
     assert.ok(harness.book.bySession.get("voice-sess1").cooldownDeadline);
@@ -404,6 +311,11 @@ describe("one device and the summary wait", () => {
       text: "hey",
       clientUtteranceId: "u-hey",
     });
+    await harness.book.grokFinished({
+      sessionId: "voice-sess1",
+      utteranceId: "u-hey",
+      content: "Hey.",
+    });
     await harness.book.dormant({ email: YAN, sessionId: "voice-sess1", device: "phone" });
     await harness.flush();
     harness.setClock(harness.book.bySession.get("voice-sess1").cooldownDeadline);
@@ -423,9 +335,6 @@ describe("one device and the summary wait", () => {
     const harness = bookWith({
       summaryText: JSON.stringify({ bubbles }),
       deps: {
-        async *streamVoice() {
-          yield "Sounds good.\n";
-        },
         async commitSummary(call, rows) {
           await persistChatHistory({
             root,
@@ -448,6 +357,11 @@ describe("one device and the summary wait", () => {
         device: "phone",
         text: "thanks",
         clientUtteranceId: "u-sum",
+      });
+      await harness.book.grokFinished({
+        sessionId: "voice-sess1",
+        utteranceId: "u-sum",
+        content: "Sounds good.",
       });
       await harness.flush();
       await harness.book.dormant({ email: YAN, sessionId: "voice-sess1", device: "phone" });

@@ -5,49 +5,29 @@
  * session is dormant and every agent turn and spoken line is finished, then
  * one more minute.
  *
- * Speech goes through voice-speech-client.js, which talks to
- * server/voice-speech.py on 127.0.0.1:3016. Port 1234 stays LM Studio.
- * This file does not expose either port.
+ * The live call is Composer 2.5 Fast. That model talks and does the work.
+ * Nothing here asks a local model to stay or to start an agent, and nothing
+ * here calls LM Studio on port 1234.
+ *
+ * The mouth is voice-speech-client.js, Haru on 127.0.0.1:3016.
+ * Speak chunks the phone polls carry Haru's audio with an empty text
+ * field, so the phone does not start a second voice. Composer's sentences
+ * are the spoken text on `lines`.
  */
 
 import { randomUUID } from "node:crypto";
-import { hearForGrok, speak } from "./voice-speech-client.js";
+import { closeMouth, mouthTurn } from "./voice-speech-client.js";
 import { readdir, readFile, mkdir, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { extractHarmonyChannels } from "./chat-theme.js";
 import { chatHistoryAbsDir, PRASHAM_EMAIL, YAN_EMAIL } from "./onedrive-projects.js";
-import { streamChatCompletions } from "./lmstudio.js";
 
 export const VOICE_COOLDOWN_MS = 60_000;
 export const VOICE_HEARTBEAT_MS = 5_000;
 export const VOICE_HEARTBEAT_MISSES = 2;
-export const VOICE_PARAKEET_BUDGET_MS = 1500;
-/** How long the utterance post waits for the first spoken sentence. Not a measured model time. */
-export const VOICE_ANSWER_CUTOFF_MS = 1500;
-export const VOICE_ANSWER_HARD_MS = 8000;
 export const VOICE_SPEAK_WORDS = 12;
-export const VOICE_SUMMARY_MAX_TOKENS = 80;
-export const VOICE_TALK_MAX_TOKENS = 120;
 
 export const VOICE_TURN_NOTE =
-  "This request was spoken. You are the tool channel beside the voice. The voice keeps speaking. The work is the same as a typed turn. The final text is a normal chat answer the voice will say. If the task is really hard, start the hard subagent. A normal question stays on this turn.";
-
-/**
- * The local model is the voice for the whole call. It keeps speaking.
- * A line that is exactly `tool` is the side channel, like VoiceChat's tool
- * output. That line is not spoken. There is no phrase list in this file.
- */
-export const VOICE_CONVERSATION_PROMPT = [
-  "You are the voice on this phone call. Stay in the conversation. Talk in short spoken sentences and keep going.",
-  "If this turn needs tools or the Personal Agent, write a line by itself that is exactly tool. That line is not spoken. It covers mail, files, the calendar, todos, the brain, and anything you have to look up or change. Then keep talking. Do not stop. Do not invent the result. Do not use a stock phrase.",
-  "If you can answer from this conversation, just speak. Do not write that line.",
-].join(" ");
-
-const SPOKEN_STOP = new Set(
-  `a an the and or but if then so to of in on for at by with from as is are was were be been being it this that these those i you he she we they me him her us them my your his its our their not no nor do does did doing done have has had having will would can could should may might must about into over after before up down out off than too very just also only own same than`.split(
-    /\s+/
-  )
-);
+  "This request was spoken. You are the voice on this call, and you do the Personal Agent work in this same turn. Talk in short spoken sentences. The final text is what he hears. Do the lookup or the change here. If the task is really hard, start the hard subagent. A normal question stays on this turn.";
 
 /** @type {Map<string, { text: string, sent: boolean, bag: any }>} */
 const utteranceSlots = new Map();
@@ -62,110 +42,6 @@ export function normalizeVoiceDevice(raw) {
     .toLowerCase();
   if (d === "phone" || d === "pad") return d;
   return "";
-}
-
-/**
- * Text the voice model has actually said so far.
- * gpt-oss sometimes streams a Harmony analysis channel first. That channel is not speech.
- * @param {unknown} raw
- */
-export function modelSpeech(raw) {
-  const text = String(raw || "");
-  if (text.includes("<|")) {
-    const channels = extractHarmonyChannels(text);
-    const finals = channels.filter((row) => row.channel === "final");
-    if (!finals.length) return "";
-    return finals[finals.length - 1].body
-      .replace(/<\|[^|>]*$/g, "")
-      .replace(/<\|[^|>]{0,120}\|>/g, "");
-  }
-  return text.replace(/<\|[^|>]*$/g, "");
-}
-
-/**
- * A line that is exactly `tool`, or the word `tool` before the reply.
- * Not speech. A trailing prefix of that word stays pending.
- * @param {string} line
- */
-function isToolLine(line) {
-  return /^tool[.!?]?$/i.test(String(line || "").trim());
-}
-
-/**
- * @param {string} line
- */
-function isToolPrefix(line) {
-  const word = String(line || "").trim();
-  if (!word || !/^[A-Za-z]+$/.test(word)) return false;
-  const lower = word.toLowerCase();
-  return lower !== "tool" && "tool".startsWith(lower);
-}
-
-/**
- * Spoken text, plus whether the side channel asked for tools.
- * The voice does not wait on this. A finished sentence is speech even when
- * a later line is still the word tool. Harmony analysis can carry the same
- * line. There is no stay-or-agent word.
- * @param {unknown} raw
- * @param {boolean} [flush]
- * @returns {{ tools: boolean, speech: string, pending: boolean }}
- */
-export function readVoiceSide(raw, flush = false) {
-  const text = String(raw || "");
-  let tools = false;
-  if (text.includes("<|")) {
-    for (const row of extractHarmonyChannels(text)) {
-      if (row.channel === "final") continue;
-      if (isToolLine(row.body)) tools = true;
-    }
-  }
-  let body = modelSpeech(text).replace(/^\s+/, "");
-  if (!body) return { tools, speech: "", pending: !flush };
-  const lead = body.match(/^(tool)([\s\S]*)$/i);
-  if (lead) {
-    const after = lead[2];
-    if (after === "" && !flush) return { tools: false, speech: "", pending: true };
-    if (after === "" || /^[\s.!? ]/.test(after)) {
-      tools = true;
-      body = after.replace(/^[.!?]+\s*/, "").replace(/^\s+/, "");
-    }
-  }
-  if (!body) return { tools, speech: "", pending: false };
-  const endsNl = /\n$/.test(body);
-  const parts = body.split("\n");
-  /** @type {string[]} */
-  const spoken = [];
-  let pending = false;
-  for (let i = 0; i < parts.length; i++) {
-    const trimmed = parts[i].trim();
-    if (!trimmed) continue;
-    const open = i === parts.length - 1 && !endsNl && !flush;
-    if (open && (isToolPrefix(trimmed) || isToolLine(trimmed))) {
-      pending = true;
-      continue;
-    }
-    if (isToolLine(trimmed)) {
-      tools = true;
-      continue;
-    }
-    spoken.push(trimmed);
-  }
-  return { tools, speech: spoken.join(" "), pending };
-}
-
-/**
- * @param {string} text
- * @param {number} [count]
- */
-export function firstSentences(text, count = 2) {
-  const src = String(text || "").replace(/\s+/g, " ").trim();
-  if (!src) return "";
-  const parts = src.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [];
-  return parts
-    .map((p) => p.trim())
-    .filter(Boolean)
-    .slice(0, count)
-    .join(" ");
 }
 
 /**
@@ -205,31 +81,6 @@ export function replaceVoiceUserText(turn, text) {
 }
 
 /**
- * True when the spoken line names something the agent reply did not.
- * Imperfect on purpose. A shared stem still counts as inside.
- * @param {string} reply
- * @param {string} spoken
- */
-export function spokenLineAddsNoun(reply, spoken) {
-  const known = new Set(contentWords(reply));
-  for (const word of contentWords(spoken)) {
-    if (!known.has(word)) return true;
-  }
-  return false;
-}
-
-/**
- * @param {string} text
- */
-function contentWords(text) {
-  return String(text || "")
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
-    .split(/\s+/)
-    .filter((w) => w.length >= 4 && !SPOKEN_STOP.has(w));
-}
-
-/**
  * @param {string} id
  * @param {string} text
  */
@@ -259,7 +110,7 @@ export function attachVoiceUserMessage(id, row) {
 }
 
 /**
- * Parakeet may replace the line until agent.send.
+ * A later transcript may replace the line until agent.send.
  * @param {string} id
  * @param {string} text
  */
@@ -292,84 +143,6 @@ export function takeVoiceTextBeforeSend(id) {
   const text = String(slot.text || "");
   if (slot.bag?.userMessage && text) slot.bag.userMessage.content = text;
   return text;
-}
-
-/**
- * One or two spoken sentences from the agent reply.
- * If no sentence arrives inside the cutoff, the first two sentences of the reply.
- * @param {string} reply
- * @param {{ streamSpoken?: (reply: string, signal: AbortSignal) => Promise<string> }} [deps]
- */
-export async function compressAgentReply(reply, deps = {}) {
-  const fallback = firstSentences(reply, 2);
-  const streamSpoken = deps.streamSpoken || streamSpokenAnswer;
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), VOICE_ANSWER_HARD_MS);
-  let line = "";
-  try {
-    line = await Promise.race([
-      streamSpoken(reply, ac.signal),
-      rejectAfter(VOICE_ANSWER_CUTOFF_MS),
-    ]);
-  } catch {
-    line = "";
-  } finally {
-    clearTimeout(timer);
-    ac.abort();
-  }
-  const spoken = firstSentences(String(line || ""), 2).trim();
-  if (!spoken) return fallback;
-  if (spokenLineAddsNoun(reply, spoken)) return fallback;
-  return spoken;
-}
-
-/**
- * @param {number} ms
- */
-function rejectAfter(ms) {
-  return new Promise((_, reject) => {
-    setTimeout(() => reject(new Error("spoken cutoff")), ms);
-  });
-}
-
-/**
- * @param {string} reply
- * @param {AbortSignal} signal
- */
-async function streamSpokenAnswer(reply, signal) {
-  const messages = [
-    {
-      role: "system",
-      content: [
-        "Turn the agent reply into one or two spoken sentences.",
-        "Say only what the agent text says.",
-        "Do not add a fact, a name, or a result that is not in the reply.",
-        "Do not claim a result the reply does not state.",
-      ].join(" "),
-    },
-    { role: "user", content: String(reply || "") },
-  ];
-  let buffer = "";
-  const gen = streamChatCompletions({
-    messages,
-    maxTokens: VOICE_SUMMARY_MAX_TOKENS,
-    temperature: 0.2,
-    signal,
-  });
-  for await (const delta of gen) {
-    buffer += delta;
-    const split = splitSpeakable(buffer, false);
-    if (!split) continue;
-    if (spokenLineAddsNoun(reply, split.piece)) return "";
-    const second = splitSpeakable(split.rest, false);
-    if (second && !spokenLineAddsNoun(reply, second.piece)) {
-      return `${split.piece} ${second.piece}`;
-    }
-    return split.piece;
-  }
-  const tail = splitSpeakable(buffer, true);
-  if (tail && !spokenLineAddsNoun(reply, tail.piece)) return tail.piece;
-  return "";
 }
 
 /**
@@ -530,6 +303,12 @@ export function createVoiceBook(deps) {
     call.dormant = true;
     call.activeDevice = null;
     call.dormantAt = now();
+    call.mouthGen = (call.mouthGen || 0) + 1;
+    if (call.mouthAbort) call.mouthAbort.abort();
+    if (call.mouthOpen) {
+      call.mouthOpen = false;
+      void closeMouth().catch(() => {});
+    }
     void save(call);
     void arm(call);
   }
@@ -617,28 +396,77 @@ export function createVoiceBook(deps) {
       summarizing: call.summarizing,
       summarized: call.summarized,
       summarySaved: Boolean(call.summarySaved),
+      mouthYielded: Boolean(call.mouthYielded),
       speak: call.speak,
     };
   }
 
   function pushSpeak(call, text, kind, utteranceId) {
-    const id = randomUUID();
-    const chunk = { id, text, kind, audioId: null, utteranceId: utteranceId || "" };
-    call.speak.push(chunk);
+    const row = { id: randomUUID(), text, kind, utteranceId: utteranceId || "" };
+    if (!Array.isArray(call.lines)) call.lines = [];
+    call.lines.push(row);
+    if (call.lines.length > 40) call.lines.splice(0, call.lines.length - 40);
+    return row;
+  }
+
+  function publishMouth(call, frame, utteranceId) {
+    if (!frame?.pcm?.length) return;
+    const audioId = randomUUID();
+    call.audio.set(audioId, {
+      mime: "audio/pcm",
+      sampleRate: frame.sampleRate || 24000,
+      bytes: frame.pcm,
+    });
+    call.speak.push({
+      id: randomUUID(),
+      text: "",
+      kind: "voice",
+      audioId,
+      utteranceId: utteranceId || "",
+    });
     if (call.speak.length > 40) call.speak.splice(0, call.speak.length - 40);
-    if (kind === "voice") notifyVoiceLine(call);
-    if (typeof deps.synthesize === "function" && text) {
-      deps
-        .synthesize(text)
-        .then((audio) => {
-          if (!audio?.bytes?.length) return;
-          const audioId = randomUUID();
-          call.audio.set(audioId, audio);
-          chunk.audioId = audioId;
-        })
-        .catch(() => {});
+    if (frame.text) {
+      call.mouthText = `${call.mouthText || ""}${frame.text}`;
+      call.caption = call.mouthText.trim();
     }
-    return chunk;
+  }
+
+  async function runMouth(call, utteranceId, audioBase64) {
+    if (!audioBase64) return;
+    let pcm;
+    try {
+      pcm = Buffer.from(String(audioBase64), "base64");
+    } catch {
+      return;
+    }
+    if (pcm.length < 2 || pcm.length % 2 !== 0) return;
+    const gen = (call.mouthGen || 0) + 1;
+    call.mouthGen = gen;
+    if (call.mouthAbort) call.mouthAbort.abort();
+    const ac = new AbortController();
+    call.mouthAbort = ac;
+    call.mouthOpen = true;
+    try {
+      for await (const frame of mouthTurn(pcm, { sampleRate: 16000, signal: ac.signal })) {
+        if (call.mouthGen !== gen) return;
+        if (frame.speaking || frame.text) {
+          call.mouthYielded = false;
+          publishMouth(call, frame, utteranceId);
+        }
+        if (frame.cut) {
+          call.mouthYielded = true;
+          return;
+        }
+        if (frame.yielded && !frame.speaking) return;
+      }
+    } catch (error) {
+      if (error?.name === "AbortError" || error?.code === "ABORT_ERR") return;
+      const code = error?.code || "";
+      if (code === "haru-not-loaded" || code === "voice-missing" || code === "haru-down" || code === "speech-url") {
+        return;
+      }
+      console.error("[voice] mouth", code || error?.message || "down");
+    }
   }
 
   return {
@@ -702,6 +530,12 @@ export function createVoiceBook(deps) {
         speaking: false,
         speakingText: "",
         caption: "",
+        mouthText: "",
+        mouthYielded: false,
+        mouthGen: 0,
+        mouthAbort: null,
+        mouthOpen: false,
+        lines: [],
         turns: [],
         speak: [],
         audio: new Map(),
@@ -735,6 +569,7 @@ export function createVoiceBook(deps) {
       call.pendingSpeak.add(id);
       call.voicing = true;
       call.voiceRoute = "";
+      void runMouth(call, id, audioBase64);
       const record = {
         ok: true,
         sessionId: call.sessionId,
@@ -746,27 +581,10 @@ export function createVoiceBook(deps) {
       };
       call.seen.set(id, record);
       stopVoice(call);
-      const hearing = transcribeSwap(call, id, audioBase64, deps.transcribe);
-      const wait = armVoiceWait(call);
-      const task = runVoiceTurn(
-        call,
-        id,
-        said,
-        Boolean(interrupt),
-        deps,
-        now,
-        (text, kind) => pushSpeak(call, text, kind, id)
-      );
-      const settled = task.then(() => save(call));
-      if (typeof deps.streamVoice === "function") {
-        const gate = sleep(VOICE_ANSWER_CUTOFF_MS);
-        await Promise.race([wait, settled, gate.promise]);
-        gate.cancel();
-      } else {
-        await settled;
-      }
-      void hearing;
+      await runVoiceTurn(call, id, said, Boolean(interrupt), deps);
+      await save(call);
       record.route = call.voiceRoute || "";
+      record.lines = (call.lines || []).filter((row) => row.utteranceId === id);
       record.speak = call.speak.filter((chunk) => chunk.utteranceId === id);
       await save(call);
       return record;
@@ -775,7 +593,7 @@ export function createVoiceBook(deps) {
     async grokFinished({ sessionId, utteranceId, content, dropped }) {
       const call = bySession.get(sessionId);
       if (!call || call.summarized) return;
-      // The tool result comes back into the same voice. Do not cut it off.
+      // Composer's own text is the speech. Do not send it through another model.
       const turn = call.turns.find((row) => row.utteranceId && row.utteranceId === utteranceId);
       if (dropped) {
         if (turn) {
@@ -783,49 +601,45 @@ export function createVoiceBook(deps) {
           if (idx >= 0) call.turns.splice(idx, 1);
         }
         call.pendingSpeak.delete(utteranceId);
+        if (call.voiceFor === utteranceId) {
+          call.voicing = false;
+          call.voiceFor = "";
+        }
         await arm(call);
         return;
       }
       const full = String(content || "").trim();
       const user = [...call.turns].reverse().find((row) => row.utteranceId === utteranceId);
       if (user) user.fullHeard = takeVoiceTextBeforeSend(utteranceId) || user.text;
-      call.compressing = true;
-      let spoken = "";
-      try {
-        spoken = await compressAgentReply(full, deps);
-      } catch {
-        spoken = firstSentences(full, 2);
-      }
-      call.compressing = false;
-      const aside = String(call.voiceAside?.[utteranceId] || "").trim();
-      const heard = [aside, spoken].filter(Boolean).join(" ");
-      call.turns.push({
-        role: "assistant",
-        text: full,
-        full,
-        spoken: heard,
-        at: new Date(now()).toISOString(),
-        utteranceId,
-      });
-      if (spoken) rememberVoice(call, "assistant", spoken);
       if (user && user.fullHeard && user.fullHeard !== user.text) {
         user.text = user.fullHeard;
         call.caption = user.fullHeard;
       }
-      call.speaking = true;
-      call.speakingText = spoken;
-      const parts = [];
-      let rest = spoken;
-      while (rest) {
-        const split = splitSpeakable(rest, true);
-        if (!split) break;
-        parts.push(split.piece);
-        rest = split.rest;
-        if (parts.length >= 2) break;
+      if (full) {
+        call.turns.push({
+          role: "assistant",
+          text: full,
+          full,
+          spoken: full,
+          at: new Date(now()).toISOString(),
+          utteranceId,
+        });
+        call.speaking = true;
+        call.speakingText = full;
+        let rest = full;
+        while (rest) {
+          const split = splitSpeakable(rest, true);
+          if (!split) break;
+          pushSpeak(call, split.piece, "voice", utteranceId);
+          rest = split.rest;
+        }
+        call.speaking = false;
+        call.speakingText = "";
       }
-      for (const piece of parts) pushSpeak(call, piece, "voice", utteranceId);
-      call.speaking = false;
-      call.speakingText = "";
+      if (call.voiceFor === utteranceId) {
+        call.voicing = false;
+        call.voiceFor = "";
+      }
       call.pendingSpeak.delete(utteranceId);
       await save(call);
       await arm(call);
@@ -946,12 +760,16 @@ export function createVoiceBook(deps) {
         voiceAbort: null,
         voiceLineDone: null,
         voiceRoute: "",
-        voiceMemory: Array.isArray(raw.voiceMemory)
-          ? raw.voiceMemory
-          : memoryFromTurns(raw.turns),
+        voiceMemory: Array.isArray(raw.voiceMemory) ? raw.voiceMemory : [],
         speaking: false,
         speakingText: "",
         caption: raw.caption || "",
+        mouthText: "",
+        mouthYielded: false,
+        mouthGen: 0,
+        mouthAbort: null,
+        mouthOpen: false,
+        lines: [],
         turns: Array.isArray(raw.turns) ? raw.turns : [],
         speak: [],
         audio: new Map(),
@@ -1018,269 +836,35 @@ function stopVoice(call) {
     call.voiceAbort = null;
   }
   call.voiceFor = "";
-  notifyVoiceLine(call);
-}
-
-function armVoiceWait(call) {
-  let done = () => {};
-  const promise = new Promise((resolve) => {
-    done = resolve;
-  });
-  call.voiceLineDone = () => {
-    call.voiceLineDone = null;
-    done();
-  };
-  return promise;
-}
-
-function notifyVoiceLine(call) {
-  if (typeof call?.voiceLineDone === "function") call.voiceLineDone();
 }
 
 /**
- * @param {number} ms
- */
-function sleep(ms) {
-  let timer;
-  const promise = new Promise((resolve) => {
-    timer = setTimeout(resolve, ms);
-    timer.unref?.();
-  });
-  return { promise, cancel: () => clearTimeout(timer) };
-}
-
-/**
- * @param {any} call
- * @param {string} role
- * @param {string} content
- */
-function rememberVoice(call, role, content) {
-  const text = String(content || "").trim();
-  if (!text) return;
-  if (!Array.isArray(call.voiceMemory)) call.voiceMemory = [];
-  call.voiceMemory.push({ role, content: text });
-  if (call.voiceMemory.length > 24) {
-    call.voiceMemory.splice(0, call.voiceMemory.length - 24);
-  }
-}
-
-/**
- * @param {{ role?: string, text?: string, spoken?: string }[]} turns
- */
-function memoryFromTurns(turns) {
-  if (!Array.isArray(turns)) return [];
-  return turns
-    .map((turn) => ({
-      role: turn?.role === "assistant" ? "assistant" : "user",
-      content: String(turn?.spoken || turn?.text || "").trim(),
-    }))
-    .filter((turn) => turn.content);
-}
-
-/**
- * One local model for the whole call. It keeps speaking.
- * Composer starts only when the side channel asks for tools.
+ * Every live utterance is Composer 2.5 Fast. No local stay-or-agent step.
  * @param {any} call
  * @param {string} id
  * @param {string} said
  * @param {boolean} interrupt
  * @param {object} deps
- * @param {() => number} now
- * @param {(text: string, kind: string) => void} push
  */
-async function runVoiceTurn(call, id, said, interrupt, deps, now, push) {
-  const ac = new AbortController();
-  call.voiceAbort = ac;
+async function runVoiceTurn(call, id, said, interrupt, deps) {
   call.voiceFor = id;
   call.voicing = true;
-  rememberVoice(call, "user", said);
-  if (typeof deps.streamVoice !== "function") {
+  call.voiceRoute = "agent";
+  if (typeof deps.messageAgent !== "function") {
     call.pendingSpeak.delete(id);
     call.voicing = false;
-    call.voiceRoute = "stay";
-    if (interrupt && typeof deps.cancelTurn === "function") {
-      void Promise.resolve(deps.cancelTurn(call.sessionId, call.email)).catch(() => {});
-    }
-    notifyVoiceLine(call);
+    call.voiceFor = "";
     return;
   }
-  const messages = [
-    { role: "system", content: VOICE_CONVERSATION_PROMPT },
-    ...call.voiceMemory.slice(0, -1).slice(-24),
-    { role: "user", content: said },
-  ];
-  let raw = "";
-  let sentSpeech = "";
-  let pendingBuf = "";
-  let spokenCount = 0;
-  let spokenText = "";
-  let agentStarted = false;
-
-  function startAgent() {
-    if (agentStarted || call.voiceFor !== id) return;
-    if (typeof deps.messageAgent !== "function") {
-      call.pendingSpeak.delete(id);
-      return;
-    }
-    agentStarted = true;
-    call.voiceRoute = "tool";
-    void Promise.resolve(
-      deps.messageAgent(call.sessionId, call.email, said, id, interrupt)
-    ).catch((err) => {
-      console.error("[voice] agent", err);
-      call.pendingSpeak.delete(id);
-    });
-  }
-
-  function emit(piece) {
-    const line = String(piece || "").trim();
-    if (!line || call.voiceFor !== id) return;
-    spokenCount += 1;
-    spokenText = spokenText ? `${spokenText} ${line}` : line;
-    push(line, "voice");
-  }
-
-  function drain(flush) {
-    while (spokenCount < 4) {
-      const split = splitSpeakable(pendingBuf, false);
-      if (!split) break;
-      pendingBuf = split.rest;
-      emit(split.piece);
-    }
-    if (flush && spokenCount < 4) {
-      const tail = splitSpeakable(pendingBuf, true);
-      if (tail?.piece) {
-        pendingBuf = tail.rest;
-        emit(tail.piece);
-      }
-    }
-  }
-
-  function pump(flush) {
-    if (call.voiceFor !== id) return;
-    const judged = readVoiceSide(raw, flush);
-    if (judged.tools) startAgent();
-    const full = judged.speech || "";
-    const extra = full.startsWith(sentSpeech) ? full.slice(sentSpeech.length) : full;
-    if (full.startsWith(sentSpeech)) sentSpeech = full;
-    else sentSpeech += extra;
-    if (extra) pendingBuf += extra;
-    drain(flush);
-  }
-
-  try {
-    const gen = deps.streamVoice(messages, ac.signal);
-    for await (const delta of gen) {
-      if (ac.signal.aborted || call.voiceFor !== id) break;
-      raw += delta;
-      pump(false);
-    }
-    if (call.voiceFor === id && !ac.signal.aborted) pump(true);
-  } catch {
-    /* aborted, or the local model is down. No canned line, and no Composer without a tool line. */
-  }
-  if (call.voiceFor !== id) return;
-  if (!call.voiceRoute) call.voiceRoute = "stay";
-  if (call.voiceRoute === "tool") {
-    if (spokenText) {
-      if (!call.voiceAside) call.voiceAside = {};
-      call.voiceAside[id] = spokenText;
-      rememberVoice(call, "assistant", spokenText);
-    }
-  } else {
+  void Promise.resolve(
+    deps.messageAgent(call.sessionId, call.email, said, id, interrupt)
+  ).catch((err) => {
+    console.error("[voice] agent", err);
     call.pendingSpeak.delete(id);
-    if (interrupt && typeof deps.cancelTurn === "function") {
-      void Promise.resolve(deps.cancelTurn(call.sessionId, call.email)).catch(() => {});
-    }
-    if (spokenText) {
-      call.turns.push({
-        role: "assistant",
-        text: spokenText,
-        spoken: spokenText,
-        at: new Date(now()).toISOString(),
-        utteranceId: id,
-      });
-      rememberVoice(call, "assistant", spokenText);
-    }
-  }
+    if (call.voiceFor === id) call.voiceFor = "";
+  });
+  // The session status drives the orb while Composer runs.
   call.voicing = false;
-  if (call.voiceAbort === ac) call.voiceAbort = null;
-  notifyVoiceLine(call);
-}
-
-/**
- * gpt-oss on LM Studio. Same model the short lines already used.
- * @param {Array<{role: string, content: string}>} messages
- * @param {AbortSignal} [signal]
- */
-async function* streamVoiceModel(messages, signal) {
-  yield* streamChatCompletions({
-    messages,
-    maxTokens: VOICE_TALK_MAX_TOKENS,
-    temperature: 0.4,
-    signal,
-  });
-}
-
-/**
- * @param {any} call
- * @param {string} id
- * @param {string} audioBase64
- * @param {(audioBase64: string) => Promise<string>} [transcribe]
- */
-async function transcribeSwap(call, id, audioBase64, transcribe) {
-  if (!audioBase64) return;
-  if (typeof transcribe === "function") {
-    try {
-      const text = await transcribe(audioBase64);
-      if (!text || !offerVoiceTranscript(id, text)) return;
-      call.caption = text;
-      const user = call.turns.find((row) => row.utteranceId === id);
-      if (user) user.text = text;
-    } catch {
-      /* Apple's line stays */
-    }
-    return;
-  }
-  let pcm;
-  try {
-    pcm = Buffer.from(String(audioBase64), "base64");
-  } catch {
-    return;
-  }
-  if (pcm.length < 2 || pcm.length % 2 !== 0) return;
-  const apple = call.turns.find((row) => row.utteranceId === id)?.text || "";
-  const heard = hearForGrok({
-    audio: pcm,
-    appleText: apple,
-    sendStarted: () => utteranceSlots.get(id)?.sent === true,
-  });
-  try {
-    const result = await heard.settled;
-    const parakeet = String(result?.parakeetText || "").trim();
-    if (parakeet) call.caption = parakeet;
-    if (result?.source === "parakeet" && result.text && offerVoiceTranscript(id, result.text)) {
-      const user = call.turns.find((row) => row.utteranceId === id);
-      if (user) user.text = result.text;
-    }
-  } catch {
-    /* Apple's line stays */
-  }
-}
-
-async function synthesizeClip(text) {
-  const parts = [];
-  let sampleRate = 24000;
-  try {
-    for await (const piece of speak(text)) {
-      if (piece?.pcm?.length) parts.push(piece.pcm);
-      if (piece?.sampleRate) sampleRate = piece.sampleRate;
-    }
-  } catch {
-    return null;
-  }
-  if (!parts.length) return null;
-  return { mime: "audio/pcm", sampleRate, bytes: Buffer.concat(parts) };
 }
 
 function ledgerSnapshot(call) {
@@ -1352,11 +936,6 @@ function productionDeps() {
     },
     async saveLedger(email, snapshot) {
       await writeLedger(email, snapshot);
-    },
-    synthesize: synthesizeClip,
-    streamSpoken: streamSpokenAnswer,
-    streamVoice(messages, signal) {
-      return streamVoiceModel(messages, signal);
     },
   };
 }

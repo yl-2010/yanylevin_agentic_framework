@@ -1,14 +1,27 @@
 /**
  * Client for server/voice-speech.py on 127.0.0.1.
- * Parakeet is the line Grok hears when that text is back before the send.
- * Apple's caption is the line when Parakeet is late, down, or empty.
- * This file does not speak the first sound and does not call LM Studio.
+ * One Haru session hears and speaks. A frame of caller audio goes in.
+ * A frame of model audio and text comes out. This file does not start a
+ * second speaker when the model is down, and it does not wait on a
+ * silence timer or a route word.
  * Do not point it at a public host. There is no hosted speech API.
  */
 
 export const SPEECH_HOST = "127.0.0.1";
 export const SPEECH_PORT = 3016;
-const TRANSCRIBE_MS = 20_000;
+export const MOUTH_RATE = 24000;
+export const FRAME_SAMPLES = 3200;
+const STEP_MS = 60_000;
+const OPEN_MS = 120_000;
+/** Silence frames after a clip, so the model can finish a reply. Not a pause detector. */
+const REPLY_FRAMES = 120;
+
+let mouthOpen = false;
+
+/** Drop the remembered session. The next turn calls open again. */
+export function forgetMouth() {
+  mouthOpen = false;
+}
 
 export function assertLocalSpeechUrl(raw) {
   let url;
@@ -39,21 +52,58 @@ function speechError(code, message) {
   return err;
 }
 
-function asTranscribeError(error) {
+function asMouthError(error) {
   if (error?.code === "speech-url") return error;
-  if (error?.name === "TimeoutError" || error?.code === "parakeet-timeout") {
-    return speechError("parakeet-timeout");
-  }
+  if (error?.name === "AbortError" || error?.name === "TimeoutError") return error;
   if (error?.code && error.code !== "ABORT_ERR") return error;
-  return speechError("parakeet-down");
+  return speechError("haru-down");
 }
 
-/**
- * PCM s16le, 16 kHz, mono. Returns Parakeet's text.
- * Throws when the process is down or the clip is still running at 20s.
- * That 20s cap only stops a hung socket. It is not a delay in front of the send.
- */
-export async function transcribe(audio, { signal } = {}) {
+function withTimeout(signal, ms) {
+  const timeout = AbortSignal.timeout(ms);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+async function readJson(res) {
+  const raw = await res.text();
+  try {
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function framesFrom(data) {
+  const rows = Array.isArray(data?.frames) ? data.frames : [];
+  return rows.map((frame) => ({
+    index: frame.index,
+    text: typeof frame.text === "string" ? frame.text : "",
+    sampleRate: frame.sampleRate || MOUTH_RATE,
+    speaking: Boolean(frame.speaking),
+    yielded: Boolean(frame.yielded),
+    cut: Boolean(frame.cut),
+    pcm: frame.audio ? Buffer.from(frame.audio, "base64") : Buffer.alloc(0),
+  }));
+}
+
+export async function openMouth({ signal } = {}) {
+  const res = await fetch(`${speechUrl()}/mouth/open`, {
+    method: "POST",
+    headers: { "Content-Length": "0" },
+    signal: withTimeout(signal, OPEN_MS),
+  }).catch((error) => {
+    throw asMouthError(error);
+  });
+  const data = await readJson(res);
+  if (!res.ok) {
+    mouthOpen = false;
+    throw speechError(data.error || "haru-not-loaded");
+  }
+  mouthOpen = true;
+  return framesFrom(data);
+}
+
+export async function stepMouth(audio, { sampleRate = 16000, signal } = {}) {
   if (!audio || typeof audio.byteLength !== "number" || audio.byteLength < 2) {
     throw speechError("empty-audio");
   }
@@ -61,149 +111,83 @@ export async function transcribe(audio, { signal } = {}) {
     throw speechError("odd-pcm");
   }
   const body = Buffer.isBuffer(audio) ? audio : Buffer.from(audio);
-  const res = await fetch(`${speechUrl()}/transcribe`, {
+  const res = await fetch(`${speechUrl()}/mouth/step`, {
     method: "POST",
     headers: {
       "Content-Type": "application/octet-stream",
-      "X-Sample-Rate": "16000",
+      "X-Sample-Rate": String(sampleRate),
       "Content-Length": String(body.length),
     },
     body,
-    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(TRANSCRIBE_MS)]) : AbortSignal.timeout(TRANSCRIBE_MS),
+    signal: withTimeout(signal, STEP_MS),
   }).catch((error) => {
-    throw asTranscribeError(error);
+    throw asMouthError(error);
   });
-  const raw = await res.text();
-  let data = {};
-  try {
-    data = raw ? JSON.parse(raw) : {};
-  } catch {
-    data = {};
+  const data = await readJson(res);
+  if (res.status === 409 && data.error === "no-session") {
+    mouthOpen = false;
+    throw speechError("no-session");
   }
   if (!res.ok) {
-    throw speechError(data.error || "parakeet-down");
+    throw speechError(data.error || "haru-down");
   }
-  if (typeof data.text !== "string") {
-    throw speechError("parakeet-down");
-  }
-  return data.text;
+  return framesFrom(data);
 }
 
-/**
- * Start Parakeet on the clip. Do not await `settled` before the first sound
- * or before starting the Grok send. `sendStarted` is read when Parakeet
- * answers. If it is already true, Apple's text is the one Grok hears.
- * `parakeetText` is still set when Parakeet did answer, so the caption can move.
- */
-export function hearForGrok({ audio, appleText, sendStarted, signal } = {}) {
-  const apple = typeof appleText === "string" ? appleText : "";
-  const started = typeof sendStarted === "function" ? sendStarted : () => false;
-  const settled = (async () => {
-    try {
-      const text = (await transcribe(audio, { signal })).trim();
-      if (started()) {
-        return {
-          text: apple,
-          source: "apple",
-          reason: "send-already-out",
-          parakeetText: text,
-        };
-      }
-      if (text) {
-        return { text, source: "parakeet", reason: "", parakeetText: text };
-      }
-      return { text: apple, source: "apple", reason: "empty", parakeetText: "" };
-    } catch (error) {
-      const wrapped = asTranscribeError(error);
-      return {
-        text: apple,
-        source: "apple",
-        reason: wrapped.code || "parakeet-down",
-        parakeetText: "",
-      };
-    }
-  })();
-  return { settled, appleText: apple };
-}
-
-/**
- * Stream Kokoro af_heart at 24 kHz. Yields nothing when the process has no
- * audio. Throws `kokoro-not-loaded` when the model is down, which is the
- * cue to leave the system voice running.
- */
-export async function* speak(text, { signal } = {}) {
-  if (typeof text !== "string" || !text.trim()) {
-    throw speechError("empty-text");
-  }
-  const res = await fetch(`${speechUrl()}/speak`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text }),
-    signal,
-  });
-  if (res.status === 503) {
-    let code = "kokoro-not-loaded";
-    try {
-      const data = await res.json();
-      if (data?.error) code = data.error;
-    } catch {
-      /* the status is enough */
-    }
-    throw speechError(code);
-  }
-  if (!res.ok || !res.body) {
-    throw speechError("kokoro-failed");
-  }
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buf = "";
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    let nl = buf.indexOf("\n");
-    while (nl >= 0) {
-      const line = buf.slice(0, nl).trim();
-      buf = buf.slice(nl + 1);
-      nl = buf.indexOf("\n");
-      if (!line) continue;
-      const event = JSON.parse(line);
-      if (event.event === "error") {
-        throw speechError(event.error || "kokoro-failed");
-      }
-      if (event.event === "chunk" && event.audio) {
-        yield {
-          id: event.id,
-          sampleRate: event.sampleRate,
-          channels: event.channels,
-          encoding: event.encoding,
-          voice: event.voice,
-          pcm: Buffer.from(event.audio, "base64"),
-        };
-      }
-    }
-  }
-}
-
-export async function cancelSpeak({ signal } = {}) {
-  const res = await fetch(`${speechUrl()}/speak/cancel`, {
+export async function closeMouth({ signal } = {}) {
+  mouthOpen = false;
+  const res = await fetch(`${speechUrl()}/mouth/close`, {
     method: "POST",
     headers: { "Content-Length": "0" },
-    signal,
+    signal: withTimeout(signal, 1500),
+  }).catch((error) => {
+    throw asMouthError(error);
   });
   if (res.status !== 204 && !res.ok) {
-    throw speechError("cancel-failed");
+    throw speechError("close-failed");
   }
 }
 
 export async function speechHealth({ signal } = {}) {
   const res = await fetch(`${speechUrl()}/health`, {
-    signal: signal
-      ? AbortSignal.any([signal, AbortSignal.timeout(1500)])
-      : AbortSignal.timeout(1500),
+    signal: withTimeout(signal, 1500),
   }).catch((error) => {
-    throw asTranscribeError(error);
+    throw asMouthError(error);
   });
-  if (!res.ok) throw speechError("parakeet-down");
+  if (!res.ok) throw speechError("haru-down");
   return res.json();
+}
+
+function turnStopped(frames) {
+  return frames.some((frame) => frame.cut || (frame.yielded && !frame.speaking));
+}
+
+/**
+ * Feed one clip, then silence frames, until the model yields.
+ * `cut` means the model stopped on a frame that contained the caller.
+ * A quiet yield means the reply ended. Neither one is a timer.
+ */
+export async function* mouthTurn(audio, { sampleRate = 16000, signal, silenceFrames = REPLY_FRAMES } = {}) {
+  if (!mouthOpen) {
+    for (const frame of await openMouth({ signal })) yield frame;
+  }
+  let frames;
+  try {
+    frames = await stepMouth(audio, { sampleRate, signal });
+  } catch (error) {
+    if (error?.code !== "no-session") throw error;
+    for (const frame of await openMouth({ signal })) yield frame;
+    frames = await stepMouth(audio, { sampleRate, signal });
+  }
+  for (const frame of frames) yield frame;
+  if (turnStopped(frames)) return;
+  const samples = Math.round((FRAME_SAMPLES * sampleRate) / MOUTH_RATE);
+  const count = Math.max(2, samples + (samples % 2));
+  const silence = Buffer.alloc(count * 2);
+  for (let i = 0; i < silenceFrames; i += 1) {
+    if (signal?.aborted) return;
+    const more = await stepMouth(silence, { sampleRate, signal });
+    for (const frame of more) yield frame;
+    if (turnStopped(more)) return;
+  }
 }

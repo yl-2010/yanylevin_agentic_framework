@@ -10,9 +10,9 @@ import {
   SPEECH_PORT,
   assertLocalSpeechUrl,
   speechUrl,
-  hearForGrok,
-  speak,
-  cancelSpeak,
+  forgetMouth,
+  mouthTurn,
+  stepMouth,
   speechHealth,
 } from "./voice-speech-client.js";
 
@@ -23,14 +23,17 @@ const savedUrl = process.env.VOICE_SPEECH_URL;
 const savedPort = process.env.VOICE_SPEECH_PORT;
 
 afterEach(() => {
+  forgetMouth();
   if (savedUrl === undefined) delete process.env.VOICE_SPEECH_URL;
   else process.env.VOICE_SPEECH_URL = savedUrl;
   if (savedPort === undefined) delete process.env.VOICE_SPEECH_PORT;
   else process.env.VOICE_SPEECH_PORT = savedPort;
 });
 
-function pcm(bytes = 3200) {
-  return Buffer.alloc(bytes);
+function loud16(samples = 2134) {
+  const buf = Buffer.alloc(samples * 2);
+  for (let i = 0; i < samples; i += 1) buf.writeInt16LE(12000, i * 2);
+  return buf;
 }
 
 function listen(handler) {
@@ -45,6 +48,21 @@ function listen(handler) {
 
 function closeServer(server) {
   return new Promise((resolve) => server.close(() => resolve()));
+}
+
+function frameResponse(frames) {
+  return JSON.stringify({
+    ok: true,
+    frames: frames.map((frame) => ({
+      index: frame.index ?? 0,
+      text: frame.text || "",
+      sampleRate: 24000,
+      speaking: Boolean(frame.speaking),
+      yielded: Boolean(frame.yielded),
+      cut: Boolean(frame.cut),
+      audio: frame.audio || "",
+    })),
+  });
 }
 
 describe("voice speech URL", () => {
@@ -65,162 +83,113 @@ describe("voice speech URL", () => {
   });
 });
 
-describe("hearForGrok", () => {
-  it("uses Parakeet when the send has not started", async () => {
+describe("mouth client", () => {
+  it("yields the model frame and stops when the model yields", async () => {
+    let steps = 0;
     const { server, url } = await listen((req, res) => {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ text: "  moved practice  " }));
-    });
-    process.env.VOICE_SPEECH_URL = url;
-    try {
-      const heard = hearForGrok({
-        audio: pcm(),
-        appleText: "move practice",
-        sendStarted: () => false,
-      });
-      const decision = await heard.settled;
-      assert.equal(decision.source, "parakeet");
-      assert.equal(decision.text, "moved practice");
-    } finally {
-      await closeServer(server);
-    }
-  });
-
-  it("keeps Apple's text when the send is already out", async () => {
-    const { server, url } = await listen((req, res) => {
-      setTimeout(() => {
+      if (req.url === "/mouth/open") {
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ text: "parakeet line" }));
-      }, 40);
+        res.end(frameResponse([{ index: 0 }]));
+        return;
+      }
+      steps += 1;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      if (steps === 1) {
+        res.end(frameResponse([{ index: 1 }]));
+        return;
+      }
+      if (steps === 2) {
+        res.end(
+          frameResponse([
+            {
+              index: 2,
+              text: "from-haru",
+              speaking: true,
+              audio: Buffer.from([0, 1, 0, 1]).toString("base64"),
+            },
+          ])
+        );
+        return;
+      }
+      res.end(frameResponse([{ index: 3, yielded: true }]));
     });
     process.env.VOICE_SPEECH_URL = url;
     try {
-      let sent = false;
-      const heard = hearForGrok({
-        audio: pcm(),
-        appleText: "apple line",
-        sendStarted: () => sent,
-      });
-      sent = true;
-      const decision = await heard.settled;
-      assert.equal(decision.source, "apple");
-      assert.equal(decision.text, "apple line");
-      assert.equal(decision.reason, "send-already-out");
-      assert.equal(decision.parakeetText, "parakeet line");
+      const frames = [];
+      for await (const frame of mouthTurn(loud16(), { silenceFrames: 10 })) frames.push(frame);
+      assert.equal(frames.some((frame) => frame.text === "from-haru"), true);
+      assert.equal(frames.some((frame) => frame.speaking && frame.pcm.length === 4), true);
+      assert.equal(frames.at(-1).yielded, true);
+      assert.equal(frames.at(-1).speaking, false);
+      assert.ok(steps < 10);
     } finally {
       await closeServer(server);
     }
   });
 
-  it("keeps Apple's text when Parakeet is empty or down", async () => {
-    const empty = await listen((req, res) => {
+  it("stops when the model cuts on the caller's frame", async () => {
+    const { server, url } = await listen((req, res) => {
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ text: "   " }));
+      if (req.url === "/mouth/open") {
+        res.end(frameResponse([{ index: 0 }]));
+        return;
+      }
+      res.end(frameResponse([{ index: 1, cut: true, yielded: true }]));
     });
-    process.env.VOICE_SPEECH_URL = empty.url;
-    const blank = await hearForGrok({
-      audio: pcm(),
-      appleText: "apple line",
-      sendStarted: () => false,
-    }).settled;
-    assert.equal(blank.source, "apple");
-    assert.equal(blank.reason, "empty");
-    await closeServer(empty.server);
-
-    const down = await listen((req, res) => {
-      res.writeHead(503, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "parakeet-not-loaded" }));
-    });
-    process.env.VOICE_SPEECH_URL = down.url;
-    const missed = await hearForGrok({
-      audio: pcm(),
-      appleText: "apple line",
-      sendStarted: () => false,
-    }).settled;
-    assert.equal(missed.text, "apple line");
-    assert.equal(missed.source, "apple");
-    assert.equal(missed.reason, "parakeet-not-loaded");
-    await closeServer(down.server);
-
-    const closed = await listen((_req, res) => {
-      res.end();
-    });
-    const closedPort = new URL(closed.url).port;
-    await closeServer(closed.server);
-    process.env.VOICE_SPEECH_URL = `http://127.0.0.1:${closedPort}`;
-    const refused = await hearForGrok({
-      audio: pcm(),
-      appleText: "apple line",
-      sendStarted: () => false,
-    }).settled;
-    assert.equal(refused.source, "apple");
-    assert.equal(refused.reason, "parakeet-down");
+    process.env.VOICE_SPEECH_URL = url;
+    try {
+      const frames = [];
+      for await (const frame of mouthTurn(loud16())) frames.push(frame);
+      assert.equal(frames.at(-1).cut, true);
+      assert.equal(frames.filter((frame) => frame.speaking).length, 0);
+    } finally {
+      await closeServer(server);
+    }
   });
 
   it("does not call out when the URL is public", async () => {
     process.env.VOICE_SPEECH_URL = "https://speech.example/v1";
-    const decision = await hearForGrok({
-      audio: pcm(),
-      appleText: "apple line",
-      sendStarted: () => false,
-    }).settled;
-    assert.equal(decision.source, "apple");
-    assert.equal(decision.reason, "speech-url");
+    await assert.rejects(
+      async () => {
+        for await (const _frame of mouthTurn(loud16())) {
+          /* unused */
+        }
+      },
+      (err) => err.code === "speech-url"
+    );
   });
-});
 
-describe("speak client", () => {
-  it("throws when Kokoro is not loaded and streams a chunk when it is", async () => {
-    const down = await listen((req, res) => {
+  it("stays quiet when the model is not loaded", async () => {
+    const { server, url } = await listen((req, res) => {
       res.writeHead(503, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "kokoro-not-loaded" }));
+      res.end(JSON.stringify({ error: "haru-not-loaded" }));
     });
-    process.env.VOICE_SPEECH_URL = down.url;
-    await assert.rejects(async () => {
-      for await (const _chunk of speak("Hello.")) {
-        /* unused */
-      }
-    }, (err) => err.code === "kokoro-not-loaded");
-    await closeServer(down.server);
-
-    const up = await listen((req, res) => {
-      res.writeHead(200, { "Content-Type": "application/x-ndjson" });
-      const line = JSON.stringify({
-        event: "chunk",
-        id: "abc",
-        sampleRate: 24000,
-        channels: 1,
-        encoding: "pcm_s16le",
-        voice: "af_heart",
-        audio: Buffer.from([0, 1, 0, 1]).toString("base64"),
-      });
-      res.write(`${line}\n`);
-      res.end(`${JSON.stringify({ event: "done", chunks: 1 })}\n`);
-    });
-    process.env.VOICE_SPEECH_URL = up.url;
-    const chunks = [];
-    for await (const chunk of speak("Hello.")) chunks.push(chunk);
-    assert.equal(chunks.length, 1);
-    assert.equal(chunks[0].sampleRate, 24000);
-    assert.equal(chunks[0].voice, "af_heart");
-    assert.equal(chunks[0].encoding, "pcm_s16le");
-    assert.deepEqual([...chunks[0].pcm], [0, 1, 0, 1]);
-    await closeServer(up.server);
+    process.env.VOICE_SPEECH_URL = url;
+    try {
+      await assert.rejects(
+        async () => {
+          for await (const _frame of mouthTurn(loud16())) {
+            /* unused */
+          }
+        },
+        (err) => err.code === "haru-not-loaded"
+      );
+    } finally {
+      await closeServer(server);
+    }
   });
 });
 
 describe("voice-speech.py", () => {
   it("refuses to bind anything except 127.0.0.1", () => {
-    const result = spawnSync(
-      "python3",
-      [PY, "--fake", "--host", "0.0.0.0", "--port", "0"],
-      { encoding: "utf8" }
-    );
+    const result = spawnSync("python3", [PY, "--fake", "--host", "0.0.0.0", "--port", "0"], {
+      encoding: "utf8",
+    });
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /127\.0\.0\.1/);
   });
 
-  it("serves Parakeet text and a Kokoro chunk on localhost", async () => {
+  it("serves one Haru mouth and cuts when the caller is in the frame", async () => {
     const child = spawn("python3", [PY, "--fake", "--host", "127.0.0.1", "--port", "0"], {
       cwd: REPO,
       stdio: ["ignore", "pipe", "pipe"],
@@ -251,53 +220,57 @@ describe("voice-speech.py", () => {
       const health = await speechHealth();
       assert.equal(health.host, "127.0.0.1");
       assert.equal(health.port, port);
-      assert.equal(health.parakeet, true);
-      assert.equal(health.kokoro, true);
-      assert.equal(health.voice, "af_heart");
+      assert.equal(health.ready, true);
+      assert.equal(health.model, "higurashi-ai/Haru-4B");
+      assert.equal(health.license, "Apache-2.0");
+      assert.equal(health.runtime, "haru_mlx");
+      assert.equal(health.voice, "reference");
+      assert.equal(health.sampleRate, 24000);
+      assert.equal(health.frameSamples, 3200);
       assert.equal(health.fake, true);
-      assert.equal(health.parakeetModel, "nvidia/parakeet-tdt-0.6b-v3");
+      assert.equal(health.parakeet, undefined);
+      assert.equal(health.kokoro, undefined);
 
-      const odd = await fetch(`${url}/transcribe`, {
+      const opened = await fetch(`${url}/mouth/open`, {
         method: "POST",
-        headers: { "Content-Type": "application/octet-stream" },
+        headers: { "Content-Length": "0" },
+      });
+      assert.equal(opened.status, 200);
+
+      const odd = await fetch(`${url}/mouth/step`, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream", "X-Sample-Rate": "16000" },
         body: Buffer.from([0, 1, 2]),
       });
       assert.equal(odd.status, 400);
 
-      const heard = await hearForGrok({
-        audio: pcm(),
-        appleText: "apple line",
-        sendStarted: () => false,
-      }).settled;
-      assert.equal(heard.source, "parakeet");
-      assert.equal(heard.text, "from-parakeet");
+      const heard = await stepMouth(loud16(), { sampleRate: 16000 });
+      assert.equal(heard.length, 1);
+      assert.equal(heard[0].speaking, false);
 
-      const chunks = [];
-      for await (const chunk of speak("Hi there")) chunks.push(chunk);
-      assert.equal(chunks.length, 1);
-      assert.equal(chunks[0].sampleRate, 24000);
-      assert.equal(chunks[0].voice, "af_heart");
-      assert.equal(chunks[0].pcm.length, 960);
+      const spoke = await stepMouth(Buffer.alloc(2134 * 2), { sampleRate: 16000 });
+      assert.equal(spoke[0].text, "from-haru");
+      assert.equal(spoke[0].speaking, true);
+      assert.equal(spoke[0].sampleRate, 24000);
+      assert.equal(spoke[0].pcm.length, 6400);
 
-      const otherVoice = await fetch(`${url}/speak`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: "Hi", voice: "af_bella" }),
-      });
-      const body = await otherVoice.text();
-      assert.match(body, /"voice":"af_heart"/);
-      assert.doesNotMatch(body, /af_bella/);
+      const cut = await stepMouth(loud16(), { sampleRate: 16000 });
+      assert.equal(cut[0].cut, true);
+      assert.equal(cut[0].yielded, true);
+      assert.equal(cut[0].speaking, false);
+      assert.equal(cut[0].pcm.length, 0);
 
-      await cancelSpeak();
-      const missing = await fetch(`${url}/v1/chat/completions`, { method: "POST" });
+      const missing = await fetch(`${url}/speak`, { method: "POST" });
       assert.equal(missing.status, 404);
+      const transcribe = await fetch(`${url}/transcribe`, { method: "POST" });
+      assert.equal(transcribe.status, 404);
     } finally {
       child.kill("SIGTERM");
       await new Promise((resolve) => child.on("exit", () => resolve()));
     }
   });
 
-  it("stays up with Apple as the fallback when the weights are absent", async () => {
+  it("stays quiet when the weights are absent", async () => {
     const empty = mkdtempSync(join(tmpdir(), "yl-voice-missing-"));
     const child = spawn("python3", [PY, "--host", "127.0.0.1", "--port", "0"], {
       cwd: REPO,
@@ -323,78 +296,90 @@ describe("voice-speech.py", () => {
     try {
       process.env.VOICE_SPEECH_URL = `http://127.0.0.1:${port}`;
       let health;
-      for (let i = 0; i < 20; i += 1) {
+      for (let i = 0; i < 40; i += 1) {
         health = await speechHealth();
         if (!health.loading) break;
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       assert.equal(health.loading, false);
-      assert.equal(health.parakeet, false);
-      assert.equal(health.kokoro, false);
-      const decision = await hearForGrok({
-        audio: pcm(),
-        appleText: "apple line",
-        sendStarted: () => false,
-      }).settled;
-      assert.equal(decision.source, "apple");
-      assert.equal(decision.text, "apple line");
-      assert.equal(decision.reason, "parakeet-not-loaded");
+      assert.equal(health.ready, false);
+      assert.equal(health.model, "higurashi-ai/Haru-4B");
+      const denied = await fetch(`http://127.0.0.1:${port}/mouth/step`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-Sample-Rate": "16000",
+          "Content-Length": String(loud16().length),
+        },
+        body: loud16(),
+      });
+      const body = await denied.json();
+      assert.equal(denied.status, 503);
+      assert.equal(body.error, "haru-not-loaded");
     } finally {
       child.kill("SIGTERM");
       await new Promise((resolve) => child.on("exit", () => resolve()));
     }
   });
 
-  it("checks hypothesis text and wav decoding without loading models", () => {
+  it("checks resample and the reference clip without loading the model", () => {
     const result = spawnSync(
       "python3",
       [
         "-c",
         `
-import importlib.util
-import io, os, wave
-from pathlib import Path
+import importlib.util, io, wave
 spec = importlib.util.spec_from_file_location("speech", ${JSON.stringify(PY)})
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
-class H:
-    def __init__(self, text):
-        self.text = text
-assert mod.hypothesis_text([H(" Hello ")]) == "Hello"
-assert mod.hypothesis_text(" hi ") == "hi"
-assert mod.hypothesis_text(None) == ""
-assert mod.hypothesis_text([]) == ""
-assert mod.hypothesis_text(([H("A")],)) == "A"
+assert mod.MODEL_REPO == "higurashi-ai/Haru-4B"
+assert mod.MODEL_LICENSE == "Apache-2.0"
+assert mod.FRAME_SAMPLES == 3200
+assert mod.SAMPLE_RATE == 24000
+quiet = [0.0] * 100
+assert mod.pcm_rms(quiet) == 0
+loud = [0.5] * 10
+assert mod.pcm_rms(loud) > 0.2
+same = mod.resample([0.0, 1.0, 0.0, -1.0], 24000, 24000)
+assert same == [0.0, 1.0, 0.0, -1.0]
+up = mod.resample([0.0, 1.0], 16000, 24000)
+assert len(up) == 3
+pcm = mod.floats_to_s16le([0.0, 1.0, -1.0])
+back = mod.s16le_to_floats(pcm)
+assert back[0] == 0
+assert back[1] > 0.99
+assert back[2] < -0.99
+try:
+    mod.s16le_to_floats(b"\\x00")
+    raise SystemExit("odd pcm should fail")
+except mod.SpeechError as exc:
+    assert exc.code == "odd-pcm"
 buf = io.BytesIO()
 with wave.open(buf, "wb") as w:
     w.setnchannels(1)
     w.setsampwidth(2)
-    w.setframerate(16000)
-    w.writeframes(b"\\x00\\x01" * 10)
-assert mod.wav_to_pcm(buf.getvalue()) == b"\\x00\\x01" * 10
-bad = io.BytesIO()
-with wave.open(bad, "wb") as w:
+    w.setframerate(24000)
+    w.writeframes(b"\\x00\\x10" * 24000 * 4)
+path_ok = ${JSON.stringify(join(tmpdir(), "yl-haru-voice-ok.wav"))}
+open(path_ok, "wb").write(buf.getvalue())
+assert mod.reference_ok(__import__("pathlib").Path(path_ok)) is True
+short = io.BytesIO()
+with wave.open(short, "wb") as w:
     w.setnchannels(1)
     w.setsampwidth(2)
-    w.setframerate(8000)
-    w.writeframes(b"\\x00\\x00")
-try:
-    mod.wav_to_pcm(bad.getvalue())
-    raise SystemExit("bad rate should fail")
-except mod.SpeechError as exc:
-    assert exc.code == "bad-wav"
-pcm = b"\\x00\\x01" * 5000
-parts = list(mod.iter_pcm_frames(pcm, mod.FRAME_SAMPLES))
-assert b"".join(parts) == pcm
-assert len(parts) > 1
-assert len(parts[0]) == mod.FRAME_SAMPLES * 2
-assert all(len(part) % 2 == 0 for part in parts)
-assert list(mod.iter_pcm_frames(b"", 4)) == []
-try:
-    list(mod.iter_pcm_frames(b"\\x00", 4))
-    raise SystemExit("odd pcm should fail")
-except mod.SpeechError as exc:
-    assert exc.code == "odd-pcm"
+    w.setframerate(24000)
+    w.writeframes(b"\\x00\\x00" * 100)
+path_short = ${JSON.stringify(join(tmpdir(), "yl-haru-voice-short.wav"))}
+open(path_short, "wb").write(short.getvalue())
+assert mod.reference_ok(__import__("pathlib").Path(path_short)) is False
+frame = mod.pack_frame(3, [0.2] * 3200, "hi", True, False, False)
+assert frame["sampleRate"] == 24000
+assert frame["text"] == "hi"
+assert frame["speaking"] is True
+assert len(frame["audio"]) > 10
+silent = mod.pack_frame(4, [0.0] * 3200, "", False, True, True)
+assert silent["audio"] == ""
+assert silent["cut"] is True
 print("ok")
 `,
       ],
@@ -415,6 +400,7 @@ describe("download-voice-models.py", () => {
     assert.equal(check.status, 0, check.stderr || check.stdout);
     assert.match(check.stdout, /download=no/);
     assert.match(check.stdout, /reason=not-mac-studio/);
+    assert.match(check.stdout, /python3 server\/download-voice-models.py/);
     assert.equal(existsSync(dir), false);
 
     const probe = spawnSync(
@@ -434,20 +420,16 @@ assert mod.is_mac_studio(platform="darwin", hostname="foo", computer_name="Mac S
 import tempfile
 root = Path(tempfile.mkdtemp(prefix="yl-voice-ready-"))
 assert mod.weights_ready(root) is False
-(root / "parakeet").mkdir(parents=True)
-(root / "kokoro" / "voices").mkdir(parents=True)
-nemo = root / "parakeet" / "parakeet-tdt-0.6b-v3.nemo"
-ckpt = root / "kokoro" / "kokoro-v1_0.pth"
-voice = root / "kokoro" / "voices" / "af_heart.pt"
-cfg = root / "kokoro" / "config.json"
-for path, size in ((nemo, 1_000_000_001), (ckpt, 100_000_001), (voice, 100_001)):
-    path.touch()
-    os.truncate(path, size)
-cfg.write_text("{}", encoding="utf-8")
+haru = root / "haru"
+haru.mkdir(parents=True)
+for name in ("config.json", "tokenizer.json"):
+    (haru / name).write_text("{}", encoding="utf-8")
+model = haru / "model.safetensors"
+model.touch()
+os.truncate(model, 5_000_000_001)
 assert mod.weights_ready(root) is True
-voice.unlink()
+os.truncate(model, 1000)
 assert mod.weights_ready(root) is False
-suffix = mod.weights_dir()
 os.environ.pop("VOICE_MODELS_DIR", None)
 default = str(mod.weights_dir())
 assert default.endswith("/Library/Application Support/yanylevin/voice-models")
@@ -459,9 +441,14 @@ print("ok")
     assert.equal(probe.status, 0, probe.stderr || probe.stdout);
     assert.match(probe.stdout, /ok/);
     const py = readFileSync(PY, "utf8");
-    assert.match(py, /nvidia\/parakeet-tdt-0\.6b-v3/);
-    assert.match(py, /https:\/\/huggingface\.co\/nvidia\/parakeet-tdt-0\.6b-v3/);
+    assert.match(py, /higurashi-ai\/Haru-4B/);
+    assert.match(py, /https:\/\/huggingface\.co\/higurashi-ai\/Haru-4B/);
+    assert.match(py, /Apache-2\.0/);
+    assert.match(py, /haru_mlx/);
+    assert.match(py, /python3 server\/download-voice-models\.py/);
     assert.match(py, /DEFAULT_PORT = 3016/);
-    assert.match(py, /af_heart/);
+    assert.doesNotMatch(py, /kokoro|parakeet|af_heart|AVSpeech/i);
+    const client = readFileSync(join(REPO, "server", "voice-speech-client.js"), "utf8");
+    assert.doesNotMatch(client, /kokoro|parakeet|af_heart|AVSpeech/i);
   });
 });

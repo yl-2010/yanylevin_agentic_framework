@@ -29,6 +29,8 @@
     <string>1</string>
     <key>HF_HUB_DISABLE_TELEMETRY</key>
     <string>1</string>
+    <key>VOICE_HARU_QUANTIZE</key>
+    <string>8</string>
     <key>PYTHONUNBUFFERED</key>
     <string>1</string>
   </dict>

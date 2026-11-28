@@ -121,6 +121,8 @@ import {
   incomingMailEffects,
   mailTurnNote,
   orchestratorMailNote,
+  orchestratorSendDecision,
+  relayMailBody,
   rolePrompt,
   unpinOrchestratorForMention,
 } from "./agent-mail.js";
@@ -219,6 +221,9 @@ const PA_ERROR_REPLY =
  *   lastMailFromSessionId?: string,
  *   listTitle?: string,
  *   forceListTitle?: boolean,
+ *   orchestratorRelay?: boolean,
+ *   orchestratorMailBody?: string,
+ *   orchestratorPosted?: boolean,
  * }} Session
  */
 
@@ -1811,7 +1816,7 @@ function sendChatMessageTool(sid, session) {
     send_chat_message: {
       description:
         session.role === "orchestrator"
-          ? "Post one line to the Teams or iMessage chat now. Say Building it. Do not say Subagent is building it. Do not say subagent, orchestrator, worker, or mail unless they used that word first. Your final text is not posted, so this call is the only way they hear a status. On a long job, call it with one short line when you start or steer the work, like Building a site about Windows laptops, with no period. Send another only when there is news. One sentence has no period. Periods only when the reply is two or more sentences. Do not send still working. Do not put the final blurb here and also leave it for later. A short answer like the weather skips this until the result is ready."
+          ? "Post one line to the Teams or iMessage chat now. Say Building it. Do not say Subagent is building it. Do not say subagent, orchestrator, worker, or mail unless they used that word first. Your final text is not posted, so this call is the only way they hear anything. On a mention, before a subagent mails, the server only accepts one short status like Building a site about Windows laptops, with no period. Any answer is dropped and the chat has not heard it. After a subagent mails, post that mail. One sentence has no period. Periods only when the reply is two or more sentences. Do not send still working. Do not send a note that you already sent it."
           : "Send a user-visible chat bubble immediately without ending the turn. On an iMessage or Teams @agent or @agentg first turn, this also posts that text to the same chat right away. Before a long job (a new page, a study guide, a big write), send one short line of what you are about to do, then start the work. Send another only when that chat should hear something new. Do not send still working with no news. The server still sends your final reply when the work is done, so do not put that same final text here. On a normal app chat this stays in the app and website only. Do not call this for a short answer.",
       inputSchema: {
         type: "object",
@@ -1833,6 +1838,14 @@ function sendChatMessageTool(sid, session) {
         const content =
           parsed.content || (parsed.widgets.length ? "" : raw);
         if (!content && !parsed.widgets.length) return "ignored empty";
+        if (session.role === "orchestrator") {
+          const decision = orchestratorSendDecision({
+            relay: session.orchestratorRelay === true,
+            text: content || raw,
+            mailBody: session.orchestratorMailBody || "",
+          });
+          if (!decision.ok) return decision.reason;
+        }
         if (!Array.isArray(session.messages)) session.messages = [];
         session.messages.push(
           stampMessage("assistant", content, parsed.widgets, {
@@ -1845,8 +1858,14 @@ function sendChatMessageTool(sid, session) {
           sessionId: sid,
           status: "running",
         });
-        if (!session.channelProgress || !content) return "delivered";
+        if (!session.channelProgress || !content) {
+          if (session.role === "orchestrator") session.orchestratorPosted = true;
+          return "delivered";
+        }
         const sent = await deliverChannelProgress(session, content);
+        if (session.role === "orchestrator" && sent?.ok && !sent.skipped) {
+          session.orchestratorPosted = true;
+        }
         return channelSendToolResult(sent);
       },
     },
@@ -4140,6 +4159,12 @@ async function executeAgentTurn(sid, session, opts) {
     else if (session.whatsappOrigin) session.channelProgress = "whatsapp";
   }
   session.lastChannelProgressText = "";
+  session.orchestratorRelay =
+    session.role === "orchestrator" && Boolean(opts.mailFrom);
+  session.orchestratorMailBody = session.orchestratorRelay
+    ? relayMailBody(opts.bubble || "")
+    : "";
+  session.orchestratorPosted = false;
 
   /** @type {ReturnType<typeof composeTurnPrompt>["sent"]|null} */
   let pendingSent = null;
@@ -4307,6 +4332,25 @@ async function executeAgentTurn(sid, session, opts) {
       parsed.content || (parsed.widgets.length ? "" : EMPTY_TURN_REPLY)
     );
     if (!content && !parsed.widgets.length) content = EMPTY_TURN_REPLY;
+    if (
+      session.role === "orchestrator" &&
+      session.orchestratorRelay &&
+      !session.orchestratorPosted
+    ) {
+      const body = String(session.orchestratorMailBody || "").trim();
+      if (body && !body.includes(PA_ERROR_REPLY)) {
+        let delivered = !session.channelProgress;
+        if (session.channelProgress) {
+          const sent = await deliverChannelProgress(session, body);
+          delivered = Boolean(sent?.ok && !sent.skipped);
+        }
+        if (delivered) {
+          content = stripAgentSentFooter(body);
+          parsed.widgets = [];
+          session.orchestratorPosted = true;
+        }
+      }
+    }
     if (shouldAppendEndOfTurn(session.messages, content, parsed.widgets)) {
       session.messages.push(
         stampMessage("assistant", content, parsed.widgets, {
@@ -4639,7 +4683,7 @@ export async function messageAgent(
       );
     } else if (!mail) {
       promptParts.push(
-        "This is a mention. If it changes a job a subagent already has, message_agent that subagent. Do not start another. A new job is start_subagent, and the task is the thing they asked for, not an explanation of how you would do it. Do not answer."
+        "This is a mention. If it changes a job a subagent already has, message_agent that subagent. Do not start another. A new job is start_subagent, and the task is the thing they asked for, not an explanation of how you would do it. Do not answer. Do not look it up. The server drops any answer you send before the subagent mails."
       );
     }
     const recent = String(
@@ -4719,8 +4763,7 @@ export async function messageAgent(
     );
   }
   if (session.voiceMode) {
-    // Side channel. The voice model keeps speaking. This send exists only
-    // because that model wrote a tool line.
+    // Composer is the voice on this call. It talks and does the work.
     promptParts.push(VOICE_TURN_NOTE, "");
   }
   promptParts.push("User:", text || "(no text — see attachments)");

@@ -74,7 +74,7 @@ final class VoiceSpeaker: ObservableObject {
         holdingCut = false
     }
 
-    /// Little-endian Int16 mono from the Mac. Kokoro is 24 kHz, then resampled
+    /// Little-endian Int16 mono from the Mac. Haru is 24 kHz, then resampled
     /// to the session rate. `chunkID` is dropped if it already played. Later
     /// chunks of the same sentence append. The system voice is not a fallback.
     func playReturnedAudio(
@@ -114,12 +114,22 @@ final class VoiceSpeaker: ObservableObject {
     }
 
     func stopPlayback() {
+        stopQueuedAudio(cutHolding: true)
+    }
+
+    /// The model yielded while the caller was in the frame. Drop what is queued.
+    /// The next model frame can still play.
+    func stopModelAudio() {
+        stopQueuedAudio(cutHolding: false)
+    }
+
+    private func stopQueuedAudio(cutHolding: Bool) {
         playGeneration += 1
         queued.removeAll()
         inflight.removeAll()
         startedTokens.removeAll()
         openLines.removeAll()
-        holdingCut = true
+        if cutHolding { holdingCut = true }
         playingBuffer = false
         player.stop()
         setSpeaking(false)
