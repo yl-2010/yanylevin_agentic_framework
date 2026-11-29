@@ -1073,6 +1073,7 @@ async function sendFamilyVacuumWarning(msg) {
   await sendIMessage({
     to: msg.to,
     text: applyAgentSentFooter(msg.text, { chat: msg.to, handle: msg.to }),
+    serverPost: true,
   });
 }
 

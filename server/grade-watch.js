@@ -363,12 +363,12 @@ async function defaultResolveTeams(opts) {
 
 async function defaultSendImessage(opts) {
   const { sendIMessage } = await import("./imessage-send.js");
-  return sendIMessage(opts);
+  return sendIMessage({ ...opts, serverPost: true });
 }
 
 async function defaultSendTeams(opts) {
   const { sendTeamsMessage } = await import("./school-teams.js");
-  return sendTeamsMessage(opts);
+  return sendTeamsMessage({ ...opts, serverPost: true });
 }
 
 /**

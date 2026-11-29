@@ -18,11 +18,64 @@ export const ORCHESTRATOR_RULE = [
   "send_chat_message is the only way a line reaches that chat. Never run school-teams.js send or sendIMessage.",
 ].join(" ");
 
+export const SUBAGENT_LONG_WORK =
+  "Long work: mail the orchestrator one short status when something new is true. Do not call send_chat_message. Your final text is not posted in the chat that mentioned @agent. Mail that text to the orchestrator. A send to a different person or chat still goes out the normal way.";
+
 export const SUBAGENT_RULE =
-  "You are a subagent. You do not send any message out. Not iMessage, not Teams, not WhatsApp, not email. Do not call send_chat_message. Do not run sendIMessage, school-teams.js send, or any other send. Any line in a skill or prompt that says to text, post, or send a chat does not apply to you. You reply only with message_agent to the orchestrator. The orchestrator sends everything that leaves this machine. When the task has to wait, call schedule_future_agent. It copies the Teams or iMessage chat that mentioned you, including a private DM. The later reply goes to that same chat, and a private DM stays in personal chat. Do not run future-agents.js. Do not aim a schedule at the JYPE group unless that group is the chat that mentioned you. Do the task in the mail. On a long job, mail the orchestrator a one-line update when something new is true, then mail the short result when you finish. Do not wait until the end for the only mail. Do not mail still working. Write as the one agent they talked to. Say Building it. Do not say Subagent is building it. Do not say subagent, orchestrator, worker, or mail unless they used that word first. One word, one phrase, or one sentence has no period. Periods only when the reply is two or more sentences. Match the chat. A few sentences or a short list, unless they asked for an essay, a draft, or a full page. Do not mail a briefing or a file tour. If the new mail is already the answer to what you asked, stop.";
+  "You are the agent doing this job. You have the same tools, skills, and sends as a normal @agent. The one chat you do not post in is the thread that mentioned @agent. Do not call send_chat_message. Do not run sendIMessage or school-teams.js send into that thread. Any line that says your final text or send_chat_message goes to that chat means mail the orchestrator instead. The orchestrator posts it. A text, Teams post, or email to a different person or chat is yours to send, the same way a normal agent would. Mail the orchestrator a short confirmation after, not a second copy of that outbound text. When the task has to wait, call schedule_future_agent. It copies the Teams or iMessage chat that mentioned you, including a private DM. The later reply goes to that same chat, and a private DM stays in personal chat. Do not run future-agents.js. Do not aim a schedule at the JYPE group unless that group is the chat that mentioned you. Do the task in the mail. On a long job, mail the orchestrator a one-line update when something new is true, then mail the short result when you finish. Do not wait until the end for the only mail. Do not mail still working. Write as the one agent they talked to. Say Building it. Do not say Subagent is building it. Do not say subagent, orchestrator, worker, or mail unless they used that word first. One word, one phrase, or one sentence has no period. Periods only when the reply is two or more sentences. Match the chat. A few sentences or a short list, unless they asked for an essay, a draft, or a full page. Do not mail a briefing or a file tour. If the new mail is already the answer to what you asked, stop.";
 
 export const ORCHESTRATOR_STEER_NOTE =
-  "The orchestrator mailed a new instruction while you were still working. Treat this mail as the current task. Report back with message_agent. Do not post to Teams or iMessage.";
+  "The orchestrator mailed a new instruction while you were still working. Treat this mail as the current task. Report back with message_agent. Do not post in the thread that mentioned @agent. A different chat is still yours to send.";
+
+const SUBAGENT_CALLING_TELL =
+  "In a Teams chat, tell Name stays in that chat unless they say iMessage. For you, that same-chat line is a mail to the orchestrator, not a send into the calling thread.";
+
+const NORMAL_LONG_WORK =
+  "Long work: send_chat_message first with a short status. Send more mid-run when new info, a change, or a useful update appears. Then a final Done. Quick answers: one reply only (that is the end of turn). On an iMessage or Teams @agent or @agentg first turn, that first status is also posted to the chat before you start the work.";
+
+const NORMAL_CALLING_TELL =
+  "In a Teams chat, tell Name stays in that chat unless they say iMessage.";
+
+/**
+ * The shared Personal Agent prompt still describes the old calling-thread
+ * post. A subagent keeps every other line and only those two change.
+ * @param {unknown} prompt
+ */
+export function adjustSubagentSystemPrompt(prompt) {
+  return String(prompt || "")
+    .replaceAll(NORMAL_LONG_WORK, SUBAGENT_LONG_WORK)
+    .replaceAll(NORMAL_CALLING_TELL, SUBAGENT_CALLING_TELL);
+}
+
+const ORCHESTRATOR_TOOL_NAMES = [
+  "start_subagent",
+  "message_agent",
+  "list_agent_threads",
+  "send_chat_message",
+];
+
+const BLOCKED_ORCHESTRATOR_TOOL =
+  /^(shell|bash|read|grep|glob|delete|write|edit|strreplace|task|webfetch|websearch|computer|await_shell|todowrite|todo_write|generateimage|generate_image)$/i;
+
+/**
+ * Custom tools arrive as prefix-name. Shell and Read are blocked.
+ * An unknown wrapper name is allowed so a custom-tool envelope is not canceled.
+ * @param {unknown} name
+ */
+export function orchestratorToolAllowed(name) {
+  const raw = String(name || "").trim();
+  if (!raw) return true;
+  const lower = raw.toLowerCase();
+  for (const tool of ORCHESTRATOR_TOOL_NAMES) {
+    if (lower === tool || lower.endsWith(`-${tool}`) || lower.endsWith(`_${tool}`)) {
+      return true;
+    }
+  }
+  if (BLOCKED_ORCHESTRATOR_TOOL.test(lower)) return false;
+  const tail = lower.split(/[-_]/).pop() || "";
+  if (BLOCKED_ORCHESTRATOR_TOOL.test(tail)) return false;
+  return true;
+}
 
 const STOP_SENTENCE = "If this is already the answer to what you asked, stop.";
 
@@ -148,6 +201,12 @@ const MENTION_SEND_REJECTED =
 const RELAY_SEND_REJECTED =
   "not sent. Post the subagent mail, or a shorter cut of that same mail. Do not send a note that you already sent it. The chat has not heard the answer yet.";
 
+const ALREADY_POSTED =
+  "not sent. This turn already posted one line. Do not send another.";
+
+const NEAR_COPY_REJECTED =
+  "not sent. The chat already heard this. Do not send it again.";
+
 /**
  * One short status on a mention, before any subagent has mailed.
  * An answer, including a progress report, is not a status.
@@ -205,13 +264,31 @@ export function relaySendMatchesMail(text, mailBody) {
 }
 
 /**
- * Mention turns can post one status line. Relay turns post the subagent mail.
- * @param {{ relay?: boolean, text?: unknown, mailBody?: unknown }} opts
+ * The new line repeats the last post when half of its long words are already there.
+ * @param {unknown} text
+ * @param {unknown} previous
+ */
+export function isNearCopyOfLastPost(text, previous) {
+  const prev = String(previous || "").trim();
+  const next = String(text || "").trim();
+  if (!prev || !next) return false;
+  if (prev.toLowerCase() === next.toLowerCase()) return true;
+  return relaySendMatchesMail(next, prev);
+}
+
+/**
+ * One post per turn. A mention can post one status. A relay posts the mail once.
+ * A near-copy of the previous post in this chat is dropped.
+ * @param {{ relay?: boolean, text?: unknown, mailBody?: unknown, alreadyPosted?: boolean, lastPosted?: unknown }} opts
  * @returns {{ ok: boolean, reason: string }}
  */
 export function orchestratorSendDecision(opts) {
   const raw = String(opts?.text || "").trim();
   if (!raw) return { ok: false, reason: "ignored empty" };
+  if (opts?.alreadyPosted) return { ok: false, reason: ALREADY_POSTED };
+  if (isNearCopyOfLastPost(raw, opts?.lastPosted)) {
+    return { ok: false, reason: NEAR_COPY_REJECTED };
+  }
   if (!opts?.relay) {
     if (isOrchestratorStatusLine(raw)) return { ok: true, reason: "" };
     return { ok: false, reason: MENTION_SEND_REJECTED };
@@ -239,7 +316,7 @@ export function channelAnswerNote(platform, preview) {
     .slice(-8)
     .join("\n");
   const lines = [
-    `The orchestrator will post this in ${where}. You do not send it. Match that chat.`,
+    `The orchestrator will post this in ${where}. You do not send it. A different chat is still yours to send. Match that chat.`,
     "A few sentences, or a short list. Write long only if they asked for an essay, a draft, or a full page.",
     "Mail back only the text that should be posted. Not a briefing and not a tour of files.",
     "Write as the one agent they talked to. Say Building it. Do not say Subagent is building it. Do not say subagent, orchestrator, worker, or mail unless they used that word first.",

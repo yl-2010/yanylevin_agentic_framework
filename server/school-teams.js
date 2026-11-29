@@ -8,6 +8,7 @@
  * an Azure app or reuse the Outlook Web client id with Chat scopes.
  */
 
+import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +18,7 @@ import {
   textHasAgentSentFooter,
 } from "./imessage-mention.js";
 import { markdownToTeamsHtml } from "./teams-format.js";
+import { refuseWorkerShellSend } from "./calling-thread.js";
 import { applyDumpClock, givenName } from "./local-clock.js";
 import {
   GRAPH_BASE,
@@ -716,13 +718,25 @@ export function buildSendChannelUrl(teamId, channelId) {
   return `${GRAPH_BASE}/teams/${team}/channels/${channel}/messages`;
 }
 
-export function buildSendChatBody(text) {
-  const n = Math.floor(Math.random() * 1e6);
+/**
+ * Same body inside a two-minute window reuses one id, so a retry is not a second Teams message.
+ * @param {unknown} text
+ * @param {number} [now]
+ */
+export function teamsClientMessageId(text, now = Date.now()) {
+  const bucket = Math.floor(Number(now) / 120000);
+  const digest = createHash("sha256")
+    .update(`${bucket}\n${String(text || "")}`)
+    .digest("hex");
+  return BigInt(`0x${digest.slice(0, 15)}`).toString().slice(0, 19);
+}
+
+export function buildSendChatBody(text, now = Date.now()) {
   return {
     content: markdownToTeamsHtml(text),
     messagetype: "RichText/Html",
     contenttype: "text",
-    clientmessageid: `${Date.now()}${String(n).padStart(6, "0")}`.slice(0, 19),
+    clientmessageid: teamsClientMessageId(text, now),
   };
 }
 
@@ -1808,7 +1822,7 @@ export async function resolveTeamsChat(opts = {}) {
 export async function sendTeamsMessage(opts = {}) {
   const session = opts.session || (await resolveSession(opts));
   const text = String(opts.text || "").trim();
-  if (!text) return { ok: false, error: "send needs --text" };
+  if (!text) return { ok: false, neverLeft: true, error: "send needs --text" };
   const chatNeedle = String(opts.chat || "").trim();
   const teamNeedle = String(opts.team || "").trim();
   const channelNeedle = String(opts.channel || "").trim();
@@ -1817,11 +1831,21 @@ export async function sendTeamsMessage(opts = {}) {
     chat: originChat,
     platform: "teams",
   });
-  if (!body) return { ok: false, error: "empty body" };
+  if (!body) return { ok: false, neverLeft: true, error: "empty body" };
+  const blocked = await refuseWorkerShellSend({
+    serverPost: opts.serverPost === true,
+    ids: [chatNeedle, teamNeedle, channelNeedle],
+  });
+  if (blocked) return blocked;
 
   if (teamNeedle && channelNeedle) {
     const resolved = await resolveTeamChannel(session, teamNeedle, channelNeedle);
-    if (resolved.error) return { ok: false, ...resolved, account: SCHOOL_EMAIL };
+    if (resolved.error) return { ok: false, neverLeft: true, ...resolved, account: SCHOOL_EMAIL };
+    const blockedChannel = await refuseWorkerShellSend({
+      serverPost: opts.serverPost === true,
+      ids: [resolved.channel?.id, resolved.channel?.name],
+    });
+    if (blockedChannel) return blockedChannel;
     const data = await apiRequest(
       buildSendChatUrl(resolved.channel.id, { region: session.region }),
       session,
@@ -1838,12 +1862,13 @@ export async function sendTeamsMessage(opts = {}) {
   }
 
   if (!chatNeedle) {
-    return { ok: false, error: "send needs --chat or --team and --channel" };
+    return { ok: false, neverLeft: true, error: "send needs --chat or --team and --channel" };
   }
   const resolved = await resolveChat(session, chatNeedle);
   if (!resolved.match) {
     return {
       ok: false,
+      neverLeft: true,
       error: resolved.ambiguous.length ? "ambiguous chat name" : "chat not found",
       chats: (resolved.ambiguous.length ? resolved.ambiguous : resolved.chats)
         .slice(0, 12)
@@ -1851,6 +1876,11 @@ export async function sendTeamsMessage(opts = {}) {
       account: SCHOOL_EMAIL,
     };
   }
+  const blockedResolved = await refuseWorkerShellSend({
+    serverPost: opts.serverPost === true,
+    ids: [resolved.match.id, resolved.match.name],
+  });
+  if (blockedResolved) return blockedResolved;
   const data = await apiRequest(
     buildSendChatUrl(resolved.match.id, { region: session.region }),
     session,

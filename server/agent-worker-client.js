@@ -282,6 +282,8 @@ export function startAgentWorkerWatchdog(opts = {}) {
  * In-process mode only: the mention pollers and future-agent scheduler run here.
  */
 export async function startInProcessAgentSchedulers() {
+  const { markAgentWorkerProcess } = await import("./calling-thread.js");
+  markAgentWorkerProcess();
   const [im, teams, wa, agent] = await Promise.all([
     import("./imessage-agent-mentions.js"),
     import("./teams-agent-mentions.js"),

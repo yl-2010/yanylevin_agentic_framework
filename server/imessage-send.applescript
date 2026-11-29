@@ -17,7 +17,14 @@ on run argv
       try
         send targetMessage to chat id chatGuid
         return "sent-chat"
-      on error errMsg
+      on error errMsg number errNum
+        -- A chat-id error after the text already left must not send again.
+        -- Fall through only when Messages never accepted that chat id.
+        set neverAccepted to false
+        if errNum is -1728 then set neverAccepted to true
+        if errMsg contains "Can't get chat id" then set neverAccepted to true
+        if errMsg contains "Invalid index" then set neverAccepted to true
+        if neverAccepted is false then error "Messages chat id failed (" & chatGuid & "): " & errMsg
         -- Only a phone or email may fall through to a buddy. A group
         -- display name must not become a new 1:1. Levin-Saha Family, 2026-09-30.
         set allowBuddy to false

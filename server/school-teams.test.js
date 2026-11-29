@@ -13,6 +13,7 @@ import {
   buildChatMessagesUrl,
   buildChatsUrl,
   buildSendChatBody,
+  teamsClientMessageId,
   buildSendChatUrl,
   chatDisplayName,
   ensureSelfChat,
@@ -324,6 +325,9 @@ describe("school-teams urls and shapes", () => {
     assert.equal(body.contenttype, "text");
     assert.equal(body.content, "<p>On it</p>");
     assert.match(String(body.clientmessageid), /^\d+$/);
+    const now = Date.parse("2026-11-29T21:00:00Z");
+    assert.equal(teamsClientMessageId("On it", now), teamsClientMessageId("On it", now + 1000));
+    assert.notEqual(teamsClientMessageId("On it", now), teamsClientMessageId("Done", now));
   });
 
   it("turns markdown newlines and bold into Teams HTML", () => {

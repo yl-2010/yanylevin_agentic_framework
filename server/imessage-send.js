@@ -10,6 +10,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { applyAgentSentFooter } from "./imessage-mention.js";
+import { refuseWorkerShellSend } from "./calling-thread.js";
 
 const execFileAsync = promisify(execFile);
 const ROOT = join(dirname(fileURLToPath(import.meta.url)));
@@ -442,9 +443,24 @@ export async function sendIMessage(opts = {}, deps = {}) {
     throw statusError(`text exceeds ${MAX_TEXT_CHARS} characters`, 400);
   }
 
+  const earlyBlock = await refuseWorkerShellSend({
+    serverPost: opts.serverPost === true,
+    ids: [opts.to, opts.chatGuid],
+  });
+  if (earlyBlock) {
+    throw statusError(earlyBlock.error, 403);
+  }
+
   const target = await resolveIMessageTarget(opts, deps);
   const handle = target.to;
   const chatGuid = target.chatGuid;
+  const resolvedBlock = await refuseWorkerShellSend({
+    serverPost: opts.serverPost === true,
+    ids: [handle, chatGuid, opts.to, opts.chatGuid],
+  });
+  if (resolvedBlock) {
+    throw statusError(resolvedBlock.error, 403);
+  }
 
   const dir = await mkdtemp(join(tmpdir(), "yanylevin-imessage-send-"));
   const bodyPath = join(dir, "body.txt");

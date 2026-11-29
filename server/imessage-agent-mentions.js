@@ -155,6 +155,11 @@ export async function pollIMessageAgentMentions(deps = {}) {
     const key = messageKey(hit);
     nextSeen.push(key);
     seen.add(key);
+    // Persist before start, so a crash mid-start does not run this mention again.
+    await saveMentionState(
+      { lastAt: state.lastAt, seenIds: nextSeen.slice(-SEEN_MAX) },
+      path
+    );
     /** @type {object} */
     const message = { ...hit };
     // 🚱 is off for everyone, including Yan. Yan, 2026-11-03.

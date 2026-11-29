@@ -67,6 +67,8 @@ import {
   armStoredFutureAgents,
   cancelFutureAgent,
   clearFutureAgentTimer,
+  cleanAskedBy,
+  cleanRepeatMinutes,
   formatScheduledSystemBlock,
   listFutureAgentRecords,
   markFutureAgentEphemeral,
@@ -116,12 +118,15 @@ import {
   agentMailInterrupts,
   canMailThread,
   filterMailThreads,
+  adjustSubagentSystemPrompt,
   channelAnswerNote,
   formatAgentMailBubble,
   incomingMailEffects,
+  isNearCopyOfLastPost,
   mailTurnNote,
   orchestratorMailNote,
   orchestratorSendDecision,
+  orchestratorToolAllowed,
   relayMailBody,
   rolePrompt,
   unpinOrchestratorForMention,
@@ -131,6 +136,7 @@ import {
   readOrchestrator,
   writeOrchestrator,
 } from "./agent-orchestrators.js";
+import { registerCallingThread } from "./calling-thread.js";
 import {
   AUTO_MODEL_SELECTION,
   INTERACTIVE_FALLBACK_DELAYS_MS,
@@ -1232,6 +1238,48 @@ function hideChatSoonTool(sid, session) {
   };
 }
 
+function relayOriginFromSession(session) {
+  const relay = session?.relayOrigin;
+  if (!relay || typeof relay !== "object") return { kind: "" };
+  if (relay.kind === "teams") {
+    const chatId = String(relay.chatId || relay.to || "").trim();
+    if (!chatId) return { kind: "" };
+    return {
+      kind: "teams",
+      chatId,
+      chat: String(relay.chat || "").trim(),
+      to: String(relay.to || chatId).trim(),
+      text: "",
+    };
+  }
+  if (relay.kind === "imessage") {
+    const to = String(relay.to || "").trim();
+    const chatGuid = String(relay.chatGuid || "").trim();
+    if (!to && !chatGuid) return { kind: "" };
+    return {
+      kind: "imessage",
+      to,
+      chatGuid,
+      chat: String(relay.chat || "").trim(),
+      text: "",
+    };
+  }
+  if (relay.kind === "whatsapp") {
+    const to = String(relay.to || relay.chat || "").trim();
+    const chatJid = String(relay.chatJid || relay.chatId || "").trim();
+    if (!to && !chatJid) return { kind: "" };
+    return {
+      kind: "whatsapp",
+      to,
+      chat: String(relay.chat || "").trim(),
+      chatId: chatJid,
+      chatJid,
+      text: "",
+    };
+  }
+  return { kind: "" };
+}
+
 function originFromSession(session) {
   const teams = session?.teamsOrigin;
   if (teams && typeof teams === "object") {
@@ -1291,6 +1339,8 @@ export function channelOriginForSchedule(session, lookup) {
   let current = session;
   while (current && typeof current === "object" && !seen.has(current)) {
     seen.add(current);
+    const relay = relayOriginFromSession(current);
+    if (relay.kind) return relay;
     const origin = originFromSession(current);
     if (origin.kind) return origin;
     const parentId = String(current.parentSessionId || "").trim();
@@ -1378,11 +1428,24 @@ function notifyScheduledThread(email, workspace, sessionId, status) {
  * @param {string} sid
  * @param {Session} session
  */
+function askedByFromSession(session) {
+  const guest = session?.guestCaller;
+  const name = String(guest?.displayName || "").trim();
+  if (!name) return null;
+  const audience =
+    guest.audience && typeof guest.audience === "object" ? guest.audience : null;
+  return cleanAskedBy({
+    name,
+    kind: audience?.kind || "",
+    chat: audience?.threadLabel || "",
+  });
+}
+
 function futureAgentTools(sid, session) {
   return {
     schedule_future_agent: {
       description:
-        "Schedule a one-time future agent in this same chat history. Use it whenever the user wants a reminder, a message after something finishes, or anything that has to wait (end of a period, once we're done, send it later). A hint is enough. Pass an ISO time with a timezone offset, the task the future agent should do, and context it cannot re-derive (URLs, who asked, what you already did). The tool copies the Teams or iMessage chat that mentioned you. A subagent has no chat of its own, so the tool uses the orchestrator's chat. A private DM stays in personal history and the later reply goes to that DM. The JYPE group is only when the mention was in that group. Do not run future-agents.js. Do not schedule a second copy into a different chat. The thread shows up immediately. Do the work that can happen now yourself. Schedule only the part that has to wait.",
+        "Schedule a one-time future agent in this same chat history. Use it whenever the user wants a reminder, a message after something finishes, or anything that has to wait (end of a period, once we're done, send it later). A hint is enough. Pass an ISO time with a timezone offset, the task the future agent should do, and context it cannot re-derive (URLs, who asked, what you already did). For a repeat, pass repeatMinutes, such as 30 for every half hour. After a successful run the server schedules the next one. The wake calls cancel_future_agent when the updates should stop. The tool copies the Teams or iMessage chat that mentioned you. A subagent has no chat of its own, so the tool uses the orchestrator's chat, including a private DM. The JYPE group is only when the mention was in that group. Do not run future-agents.js. Do not schedule a second copy into a different chat. The thread shows up immediately. Do the work that can happen now yourself. Schedule only the part that has to wait.",
       inputSchema: {
         type: "object",
         properties: {
@@ -1401,10 +1464,15 @@ function futureAgentTools(sid, session) {
             description:
               "Facts the future agent needs: live URL, who asked, which chat this came from, what you already finished.",
           },
+          repeatMinutes: {
+            type: "number",
+            description:
+              "Optional. Minutes between runs, from 5 to 10080. 30 is every half hour. Omit for a one-time run.",
+          },
         },
         required: ["runAt", "prompt"],
       },
-      async execute({ runAt, prompt, context }) {
+      async execute({ runAt, prompt, context, repeatMinutes }) {
         if (!sessions.has(sid) || sessions.get(sid) !== session) {
           return "session gone";
         }
@@ -1419,6 +1487,8 @@ function futureAgentTools(sid, session) {
             person: usagePerson(session),
             origin,
             ephemeral: shouldPersistChatEphemeral(session) === true,
+            repeatMinutes,
+            askedBy: askedByFromSession(session),
           });
           const replyChat =
             origin.chat || origin.chatId || origin.to || origin.chatJid || "";
@@ -1722,6 +1792,10 @@ async function createSubagentSession(parentSid, parent, text) {
       : parent.imessageOrigin
         ? "imessage"
         : parent.relayPlatform || "",
+    relayOrigin: (() => {
+      const relay = channelOriginForSchedule(parent, (id) => sessions.get(id));
+      return relay.kind ? relay : null;
+    })(),
     listTitle: withRoleTitlePrefix("subagent", fallbackChatTitle(text)),
     forceListTitle: true,
   });
@@ -1825,6 +1899,12 @@ function sessionCustomTools(sid, session) {
   if (session.role === "subagent") {
     delete mail.start_subagent;
   }
+  if (session.role === "orchestrator") {
+    return {
+      ...sendChatMessageTool(sid, session),
+      ...mail,
+    };
+  }
   return {
     ...(session.role === "subagent" ? {} : sendChatMessageTool(sid, session)),
     ...mail,
@@ -1834,6 +1914,14 @@ function sessionCustomTools(sid, session) {
     ...hideChatSoonTool(sid, session),
     ...(sessionMayUseBrowser(session) ? browserCustomTools(session) : {}),
   };
+}
+
+/**
+ * Names of the custom tools on this session. Tests use this.
+ * @param {Session} session
+ */
+export function sessionToolNames(session) {
+  return Object.keys(sessionCustomTools("tool-names", session));
 }
 
 /**
@@ -1872,6 +1960,8 @@ function sendChatMessageTool(sid, session) {
             relay: session.orchestratorRelay === true,
             text: content || raw,
             mailBody: session.orchestratorMailBody || "",
+            alreadyPosted: session.orchestratorPosted === true,
+            lastPosted: session.lastOrchestratorPost || "",
           });
           if (!decision.ok) return decision.reason;
         }
@@ -1892,8 +1982,10 @@ function sendChatMessageTool(sid, session) {
           return "delivered";
         }
         const sent = await deliverChannelProgress(session, content);
-        if (session.role === "orchestrator" && sent?.ok && !sent.skipped) {
-          session.orchestratorPosted = true;
+        if (session.role === "orchestrator" && sent && !sent.skipped) {
+          const retry =
+            sent.neverLeft === true || shouldDropRejectedChatGuid(sent.error);
+          if (sent.ok || !retry) session.orchestratorPosted = true;
         }
         return channelSendToolResult(sent);
       },
@@ -1947,6 +2039,7 @@ function persistSessionHistory(sid, session) {
     opts.scheduledStatus = session.scheduledStatus || "pending";
   }
   opts.role = session.role || "";
+  if (session.relayOrigin) opts.relayOrigin = session.relayOrigin;
   opts.cursorAgent = session.cursorAgentId || "";
   opts.parentSession = session.parentSessionId || "";
   opts.mailScope = session.mailScope || "";
@@ -2026,6 +2119,7 @@ export async function deliverIMessageProgressReply(origin, content) {
     to: to || chatGuid,
     text: body,
     chatGuid: chatGuid || undefined,
+    serverPost: true,
   });
 }
 
@@ -2049,6 +2143,7 @@ async function deliverChannelProgress(session, content) {
           : await deliverTeamsFinalReply(rawOrigin, body);
     if (result?.ok && !result?.skipped) {
       session.lastChannelProgressText = body;
+      if (session.role === "orchestrator") session.lastOrchestratorPost = body;
     }
     return result;
   } catch (err) {
@@ -2089,6 +2184,7 @@ export async function deliverIMessageFinalReply(origin, content) {
     to: to || chatGuid,
     text: body,
     chatGuid: chatGuid || undefined,
+    serverPost: true,
   });
 }
 
@@ -2126,6 +2222,7 @@ export async function deliverTeamsFinalReply(origin, content) {
   return sendTeamsMessage({
     chat,
     text: body,
+    serverPost: true,
   });
 }
 
@@ -2211,7 +2308,11 @@ export function channelSendToolResult(sent) {
   if (sent?.ok) return "delivered to the chat";
   if (sent?.skipped) return "delivered";
   const error = sent?.error ? String(sent.error) : "send failed";
-  return `not sent. ${error} This turn is not done until that text is in the chat. Send it again.`;
+  const neverLeft = sent?.neverLeft === true || shouldDropRejectedChatGuid(error);
+  if (neverLeft) {
+    return `not sent. ${error} This turn is not done until that text is in the chat. Send it again.`;
+  }
+  return `not sent. ${error} Do not send it again. It may already be in the chat.`;
 }
 
 /**
@@ -2246,6 +2347,9 @@ export async function confirmOutboundDelivery(session, content, opts) {
       };
     }
     session.lastChannelProgressText = String(content || "").trim();
+    if (session.role === "orchestrator") {
+      session.lastOrchestratorPost = String(content || "").trim();
+    }
     return { ok: true };
   } catch (err) {
     const error = outboundFailureText(err);
@@ -3778,6 +3882,9 @@ async function routeChannelMention(platform, message) {
     session.imessageOrigin = origin;
     session.imessageDeliverFinal = true;
   }
+  await registerCallingThread(origin).catch((err) => {
+    console.error("[personal-agent] calling thread", err);
+  });
   if (key) {
     await writeOrchestrator(key, {
       sessionId: sid,
@@ -4277,6 +4384,19 @@ async function executeAgentTurn(sid, session, opts) {
           if (typeof run.stream === "function") {
             for await (const event of run.stream()) {
               if (session.interrupting) break;
+              if (
+                session.role === "orchestrator" &&
+                event?.type === "tool_call" &&
+                (event.status === "running" || event.status === "completed")
+              ) {
+                const toolName = String(event.name || "");
+                console.log("[personal-agent] orchestrator tool", toolName, event.status);
+                if (event.status === "running" && !orchestratorToolAllowed(toolName)) {
+                  console.error("[personal-agent] orchestrator blocked tool", toolName);
+                  if (typeof run.cancel === "function") await run.cancel().catch(() => {});
+                  break;
+                }
+              }
               if (event?.type === "assistant" && event.message?.content) {
                 for (const block of event.message.content) {
                   if (block?.type === "text" && typeof block.text === "string") {
@@ -4327,17 +4447,27 @@ async function executeAgentTurn(sid, session, opts) {
     }
 
     if (opts.scheduledKickoff) {
-      session.scheduledStatus = result?.status === "error" ? "failed" : "done";
+      const existing = await readFutureAgent(sid).catch(() => null);
       session.scheduledKickoff = false;
+      if (existing?.status === "canceled") {
+        session.scheduledStatus = "canceled";
+      } else {
+        session.scheduledStatus = result?.status === "error" ? "failed" : "done";
+        await markFutureAgentStatus(sid, session.scheduledStatus).catch((err) => {
+          console.error("[future-agents] status", err);
+        });
+        if (session.scheduledStatus === "done") {
+          await continueRepeatedFutureAgent(session.futureAgentRecord).catch((err) => {
+            console.error("[future-agents] repeat", err);
+          });
+        }
+      }
       if (session.futureAgentRecord) {
         session.futureAgentRecord = {
           ...session.futureAgentRecord,
           status: session.scheduledStatus,
         };
       }
-      await markFutureAgentStatus(sid, session.scheduledStatus).catch((err) => {
-        console.error("[future-agents] status", err);
-      });
     }
 
     let content =
@@ -4369,7 +4499,11 @@ async function executeAgentTurn(sid, session, opts) {
       !session.orchestratorPosted
     ) {
       const body = String(session.orchestratorMailBody || "").trim();
-      if (body && !body.includes(PA_ERROR_REPLY)) {
+      if (
+        body &&
+        !body.includes(PA_ERROR_REPLY) &&
+        !isNearCopyOfLastPost(body, session.lastOrchestratorPost)
+      ) {
         let delivered = !session.channelProgress;
         if (session.channelProgress) {
           const sent = await deliverChannelProgress(session, body);
@@ -4679,6 +4813,9 @@ export async function messageAgent(
         workspace: sessionWorkspace(session),
       });
   if (!orchestrator) {
+    if (session.role === "subagent") {
+      promptSystem = adjustSubagentSystemPrompt(promptSystem);
+    }
     const roleText = rolePrompt(session);
     if (roleText) promptSystem = `${promptSystem}\n\n${roleText}`;
     if (session.teamsOrigin) promptSystem = teamsVoicePrompt(promptSystem);
@@ -4688,9 +4825,14 @@ export async function messageAgent(
   }
   const live = liveContextSections(
     nowContext,
-    uiContext,
-    await buildYanLiveAppendix(normalized, nowContext?.timezone)
+    orchestrator ? null : uiContext,
+    orchestrator ? "" : await buildYanLiveAppendix(normalized, nowContext?.timezone)
   );
+  if (orchestrator) {
+    live.schedule = "";
+    live.client = "";
+    live.appendix = "";
+  }
   /** @type {string[]} */
   const channelParts = [];
   /** @type {string[]} */
@@ -5115,6 +5257,7 @@ async function hydrateAgentSession(sid, email, opts = {}) {
     mailScope: loaded.mailScope || "open",
     modelLock: loaded.modelLock || "",
     orchestratorKey: loaded.orchestratorKey || "",
+    relayOrigin: loaded.relayOrigin || null,
     childSessionIds: Array.isArray(loaded.children) ? [...loaded.children] : [],
     lastMailFromSessionId,
   };
@@ -5132,6 +5275,11 @@ async function hydrateAgentSession(sid, email, opts = {}) {
   ) {
     const row = await readOrchestrator(session.orchestratorKey);
     if (row?.origin) applyStoredChannelOrigin(session, row.platform || "", row.origin);
+  }
+  if (session.role === "orchestrator") {
+    await registerCallingThread(session.teamsOrigin || session.imessageOrigin).catch((err) => {
+      console.error("[personal-agent] calling thread", err);
+    });
   }
   sessions.set(sid, session);
   return session;
@@ -5335,6 +5483,24 @@ const scheduledInflight = new Set();
  * tells open history drawers the thread exists.
  * @param {object} input
  */
+async function continueRepeatedFutureAgent(record) {
+  const minutes = cleanRepeatMinutes(record?.repeatMinutes);
+  if (!minutes || !record?.email || !record?.prompt) return null;
+  const runAt = new Date(Date.now() + minutes * 60 * 1000).toISOString();
+  return scheduleFutureAgentLive({
+    runAt,
+    prompt: record.prompt,
+    context: record.context || "",
+    workspace: record.workspace,
+    email: record.email,
+    person: record.person,
+    origin: record.origin,
+    ephemeral: record.ephemeral === true,
+    repeatMinutes: minutes,
+    askedBy: record.askedBy || null,
+  });
+}
+
 export async function scheduleFutureAgentLive(input) {
   const result = await scheduleFutureAgent(input);
   armFutureAgentTimer(result.record, (record) => runScheduledAgent(record));
@@ -5407,12 +5573,23 @@ async function scheduledTurnPrompt(session, record, kickoff) {
   if (kickoff && record.origin?.kind === "whatsapp" && WHATSAPP_AGENT_ENABLED) {
     session.whatsappDeliverFinal = true;
   }
+  const askedGuest = record?.askedBy?.name
+    ? {
+        displayName: record.askedBy.name,
+        audience: {
+          kind: record.askedBy.kind || "",
+          threadLabel: record.askedBy.chat || record.origin?.chat || "",
+        },
+      }
+    : null;
   const imessageBlock = formatIMessageOriginBlock(session.imessageOrigin, {
     deliverFinal: Boolean(session.imessageDeliverFinal),
+    guestCaller: askedGuest,
   });
   if (imessageBlock) parts.push("", imessageBlock);
   const teamsBlock = formatTeamsOriginBlock(session.teamsOrigin, {
     deliverFinal: Boolean(session.teamsDeliverFinal),
+    guestCaller: askedGuest,
   });
   if (teamsBlock) parts.push("", teamsBlock);
   const whatsappBlock = formatWhatsAppOriginBlock(session.whatsappOrigin, {

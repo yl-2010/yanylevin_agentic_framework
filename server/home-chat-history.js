@@ -570,6 +570,40 @@ function sanitizeOrchestratorKey(raw) {
 }
 
 /**
+ * Chat a subagent should schedule into. Not the delivery origin.
+ * @param {unknown} raw
+ */
+export function sanitizeRelayOrigin(raw) {
+  let src = raw;
+  if (typeof raw === "string") {
+    const text = raw.trim();
+    if (!text) return null;
+    try {
+      src = JSON.parse(text);
+    } catch {
+      return null;
+    }
+  }
+  if (!src || typeof src !== "object") return null;
+  const row = /** @type {Record<string, unknown>} */ (src);
+  const kind = String(row.kind || "").trim();
+  if (kind !== "teams" && kind !== "imessage" && kind !== "whatsapp") return null;
+  const clip = (value) => String(value || "").trim().slice(0, 200);
+  const out = {
+    kind,
+    chatId: clip(row.chatId),
+    chat: clip(row.chat),
+    to: clip(row.to),
+    chatGuid: clip(row.chatGuid),
+    chatJid: clip(row.chatJid),
+  };
+  if (kind === "teams" && !out.chatId && !out.to) return null;
+  if (kind === "imessage" && !out.to && !out.chatGuid) return null;
+  if (kind === "whatsapp" && !out.to && !out.chatId && !out.chatJid) return null;
+  return out;
+}
+
+/**
  * Session ids, comma-separated, no spaces.
  * @param {unknown} raw
  * @returns {string[]}
@@ -691,6 +725,8 @@ export function formatChatHistoryMarkdown(opts) {
   if (mailScope) lines.push(`mailScope: ${mailScope}`);
   if (modelLock) lines.push(`modelLock: ${modelLock}`);
   if (orchestratorKey) lines.push(`orchestratorKey: ${orchestratorKey}`);
+  const relayOrigin = sanitizeRelayOrigin(opts?.relayOrigin);
+  if (relayOrigin) lines.push(`relay: ${JSON.stringify(relayOrigin)}`);
   if (children.length) lines.push(`children: ${children.join(",")}`);
   lines.push("");
   for (const m of messages) {
@@ -790,6 +826,7 @@ export function parseChatHistoryMeta(markdown) {
     mailScope: sanitizeMailScope(field("mailScope")),
     modelLock: sanitizeModelLock(field("modelLock")),
     orchestratorKey: sanitizeOrchestratorKey(rest("orchestratorKey")),
+    relayOrigin: sanitizeRelayOrigin(rest("relay")),
     children: sanitizeChildren(field("children")),
     preview,
   };
@@ -1189,6 +1226,7 @@ export async function persistChatHistory(opts) {
     ? sanitizeOrchestratorKey(opts.orchestratorKey)
     : null;
   let children = provided("children") ? sanitizeChildren(opts.children) : null;
+  let relayOrigin = provided("relayOrigin") ? sanitizeRelayOrigin(opts.relayOrigin) : null;
   try {
     const existing = await readFile(abs, "utf8");
     const meta = parseChatHistoryMeta(existing);
@@ -1209,6 +1247,7 @@ export async function persistChatHistory(opts) {
     if (modelLock == null) modelLock = meta.modelLock;
     if (orchestratorKey == null) orchestratorKey = meta.orchestratorKey;
     if (children == null) children = meta.children;
+    if (!provided("relayOrigin")) relayOrigin = meta.relayOrigin;
   } catch {
     isNew = true;
   }
@@ -1292,6 +1331,7 @@ export async function persistChatHistory(opts) {
     mailScope,
     modelLock,
     orchestratorKey,
+    relayOrigin,
     children,
   });
   await writeFile(abs, markdown, "utf8");
@@ -1619,6 +1659,7 @@ export async function loadChatHistory(opts) {
     mailScope: meta.mailScope,
     modelLock: meta.modelLock,
     orchestratorKey: meta.orchestratorKey,
+    relayOrigin: meta.relayOrigin,
     children: meta.children,
     messages: parseChatHistoryMessages(text),
   };

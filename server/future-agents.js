@@ -167,7 +167,7 @@ export function formatScheduledSystemBlock(record, opts = {}) {
   if (kickoff) {
     lines.push(
       `You are a scheduled agent. Another agent created this thread to run at ${when}.`,
-      "That time has arrived. You have the same tools and instructions as the agent that scheduled you.",
+      "That time has arrived. You are a normal agent for this chat. Do the task. Do not start a subagent.",
       "The first user message is the task. Do that task now. Do not copy the task into a new user bubble."
     );
   } else {
@@ -181,6 +181,26 @@ export function formatScheduledSystemBlock(record, opts = {}) {
   lines.push("", "Task:", task, "", "Situation from the agent that scheduled you:", context || "None stored.");
   const origin = record?.origin && typeof record.origin === "object" ? record.origin : {};
   const kind = String(origin.kind || "").trim();
+  const asked = cleanAskedBy(record?.askedBy);
+  if (asked) {
+    const where =
+      kind === "teams" ? "Teams" : kind === "imessage" ? "iMessage" : "chat";
+    if (asked.kind === "dm") {
+      lines.push("", `${asked.name} asked in a private ${where} DM. Post this update there.`);
+    } else if (asked.kind === "group") {
+      const room = asked.chat || "that group";
+      lines.push("", `${asked.name} asked in the ${where} group ${room}. Post this update in that group.`);
+    } else {
+      lines.push("", `${asked.name} asked on ${where}. Post this update in that same chat.`);
+    }
+  }
+  const repeatMinutes = cleanRepeatMinutes(record?.repeatMinutes);
+  if (repeatMinutes) {
+    lines.push(
+      "",
+      `This check repeats every ${repeatMinutes} minutes. When you finish, the server schedules the next one. If this is the last update, call cancel_future_agent with session ${String(record?.sessionId || "").trim()} before you finish.`
+    );
+  }
   if (kind === "teams" && origin.chatId) {
     lines.push(
       "",
@@ -244,6 +264,35 @@ export function futureAgentWait(record, now = Date.now()) {
   const delay = Number.isFinite(at) ? Math.max(0, at - now) : 0;
   if (delay > MAX_TIMEOUT_MS) return { wait: MAX_TIMEOUT_MS, rearm: true };
   return { wait: delay, rearm: false };
+}
+
+/**
+ * 5 minutes through one week. Anything else means no repeat.
+ * @param {unknown} value
+ */
+export function cleanRepeatMinutes(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  const rounded = Math.round(n);
+  if (rounded < 5 || rounded > 7 * 24 * 60) return 0;
+  return rounded;
+}
+
+/**
+ * Who asked, and whether that room was a DM. Empty when this was Yan.
+ * @param {unknown} raw
+ */
+export function cleanAskedBy(raw) {
+  const src = raw && typeof raw === "object" ? /** @type {Record<string, unknown>} */ (raw) : null;
+  if (!src) return null;
+  const name = String(src.name || "").trim().slice(0, 80);
+  if (!name) return null;
+  const kind = String(src.kind || "").trim();
+  return {
+    name,
+    kind: kind === "dm" || kind === "group" ? kind : "",
+    chat: String(src.chat || "").trim().slice(0, 120),
+  };
 }
 
 function cleanOrigin(raw) {
@@ -319,6 +368,8 @@ export function normalizeFutureAgentRecord(raw) {
     title: String(raw?.title || "").trim(),
     createdAt: String(raw?.createdAt || "").trim(),
     ephemeral: raw?.ephemeral === true,
+    repeatMinutes: cleanRepeatMinutes(raw?.repeatMinutes),
+    askedBy: cleanAskedBy(raw?.askedBy),
   };
 }
 
@@ -482,6 +533,8 @@ export async function scheduleFutureAgent(input) {
     title,
     createdAt,
     ephemeral,
+    repeatMinutes: cleanRepeatMinutes(input?.repeatMinutes),
+    askedBy: cleanAskedBy(input?.askedBy),
   };
   const bubble = formatScheduledUserBubble(runAt, prompt);
   await persistChatHistory({
@@ -549,7 +602,7 @@ export async function markFutureAgentStatus(sessionId, status, opts = {}) {
 export async function cancelFutureAgent(sessionId, opts = {}) {
   const record = await readFutureAgent(sessionId, opts);
   if (!record) throw httpError("scheduled agent not found", 404);
-  if (record.status !== "pending") {
+  if (record.status !== "pending" && record.status !== "running") {
     throw httpError(`cannot cancel a ${record.status} agent`, 400);
   }
   record.status = "canceled";

@@ -21,6 +21,9 @@ import {
   AGENT_WORKER_METHODS,
   AGENT_WORKER_PORT,
 } from "./agent-worker-protocol.js";
+import { markAgentWorkerProcess } from "./calling-thread.js";
+
+markAgentWorkerProcess();
 
 const STARTED_AT = new Date().toISOString();
 

@@ -13,9 +13,12 @@ import {
   mailFamilyIds,
   channelAnswerNote,
   mailTurnNote,
+  adjustSubagentSystemPrompt,
+  isNearCopyOfLastPost,
   isOrchestratorStatusLine,
   orchestratorMailNote,
   orchestratorSendDecision,
+  orchestratorToolAllowed,
   relayMailBody,
   relaySendMatchesMail,
   rolePrompt,
@@ -319,6 +322,27 @@ describe("orchestrator send gate", () => {
     assert.match(note.reason, /has not heard the answer/);
     assert.equal(relaySendMatchesMail("On it", "On it"), true);
   });
+
+  it("allows one post per turn and drops a near copy of the last one", () => {
+    const second = orchestratorSendDecision({
+      relay: false,
+      text: "Checking the page",
+      alreadyPosted: true,
+    });
+    assert.equal(second.ok, false);
+    assert.match(second.reason, /already posted one line/);
+
+    const copy = orchestratorSendDecision({
+      relay: true,
+      text: "The sky is blue",
+      mailBody: "The sky is blue",
+      lastPosted: "Sky is blue",
+    });
+    assert.equal(copy.ok, false);
+    assert.match(copy.reason, /already heard this/);
+    assert.equal(isNearCopyOfLastPost("The sky is blue", "Sky is blue"), true);
+    assert.equal(isNearCopyOfLastPost("Told Sai", "Building it"), false);
+  });
 });
 
 describe("channelAnswerNote", () => {
@@ -368,7 +392,8 @@ describe("role prompts", () => {
     assert.equal(rolePrompt({ role: "user" }), "");
     assert.equal(rolePrompt(null), "");
     assert.match(ORCHESTRATOR_STEER_NOTE, /current task/);
-    assert.match(ORCHESTRATOR_STEER_NOTE, /Do not post to Teams or iMessage/);
+    assert.match(ORCHESTRATOR_STEER_NOTE, /Do not post in the thread that mentioned @agent/);
+    assert.match(ORCHESTRATOR_STEER_NOTE, /A different chat is still yours to send/);
     assert.equal(AGENT_MAIL_RULE.includes("("), false);
     assert.equal(AGENT_MAIL_RULE.includes(")"), false);
     assert.equal(AGENT_MAIL_RULE.includes("\u2014"), false);
@@ -395,14 +420,26 @@ describe("role prompts", () => {
     assert.match(ORCHESTRATOR_RULE, /Do not say subagent, orchestrator, worker, or mail unless they used that word first/);
     assert.match(SUBAGENT_RULE, /Do not say subagent, orchestrator, worker, or mail unless they used that word first/);
     assert.match(SUBAGENT_RULE, /Do not wait until the end for the only mail/);
-    assert.match(SUBAGENT_RULE, /You do not send any message out/);
-    assert.match(SUBAGENT_RULE, /You reply only with message_agent/);
+    assert.match(SUBAGENT_RULE, /same tools, skills, and sends as a normal @agent/);
+    assert.match(SUBAGENT_RULE, /The one chat you do not post in is the thread that mentioned @agent/);
+    assert.match(SUBAGENT_RULE, /A text, Teams post, or email to a different person or chat is yours to send/);
+    assert.equal(SUBAGENT_RULE.includes("You do not send any message out"), false);
     assert.match(SUBAGENT_RULE, /schedule_future_agent/);
     assert.match(SUBAGENT_RULE, /Do not run future-agents\.js/);
     assert.match(SUBAGENT_RULE, /private DM stays in personal chat/);
     assert.match(ORCHESTRATOR_RULE, /Do not write the answer and send it yourself/);
     assert.match(ORCHESTRATOR_RULE, /do not send it again/);
     assert.equal(SUBAGENT_RULE.includes("forwarded as-is"), false);
+    const adjusted = adjustSubagentSystemPrompt(
+      "In a Teams chat, tell Name stays in that chat unless they say iMessage. Long work: send_chat_message first with a short status. Send more mid-run when new info, a change, or a useful update appears. Then a final Done. Quick answers: one reply only (that is the end of turn). On an iMessage or Teams @agent or @agentg first turn, that first status is also posted to the chat before you start the work."
+    );
+    assert.match(adjusted, /mail to the orchestrator/);
+    assert.equal(adjusted.includes("send_chat_message first"), false);
+    assert.equal(orchestratorToolAllowed("Shell"), false);
+    assert.equal(orchestratorToolAllowed("Read"), false);
+    assert.equal(orchestratorToolAllowed("send_chat_message"), true);
+    assert.equal(orchestratorToolAllowed("custom-user-tools-start_subagent"), true);
+    assert.equal(orchestratorToolAllowed("CallMcpTool"), true);
     assert.equal(ORCHESTRATOR_RULE.includes("\u2014"), false);
   });
 });

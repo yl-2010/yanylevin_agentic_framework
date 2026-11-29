@@ -101,6 +101,54 @@ describe("imessage-agent-mentions poller", () => {
     assert.equal(started.length, 1);
   });
 
+  it("saves the seen key before start", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "imessage-agent-"));
+    const statePath = join(dir, "state.json");
+    await saveMentionState(
+      { lastAt: "2026-09-08T17:30:00.000Z", seenIds: [] },
+      statePath
+    );
+    let seenDuringStart = [];
+    await pollIMessageAgentMentions({
+      statePath,
+      now: () => new Date("2026-09-08T17:36:00.000Z"),
+      recentMessages: async () => [
+        {
+          fromMe: true,
+          text: "@agent status",
+          guid: "before-start",
+          at: "2026-09-08 17:35:00",
+          chatId: "+15555550100",
+          handle: "+15555550100",
+        },
+      ],
+      startFromMessage: async () => {
+        const mid = await loadMentionState(statePath);
+        seenDuringStart = mid.seenIds;
+        throw new Error("crash during start");
+      },
+    });
+    assert.equal(seenDuringStart.includes("guid:before-start"), true);
+    const second = await pollIMessageAgentMentions({
+      statePath,
+      now: () => new Date("2026-09-08T17:36:20.000Z"),
+      recentMessages: async () => [
+        {
+          fromMe: true,
+          text: "@agent status",
+          guid: "before-start",
+          at: "2026-09-08 17:35:00",
+          chatId: "+15555550100",
+          handle: "+15555550100",
+        },
+      ],
+      startFromMessage: async () => {
+        throw new Error("should not start again");
+      },
+    });
+    assert.equal(second.started, 0);
+  });
+
   it("does not advance the cursor past now when a row has a future date", async () => {
     const dir = await mkdtemp(join(tmpdir(), "imessage-agent-"));
     const statePath = join(dir, "state.json");

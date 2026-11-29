@@ -40,7 +40,7 @@ Inside a Personal Agent or JYPE chat, call `schedule_future_agent`.
 - `prompt`: the task, in plain words. This is the first user bubble, under the date line.
 - `context`: what the future agent cannot re-derive. The live URL, who asked, what you already finished, and which chat this came from. A private DM is not the JYPE group.
 
-The tool copies this session's Teams or iMessage chat. You do not pass the chat id. Put the situation in `context` anyway, including the URL and who asked.
+The tool copies this session's Teams or iMessage chat. You do not pass the chat id. Put the situation in `context` anyway, including the URL and who asked. For a repeat, pass `repeatMinutes`. 30 is every half hour. After a successful run the server schedules the next one. The wake calls `cancel_future_agent` when the updates should stop.
 
 The tool returns `runAtLocal`, `sessionId`, `history` (`jype` or `personal`), and `replyChat`. Tell them that time in your reply. `replyChat` is the chat the later run answers in. If `pending` lists another job for the same task, cancel the old one with `cancel_future_agent` instead of making a second thread.
 

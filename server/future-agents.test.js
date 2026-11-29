@@ -7,6 +7,7 @@ import { parseChatHistoryMeta } from "./home-chat-history.js";
 import {
   cancelFutureAgent,
   formatPacificScheduleLabel,
+  cleanRepeatMinutes,
   formatScheduledSystemBlock,
   formatScheduledUserBubble,
   futureAgentWait,
@@ -135,6 +136,28 @@ describe("future agent schedule", () => {
       const block = formatScheduledSystemBlock(jype.record, { kickoff: true });
       assert.match(block, /19:abc@thread\.v2/);
       assert.match(block, /https:\/\/yanylevin\.com\/spanish-ma\//);
+      assert.match(block, /Do not start a subagent/);
+
+      const repeated = await scheduleFutureAgent({
+        root,
+        now: NOW,
+        runAt: "2026-10-14T16:00:00-07:00",
+        prompt: "Report the fight status in this chat.",
+        workspace: "personal",
+        email: YAN,
+        repeatMinutes: 30,
+        askedBy: { name: "Alex", kind: "dm", chat: "Alex" },
+        origin: { kind: "teams", chatId: "19:dm@thread.v2", chat: "Alex" },
+      });
+      const stored = await readFutureAgent(repeated.sessionId, { root });
+      assert.equal(stored.repeatMinutes, 30);
+      assert.equal(stored.askedBy.name, "Alex");
+      assert.equal(stored.askedBy.kind, "dm");
+      assert.equal(cleanRepeatMinutes(1), 0);
+      const wake = formatScheduledSystemBlock(stored, { kickoff: true });
+      assert.match(wake, /Alex asked in a private Teams DM/);
+      assert.match(wake, /repeats every 30 minutes/);
+      assert.match(wake, /cancel_future_agent/);
 
       const canceled = await cancelFutureAgent(jype.sessionId, { root });
       assert.equal(canceled.status, "canceled");
@@ -144,7 +167,7 @@ describe("future agent schedule", () => {
       const left = await listUpcomingFutureAgents({ root });
       assert.deepEqual(
         left.map((row) => row.sessionId),
-        [personal.sessionId]
+        [personal.sessionId, repeated.sessionId]
       );
     } finally {
       await rm(root, { recursive: true, force: true });

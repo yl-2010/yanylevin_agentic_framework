@@ -66,6 +66,7 @@ import {
   nextOutboundAction,
   outboundResumePrompt,
   shouldSkipDuplicateChannelSend,
+  sessionToolNames,
   composeTurnPrompt,
   liveContextSections,
   getAgentState,
@@ -1760,6 +1761,49 @@ describe("channel progress replies", () => {
       `not sent. ${refused.error} This turn is not done until that text is in the chat. Send it again.`
     );
     assert.equal(channelSendToolResult({ ok: true }), "delivered to the chat");
+    assert.match(
+      channelSendToolResult({ ok: false, error: "Messages send timed out" }),
+      /Do not send it again/
+    );
+  });
+
+  it("keeps subagent tools and limits the orchestrator to delegation", () => {
+    const plain = { email: YAN, role: "" };
+    const sub = { email: YAN, role: "subagent" };
+    const orch = { email: YAN, role: "orchestrator" };
+    const normal = new Set(sessionToolNames(plain));
+    const subNames = new Set(sessionToolNames(sub));
+    const orchNames = new Set(sessionToolNames(orch));
+    assert.equal(normal.has("send_chat_message"), true);
+    assert.equal(normal.has("start_subagent"), true);
+    assert.equal(subNames.has("send_chat_message"), false);
+    assert.equal(subNames.has("start_subagent"), false);
+    assert.equal(subNames.has("schedule_future_agent"), true);
+    for (const name of normal) {
+      if (name === "send_chat_message" || name === "start_subagent") continue;
+      assert.equal(subNames.has(name), true, name);
+    }
+    assert.deepEqual([...orchNames].sort(), [
+      "list_agent_threads",
+      "message_agent",
+      "send_chat_message",
+      "start_subagent",
+    ]);
+  });
+
+  it("keeps a subagent schedule chat after the parent session is gone", () => {
+    const child = {
+      relayOrigin: {
+        kind: "teams",
+        chatId: "19:dm@thread.v2",
+        to: "19:dm@thread.v2",
+        chat: "Alex",
+      },
+    };
+    const origin = channelOriginForSchedule(child, () => null);
+    assert.equal(origin.kind, "teams");
+    assert.equal(origin.chatId, "19:dm@thread.v2");
+    assert.equal(origin.chat, "Alex");
   });
 
   it("does not take queued files when a progress line is skipped", async () => {
