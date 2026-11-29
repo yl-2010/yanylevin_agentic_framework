@@ -4,7 +4,7 @@
  * The JSON file is what the timer and the dashboard rail read.
  *
  * CLI (Cursor Desktop, no live chat session):
- *   node server/future-agents.js schedule --at <ISO> --prompt "..." --context "..." --workspace jype --email you@example.com --teams-chat <id>
+ *   node server/future-agents.js schedule --at <ISO> --prompt "..." --context "..." --workspace personal --email you@example.com --teams-chat <id>
  *   node server/future-agents.js list
  *   node server/future-agents.js cancel --session <id>
  * The CLI talks to the running server on the local socket. If that

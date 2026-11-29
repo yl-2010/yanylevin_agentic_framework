@@ -397,6 +397,9 @@ describe("role prompts", () => {
     assert.match(SUBAGENT_RULE, /Do not wait until the end for the only mail/);
     assert.match(SUBAGENT_RULE, /You do not send any message out/);
     assert.match(SUBAGENT_RULE, /You reply only with message_agent/);
+    assert.match(SUBAGENT_RULE, /schedule_future_agent/);
+    assert.match(SUBAGENT_RULE, /Do not run future-agents\.js/);
+    assert.match(SUBAGENT_RULE, /private DM stays in personal chat/);
     assert.match(ORCHESTRATOR_RULE, /Do not write the answer and send it yourself/);
     assert.match(ORCHESTRATOR_RULE, /do not send it again/);
     assert.equal(SUBAGENT_RULE.includes("forwarded as-is"), false);

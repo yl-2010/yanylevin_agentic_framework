@@ -1278,6 +1278,30 @@ function originFromSession(session) {
   return { kind: "" };
 }
 
+/**
+ * Chat a future agent should answer in. A subagent does not store the
+ * channel. Walk parent threads until one has Teams, iMessage, or WhatsApp.
+ * The session's own channel wins, so a scheduled run keeps the chat it
+ * was given and does not get replaced by a parent.
+ * @param {object|null|undefined} session
+ * @param {(id: string) => object|null|undefined} [lookup]
+ */
+export function channelOriginForSchedule(session, lookup) {
+  const seen = new Set();
+  let current = session;
+  while (current && typeof current === "object" && !seen.has(current)) {
+    seen.add(current);
+    const origin = originFromSession(current);
+    if (origin.kind) return origin;
+    const parentId = String(current.parentSessionId || "").trim();
+    if (!parentId || typeof lookup !== "function") break;
+    const parent = lookup(parentId);
+    if (!parent || parent === current) break;
+    current = parent;
+  }
+  return { kind: "" };
+}
+
 function canManageFutureAgent(record, session) {
   if (!record || !session) return false;
   if (sessionWorkspace(session) === "jype") return record.workspace === "jype";
@@ -1358,7 +1382,7 @@ function futureAgentTools(sid, session) {
   return {
     schedule_future_agent: {
       description:
-        "Schedule a one-time future agent in this same chat history. Use it whenever the user wants a reminder, a message after something finishes, or anything that has to wait (end of a period, once we're done, send it later). A hint is enough. Pass an ISO time with a timezone offset, the task the future agent should do, and context it cannot re-derive (URLs, who asked, what you already did). The tool copies this session's Teams or iMessage chat. The thread shows up immediately. Do the work that can happen now yourself. Schedule only the part that has to wait.",
+        "Schedule a one-time future agent in this same chat history. Use it whenever the user wants a reminder, a message after something finishes, or anything that has to wait (end of a period, once we're done, send it later). A hint is enough. Pass an ISO time with a timezone offset, the task the future agent should do, and context it cannot re-derive (URLs, who asked, what you already did). The tool copies the Teams or iMessage chat that mentioned you. A subagent has no chat of its own, so the tool uses the orchestrator's chat. A private DM stays in personal history and the later reply goes to that DM. The JYPE group is only when the mention was in that group. Do not run future-agents.js. Do not schedule a second copy into a different chat. The thread shows up immediately. Do the work that can happen now yourself. Schedule only the part that has to wait.",
       inputSchema: {
         type: "object",
         properties: {
@@ -1385,6 +1409,7 @@ function futureAgentTools(sid, session) {
           return "session gone";
         }
         try {
+          const origin = channelOriginForSchedule(session, (id) => sessions.get(id));
           const result = await scheduleFutureAgentLive({
             runAt,
             prompt,
@@ -1392,9 +1417,11 @@ function futureAgentTools(sid, session) {
             workspace: sessionWorkspace(session),
             email: session.email,
             person: usagePerson(session),
-            origin: originFromSession(session),
+            origin,
             ephemeral: shouldPersistChatEphemeral(session) === true,
           });
+          const replyChat =
+            origin.chat || origin.chatId || origin.to || origin.chatJid || "";
           return JSON.stringify({
             ok: true,
             sessionId: result.sessionId,
@@ -1402,6 +1429,8 @@ function futureAgentTools(sid, session) {
             history: result.history,
             title: result.title,
             pending: result.pending,
+            originKind: origin.kind || "",
+            replyChat,
           });
         } catch (err) {
           return err instanceof Error ? err.message : String(err);
@@ -2619,6 +2648,7 @@ export const PERSONAL_SKILL_PATHS = {
   futureAgents: ".cursor/skills/future-agents/SKILL.md",
   gradeWatch: ".cursor/skills/grade-watch/SKILL.md",
   celebration: ".cursor/skills/create-celebration-website/SKILL.md",
+  flightTrack: ".cursor/skills/personal-agent/flight-track.md",
 };
 
 function chatUploadDir(email, workspace, id) {
@@ -2880,6 +2910,7 @@ export function systemPrompt(email, opts = {}) {
     `- Fitness / gym: ${PERSONAL_SKILL_PATHS.fitness}`,
     `- Future agents (schedule a later run): ${PERSONAL_SKILL_PATHS.futureAgents}`,
     `- Grade watch (poll a Canvas assignment until the grade posts): ${PERSONAL_SKILL_PATHS.gradeWatch}`,
+    `- Live flight track (flight number, tail, nearby): ${PERSONAL_SKILL_PATHS.flightTrack}`,
     `- Celebration site: ${PERSONAL_SKILL_PATHS.celebration}`,
     `- Memories / brain: ${PERSONAL_SKILL_PATHS.brain}`,
     "",

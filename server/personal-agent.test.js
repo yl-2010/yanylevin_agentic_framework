@@ -35,6 +35,7 @@ import {
   isUiChatClient,
   shouldPersistChatEphemeral,
   applyScheduledVisibility,
+  channelOriginForSchedule,
   pinEphemeralChatIfUiClient,
   shouldAppendEndOfTurn,
   snapshotMessages,
@@ -1160,6 +1161,54 @@ describe("ephemeral @agent chats", () => {
     assert.equal(session.ephemeralPinned, true);
     assert.equal(session.agentDeferHide, false);
     assert.equal(shouldPersistChatEphemeral(session), false);
+  });
+
+  it("copies the orchestrator chat when a subagent schedules", () => {
+    const dmId = "19:prasham-dm@unq.gbl.spaces";
+    const orchestrator = {
+      teamsOrigin: {
+        chatId: dmId,
+        to: dmId,
+        chat: "Alex",
+        text: "track my dad's flight",
+      },
+    };
+    const subagent = {
+      role: "subagent",
+      parentSessionId: "orch",
+      teamsOrigin: null,
+    };
+    const origin = channelOriginForSchedule(subagent, (id) =>
+      id === "orch" ? orchestrator : null
+    );
+    assert.equal(origin.kind, "teams");
+    assert.equal(origin.chatId, dmId);
+    assert.equal(origin.chat, "Alex");
+
+    const grandchild = { parentSessionId: "sub", teamsOrigin: null };
+    const walked = channelOriginForSchedule(grandchild, (id) => {
+      if (id === "sub") return subagent;
+      if (id === "orch") return orchestrator;
+      return null;
+    });
+    assert.equal(walked.chatId, dmId);
+
+    const own = channelOriginForSchedule(
+      {
+        teamsOrigin: {
+          chatId: "19:group@thread.v2",
+          to: "19:group@thread.v2",
+          chat: "JYPE",
+        },
+        parentSessionId: "orch",
+      },
+      () => orchestrator
+    );
+    assert.equal(own.chatId, "19:group@thread.v2");
+    assert.deepEqual(
+      channelOriginForSchedule({ parentSessionId: "missing" }, () => null),
+      { kind: "" }
+    );
   });
 
   it("lets a scheduled thread hide only when the parent chat hides", () => {

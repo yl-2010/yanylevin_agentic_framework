@@ -38,23 +38,25 @@ Inside a Personal Agent or JYPE chat, call `schedule_future_agent`.
 
 - `runAt`: ISO clock time in America/Los_Angeles, like `2026-10-13T09:35:00-07:00` or `2026-12-01T09:35:00-08:00`. The server keeps that clock time in Pacific if the offset is the other one.
 - `prompt`: the task, in plain words. This is the first user bubble, under the date line.
-- `context`: what the future agent cannot re-derive. The live URL, who asked, what you already finished, and that this turn started in JYPE Teams or an iMessage chat.
+- `context`: what the future agent cannot re-derive. The live URL, who asked, what you already finished, and which chat this came from. A private DM is not the JYPE group.
 
 The tool copies this session's Teams or iMessage chat. You do not pass the chat id. Put the situation in `context` anyway, including the URL and who asked.
 
-The tool returns `runAtLocal`, `sessionId`, and `history` (`jype` or `personal`). Tell them that time in your reply. If `pending` lists another job for the same task, cancel the old one with `cancel_future_agent` instead of making a second thread.
+The tool returns `runAtLocal`, `sessionId`, `history` (`jype` or `personal`), and `replyChat`. Tell them that time in your reply. `replyChat` is the chat the later run answers in. If `pending` lists another job for the same task, cancel the old one with `cancel_future_agent` instead of making a second thread.
+
+A subagent calls the same tool. It does not have its own chat. The server copies the chat that mentioned `@agent`, from the orchestrator. A private Teams DM stays in personal history and the later reply goes to that DM. The JYPE group is only when the mention was in that group. Do not run the CLI from a live turn. Do not schedule a second copy into a different chat. Do not copy a chat id out of this file or out of server code.
 
 On Cursor Desktop, there is no tool. From the repo root:
 
 ```bash
-node server/future-agents.js schedule --at "2026-10-13T09:35:00-07:00" --prompt "Send the link in JYPE Teams." --context "URL https://yanylevin.com/example/. Yan asked in JYPE Teams." --workspace jype --email you@example.com --teams-chat "19:5b03f2304dff426d95ebda79495d479a@thread.v2"
+node server/future-agents.js schedule --at "2026-10-13T09:35:00-07:00" --prompt "Send the link in this Teams chat." --context "URL https://yanylevin.com/example/. Yan asked in this Teams chat." --workspace personal --email you@example.com --teams-chat "19:example-chat@thread.v2"
 node server/future-agents.js list
 node server/future-agents.js cancel --session <id>
 ```
 
-`--workspace` is `jype` or `personal`. `--email` is the signed-in user for this turn. Pass `--teams-chat` or `--imessage-to` when the reply has to leave the app. If the command says the local socket is down, say so. Do not pretend it was scheduled.
+`--workspace` is `jype` or `personal`. `--email` is the signed-in user for this turn. Pass `--teams-chat` or `--imessage-to` only for the chat that actually asked. The id above is an example, not a real chat. If the command says the local socket is down, say so. Do not pretend it was scheduled.
 
-A JYPE agent schedules into JYPE chat history. A personal agent schedules into that person's own history. The future agent gets that same prompt and the same write limits.
+A mention in the JYPE group schedules into JYPE chat history and replies in that group. A private DM, a personal web chat, or an iMessage schedules into that person's own history and replies in that same chat. The future agent gets that same prompt and the same write limits.
 
 ## What time
 
@@ -78,7 +80,7 @@ Send the Spanish MA link in this Teams chat.
 
 You do not write that bubble. The server does. Your `prompt` is the second paragraph. Your `context` is added to its instructions, not shown as a second bubble.
 
-If you were called from JYPE Teams, the future agent replies in that same Teams chat. Intermediate `send_chat_message` lines post there too. Same for iMessage. A web or iOS schedule stays in the app unless the task says to send somewhere.
+The future agent replies in the chat that scheduled it. A private Teams DM replies in that DM. The JYPE group replies in the group only when the mention was in the group. Intermediate `send_chat_message` lines post there too. Same for iMessage. A web or iOS schedule stays in the app unless the task says to send somewhere.
 
 It can schedule another future agent if the task needs a later step.
 
