@@ -50,7 +50,15 @@ export const HOURLY_BY_SLUG = {
   "example-neighbor": FRIEND_HOURLY_LIMIT,
 };
 
+/** No hourly cap, no @agentg daily cap, no Grok ceiling. @agent stays Composer. */
+export const UNCAPPED_GUEST_SLUGS = new Set(["alex-rivera"]);
+
+export function isUncappedGuest(slug) {
+  return UNCAPPED_GUEST_SLUGS.has(String(slug || "").trim());
+}
+
 export function hourlyLimitForSlug(slug) {
+  if (isUncappedGuest(slug)) return Infinity;
   const n = Number(HOURLY_BY_SLUG[String(slug || "")]);
   return n > 0 ? n : HOURLY_LIMIT;
 }
@@ -462,8 +470,9 @@ export async function takeGuestSlot(opts) {
     row.dayKey = day;
     row.grokCount = 0;
   }
+  const uncapped = isUncappedGuest(slug);
   const boosted = exampleImessageBoostActive(slug, platform, now);
-  const hourCap = boosted ? Infinity : hourlyLimitForSlug(slug);
+  const hourCap = boosted || uncapped ? Infinity : hourlyLimitForSlug(slug);
   if (row.hourCount >= hourCap) {
     bag[personKey] = row;
     await saveLimitState(state, path);
@@ -481,7 +490,7 @@ export async function takeGuestSlot(opts) {
     agentgRow.dayKey = day;
     agentgRow.count = 0;
   }
-  if (!boosted && countAgentg && agentgRow.count >= AGENTG_DAILY_LIMIT) {
+  if (!boosted && !uncapped && countAgentg && agentgRow.count >= AGENTG_DAILY_LIMIT) {
     agentgBag[personKey] = agentgRow;
     bag[personKey] = row;
     await saveLimitState(state, path);
@@ -494,10 +503,10 @@ export async function takeGuestSlot(opts) {
     };
   }
 
-  if (!boosted) row.hourCount += 1;
-  const grokCap = Number(GROK_HOURLY[slug]) || 0;
-  let useGrok = boosted;
-  if (!boosted && grokCap > 0 && row.grokCount < grokCap) {
+  if (!boosted && !uncapped) row.hourCount += 1;
+  const grokCap = uncapped ? Infinity : Number(GROK_HOURLY[slug]) || 0;
+  let useGrok = boosted || uncapped;
+  if (!boosted && !uncapped && grokCap > 0 && row.grokCount < grokCap) {
     row.grokCount += 1;
     useGrok = true;
   }
@@ -937,19 +946,22 @@ export async function deliverGuestRateLimit(opts) {
     const chatJid = String(message.chatJid || message.chatId || "").trim();
     if (!chat && !chatJid) return { ok: false, skipped: "no-target" };
     const send = opts.sendWhatsApp || sendWhatsApp;
-    return send({
-      to: chat || chatJid,
-      chat,
-      chatJid,
-      text: applyAgentSentFooter(text, { platform: "whatsapp", chat }),
-    });
+    return noteRateLimitSend(
+      send({
+        to: chat || chatJid,
+        chat,
+        chatJid,
+        text: applyAgentSentFooter(text, { platform: "whatsapp", chat }),
+        serverPost: true,
+      })
+    );
   }
   if (opts.platform === "teams") {
     const origin = normalizeTeamsOrigin(message);
     const chat = String(origin?.chatId || origin?.to || origin?.chat || "").trim();
     if (!chat) return { ok: false, skipped: "no-target" };
     const send = opts.sendTeamsMessage || sendTeamsMessage;
-    return send({ chat, text });
+    return noteRateLimitSend(send({ chat, text, serverPost: true }));
   }
   const origin = normalizeIMessageOrigin(message);
   const to =
@@ -959,9 +971,25 @@ export async function deliverGuestRateLimit(opts) {
   const chatGuid = String(origin?.chatGuid || message.chatGuid || "").trim();
   if (!to && !chatGuid) return { ok: false, skipped: "no-target" };
   const send = opts.sendIMessage || sendIMessage;
-  return send({
-    to: to || chatGuid,
-    text: applyAgentSentFooter(text, origin),
-    chatGuid: chatGuid || undefined,
-  });
+  return noteRateLimitSend(
+    send({
+      to: to || chatGuid,
+      text: applyAgentSentFooter(text, origin),
+      chatGuid: chatGuid || undefined,
+      serverPost: true,
+    })
+  );
+}
+
+/**
+ * The worker refuses a shell send into the calling chat unless serverPost
+ * is set. A refused cap notice used to come back ok:false and get dropped.
+ * @param {Promise<{ ok?: boolean, error?: string, skipped?: string }>} pending
+ */
+async function noteRateLimitSend(pending) {
+  const result = await pending;
+  if (result && result.ok === false && !result.skipped) {
+    console.error("[guest-agent] rate-limit send", result.error || "failed");
+  }
+  return result;
 }

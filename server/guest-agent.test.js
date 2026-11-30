@@ -26,6 +26,8 @@ import {
   guestRunModels,
   hourKey,
   isFriendGuest,
+  isUncappedGuest,
+  hourlyLimitForSlug,
   phonesMatch,
   platformLabel,
   quotaKeyFor,
@@ -274,14 +276,14 @@ describe("guest-agent limits", () => {
     assert.equal(teams.useGrok, true);
   });
 
-  it("gives Alex Grok for every turn in the hour", async () => {
+  it("does not cap Alex on the hour, on Grok, or on @agentg", async () => {
     const dir = await mkdtemp(join(tmpdir(), "guest-limit-"));
     const statePath = join(dir, "limits.json");
-    const cap = GROK_HOURLY["alex-rivera"];
-    assert.equal(cap, FRIEND_HOURLY_LIMIT);
-    for (let i = 0; i < cap; i += 1) {
+    assert.equal(isUncappedGuest("alex-rivera"), true);
+    assert.equal(hourlyLimitForSlug("alex-rivera"), Infinity);
+    for (let i = 0; i < FRIEND_HOURLY_LIMIT + 5; i += 1) {
       const slot = await takeGuestSlot({
-        platform: "imessage",
+        platform: "teams",
         personKey: "alex-rivera",
         slug: "alex-rivera",
         now: FIVE_PM,
@@ -290,23 +292,19 @@ describe("guest-agent limits", () => {
       assert.equal(slot.overHourly, false);
       assert.equal(slot.useGrok, true);
     }
-    const blocked = await takeGuestSlot({
-      platform: "imessage",
-      personKey: "alex-rivera",
-      slug: "alex-rivera",
-      now: FIVE_PM,
-      statePath,
-    });
-    assert.equal(blocked.overHourly, true);
-    const nextHour = await takeGuestSlot({
-      platform: "imessage",
-      personKey: "alex-rivera",
-      slug: "alex-rivera",
-      now: SIX_PM,
-      statePath,
-    });
-    assert.equal(nextHour.overHourly, false);
-    assert.equal(nextHour.useGrok, true);
+    for (let i = 0; i < AGENTG_DAILY_LIMIT + 2; i += 1) {
+      const slot = await takeGuestSlot({
+        platform: "imessage",
+        personKey: "alex-rivera",
+        slug: "alex-rivera",
+        now: FIVE_PM,
+        statePath,
+        agentg: true,
+      });
+      assert.equal(slot.overHourly, false);
+      assert.equal(slot.overDaily, false);
+      assert.equal(slot.useGrok, true);
+    }
   });
 
   it("gives Example Friend and Example Neighbor Grok for half the hourly cap", async () => {
@@ -349,28 +347,30 @@ describe("guest-agent limits", () => {
     assert.equal(GUEST_FRIEND_COMPOSER_SPEC.params[0].value, "false");
   });
 
-  it("gives Alex, Example Friend, and Example Neighbor 20 turns per clock hour", async () => {
+  it("gives Example Friend and Example Neighbor 20 turns per clock hour", async () => {
     const dir = await mkdtemp(join(tmpdir(), "guest-limit-"));
     const statePath = join(dir, "limits.json");
     assert.equal(FRIEND_HOURLY_LIMIT, 20);
-    for (let i = 0; i < FRIEND_HOURLY_LIMIT; i += 1) {
-      const slot = await takeGuestSlot({
+    for (const slug of ["example-friend", "example-neighbor"]) {
+      for (let i = 0; i < FRIEND_HOURLY_LIMIT; i += 1) {
+        const slot = await takeGuestSlot({
+          platform: "imessage",
+          personKey: slug,
+          slug,
+          now: FIVE_PM,
+          statePath,
+        });
+        assert.equal(slot.overHourly, false);
+      }
+      const blocked = await takeGuestSlot({
         platform: "imessage",
-        personKey: "alex-rivera",
-        slug: "alex-rivera",
+        personKey: slug,
+        slug,
         now: FIVE_PM,
         statePath,
       });
-      assert.equal(slot.overHourly, false);
+      assert.equal(blocked.overHourly, true);
     }
-    const blocked = await takeGuestSlot({
-      platform: "imessage",
-      personKey: "alex-rivera",
-      slug: "alex-rivera",
-      now: FIVE_PM,
-      statePath,
-    });
-    assert.equal(blocked.overHourly, true);
   });
 
   it("keeps Fast off on Grok and Composer for the three friends", () => {
@@ -473,6 +473,38 @@ describe("evaluateGuestMention", () => {
       }),
       "From Alex on iMessage:\n\n@agent is yan free this afternoon"
     );
+  });
+
+  it("keeps Teams @agent on Composer for Alex with no cap, and @agentg on Grok", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "guest-eval-"));
+    const statePath = join(dir, "limits.json");
+    const base = {
+      platform: "teams",
+      message: {
+        fromMe: false,
+        from: "Alex Rivera",
+        fromEmail: "friend@school.example",
+        chat: "Alex Rivera",
+        chatId: "19:prasham",
+        chatType: "oneOnOne",
+        text: "@agent hi",
+      },
+      people: PEOPLE,
+      now: FIVE_PM,
+      statePath,
+    };
+    for (let i = 0; i < FRIEND_HOURLY_LIMIT + 3; i += 1) {
+      const decision = await evaluateGuestMention(base);
+      assert.equal(decision.action, "start");
+      assert.equal(decision.caller.model.id, "composer-2.5");
+    }
+    const grok = await evaluateGuestMention({
+      ...base,
+      message: { ...base.message, text: "@agentg hi" },
+    });
+    assert.equal(grok.action, "start");
+    assert.equal(grok.caller.model.id, "grok-4.7");
+    assert.equal(grok.caller.forceGrok, true);
   });
 
   it("uses Composer for Example Friend after half the hourly Grok cap", async () => {
@@ -918,6 +950,30 @@ describe("evaluateGuestMention", () => {
     assert.match(sent[0].text, /hourly rate limit/);
     assert.match(sent[0].text, /Sent by Yan's Personal Agent/);
     assert.equal(sent[0].chatGuid, "guid-1");
+    assert.equal(sent[0].serverPost, true);
+  });
+
+  it("posts a Teams rate-limit text with serverPost so the worker does not swallow it", async () => {
+    /** @type {object[]} */
+    const sent = [];
+    const { deliverGuestRateLimit } = await import("./guest-agent.js");
+    const result = await deliverGuestRateLimit({
+      platform: "teams",
+      message: {
+        chat: "Alex Rivera",
+        chatId: "19:prasham@unq.gbl.spaces",
+        text: "@agent hi",
+      },
+      text: "Your hourly rate limit has been reached. Try again at 1:00 PM.",
+      sendTeamsMessage: async (opts) => {
+        sent.push(opts);
+        return { ok: true };
+      },
+    });
+    assert.equal(result.ok, true);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].serverPost, true);
+    assert.equal(sent[0].chat, "19:prasham@unq.gbl.spaces");
   });
 
   it("gives JYPE thread members unlimited Grok and skips the hourly cap", async () => {
