@@ -330,23 +330,30 @@ export function orchestratorChatName(chatName, group) {
   return name;
 }
 
+/** Marks an @agentg orchestrator. Sits in the title body, before the chat name. */
+export const ORCHESTRATOR_GROK_MARK = "[grok] ";
+
 /**
  * List title for a mention orchestrator. The platform stays on the end
- * even when the chat name is long.
+ * even when the chat name is long. agentg and grok insert [grok] so that
+ * thread is not the same line as the @agent orchestrator for the same chat.
  * @param {unknown} platform
  * @param {{ chat?: string, chatId?: string, to?: string, chatGuid?: string }|null|undefined} origin
+ * @param {unknown} [kind]
  */
-export function orchestratorListTitle(platform, origin) {
+export function orchestratorListTitle(platform, origin, kind) {
   const plat = String(platform || "").trim().toLowerCase();
   const label = ORCHESTRATOR_PLATFORM_LABEL[plat] || "iMessage";
   const suffix = ` (${label})`;
+  const rawKind = String(kind || "").trim().toLowerCase();
+  const mark = rawKind === "agentg" || rawKind === "grok" ? ORCHESTRATOR_GROK_MARK : "";
   const group = channelOriginIsGroup(plat, origin);
   const named = normalizeChatTitle(
     orchestratorChatName(origin?.chat || origin?.to || "", group)
   );
-  const room = Math.max(1, TITLE_MAX - suffix.length);
+  const room = Math.max(1, TITLE_MAX - suffix.length - mark.length);
   const bare = clampChatTitle(named, room) || "Chat";
-  return `${ORCHESTRATOR_TITLE_PREFIX}${bare}${suffix}`;
+  return `${ORCHESTRATOR_TITLE_PREFIX}${mark}${bare}${suffix}`;
 }
 
 /**

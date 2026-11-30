@@ -36,6 +36,7 @@ import {
   sanitizeChatVisibility,
   ORCHESTRATOR_TITLE_PREFIX,
   SUBAGENT_TITLE_PREFIX,
+  ORCHESTRATOR_GROK_MARK,
   orchestratorListTitle,
   withRoleTitlePrefix,
   sanitizeChatEphemeral,
@@ -1216,6 +1217,43 @@ describe("titles", () => {
     assert.ok(long.startsWith("Orchestrator: "));
     assert.ok(long.endsWith(" (iMessage)"));
     assert.ok(long.slice("Orchestrator: ".length).length <= 40);
+    assert.equal(
+      orchestratorListTitle(
+        "teams",
+        {
+          chat: "Alex Rivera",
+          chatId:
+            "19:1a7f4ac6-5273-47eb-8101-1a26d6d3a236_4e03777e-4fc0-4313-bbd4-158aff3fbcee@unq.gbl.spaces",
+        },
+        "agentg"
+      ),
+      "Orchestrator: [grok] Alex (Teams)"
+    );
+    assert.equal(
+      orchestratorListTitle(
+        "imessage",
+        {
+          chat: "JYPE",
+          chatId: "chat959093724978724799",
+          chatGuid: "any;+;chat959093724978724799",
+        },
+        "grok"
+      ),
+      "Orchestrator: [grok] JYPE (iMessage)"
+    );
+    assert.equal(ORCHESTRATOR_GROK_MARK, "[grok] ");
+    const grokLong = orchestratorListTitle(
+      "imessage",
+      {
+        chat: "The International Society of Very Long Group Names Indeed",
+        chatGuid: "any;+;chat1",
+      },
+      "agentg"
+    );
+    assert.ok(grokLong.startsWith("Orchestrator: [grok] "));
+    assert.ok(grokLong.endsWith(" (iMessage)"));
+    assert.ok(grokLong.slice("Orchestrator: ".length).length <= 40);
+    assert.equal(sanitizeChatTitle(grokLong), grokLong);
   });
 
   it("treats only explicit true as ephemeral", () => {

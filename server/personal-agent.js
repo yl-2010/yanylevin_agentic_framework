@@ -4032,7 +4032,7 @@ async function routeChannelMention(platform, message) {
     if (key) session.orchestratorKey = key;
     await ensureCursorAgent(session, guestTurnModelSpec(session, false));
   }
-  session.listTitle = orchestratorListTitle(platform, origin);
+  session.listTitle = orchestratorListTitle(platform, origin, kind);
   session.forceListTitle = true;
 
   if (teams) session.teamsOrigin = origin;
