@@ -260,11 +260,13 @@ describe("Personal Agent models", () => {
 describe("Personal Agent system prompt", () => {
   it("stays slim and points at on-demand files instead of dumping recipes", () => {
     const prompt = systemPrompt(YAN);
-    assert.ok(prompt.length < 10608, `prompt length ${prompt.length}`);
+    assert.ok(prompt.length < 10808, `prompt length ${prompt.length}`);
     assert.match(prompt, /Personal Agent/);
     assert.match(prompt, /schedule_future_agent/);
     assert.ok(prompt.includes(PERSONAL_SKILL_PATHS.futureAgents));
-    assert.ok(prompt.includes(PERSONAL_SKILL_PATHS.celebration));
+    assert.ok(prompt.includes(PERSONAL_SKILL_PATHS.funSite));
+    assert.ok(prompt.includes(PERSONAL_SKILL_PATHS.webpage));
+    assert.match(prompt, /A joke or for-fun site gets its own theme/);
     assert.match(prompt, /Do not preload other skills/);
     assert.ok(prompt.includes(UNSLOP_SKILL_PATH));
     assert.ok(prompt.includes(FOUR11_SKILL_PATH));
@@ -318,7 +320,7 @@ describe("Personal Agent system prompt", () => {
     assert.match(prompt, /images has no pixels/);
     assert.match(prompt, /existing Word, Excel, or PowerPoint/);
     assert.match(prompt, /School Outlook still cannot send/);
-    assert.ok(prompt.length < 10608, `prompt length ${prompt.length}`);
+    assert.ok(prompt.length < 10808, `prompt length ${prompt.length}`);
     assert.ok(prompt.includes(PERSONAL_SKILL_PATHS.chats));
     assert.ok(prompt.includes(PERSONAL_SKILL_PATHS.location));
     assert.ok(prompt.includes(PERSONAL_SKILL_PATHS.lifeState));
@@ -385,7 +387,9 @@ describe("Personal Agent system prompt", () => {
     assert.ok(prompt.includes(PERSONAL_SKILL_PATHS.passwords));
     assert.match(prompt, /schedule_future_agent/);
     assert.ok(prompt.includes(PERSONAL_SKILL_PATHS.futureAgents));
-    assert.ok(prompt.includes(PERSONAL_SKILL_PATHS.celebration));
+    assert.ok(prompt.includes(PERSONAL_SKILL_PATHS.funSite));
+    assert.ok(prompt.includes(PERSONAL_SKILL_PATHS.webpage));
+    assert.match(prompt, /A joke or for-fun site gets its own theme/);
   });
 
 

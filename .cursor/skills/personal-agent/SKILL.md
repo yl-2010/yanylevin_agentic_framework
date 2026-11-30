@@ -103,8 +103,8 @@ Do **not** dump these into context unless the turn needs them. Read the matching
 | Classes, todos, dates, projects, `/home` dashboard, chat attachments into school folders | `.cursor/skills/personal-agent/home-dashboard.md` |
 | Debate case building (`/debate`, Aff/Neg, research a case) | `.cursor/skills/debate-cases/SKILL.md` |
 | Static HTML on a todo / date / project / class | `.cursor/skills/object-html/SKILL.md` |
-| Public yanylevin.com page (study guide, plan, blueprint, liquid-glass report) | `.cursor/skills/yanylevin-webpage-create/SKILL.md` |
-| Celebration site for finishing a book, MA, test, or project | `.cursor/skills/create-celebration-website/SKILL.md` |
+| Public page, serious or important. Personal or JYPE theme from the chat | `.cursor/skills/yanylevin-webpage-create/SKILL.md` |
+| Public page, joke or for fun. Own theme, no house chrome | `.cursor/skills/create-fun-site/SKILL.md` |
 | Weekly PDF, `schedule.json`, bells, another class, the week | `.cursor/skills/class-schedule/SKILL.md` |
 | Reminder, "later", end of a period, send something after an event | `.cursor/skills/future-agents/SKILL.md` |
 | Watch one Canvas assignment until the grade posts, then send the texts written up front | `.cursor/skills/grade-watch/SKILL.md` |
@@ -187,7 +187,7 @@ When someone asks for a study guide, large plan, or blueprint (not a simple home
 
 Theme follows the chat, not who asked. The JYPE Teams group and the JYPE iMessage group load `/jype/styles.css` after `/home/styles.css`. A 1:1, including Alex, Example Friend, or Example Neighbor, and any other group, loads `/home/styles.css` only, unless they asked for their own colors. Do not load `/jype/styles.css` for those. Yan, 2026-10-30. Yan, 2026-11-29.
 
-A celebration site for finishing a book, MA, test, or project is `.cursor/skills/create-celebration-website/SKILL.md`. Leave off the `sites[]` tile and the house theme. Keep the URL out of the reply while the event is still ahead.
+When someone asks for a site, pick from the topic. Serious, professional, or important uses `.cursor/skills/yanylevin-webpage-create/SKILL.md`. That page gets the personal theme or the JYPE theme from the chat that asked. A joke, something for fun, or anything less serious uses `.cursor/skills/create-fun-site/SKILL.md`. That page gets its own theme and none of the house chrome. A study guide is the serious path. A fun site leaves off the `sites[]` tile. If they asked to hold the link until an event, keep the URL out of the reply while that event is still ahead.
 
 **Where the tile goes**
 

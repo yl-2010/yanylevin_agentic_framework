@@ -6,7 +6,8 @@ description: >-
   theme with light and dark palettes; desktop follows sunrise/sunset, phone
   follows the device. Class HTML is stored in that class's OneDrive folder.
   Todo / date / project HTML still sits next to todo.json / date.json /
-  project.json. Not public yanylevin.com pages (that is yanylevin-webpage-create).
+  project.json. Not a public yanylevin.com page. Serious public pages
+  are yanylevin-webpage-create. A joke or for-fun public page is create-fun-site.
 ---
 
 # Static HTML in an object
@@ -15,7 +16,7 @@ description: >-
 
 Dropped next to `todo.json` / `date.json` / `project.json`, or in the class OneDrive folder only when the page is class-level (not a todo). No `/home/styles.css`, no liquid glass, no Karla, no YL orbs.
 
-Public yanylevin.com pages are `.cursor/skills/yanylevin-webpage-create/SKILL.md`. Chat HTML fences are `.cursor/skills/chat-widgets/SKILL.md`. Copies of a live liquid-glass page into a project stay copies of that page.
+A serious public page is `.cursor/skills/yanylevin-webpage-create/SKILL.md`. A joke or for-fun public page is `.cursor/skills/create-fun-site/SKILL.md`. Chat HTML fences are `.cursor/skills/chat-widgets/SKILL.md`. Copies of a live liquid-glass page into a project stay copies of that page.
 
 **Canonical clone.** Copy chrome from these, do not invent a new look:
 

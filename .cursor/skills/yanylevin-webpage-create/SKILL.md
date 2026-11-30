@@ -1,15 +1,19 @@
 ---
 name: yanylevin-webpage-create
 description: >-
-  Create a static liquid-glass page on yanylevin.com from a URL the user
-  gives (folder + index.html, site chrome, wiggly .sheet cards). Use when
-  the user asks for a page at yanylevin.com/..., a liquid-glass report, or
-  a site that should match privacy / dashboard chrome.
+  Create a static liquid-glass page on yanylevin.com for a professional,
+  serious, or important topic. Theme is the personal yanylevin theme or
+  the JYPE theme, chosen from the chat that asked. Use for a study guide,
+  a plan, a report, a liquid-glass page, or a site that should match
+  privacy / dashboard chrome. A joke, something for
+  fun, or a topic that is not serious uses create-fun-site instead.
 ---
 
 # Create a yanylevin.com page
 
-HTML dropped on a todo, date, project, or class is `.cursor/skills/object-html/SKILL.md` (one standalone file, no site chrome). This skill is public yanylevin.com pages only.
+HTML dropped on a todo, date, project, or class is `.cursor/skills/object-html/SKILL.md` (one standalone file, no site chrome). This skill is public yanylevin.com pages for a serious, professional, or important topic.
+
+A joke, something for fun, a gag, a celebration, or any page that is not serious is `.cursor/skills/create-fun-site/SKILL.md`. That page gets its own theme and none of this chrome. They named the look, so follow that. "Make it look like nothing else" on a study guide still uses the fun skill. "Make it a normal page" on a joke still uses this one.
 
 Do not edit the homepage, `index.html` at the repo root, or the home, fitness, dashboard, or debate chrome unless Yan asked. A guest `@agent` does not get those files. This skill makes a new folder.
 
@@ -85,7 +89,7 @@ Every page needs:
 
 Do not paste the bottom dock or the chat circle into the page. `theme-orb.js` adds both when the Google session is `you@example.com`. Logged-out visitors and every other account keep the top two corners only.
 
-The bottom-left shape is the usage / home / dashboard L. The bottom-right shape is the agent chat circle. That chat is the personal agent, and the JYPE agent on `/jype/`. Pages that already have `#app-dock` or `#home-chat` keep those. Celebration sites stay off this chrome. Object HTML stays off it too.
+The bottom-left shape is the usage / home / dashboard L. The bottom-right shape is the agent chat circle. That chat is the personal agent, and the JYPE agent on `/jype/`. Pages that already have `#app-dock` or `#home-chat` keep those. Fun sites stay off this chrome. Object HTML stays off it too.
 
 Skeleton (keep the YL path exactly):
 

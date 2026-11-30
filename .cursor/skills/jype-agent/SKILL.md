@@ -50,7 +50,7 @@ The JYPE Teams chat is one room. Yan, Alex, Example Friend, and Example Neighbor
 
 Study guides and big plans: `.cursor/skills/yanylevin-webpage-create/SKILL.md`. A page made from the JYPE Teams group, the JYPE iMessage group, or `/jype` loads `/jype/styles.css` and uses `var(--accent)`, never a typed red, so a JYPE color change in `brand/palette.mjs` reaches every one. A 1:1, including from Alex, Example Friend, or Example Neighbor, loads `/home/styles.css` only, unless they asked for their own colors. The top YL squircle and theme circle are enough in the HTML. When Yan is signed in with his Google account, `theme-orb.js` adds the bottom-left site dock and the bottom-right chat circle. Do not paste those into the page. Dashboard JSON and tiles: `.cursor/skills/personal-agent/home-dashboard.md` (JYPE paragraph). Object HTML in the grade folder: `.cursor/skills/object-html/SKILL.md`.
 
-A celebration site for finishing a book, MA, test, or project is `.cursor/skills/create-celebration-website/SKILL.md`. Leave off `sites[]`, the notes hub, and the house theme. Keep the URL out of the reply while the event is still ahead. Schedule the link send only when that skill can name the end time.
+A joke, something for fun, or any page that is not serious is `.cursor/skills/create-fun-site/SKILL.md`. Own theme, no house chrome, no `sites[]` tile, no notes hub. A serious or important page stays on the webpage skill above, personal or JYPE from the chat. If they asked to hold the link until an event, keep the URL out of the reply while that event is still ahead. Schedule the link send only when the fun-site skill can name the end time.
 
 ## Unfinished @agent
 
