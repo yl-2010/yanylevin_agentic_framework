@@ -498,16 +498,6 @@
       .yan-chat.has-input-text {
         --lg-read-blur: 20px;
       }
-      /* The refraction filter on ::after does not frost the center. The tint
-         layer carries the same 20px blur the private composer uses. */
-      .yan-chat.has-input-text .yan-chat-pill.corner::before {
-        backdrop-filter: blur(20px) saturate(1.5);
-        -webkit-backdrop-filter: blur(20px) saturate(1.5);
-      }
-      .yan-chat.has-input-text .yan-chat-pill.corner.lg-fallback::before {
-        backdrop-filter: none;
-        -webkit-backdrop-filter: none;
-      }
       @media (prefers-reduced-motion: no-preference) {
         .yan-chat {
           transition: --lg-read-blur 0.4s var(--ease), --lg-panel-blur 0.4s var(--ease);
@@ -762,20 +752,12 @@
         overflow: hidden;
         background: transparent;
         box-shadow: 0 4px var(--lg-outer-shadow-blur) var(--lg-outer-shadow);
-      }
-      /* Frost lives on the tint layer. A backdrop-filter on the bubble itself
-         stays sharp once the bubble sits inside the panel. */
-      .yan-chat-bubble::before {
         backdrop-filter: blur(22px) saturate(1.4);
         -webkit-backdrop-filter: blur(22px) saturate(1.4);
       }
       .yan-chat-bubble.lg-fallback {
         backdrop-filter: blur(22px) saturate(1.5);
         -webkit-backdrop-filter: blur(22px) saturate(1.5);
-      }
-      .yan-chat-bubble.lg-fallback::before {
-        backdrop-filter: none;
-        -webkit-backdrop-filter: none;
       }
       html[data-resolved-theme="dark"] .yan-chat-bubble {
         --lg-tint-opacity: 0.5;

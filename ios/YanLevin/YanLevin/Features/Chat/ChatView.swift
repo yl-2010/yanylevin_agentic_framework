@@ -155,6 +155,23 @@ struct ChatView: View {
         auth.hasFullAccess && backend == .educationAgent
     }
 
+    /// A named thread uses its list title. A new chat stays "Personal Agent"
+    /// or "JYPE" until the server writes one.
+    private var chatNavigationTitle: String {
+        if !usesEducation { return "Chat about Yan" }
+        if let title = openChatListTitle { return title }
+        return educationFocus.isJype ? "JYPE" : "Personal Agent"
+    }
+
+    private var openChatListTitle: String? {
+        guard let sid = educationStore.agentSessionId, !sid.isEmpty else { return nil }
+        guard let row = educationStore.chatHistory.first(where: { $0.sessionId == sid }) else {
+            return nil
+        }
+        let title = (row.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? nil : title
+    }
+
     /// JYPE tints chat. Debate stays on the personal agent (standard orange).
     private var palette: YLPalette {
         usesEducation && educationFocus.isJype ? .jype : .standard
@@ -351,11 +368,7 @@ struct ChatView: View {
             }
             .ylPageBackground()
             .ylBusyHaptics(isBusy)
-            .navigationTitle(
-                usesEducation
-                    ? (educationFocus.isJype ? "JYPE" : "Personal Agent")
-                    : "Chat about Yan"
-            )
+            .navigationTitle(chatNavigationTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if auth.hasFullAccess {
