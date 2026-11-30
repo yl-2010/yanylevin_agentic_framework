@@ -508,6 +508,7 @@ struct AgentChatWireMessage: Decodable {
     let queueId: String?
     let widgets: [ChatWidget]?
     let files: [ChatMessageFile]?
+    let mailFrom: String?
 }
 
 struct AgentInterruptQueuedBody: Encodable {
@@ -856,6 +857,9 @@ final class EducationStore: ObservableObject {
                 {
                     row["files"] = obj
                 }
+                if let mailFrom = msg.mailFrom, !mailFrom.isEmpty {
+                    row["mailFrom"] = mailFrom
+                }
                 return row
             },
         ]
@@ -887,13 +891,15 @@ final class EducationStore: ObservableObject {
                 return nil
             }
             let queueId = row.queueId?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let mailFrom = row.mailFrom?.trimmingCharacters(in: .whitespacesAndNewlines)
             return ChatMessage(
                 role: role,
                 content: row.content ?? "",
                 queued: row.queued == true,
                 queueId: (queueId?.isEmpty == false) ? queueId : nil,
                 widgets: row.widgets ?? [],
-                files: row.files ?? []
+                files: row.files ?? [],
+                mailFrom: (mailFrom?.isEmpty == false) ? mailFrom : nil
             )
         }
         // Keep SwiftUI identities stable across poll/SSE snapshots so MapKit

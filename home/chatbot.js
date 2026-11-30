@@ -287,6 +287,11 @@
     return { text, files };
   }
 
+  /** Session id when another agent mailed this bubble. Empty when the person typed it. */
+  function agentMailId(msg) {
+    return String(msg && msg.mailFrom ? msg.mailFrom : "").trim();
+  }
+
   function isRasterImageName(name) {
     return /\.(png|jpe?g|gif|webp|heic|avif)$/i.test(String(name || ""));
   }
@@ -2262,6 +2267,7 @@
       content: shown.text,
       files: shown.files.map((f) => f.name),
       widgets: msg.widgets || null,
+      mailFrom: agentMailId(msg),
     });
   }
 
@@ -2277,6 +2283,7 @@
           pending: Boolean(m.pending),
           queueId: m.queued && m.queueId ? String(m.queueId) : "",
           widgets: m.widgets || null,
+          mailFrom: agentMailId(m),
         };
       })
     );
@@ -2373,18 +2380,19 @@
   }
 
   function buildTurn(msg, msgIndex) {
+    const mailed = Boolean(agentMailId(msg));
     const turn = document.createElement("div");
-    turn.className = `yan-chat-turn yan-chat-turn--${msg.role}`;
+    turn.className = `yan-chat-turn yan-chat-turn--${msg.role}${mailed ? " yan-chat-turn--mail" : ""}`;
     turn.dataset.reuseKey = messageReuseKey(msg);
     syncQueuedTurn(turn, msg);
     if (msg.role === "user") appendSentFileTiles(turn, msg);
     const text = presentMessage(msg).text;
     if (text.trim()) {
       const el = document.createElement("div");
-      el.className = `yan-chat-bubble yan-chat-bubble--${msg.role}`;
+      el.className = `yan-chat-bubble yan-chat-bubble--${msg.role}${mailed ? " yan-chat-bubble--mail" : ""}`;
       el.dataset.liquidGlass = "rounded";
       el.dataset.filterId = `lg-home-chat-b-${++bubbleSeq}`;
-      if (msg.role === "assistant") {
+      if (msg.role === "assistant" || mailed) {
         el.classList.add("md-body");
         const api = window.YLMarkdown;
         el.innerHTML =
@@ -2513,10 +2521,14 @@
 
   function lastUserBubble() {
     if (!messagesEl) return null;
-    const turns = messagesEl.querySelectorAll(":scope > .yan-chat-turn--user");
+    const turns = messagesEl.querySelectorAll(
+      ":scope > .yan-chat-turn--user:not(.yan-chat-turn--mail)"
+    );
     const turn = turns[turns.length - 1];
-    if (turn) return turn.querySelector(".yan-chat-bubble--user");
-    const bubbles = messagesEl.querySelectorAll(":scope > .yan-chat-bubble--user");
+    if (turn) return turn.querySelector(".yan-chat-bubble--user:not(.yan-chat-bubble--mail)");
+    const bubbles = messagesEl.querySelectorAll(
+      ":scope > .yan-chat-bubble--user:not(.yan-chat-bubble--mail)"
+    );
     return bubbles[bubbles.length - 1] || null;
   }
 
@@ -2603,6 +2615,8 @@
         if (Array.isArray(m.widgets) && m.widgets.length) out.widgets = m.widgets;
         const files = normalizeMessageFiles(m.files);
         if (files.length) out.files = files;
+        const mailFrom = agentMailId(m);
+        if (mailFrom) out.mailFrom = mailFrom;
         return out;
       });
     // Sends the server has not accepted yet stay at the end. The SSE "running"
@@ -2618,6 +2632,7 @@
           i >= base &&
           !claimed.has(i) &&
           m.role === "user" &&
+          !agentMailId(m) &&
           String(m.content || "").trim() === text
       );
       if (at >= 0) claimed.add(at);
@@ -3686,6 +3701,8 @@
           if (m.queued && m.queueId) out.queueId = String(m.queueId);
           const files = normalizeMessageFiles(m.files);
           if (files.length) out.files = files;
+          const mailFrom = agentMailId(m);
+          if (mailFrom) out.mailFrom = mailFrom;
           return out;
         });
       preferPanel = Boolean(local.preferPanel) || messages.length > 0;

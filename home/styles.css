@@ -2662,6 +2662,22 @@ html[data-resolved-theme="dark"] .yan-chat-bubble--user {
 html[data-resolved-theme="light"] .yan-chat-bubble--user {
   --chat-bubble-tint: color-mix(in srgb, var(--chat-orange) 16%, transparent);
 }
+/* Another agent's mail. Left side, page accent. The right side stays the person's own messages. */
+.yan-chat-bubble--user.yan-chat-bubble--mail {
+  --chat-bubble-tint: color-mix(in srgb, var(--accent) 16%, transparent);
+  align-self: flex-start;
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-resolved-theme="light"]) .yan-chat-bubble--user.yan-chat-bubble--mail {
+    --chat-bubble-tint: color-mix(in srgb, var(--accent) 26%, transparent);
+  }
+}
+html[data-resolved-theme="dark"] .yan-chat-bubble--user.yan-chat-bubble--mail {
+  --chat-bubble-tint: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+html[data-resolved-theme="light"] .yan-chat-bubble--user.yan-chat-bubble--mail {
+  --chat-bubble-tint: color-mix(in srgb, var(--accent) 16%, transparent);
+}
 @media (min-width: 901px) {
   .yan-chat-bubble {
     max-width: calc(100% - 120px);
@@ -2694,6 +2710,14 @@ html[data-resolved-theme="light"] .yan-chat-bubble--user {
 .yan-chat-turn--user {
   align-self: flex-end;
   align-items: flex-end;
+}
+.yan-chat-turn--user.yan-chat-turn--mail {
+  align-self: flex-start;
+  align-items: flex-start;
+}
+.yan-chat-turn--mail .yan-chat-msg-files {
+  justify-content: flex-start;
+  align-self: flex-start;
 }
 @media (min-width: 901px) {
   .yan-chat-turn,

@@ -87,8 +87,15 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     var widgets: [ChatWidget] = []
     /// Files attached to this user message. Tiles sit above the text.
     var files: [ChatMessageFile] = []
+    /// Session that mailed this bubble. Empty when the person typed it.
+    var mailFrom: String? = nil
     /// Local send the server has not accepted yet. Never persisted.
     var pending: Bool = false
+
+    /// Another agent's mail. The person's own messages are the right-side bubbles.
+    var isAgentMail: Bool {
+        role == "user" && !(mailFrom ?? "").isEmpty
+    }
 
     var bubbleText: String {
         var text = ChatFileTag.split(content).text
@@ -104,7 +111,7 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case role, content, queued, queueId, widgets, files
+        case role, content, queued, queueId, widgets, files, mailFrom
     }
 
     init(
@@ -114,6 +121,7 @@ struct ChatMessage: Identifiable, Equatable, Codable {
         queueId: String? = nil,
         widgets: [ChatWidget] = [],
         files: [ChatMessageFile] = [],
+        mailFrom: String? = nil,
         pending: Bool = false
     ) {
         self.role = role
@@ -122,6 +130,8 @@ struct ChatMessage: Identifiable, Equatable, Codable {
         self.queueId = queueId
         self.widgets = widgets
         self.files = files
+        let trimmedMail = mailFrom?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.mailFrom = (trimmedMail?.isEmpty == false) ? trimmedMail : nil
         self.pending = pending
     }
 
@@ -134,6 +144,9 @@ struct ChatMessage: Identifiable, Equatable, Codable {
         queueId = (rawQueueId?.isEmpty == false) ? rawQueueId : nil
         widgets = try c.decodeIfPresent([ChatWidget].self, forKey: .widgets) ?? []
         files = try c.decodeIfPresent([ChatMessageFile].self, forKey: .files) ?? []
+        let rawMail = try c.decodeIfPresent(String.self, forKey: .mailFrom)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        mailFrom = (rawMail?.isEmpty == false) ? rawMail : nil
     }
 
     func encode(to encoder: Encoder) throws {
@@ -146,6 +159,9 @@ struct ChatMessage: Identifiable, Equatable, Codable {
         }
         if !widgets.isEmpty { try c.encode(widgets, forKey: .widgets) }
         if !files.isEmpty { try c.encode(files, forKey: .files) }
+        if let mailFrom, !mailFrom.isEmpty {
+            try c.encode(mailFrom, forKey: .mailFrom)
+        }
     }
 }
 

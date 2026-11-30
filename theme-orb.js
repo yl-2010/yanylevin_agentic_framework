@@ -464,7 +464,7 @@
       ["https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/katex.min.js", ""],
       ["/home/markdown.js?v=katex-2", ""],
       ["/js/chat-orb.js?v=2", "module"],
-      ["/home/chatbot.js?v=orb-after-send", ""],
+      ["/home/chatbot.js?v=agent-mail-side", ""],
     ];
     if (!document.querySelector("link[href*='katex.min.css']")) {
       const link = document.createElement("link");

@@ -2167,14 +2167,16 @@ private struct ChatBubbleView: View, Equatable {
     }
 
     var body: some View {
-        let isUser = msg.role == "user"
-        let sendTint = YLTheme.chatSend(colorScheme, palette: palette)
-            .opacity(colorScheme == .dark ? 0.26 : 0.16)
+        let fromMe = msg.role == "user" && !msg.isAgentMail
+        let wash = (colorScheme == .dark ? 0.26 : 0.16)
+        let bubbleTint: Color? = fromMe
+            ? YLTheme.chatSend(colorScheme, palette: palette).opacity(wash)
+            : (msg.isAgentMail ? YLTheme.accent(colorScheme, palette: palette).opacity(wash) : nil)
         let bubbleText = msg.bubbleText
         let copyable = !bubbleText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let sentFiles = isUser ? msg.displayFiles : []
-        let showWidgets = usesEducation && !isUser && !msg.widgets.isEmpty
-        return VStack(alignment: isUser ? .trailing : .leading, spacing: sentFiles.isEmpty ? 0 : 8) {
+        let sentFiles = msg.role == "user" ? msg.displayFiles : []
+        let showWidgets = usesEducation && msg.role != "user" && !msg.widgets.isEmpty
+        return VStack(alignment: fromMe ? .trailing : .leading, spacing: sentFiles.isEmpty ? 0 : 8) {
             if !sentFiles.isEmpty {
                 TrailingFileWrap(spacing: 8) {
                     ForEach(Array(sentFiles.enumerated()), id: \.offset) { _, file in
@@ -2187,10 +2189,10 @@ private struct ChatBubbleView: View, Equatable {
             }
             if copyable {
             HStack {
-                if isUser { Spacer(minLength: isWide ? 120 : 40) }
+                if fromMe { Spacer(minLength: isWide ? 120 : 40) }
                 if copyable {
                     Group {
-                        if usesEducation && !isUser {
+                        if usesEducation && !fromMe {
                             YLMarkdownText(source: bubbleText, scheme: colorScheme, palette: palette)
                                 .equatable()
                         } else {
@@ -2202,7 +2204,7 @@ private struct ChatBubbleView: View, Equatable {
                     .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                     .ylGlassRounded(
                         cornerRadius: 22,
-                        tint: isUser ? sendTint : nil,
+                        tint: bubbleTint,
                         interactive: true
                     )
                     .chatHistorySwipeBlock()
@@ -2275,7 +2277,7 @@ private struct ChatBubbleView: View, Equatable {
                         YLHaptics.tap()
                     }
                 }
-                if !isUser { Spacer(minLength: isWide ? 120 : 40) }
+                if !fromMe { Spacer(minLength: isWide ? 120 : 40) }
             }
             .zIndex(showCopyMenu ? 2 : 0)
             }
@@ -2295,7 +2297,7 @@ private struct ChatBubbleView: View, Equatable {
                 .zIndex(1)
             }
         }
-        .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
+        .frame(maxWidth: .infinity, alignment: fromMe ? .trailing : .leading)
     }
 
     private func copyMessagePill(action: @escaping () -> Void) -> some View {
