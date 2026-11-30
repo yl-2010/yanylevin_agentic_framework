@@ -68,6 +68,28 @@ export function isJypeThread(threadLabel) {
   return /\bjype\b/i.test(String(threadLabel || ""));
 }
 
+/**
+ * Page theme follows the chat, not who asked.
+ * JYPE Teams also matches the stable chat id when the display name changed.
+ * @param {object|null|undefined} origin
+ * @param {{ jypeTeamsChatId?: string }} [opts]
+ */
+export function mentionPageThemeLine(origin, opts = {}) {
+  const chatId = String(origin?.chatId || "");
+  const to = String(origin?.to || "");
+  const jypeId = String(opts?.jypeTeamsChatId || "");
+  const jype =
+    isJypeThread(origin?.chat) ||
+    isJypeThread(origin?.to) ||
+    isJypeThread(origin?.threadLabel) ||
+    isJypeThread(origin?.name) ||
+    (jypeId !== "" && (chatId === jypeId || to === jypeId));
+  if (jype) {
+    return "This is the JYPE group. A page you make for this chat loads /jype/styles.css after /home/styles.css, and the sites[] tile goes on the JYPE class.";
+  }
+  return "This is not the JYPE group. A page you make loads /home/styles.css only, unless they asked for their own colors. Do not load /jype/styles.css. Do not put the tile on a JYPE class.";
+}
+
 /** iMessage group 🚱. Agent is off in this chat. chat.db chat_identifier, plus the display name. */
 export const NO_WATER_CHAT_ID = "chat551676954820656246";
 
@@ -350,6 +372,7 @@ export function formatIMessageOriginBlock(origin, opts = {}) {
       "This is a full Personal Agent turn. iMessage cannot attach files. Do not POST files or attachments. Messages accepts that send and the file never arrives. Put the file on yanylevin.com (non-guessable folder when it should not be easy to find, commit, push, npm run deploy:web, confirm 200) and send the link in the text. Email the file with Mail.app only when they asked for email. Attach it in Messages with computer use only when they specifically ask for the file to go through Messages.",
       "",
       "Your reply",
+      mentionPageThemeLine(origin),
       replyReaderLine(opts.guestCaller, "iMessage", chat),
       POSTED_TEXT_LINE,
       "Keep the reply that lands in this chat short. A few sentences, or a short list. Answer and stop. Write at length only when they asked for a lot of text, such as an essay, a full explanation, or a drafted message. A study guide or plan still goes on a page. This chat gets the URL and one line.",

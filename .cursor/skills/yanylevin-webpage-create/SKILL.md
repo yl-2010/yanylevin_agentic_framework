@@ -28,7 +28,7 @@ Do not run the frontend-design "unique aesthetic" playbook. This is the existing
 **Colors.** Every page picks one of three themes. Never type brand hex into page CSS. Use `var(--accent)`, `var(--bloom-a)`, and the other tokens.
 
 - **Personal (default).** Load `/home/styles.css` only. The page follows the personal color in `brand/palette.mjs`. Personal chat uses this unless Yan names another theme.
-- **JYPE.** Also load `/jype/styles.css` after it. The page follows the JYPE color. Use this for the JYPE agent, the JYPE site, or when Yan says JYPE theme.
+- **JYPE.** Also load `/jype/styles.css` after it. The page follows the JYPE color. Use this for the `/jype` site, a page made from the JYPE Teams group or the JYPE iMessage group, or when Yan says JYPE theme. A 1:1 is not this, even when the sender is Alex, Example Friend, or Example Neighbor.
 - **Unique color on yanylevin chrome.** Only when Yan asks for its own color. Load `/home/styles.css` for the glass and orbs. Then pin `--accent`, `--bloom-a`, `--bloom-b`, `--bloom-c`, `--bg-0`, and `--bg-1` with literal hex in the page CSS, in `:root`, the dark media query, and `html[data-resolved-theme="dark"]`. Copy the pattern from `mama-birthday-2026/styles.css`. That color stays fixed when the palette changes.
 
 Apply Unslop to every heading and sentence on the page. No em dashes.
@@ -44,13 +44,13 @@ Prefer **folder + `index.html`**, never a lone `foo/bar.html` at the repo root.
 
 ## Study guides and large plans
 
-When JYPE, close friends, or Yan ask for a study guide, large plan, or blueprint (not a simple homework question or a one-line clarification), do not dump it as Teams or iMessage text.
+When someone asks for a study guide, large plan, or blueprint (not a simple homework question or a one-line clarification), do not dump it as Teams or iMessage text.
 
 1. Ship a public page with this skill.
 2. Nest it under the class or group folder (`spanish4/fall-qa-1`, `jype/what-to-do-with-particle`).
-3. Add a `sites[]` URL tile. JYPE agent, or Yan sending the URL to a JYPE member / JYPE group: `home/projects/jype/classes/<id>/class.json`. Yan making the page for himself: OneDrive `.education/class.json` only. Do not copy personal pages onto JYPE because the class is shared. Update that class’s public index if one exists. The `/notes` hub can list the page, but do not create a Notes project.
+3. Add a `sites[]` URL tile. JYPE Teams, the JYPE iMessage group, or the `/jype` site: `home/projects/jype/classes/<id>/class.json`. A 1:1 or any other chat does not use that file. Yan making the page for himself: OneDrive `.education/class.json` only. Do not copy a 1:1 page onto JYPE because the person is in JYPE. Yan can add the JYPE tile later by sending the URL into the JYPE group or to a JYPE member. Update that class's public index if one exists. The `/notes` hub can list the page, but do not create a Notes project.
 4. Breadcrumb every page: Home · Notes · Class.
-5. Theme follows who asked. Personal chat (`/home`, Yan's 1:1, this agent on the Mac) loads `/home/styles.css` only. That is the yanylevin theme. Do not load `/jype/styles.css` unless Yan says JYPE theme. JYPE agent pages, and pages Yan is making for the JYPE site, still load `/jype/styles.css` after home CSS. Yan, 2026-10-30.
+5. Theme follows the chat. The JYPE Teams group, the JYPE iMessage group, and pages for the JYPE site load `/jype/styles.css` after `/home/styles.css`. A 1:1, including Alex, Example Friend, or Example Neighbor, and any other group, loads `/home/styles.css` only, unless they asked for their own colors. Do not load `/jype/styles.css` for those. Yan, 2026-10-30. Yan, 2026-11-29.
 6. Reply with the live URL.
 
 Hub: `yanylevin.com/notes`. Homepage More and the gated Apps tile both point there. YL orb still goes home.

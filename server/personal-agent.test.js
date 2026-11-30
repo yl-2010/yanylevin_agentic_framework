@@ -68,6 +68,7 @@ import {
   shouldSkipDuplicateChannelSend,
   sessionToolNames,
   composeTurnPrompt,
+  applyStoredWorkerChannel,
   liveContextSections,
   getAgentState,
   getActiveAgent,
@@ -1542,6 +1543,58 @@ describe("formatVisibleTranscript", () => {
   });
 });
 
+describe("mention worker prompt", () => {
+  it("uses the Teams voice and the chat theme, not a mail-back rule", () => {
+    const teams = teamsVoicePrompt(systemPrompt(YAN));
+    assert.match(teams, /Voice for this Teams turn/);
+    assert.doesNotMatch(teams, /You are the agent doing this job/);
+    assert.doesNotMatch(teams, /Match the chat/);
+    assert.doesNotMatch(teams, /mail the orchestrator/);
+    const dm = formatTeamsOriginBlock(
+      { chat: "Alex", chatId: "19:dm@thread.v2", to: "19:dm@thread.v2", text: "@agent hi" },
+      {
+        deliverFinal: true,
+        guestCaller: {
+          displayName: "Alex",
+          slug: "alex-rivera",
+          audience: { kind: "dm" },
+        },
+      }
+    );
+    assert.match(dm, /1:1 with Alex/);
+    assert.match(dm, /not the JYPE group/);
+    assert.match(dm, /send_chat_message/);
+    assert.match(dm, /\/home\/styles\.css only/);
+    const jype = formatTeamsOriginBlock(
+      {
+        chat: "Renamed",
+        chatId: "19:5b03f2304dff426d95ebda79495d479a@thread.v2",
+        text: "@agent site",
+      },
+      { deliverFinal: true }
+    );
+    assert.match(jype, /This is the JYPE group/);
+    assert.match(jype, /\/jype\/styles\.css/);
+  });
+
+  it("restores a worker channel and guest after a restart", () => {
+    const session = { guestCaller: null, teamsOrigin: null, imessageOrigin: null };
+    applyStoredWorkerChannel(session, {
+      kind: "teams",
+      origin: { chat: "Alex", chatId: "19:dm@thread.v2" },
+      guest: {
+        displayName: "Alex",
+        slug: "alex-rivera",
+        audience: { kind: "dm", threadLabel: "", gradeWide: false, viewers: [] },
+      },
+    });
+    assert.equal(session.teamsOrigin.chat, "Alex");
+    assert.equal(session.imessageOrigin, null);
+    assert.equal(session.guestCaller.displayName, "Alex");
+    assert.equal(session.relayPlatform, "teams");
+  });
+});
+
 describe("teams voice digest", () => {
   it("replaces the always-read lines and leaves other chats alone", () => {
     const prompt = systemPrompt(YAN);
@@ -1776,17 +1829,16 @@ describe("channel progress replies", () => {
     const orchNames = new Set(sessionToolNames(orch));
     assert.equal(normal.has("send_chat_message"), true);
     assert.equal(normal.has("start_subagent"), true);
-    assert.equal(subNames.has("send_chat_message"), false);
+    assert.equal(subNames.has("send_chat_message"), true);
     assert.equal(subNames.has("start_subagent"), false);
     assert.equal(subNames.has("schedule_future_agent"), true);
     for (const name of normal) {
-      if (name === "send_chat_message" || name === "start_subagent") continue;
+      if (name === "start_subagent") continue;
       assert.equal(subNames.has(name), true, name);
     }
     assert.deepEqual([...orchNames].sort(), [
       "list_agent_threads",
       "message_agent",
-      "send_chat_message",
       "start_subagent",
     ]);
   });
@@ -1956,6 +2008,26 @@ describe("composeTurnPrompt", () => {
     const next = composeTurnPrompt(plan(null, "09:06", "Teams origin"), first.sent, agentA);
     assert.ok(next.text.includes("Teams origin"));
     assert.ok(next.text.includes("Client page / screen: none this turn."));
+  });
+
+  it("sends a follow-up mention as the sender line only", () => {
+    const turn = "User:\nFrom Alex on Teams:\n\n@agent make it red";
+    const plan = {
+      system: "SYSTEM PROMPT",
+      channel: "Called from Teams",
+      live: liveContextSections(now, { client: "teams" }, ""),
+      turn,
+      verbatim: true,
+    };
+    const first = composeTurnPrompt(plan, null, agentA);
+    assert.equal(first.full, true);
+    assert.ok(first.text.includes("SYSTEM PROMPT"));
+    assert.ok(first.text.includes("From Alex on Teams:"));
+    const second = composeTurnPrompt(plan, first.sent, agentA);
+    assert.equal(second.full, false);
+    assert.equal(second.text, turn);
+    assert.equal(second.text.includes("SYSTEM PROMPT"), false);
+    assert.equal(second.text.includes("Live context"), false);
   });
 
   it("sends everything again to a new agent or a changed system prompt", () => {

@@ -1401,6 +1401,30 @@ describe("orchestrator mail metadata", () => {
     assert.doesNotMatch(omitted, /^modelLock:/m);
   });
 
+  it("round-trips the worker channel and guest", () => {
+    const channelOrigin = {
+      kind: "teams",
+      origin: { chat: "Alex", chatId: "19:dm@thread.v2", to: "19:dm@thread.v2", text: "@agent hi" },
+      guest: {
+        displayName: "Alex",
+        slug: "alex-rivera",
+        audience: { kind: "dm", threadLabel: "", gradeWide: false, viewers: [] },
+      },
+    };
+    const md = formatChatHistoryMarkdown({
+      email: EMAIL,
+      sessionId: SID,
+      role: "subagent",
+      channelOrigin,
+      messages: [{ role: "user", content: "From Alex on Teams:\n\n@agent hi" }],
+    });
+    const meta = parseChatHistoryMeta(md);
+    assert.equal(meta.channelOrigin.kind, "teams");
+    assert.equal(meta.channelOrigin.origin.chat, "Alex");
+    assert.equal(meta.channelOrigin.guest.displayName, "Alex");
+    assert.equal(meta.channelOrigin.guest.audience.kind, "dm");
+  });
+
   it("keeps mail-from off the bubble text", () => {
     const md = formatChatHistoryMarkdown({
       email: EMAIL,

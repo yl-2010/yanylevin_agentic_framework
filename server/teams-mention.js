@@ -12,6 +12,7 @@ import {
   replyReaderLine,
   isBareAgentMention,
   isJypeThread,
+  mentionPageThemeLine,
   messageMentionsAgent,
   stripAgentSentFooter,
 } from "./imessage-mention.js";
@@ -150,6 +151,7 @@ export function formatTeamsOriginBlock(origin, opts = {}) {
       TEAMS_FILE_LINE,
       "",
       "Your reply",
+      mentionPageThemeLine(origin, { jypeTeamsChatId: JYPE_TEAMS_CHAT_ID }),
       replyReaderLine(opts.guestCaller, "Teams", chat),
       POSTED_TEXT_LINE,
       "Do the work before you answer. If they named a OneNote page or section, open it with school-onenote.js (personal-onenote skill) and answer from that page. If they asked you to change a page you already made, edit that page. Do not say you cannot open OneNote, and do not ask them to paste the page. Do not write a draft labeled as the Teams message. The reply is the answer.",

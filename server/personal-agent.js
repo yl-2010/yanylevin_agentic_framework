@@ -114,20 +114,13 @@ import {
 } from "./guest-agent.js";
 import {
   AGENT_MAIL_RULE,
-  ORCHESTRATOR_STEER_NOTE,
   agentMailInterrupts,
   canMailThread,
   filterMailThreads,
-  adjustSubagentSystemPrompt,
-  channelAnswerNote,
   formatAgentMailBubble,
   incomingMailEffects,
-  isNearCopyOfLastPost,
   mailTurnNote,
-  orchestratorMailNote,
-  orchestratorSendDecision,
   orchestratorToolAllowed,
-  relayMailBody,
   rolePrompt,
   unpinOrchestratorForMention,
 } from "./agent-mail.js";
@@ -1445,7 +1438,7 @@ function futureAgentTools(sid, session) {
   return {
     schedule_future_agent: {
       description:
-        "Schedule a one-time future agent in this same chat history. Use it whenever the user wants a reminder, a message after something finishes, or anything that has to wait (end of a period, once we're done, send it later). A hint is enough. Pass an ISO time with a timezone offset, the task the future agent should do, and context it cannot re-derive (URLs, who asked, what you already did). For a repeat, pass repeatMinutes, such as 30 for every half hour. After a successful run the server schedules the next one. The wake calls cancel_future_agent when the updates should stop. The tool copies the Teams or iMessage chat that mentioned you. A subagent has no chat of its own, so the tool uses the orchestrator's chat, including a private DM. The JYPE group is only when the mention was in that group. Do not run future-agents.js. Do not schedule a second copy into a different chat. The thread shows up immediately. Do the work that can happen now yourself. Schedule only the part that has to wait.",
+        "Schedule a one-time future agent in this same chat history. Use it whenever the user wants a reminder, a message after something finishes, or anything that has to wait (end of a period, once we're done, send it later). A hint is enough. Pass an ISO time with a timezone offset, the task the future agent should do, and context it cannot re-derive (URLs, who asked, what you already did). For a repeat, pass repeatMinutes, such as 30 for every half hour. After a successful run the server schedules the next one. The wake calls cancel_future_agent when the updates should stop. The tool copies the Teams or iMessage chat that mentioned you, including a private DM. The JYPE group is only when the mention was in that group. Do not run future-agents.js. Do not schedule a second copy into a different chat. The thread shows up immediately. Do the work that can happen now yourself. Schedule only the part that has to wait.",
       inputSchema: {
         type: "object",
         properties: {
@@ -1740,7 +1733,126 @@ export async function deliverAgentMail(fromSid, targetSid, text) {
 }
 
 /**
+ * Origin and guest a worker needs after a restart. Thread text stays short.
+ * @param {Session} session
+ */
+function channelOriginRecord(session) {
+  const teams = session?.teamsOrigin;
+  const imessage = session?.imessageOrigin;
+  const kind = teams ? "teams" : imessage ? "imessage" : "";
+  if (!kind) return null;
+  const src = /** @type {Record<string, unknown>} */ (teams || imessage);
+  const clip = (value, max = 200) => String(value || "").trim().slice(0, max);
+  const guest = session.guestCaller;
+  const audience =
+    guest?.audience && typeof guest.audience === "object" ? guest.audience : null;
+  const viewers = Array.isArray(audience?.viewers)
+    ? audience.viewers.map((v) => String(v || "").trim()).filter(Boolean).slice(0, 20)
+    : [];
+  return {
+    kind,
+    origin: {
+      chat: clip(src.chat),
+      chatId: clip(src.chatId),
+      to: clip(src.to),
+      handle: clip(src.handle),
+      key: clip(src.key),
+      chatGuid: clip(src.chatGuid),
+      messageGuid: clip(src.messageGuid),
+      text: clip(src.text, 2000),
+      threadPreview: clip(src.threadPreview, 8000),
+    },
+    guest: guest
+      ? {
+          displayName: clip(guest.displayName),
+          slug: clip(guest.slug),
+          audience: audience
+            ? {
+                kind: clip(audience.kind, 40),
+                threadLabel: clip(audience.threadLabel),
+                gradeWide: audience.gradeWide === true,
+                viewers,
+              }
+            : null,
+        }
+      : null,
+  };
+}
+
+/**
+ * Put a stored channel back on a worker session.
+ * @param {Session} session
+ * @param {object|null|undefined} record
+ */
+export function applyStoredWorkerChannel(session, record) {
+  if (!session || !record || typeof record !== "object") return;
+  const kind = String(record.kind || "");
+  const origin = record.origin && typeof record.origin === "object" ? record.origin : null;
+  if (kind === "teams" && origin) {
+    session.teamsOrigin = origin;
+    session.imessageOrigin = null;
+  } else if (kind === "imessage" && origin) {
+    session.imessageOrigin = origin;
+    session.teamsOrigin = null;
+  }
+  session.guestCaller = record.guest || null;
+  if (kind === "teams" || kind === "imessage") session.relayPlatform = kind;
+}
+
+/**
+ * An app clarification still belongs in the calling chat while that reply
+ * has not gone out. A later app message stays in the app.
+ * @param {Session} session
+ */
+function channelReplyStillOwed(session) {
+  if (session?.channelReplyOwed) return true;
+  const ids = Array.isArray(session?.childSessionIds) ? session.childSessionIds : [];
+  for (const id of ids) {
+    const child = sessions.get(id);
+    if (!child) continue;
+    if (child.channelReplyOwed) return true;
+    if (child.status === "running" && (child.teamsOrigin || child.imessageOrigin)) return true;
+  }
+  return false;
+}
+
+/**
+ * The next worker turn posts in the chat that called.
+ * @param {Session} session
+ */
+function armWorkerDelivery(session) {
+  if (!session) return;
+  if (session.teamsOrigin) session.teamsDeliverFinal = true;
+  if (session.imessageOrigin) session.imessageDeliverFinal = true;
+}
+
+/**
+ * Titles the orchestrator uses to tell a correction from a new topic.
+ * Loads a worker that is only on disk after a restart.
+ * @param {Session} session
+ */
+async function workerRosterLines(session) {
+  /** @type {string[]} */
+  const lines = [];
+  const ids = Array.isArray(session?.childSessionIds) ? session.childSessionIds : [];
+  for (const id of ids) {
+    let child = sessions.get(id);
+    if (!child) {
+      child = await hydrateAgentSession(id, session.email, {
+        workspace: sessionWorkspace(session),
+      });
+    }
+    const title = String(child?.listTitle || id).replace(/^(Subagent|Orchestrator):\s*/i, "");
+    const state = child?.status || "idle";
+    lines.push(`- ${id}: ${title} (${state})`);
+  }
+  return lines.join("\n");
+}
+
+/**
  * New subagent session. Does not take focus.
+ * The prompt is a normal @agent. The role stays subagent so this chat
+ * can find its workers and a worker cannot start another one.
  * @param {string} parentSid
  * @param {Session} parent
  * @param {string} text
@@ -1773,10 +1885,10 @@ async function createSubagentSession(parentSid, parent, text) {
     workingLabel: null,
     runPromise: null,
     turnQueue: [],
-    imessageOrigin: null,
-    imessageDeliverFinal: false,
-    teamsOrigin: null,
-    teamsDeliverFinal: false,
+    imessageOrigin: parent.imessageOrigin ? { ...parent.imessageOrigin } : null,
+    imessageDeliverFinal: Boolean(parent.imessageOrigin),
+    teamsOrigin: parent.teamsOrigin ? { ...parent.teamsOrigin } : null,
+    teamsDeliverFinal: Boolean(parent.teamsOrigin),
     whatsappOrigin: null,
     whatsappDeliverFinal: false,
     guestCaller: parent.guestCaller || null,
@@ -1806,24 +1918,117 @@ async function createSubagentSession(parentSid, parent, text) {
 }
 
 /**
+ * Hand the original mention to a worker. Not a mail, and not a rewritten task.
+ * @param {string} fromSid
+ * @param {string} targetSid
+ * @param {string} bubble
+ */
+async function deliverMentionForward(fromSid, targetSid, bubble) {
+  try {
+    const sender = sessions.get(fromSid);
+    if (!sender) return { ok: false, error: "sender session not found" };
+    const body = String(bubble || "").trim();
+    if (!body) return { ok: false, error: "text required" };
+    const targetId = sanitizeSessionId(targetSid);
+    if (!targetId) return { ok: false, error: "invalid session id" };
+    const workspace = sessionWorkspace(sender);
+    const target = await hydrateAgentSession(targetId, sender.email, { workspace });
+    if (!target) return { ok: false, error: "target session not found" };
+    if (
+      target.role !== "subagent" ||
+      String(target.parentSessionId) !== String(fromSid)
+    ) {
+      return { ok: false, error: "not a worker on this chat" };
+    }
+    if (sender.mentionPostsToChannel === false) {
+      target.teamsDeliverFinal = false;
+      target.imessageDeliverFinal = false;
+    } else {
+      armWorkerDelivery(target);
+    }
+    const interrupt = agentMailInterrupts(
+      { role: "orchestrator", sessionId: fromSid },
+      {
+        role: "subagent",
+        parentSessionId: target.parentSessionId,
+        status: target.status,
+      }
+    );
+    return await messageAgent(
+      targetId,
+      sender.email,
+      body,
+      [],
+      {
+        client: target.teamsOrigin ? "teams" : "imessage",
+        workspace,
+      },
+      interrupt,
+      { mentionForward: true }
+    );
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/**
+ * First start_subagent or message_agent in this mention wins.
+ * The model text is ignored. The server sends the stashed mention.
+ * @param {string} sid
+ * @param {Session} session
+ * @param {{ create?: boolean, targetId?: string }} choice
+ */
+async function routeOrchestratorMention(sid, session, choice) {
+  if (session.role !== "orchestrator") return "only an orchestrator can route a mention";
+  const mention = String(session.pendingMention || "").trim();
+  if (!mention) return "no mention to route";
+  if (session.mentionRouted) return "already routed";
+  session.mentionRouted = true;
+  const forward = String(session.pendingForward || mention).trim() || mention;
+  try {
+    if (choice.create) {
+      const childId = await createSubagentSession(sid, session, mention);
+      const sent = await deliverMentionForward(sid, childId, mention);
+      if (!sent || sent.ok === false) {
+        session.mentionRouted = false;
+        return String(sent?.error || "forward failed");
+      }
+      return childId;
+    }
+    const sent = await deliverMentionForward(sid, choice.targetId || "", forward);
+    if (!sent || sent.ok === false) {
+      session.mentionRouted = false;
+      return String(sent?.error || "forward failed");
+    }
+    return "forwarded";
+  } catch (err) {
+    session.mentionRouted = false;
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+/**
  * @param {string} sid
  * @param {Session} session
  */
 function agentMailTools(sid, session) {
+  const orchestrator = session.role === "orchestrator";
   return {
     message_agent: {
-      description:
-        "Mail another thread. Pass sessionId and text. Use this to steer a subagent when the person changes the same job. That interrupts it if it is still running.",
+      description: orchestrator
+        ? "Pass sessionId when this mention continues a job that worker already has. The server sends the original message. text is ignored."
+        : "Mail another thread. Pass sessionId and text.",
       inputSchema: {
         type: "object",
         properties: {
           sessionId: { type: "string" },
           text: { type: "string" },
         },
-        required: ["sessionId", "text"],
+        required: orchestrator ? ["sessionId"] : ["sessionId", "text"],
       },
       async execute({ sessionId, text }) {
         try {
+          if (orchestrator) return await routeOrchestratorMention(sid, session, { targetId: sessionId });
           const result = await deliverAgentMail(sid, sessionId, text);
           if (!result || result.ok === false) {
             return String(result?.error || "mail failed");
@@ -1853,38 +2058,13 @@ function agentMailTools(sid, session) {
     },
     start_subagent: {
       description:
-        "Orchestrator only. Open a subagent for a new job. A correction of a job you already started is message_agent, not this.",
+        "Open one new worker for this mention. The server sends the original message. A follow-up to a job you already started is message_agent, not this.",
       inputSchema: {
         type: "object",
-        properties: {
-          text: { type: "string" },
-        },
-        required: ["text"],
+        properties: {},
       },
-      async execute({ text }) {
-        if (session.role !== "orchestrator") {
-          return "only an orchestrator can start a subagent";
-        }
-        const task = String(text || "").trim();
-        if (!task) return "text required";
-        try {
-          const childId = await createSubagentSession(sid, session, task);
-          const note = channelAnswerNote(
-            session.teamsOrigin ? "teams" : session.imessageOrigin ? "imessage" : "",
-            session.teamsOrigin?.threadPreview || session.imessageOrigin?.threadPreview || ""
-          );
-          const mailed = await deliverAgentMail(
-            sid,
-            childId,
-            note ? `${task}\n\n${note}` : task
-          );
-          if (!mailed || mailed.ok === false) {
-            return String(mailed?.error || "mail failed");
-          }
-          return childId;
-        } catch (err) {
-          return err instanceof Error ? err.message : String(err);
-        }
+      async execute() {
+        return routeOrchestratorMention(sid, session, { create: true });
       },
     },
   };
@@ -1899,14 +2079,9 @@ function sessionCustomTools(sid, session) {
   if (session.role === "subagent") {
     delete mail.start_subagent;
   }
-  if (session.role === "orchestrator") {
-    return {
-      ...sendChatMessageTool(sid, session),
-      ...mail,
-    };
-  }
+  if (session.role === "orchestrator") return mail;
   return {
-    ...(session.role === "subagent" ? {} : sendChatMessageTool(sid, session)),
+    ...sendChatMessageTool(sid, session),
     ...mail,
     ...futureAgentTools(sid, session),
     ...gradeWatchTools(sid, session),
@@ -1932,9 +2107,7 @@ function sendChatMessageTool(sid, session) {
   return {
     send_chat_message: {
       description:
-        session.role === "orchestrator"
-          ? "Post one line to the Teams or iMessage chat now. Say Building it. Do not say Subagent is building it. Do not say subagent, orchestrator, worker, or mail unless they used that word first. Your final text is not posted, so this call is the only way they hear anything. On a mention, before a subagent mails, the server only accepts one short status like Building a site about Windows laptops, with no period. Any answer is dropped and the chat has not heard it. After a subagent mails, post that mail. One sentence has no period. Periods only when the reply is two or more sentences. Do not send still working. Do not send a note that you already sent it."
-          : "Send a user-visible chat bubble immediately without ending the turn. On an iMessage or Teams @agent or @agentg first turn, this also posts that text to the same chat right away. Before a long job (a new page, a study guide, a big write), send one short line of what you are about to do, then start the work. Send another only when that chat should hear something new. Do not send still working with no news. The server still sends your final reply when the work is done, so do not put that same final text here. On a normal app chat this stays in the app and website only. Do not call this for a short answer.",
+        "Send a user-visible chat bubble immediately without ending the turn. On an iMessage or Teams @agent or @agentg first turn, this also posts that text to the same chat right away. Before a long job (a new page, a study guide, a big write), send one short line of what you are about to do, then start the work. Send another only when that chat should hear something new. Do not send still working with no news. The server still sends your final reply when the work is done, so do not put that same final text here. On a normal app chat this stays in the app and website only. Do not call this for a short answer.",
       inputSchema: {
         type: "object",
         properties: {
@@ -1955,16 +2128,6 @@ function sendChatMessageTool(sid, session) {
         const content =
           parsed.content || (parsed.widgets.length ? "" : raw);
         if (!content && !parsed.widgets.length) return "ignored empty";
-        if (session.role === "orchestrator") {
-          const decision = orchestratorSendDecision({
-            relay: session.orchestratorRelay === true,
-            text: content || raw,
-            mailBody: session.orchestratorMailBody || "",
-            alreadyPosted: session.orchestratorPosted === true,
-            lastPosted: session.lastOrchestratorPost || "",
-          });
-          if (!decision.ok) return decision.reason;
-        }
         if (!Array.isArray(session.messages)) session.messages = [];
         session.messages.push(
           stampMessage("assistant", content, parsed.widgets, {
@@ -1977,16 +2140,8 @@ function sendChatMessageTool(sid, session) {
           sessionId: sid,
           status: "running",
         });
-        if (!session.channelProgress || !content) {
-          if (session.role === "orchestrator") session.orchestratorPosted = true;
-          return "delivered";
-        }
+        if (!session.channelProgress || !content) return "delivered";
         const sent = await deliverChannelProgress(session, content);
-        if (session.role === "orchestrator" && sent && !sent.skipped) {
-          const retry =
-            sent.neverLeft === true || shouldDropRejectedChatGuid(sent.error);
-          if (sent.ok || !retry) session.orchestratorPosted = true;
-        }
         return channelSendToolResult(sent);
       },
     },
@@ -2046,6 +2201,8 @@ function persistSessionHistory(sid, session) {
   opts.modelLock = session.modelLock || "";
   opts.orchestratorKey = session.orchestratorKey || "";
   opts.children = Array.isArray(session.childSessionIds) ? session.childSessionIds : [];
+  const channelOrigin = channelOriginRecord(session);
+  if (channelOrigin) opts.channelOrigin = channelOrigin;
   if (session.forceListTitle) {
     opts.title = session.listTitle || "";
     session.forceListTitle = false;
@@ -3346,6 +3503,9 @@ export function composeTurnPrompt(plan, last, agent) {
   };
   const full =
     !last || !agent || last.agent !== agent || last.system !== plan.system;
+  if (plan.verbatim && !full) {
+    return { text: plan.turn, full: false, sent };
+  }
   if (full) {
     const parts = [plan.system, ""];
     if (plan.channel) parts.push(plan.channel, "");
@@ -3875,13 +4035,10 @@ async function routeChannelMention(platform, message) {
   session.listTitle = orchestratorListTitle(platform, origin);
   session.forceListTitle = true;
 
-  if (teams) {
-    session.teamsOrigin = origin;
-    session.teamsDeliverFinal = true;
-  } else {
-    session.imessageOrigin = origin;
-    session.imessageDeliverFinal = true;
-  }
+  if (teams) session.teamsOrigin = origin;
+  else session.imessageOrigin = origin;
+  session.teamsDeliverFinal = false;
+  session.imessageDeliverFinal = false;
   await registerCallingThread(origin).catch((err) => {
     console.error("[personal-agent] calling thread", err);
   });
@@ -3898,13 +4055,21 @@ async function routeChannelMention(platform, message) {
   session.guestCaller = guest;
   session.forceGrok = forceGrok;
   const interrupt = session.status === "running";
+  const speaker = guest?.displayName || "Yan";
   return messageAgent(
     sid,
     session.email || startEmail,
     text,
     [],
     { client: teams ? "teams" : "imessage", workspace: sessionWorkspace(session) || workspace },
-    interrupt
+    interrupt,
+    {
+      mentionForwardText: formatGuestUserBubble({
+        name: speaker,
+        platform: platformLabel(teams ? "teams" : "imessage"),
+        text: raw,
+      }),
+    }
   );
 }
 
@@ -4287,22 +4452,7 @@ async function executeAgentTurn(sid, session, opts) {
   const turnId = mintNavigateId();
   session.activeTurnId = turnId;
   session.channelProgress = channelProgressKind(opts);
-  if (
-    !session.channelProgress &&
-    session.role === "orchestrator" &&
-    opts.mailFrom
-  ) {
-    if (session.imessageOrigin) session.channelProgress = "imessage";
-    else if (session.teamsOrigin) session.channelProgress = "teams";
-    else if (session.whatsappOrigin) session.channelProgress = "whatsapp";
-  }
   session.lastChannelProgressText = "";
-  session.orchestratorRelay =
-    session.role === "orchestrator" && Boolean(opts.mailFrom);
-  session.orchestratorMailBody = session.orchestratorRelay
-    ? relayMailBody(opts.bubble || "")
-    : "";
-  session.orchestratorPosted = false;
 
   /** @type {ReturnType<typeof composeTurnPrompt>["sent"]|null} */
   let pendingSent = null;
@@ -4493,29 +4643,6 @@ async function executeAgentTurn(sid, session, opts) {
       parsed.content || (parsed.widgets.length ? "" : EMPTY_TURN_REPLY)
     );
     if (!content && !parsed.widgets.length) content = EMPTY_TURN_REPLY;
-    if (
-      session.role === "orchestrator" &&
-      session.orchestratorRelay &&
-      !session.orchestratorPosted
-    ) {
-      const body = String(session.orchestratorMailBody || "").trim();
-      if (
-        body &&
-        !body.includes(PA_ERROR_REPLY) &&
-        !isNearCopyOfLastPost(body, session.lastOrchestratorPost)
-      ) {
-        let delivered = !session.channelProgress;
-        if (session.channelProgress) {
-          const sent = await deliverChannelProgress(session, body);
-          delivered = Boolean(sent?.ok && !sent.skipped);
-        }
-        if (delivered) {
-          content = stripAgentSentFooter(body);
-          parsed.widgets = [];
-          session.orchestratorPosted = true;
-        }
-      }
-    }
     if (shouldAppendEndOfTurn(session.messages, content, parsed.widgets)) {
       session.messages.push(
         stampMessage("assistant", content, parsed.widgets, {
@@ -4733,8 +4860,21 @@ export async function messageAgent(
   }
 
   const mail = opts?.mail && typeof opts.mail === "object" ? opts.mail : null;
+  const mentionForward = opts?.mentionForward === true;
   const mailEffects = incomingMailEffects(mail);
   const mailFrom = mail?.fromSessionId ? String(mail.fromSessionId) : "";
+  if (session.role === "orchestrator" && mail) {
+    session.pendingMention = "";
+    session.mentionRouted = true;
+  } else if (session.role === "orchestrator" && !mentionForward) {
+    session.pendingMention = text;
+    const forwarded = String(opts?.mentionForwardText || "").trim();
+    session.pendingForward = forwarded || text;
+    session.mentionRouted = false;
+    const client = String(uiContext?.client || "");
+    const fromApp = client === "web" || client === "ios";
+    session.mentionPostsToChannel = !fromApp || channelReplyStillOwed(session);
+  }
   if (mailEffects.pin) pinEphemeralChatIfUiClient(session, uiContext, sid);
 
   if (!Array.isArray(session.turnQueue)) session.turnQueue = [];
@@ -4812,16 +4952,8 @@ export async function messageAgent(
     : systemPrompt(normalized, {
         workspace: sessionWorkspace(session),
       });
-  if (!orchestrator) {
-    if (session.role === "subagent") {
-      promptSystem = adjustSubagentSystemPrompt(promptSystem);
-    }
-    const roleText = rolePrompt(session);
-    if (roleText) promptSystem = `${promptSystem}\n\n${roleText}`;
-    if (session.teamsOrigin) promptSystem = teamsVoicePrompt(promptSystem);
-    if (session.role === "subagent" && session.relayPlatform === "teams") {
-      promptSystem = `${promptSystem}\n\n${TEAMS_FOUR11_HIDE}`;
-    }
+  if (!orchestrator && session.teamsOrigin) {
+    promptSystem = teamsVoicePrompt(promptSystem);
   }
   const live = liveContextSections(
     nowContext,
@@ -4850,32 +4982,21 @@ export async function messageAgent(
         : "chat";
     const client = String(uiContext?.client || "");
     promptParts.push(`The people are in ${chatName} on ${where}.`);
-    if (client === "web" || client === "ios") {
+    const roster = await workerRosterLines(session);
+    promptParts.push(roster ? `Workers already on this chat:\n${roster}` : "No worker is on this chat yet.");
+    if (mail) {
       promptParts.push(
-        "This was typed in the app. Split it the same way. When a subagent reports, send_chat_message that piece in this app chat right away. Do not wait for the others. Do not post it to Teams or iMessage unless they asked you to tell that chat."
+        "This is mail from another thread, not a new mention. Do not post it. Do not start a worker. Do not answer it."
       );
-    } else if (!mail) {
+    } else if (client === "web" || client === "ios") {
       promptParts.push(
-        "This is a mention. If it changes a job a subagent already has, message_agent that subagent. Do not start another. A new job is start_subagent, and the task is the thing they asked for, not an explanation of how you would do it. Do not answer. Do not look it up. The server drops any answer you send before the subagent mails."
+        "This was typed in the app before the chat reply went out. If a worker already has this job, message_agent that worker. Otherwise start_subagent once. Do not answer. Do not post."
       );
-    }
-    const recent = String(
-      session.teamsOrigin?.threadPreview || session.imessageOrigin?.threadPreview || ""
-    )
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .slice(-8)
-      .join("\n");
-    if (recent) {
+    } else {
       promptParts.push(
-        "Recent messages, oldest first. Use them only to judge length and tone. Do not answer from them.",
-        recent
+        "This is a mention. If it continues a job a worker already has, message_agent that worker, even if that worker already finished. Otherwise start_subagent once. Do not answer. Do not post. Do not split this message."
       );
     }
-    promptParts.push(
-      "When you post, match that chat. A few sentences or a short list, unless they asked for an essay, a draft, or a full page. If a subagent mails a memo, cut it. Do not paste it. Say Building it. Do not say Subagent is building it. Do not say subagent, orchestrator, worker, or mail unless they used that word first. One sentence has no period. Periods only when the reply is two or more sentences."
-    );
     promptParts.push("");
   }
   const imessageBlock = orchestrator
@@ -4918,22 +5039,14 @@ export async function messageAgent(
   }
   if (interrupting && orchestrator && !mail) {
     promptParts.push(
-      "This mention changes the current job. If a subagent already has that job, message_agent that subagent. Do not start a second one. A brand new job is start_subagent. Do not answer it, and do not explain how you would do it.",
+      "This mention arrived while you were still routing. Route this message. If a worker already has the job, message_agent that worker. Otherwise start_subagent once. Do not answer it.",
       ""
     );
-  } else if (interrupting) {
-    promptParts.push(
-      mail ? ORCHESTRATOR_STEER_NOTE : interruptClarificationNote(session.channelReplyOwed),
-      ""
-    );
+  } else if (interrupting && !mentionForward) {
+    promptParts.push(interruptClarificationNote(session.channelReplyOwed), "");
   }
-  if (mail) {
-    promptParts.push(
-      orchestrator
-        ? orchestratorMailNote(mail.fromSessionId)
-        : mailTurnNote(mail.fromSessionId),
-      ""
-    );
+  if (mail && !orchestrator) {
+    promptParts.push(mailTurnNote(mail.fromSessionId), "");
   }
   if (session.voiceMode) {
     // Composer is the voice on this call. It talks and does the work.
@@ -4967,6 +5080,7 @@ export async function messageAgent(
     channel: channelParts.join("\n\n"),
     live,
     turn: promptParts.join("\n"),
+    verbatim: mentionForward,
   };
   const prompt = composeTurnPrompt(promptPlan, null, null).text;
 
@@ -5012,7 +5126,9 @@ export async function messageAgent(
       : "",
     ...(mailFrom ? { mailFrom } : {}),
   };
-  if (mailEffects.channel) claimChannelDelivery(session, turnOpts);
+  if (mailEffects.channel && session.role !== "orchestrator") {
+    claimChannelDelivery(session, turnOpts);
+  }
 
   if (mailEffects.focus && claimsChatFocus(session)) {
     activeByEmail.set(focusKey(normalized, sessionWorkspace(session)), sid);
@@ -5260,7 +5376,9 @@ async function hydrateAgentSession(sid, email, opts = {}) {
     relayOrigin: loaded.relayOrigin || null,
     childSessionIds: Array.isArray(loaded.children) ? [...loaded.children] : [],
     lastMailFromSessionId,
+    listTitle: loaded.title || "",
   };
+  applyStoredWorkerChannel(session, loaded.channelOrigin);
   if (loaded.scheduled) {
     session.scheduled = true;
     session.scheduledRunAt = loaded.scheduledRunAt || "";

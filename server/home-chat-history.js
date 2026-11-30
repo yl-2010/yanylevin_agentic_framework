@@ -604,6 +604,76 @@ export function sanitizeRelayOrigin(raw) {
 }
 
 /**
+ * Teams or iMessage origin stored on a worker so a restart can rebuild
+ * the direct @agent prompt. One header line, clipped.
+ * @param {unknown} raw
+ */
+export function sanitizeChannelOrigin(raw) {
+  let src = raw;
+  if (typeof raw === "string") {
+    const text = raw.trim();
+    if (!text) return null;
+    try {
+      src = JSON.parse(text);
+    } catch {
+      return null;
+    }
+  }
+  if (!src || typeof src !== "object") return null;
+  const row = /** @type {Record<string, unknown>} */ (src);
+  const kind = String(row.kind || "");
+  if (kind !== "teams" && kind !== "imessage") return null;
+  const originRaw = row.origin;
+  if (!originRaw || typeof originRaw !== "object") return null;
+  const origin = /** @type {Record<string, unknown>} */ (originRaw);
+  const clip = (value, max = 200) => String(value || "").trim().slice(0, max);
+  const guestRaw = row.guest;
+  const guest =
+    guestRaw && typeof guestRaw === "object"
+      ? /** @type {Record<string, unknown>} */ (guestRaw)
+      : null;
+  const audienceRaw = guest?.audience;
+  const audience =
+    audienceRaw && typeof audienceRaw === "object"
+      ? /** @type {Record<string, unknown>} */ (audienceRaw)
+      : null;
+  const viewers = Array.isArray(audience?.viewers)
+    ? audience.viewers
+        .map((v) => clip(v, 80))
+        .filter(Boolean)
+        .slice(0, 20)
+    : [];
+  return {
+    kind,
+    origin: {
+      chat: clip(origin.chat),
+      chatId: clip(origin.chatId),
+      to: clip(origin.to),
+      handle: clip(origin.handle),
+      key: clip(origin.key),
+      chatGuid: clip(origin.chatGuid),
+      messageGuid: clip(origin.messageGuid),
+      text: clip(origin.text, 2000),
+      threadPreview: clip(origin.threadPreview, 8000),
+    },
+    guest: guest
+      ? {
+          displayName: clip(guest.displayName),
+          slug: clip(guest.slug),
+          audience: audience
+            ? {
+                kind: clip(audience.kind, 40),
+                threadLabel: clip(audience.threadLabel),
+                gradeWide: audience.gradeWide === true,
+                viewers,
+              }
+            : null,
+        }
+      : null,
+  };
+}
+
+/**
  * Session ids, comma-separated, no spaces.
  * @param {unknown} raw
  * @returns {string[]}
@@ -727,6 +797,8 @@ export function formatChatHistoryMarkdown(opts) {
   if (orchestratorKey) lines.push(`orchestratorKey: ${orchestratorKey}`);
   const relayOrigin = sanitizeRelayOrigin(opts?.relayOrigin);
   if (relayOrigin) lines.push(`relay: ${JSON.stringify(relayOrigin)}`);
+  const channelOrigin = sanitizeChannelOrigin(opts?.channelOrigin);
+  if (channelOrigin) lines.push(`channelOrigin: ${JSON.stringify(channelOrigin)}`);
   if (children.length) lines.push(`children: ${children.join(",")}`);
   lines.push("");
   for (const m of messages) {
@@ -827,6 +899,7 @@ export function parseChatHistoryMeta(markdown) {
     modelLock: sanitizeModelLock(field("modelLock")),
     orchestratorKey: sanitizeOrchestratorKey(rest("orchestratorKey")),
     relayOrigin: sanitizeRelayOrigin(rest("relay")),
+    channelOrigin: sanitizeChannelOrigin(rest("channelOrigin")),
     children: sanitizeChildren(field("children")),
     preview,
   };
@@ -1227,6 +1300,9 @@ export async function persistChatHistory(opts) {
     : null;
   let children = provided("children") ? sanitizeChildren(opts.children) : null;
   let relayOrigin = provided("relayOrigin") ? sanitizeRelayOrigin(opts.relayOrigin) : null;
+  let channelOrigin = provided("channelOrigin")
+    ? sanitizeChannelOrigin(opts.channelOrigin)
+    : null;
   try {
     const existing = await readFile(abs, "utf8");
     const meta = parseChatHistoryMeta(existing);
@@ -1248,6 +1324,7 @@ export async function persistChatHistory(opts) {
     if (orchestratorKey == null) orchestratorKey = meta.orchestratorKey;
     if (children == null) children = meta.children;
     if (!provided("relayOrigin")) relayOrigin = meta.relayOrigin;
+    if (!provided("channelOrigin")) channelOrigin = meta.channelOrigin;
   } catch {
     isNew = true;
   }
@@ -1332,6 +1409,7 @@ export async function persistChatHistory(opts) {
     modelLock,
     orchestratorKey,
     relayOrigin,
+    channelOrigin,
     children,
   });
   await writeFile(abs, markdown, "utf8");
@@ -1660,6 +1738,7 @@ export async function loadChatHistory(opts) {
     modelLock: meta.modelLock,
     orchestratorKey: meta.orchestratorKey,
     relayOrigin: meta.relayOrigin,
+    channelOrigin: meta.channelOrigin,
     children: meta.children,
     messages: parseChatHistoryMessages(text),
   };

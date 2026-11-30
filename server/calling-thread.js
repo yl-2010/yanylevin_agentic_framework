@@ -20,7 +20,7 @@ export const CALLING_THREAD_PATH = join(
 export const AGENT_WORKER_ENV = "YAN_AGENT_WORKER";
 
 export const CALLING_THREAD_REFUSAL =
-  "That chat is the thread that called @agent. Mail the orchestrator the line that belongs there. Do not send into that chat.";
+  "That chat is the thread that called @agent. The server posts your reply there. Do not send into that chat yourself.";
 
 export function markAgentWorkerProcess() {
   process.env[AGENT_WORKER_ENV] = "1";
