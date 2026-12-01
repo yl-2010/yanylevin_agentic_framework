@@ -39,9 +39,29 @@ final class WriteDrawerRouteTests: XCTestCase {
         let r = route(panel: true)
         XCTAssertEqual(r.target(startX: 1340, dx: -20, dy: 0), .history)
         XCTAssertEqual(r.target(startX: 1100, dx: 20, dy: 0), .panel)
-        XCTAssertNil(r.target(startX: 40, dx: 20, dy: 0), "the navigator stays shut while the right side is open")
-        XCTAssertFalse(r.receives(x: 40))
+        XCTAssertEqual(r.target(startX: 40, dx: 20, dy: 0), .navigator, "the left edge opens the navigator with the panel open")
+        XCTAssertTrue(r.receives(x: 40))
+        XCTAssertFalse(r.receives(x: 600), "the middle of the canvas still belongs to the pen")
+        XCTAssertNil(r.target(startX: 40, dx: -20, dy: 0))
+        XCTAssertNil(r.target(startX: 600, dx: 20, dy: 0))
+    }
+
+    func testLeftEdgeOpensNavigatorOverHistoryToo() {
+        let r = route(panel: true, history: true)
+        XCTAssertEqual(r.target(startX: 40, dx: 20, dy: 0), .navigator)
+        XCTAssertTrue(r.receives(x: 40))
         XCTAssertFalse(r.receives(x: 600))
+        XCTAssertEqual(r.target(startX: 1100, dx: 20, dy: 0), .history)
+    }
+
+    func testNavigatorAndPanelOpenTogether() {
+        let r = route(panel: true, navigator: true)
+        XCTAssertEqual(r.target(startX: 250, dx: -20, dy: 0), .navigator, "a left swipe closes the navigator")
+        XCTAssertEqual(r.target(startX: 1340, dx: -20, dy: 0), .navigator, "even from the right edge")
+        XCTAssertNil(r.target(startX: 250, dx: 20, dy: 0))
+        XCTAssertEqual(r.target(startX: 1100, dx: 20, dy: 0), .panel, "a right swipe on the panel still closes it")
+        let h = route(panel: true, history: true, navigator: true)
+        XCTAssertEqual(h.target(startX: 1100, dx: 20, dy: 0), .history)
     }
 
     func testReverseSwipeClosesHistoryBeforeThePanel() {

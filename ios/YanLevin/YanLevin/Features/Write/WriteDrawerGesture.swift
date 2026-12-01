@@ -6,8 +6,9 @@ import UIKit
 /// - Closed, swipe in from the right edge: the panel opens.
 /// - Panel open, swipe in from the right edge: history slides over the panel.
 /// - History open, swipe right on the panel: history closes. Again: the panel closes.
-/// - Nothing on the right open, swipe in from the left edge: the navigator opens.
+/// - Swipe in from the left edge: the navigator opens, even with the panel or history open.
 /// - Navigator open, swipe left anywhere: the navigator closes.
+/// - Navigator and panel both open, swipe right on the panel: history, then the panel, close.
 struct WriteDrawerRoute {
     enum Target: Equatable { case panel, history, navigator }
 
@@ -28,7 +29,7 @@ struct WriteDrawerRoute {
     /// belongs to the canvas, the chat, or the navigator list.
     func receives(x: CGFloat) -> Bool {
         if navigatorOpen { return true }
-        if rightOpen { return x >= width - panelWidth }
+        if rightOpen { return x <= edgeZone || x >= width - panelWidth }
         return x <= edgeZone || x >= width - edgeZone
     }
 
@@ -38,15 +39,19 @@ struct WriteDrawerRoute {
         guard YLEdgeDrawer.isHorizontalStart(dx: dx, dy: dy, minimum: 0) else { return nil }
         let leftward = dx < 0
         let fromRightEdge = startX >= width - edgeZone
-        if navigatorOpen { return leftward ? .navigator : nil }
         let onPanel = startX >= width - panelWidth
+        if navigatorOpen {
+            if leftward { return .navigator }
+            guard rightOpen, onPanel else { return nil }
+            return historyOpen ? .history : .panel
+        }
+        if !leftward, startX <= edgeZone { return .navigator }
         if historyOpen { return !leftward && onPanel ? .history : nil }
         if panelOpen {
             if leftward { return fromRightEdge ? .history : nil }
             return onPanel ? .panel : nil
         }
-        if leftward { return fromRightEdge ? .panel : nil }
-        return startX <= edgeZone ? .navigator : nil
+        return leftward && fromRightEdge ? .panel : nil
     }
 }
 
