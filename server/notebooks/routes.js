@@ -46,6 +46,7 @@ import { importPdf, placePdfPages, readPdfText, pdfRunsToWorld } from "./pdf.js"
 import { renderRegion, renderThumbnail, NotebookFileError } from "./render.js";
 import { renderSelection, selectResult } from "./select.js";
 import { getNotebookStore, NotebookError } from "./store.js";
+import { linkWritePage } from "./page-link-home.js";
 import {
   guestNotebookStore,
   seedGuestNotebooks,
@@ -610,6 +611,21 @@ export function attachWriteRoutes(app, deps = {}) {
       else console.error("[write]", err);
     }
   };
+
+  app.post(`${prefix}/links`, guard, wrap(async (req, res) => {
+    if (req.writeGuest || !req.writeEmail) {
+      res.status(403).json({ ok: false, error: "Write page links stay on Yan's home." });
+      return;
+    }
+    const result = await linkWritePage({
+      email: req.writeEmail,
+      store: req.writeStore,
+      body: req.body || {},
+      homeRoot: deps.homeRoot || null,
+      notify,
+    });
+    res.json(result);
+  }));
 
   app.get(`${prefix}/notebooks`, guard, wrap(async (req, res) => {
     res.json({ ok: true, notebooks: withThumbs(await req.writeStore.listTree()) });

@@ -178,6 +178,83 @@ enum WriteAuthor {
 }
 
 
+// MARK: - Default ink colors from the theme
+
+struct WriteRGB: Equatable {
+    var r: Double, g: Double, b: Double
+
+    /// WCAG relative luminance.
+    var luminance: Double {
+        func lin(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    }
+
+    func contrast(with other: WriteRGB) -> Double {
+        let a = luminance, b = other.luminance
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    }
+
+    static let white = WriteRGB(r: 1, g: 1, b: 1)
+    static let black = WriteRGB(r: 0, g: 0, b: 0)
+
+    var hsb: (h: Double, s: Double, b: Double) {
+        let mx = max(r, g, b), mn = min(r, g, b), d = mx - mn
+        var h = 0.0
+        if d > 0 {
+            if mx == r { h = ((g - b) / d).truncatingRemainder(dividingBy: 6) }
+            else if mx == g { h = (b - r) / d + 2 }
+            else { h = (r - g) / d + 4 }
+            h /= 6
+            if h < 0 { h += 1 }
+        }
+        return (h, mx == 0 ? 0 : d / mx, mx)
+    }
+
+    init(r: Double, g: Double, b: Double) { self.r = r; self.g = g; self.b = b }
+
+    init(h: Double, s: Double, b v: Double) {
+        let i = Int(h * 6) % 6, f = h * 6 - Double(Int(h * 6))
+        let p = v * (1 - s), q = v * (1 - f * s), t = v * (1 - (1 - f) * s)
+        switch i {
+        case 0: (r, g, b) = (v, t, p)
+        case 1: (r, g, b) = (q, v, p)
+        case 2: (r, g, b) = (p, v, t)
+        case 3: (r, g, b) = (p, q, v)
+        case 4: (r, g, b) = (t, p, v)
+        default: (r, g, b) = (v, p, q)
+        }
+    }
+}
+
+enum WriteInkDefaults {
+    /// The pen ink needs AAA contrast on the white page.
+    static let penContrast = 7.0
+    /// Black ink under the highlighter keeps at least 12:1.
+    static let highlighterLuminance = 0.55
+
+    /// The main accent with HSB brightness dropped until it reads at 7:1 on white.
+    static func pen(fromAccent accent: WriteRGB) -> WriteRGB {
+        let (h, s, start) = accent.hsb
+        var b = start, c = accent
+        while c.contrast(with: .white) < penContrast && b > 0 {
+            b = max(0, b - 0.01)
+            c = WriteRGB(h: h, s: s, b: b)
+        }
+        return c
+    }
+
+    /// The agent accent brightened to full, then desaturated until black ink stays legible under it.
+    static func highlighter(fromAccent accent: WriteRGB) -> WriteRGB {
+        let (h, startS, startB) = accent.hsb
+        var s = startS, b = startB, c = accent
+        while c.luminance < highlighterLuminance && (b < 1 || s > 0) {
+            if b < 1 { b = min(1, b + 0.04) } else { s = max(0, s - 0.02) }
+            c = WriteRGB(h: h, s: s, b: b)
+        }
+        return c
+    }
+}
+
 enum WriteAskAgentVisibility {
     /// Picking a system ink after the agentic pen drops the open batch and its button.
     static func hides(from old: WriteTool, to new: WriteTool) -> Bool {

@@ -66,32 +66,18 @@ struct WriteNavigatorView: View {
     @ObservedObject var model: WriteShellModel
     var topInset: CGFloat
 
-    @State private var dragX: CGFloat = 0
+    @State private var renaming: WriteNavPage?
+    @State private var renameTitle = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
-            sectionChips
+            sectionPicker
             pageList
         }
         .padding(.top, max(topInset - 8, 12))
         .frame(maxHeight: .infinity, alignment: .top)
         .ylGlassRounded(cornerRadius: 22, interactive: true, clear: true)
-        .offset(x: min(0, dragX))
-        .gesture(
-            DragGesture(minimumDistance: 12)
-                .onChanged { value in
-                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                    dragX = value.translation.width
-                }
-                .onEnded { value in
-                    let close = value.translation.width < -80 || value.predictedEndTranslation.width < -220
-                    withAnimation(WriteLayout.spring) {
-                        dragX = 0
-                        if close { model.isNavigatorOpen = false }
-                    }
-                }
-        )
     }
 
     private var header: some View {
@@ -128,51 +114,42 @@ struct WriteNavigatorView: View {
             .accessibilityLabel("Notebook")
 
             Spacer(minLength: 0)
-
-            Button {
-                withAnimation(WriteLayout.spring) { model.isNavigatorOpen = false }
-            } label: {
-                Image(systemName: "sidebar.left")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(YLTheme.fg)
-            }
-            .buttonStyle(.plain)
-            .ylSizedGlassCircle(side: 40)
-            .accessibilityLabel("Close notebooks")
         }
         .padding(.horizontal, 12)
     }
 
-    private var sectionChips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(model.notebook?.sections ?? []) { section in
-                    let selected = section.id == model.section?.id
-                    let color = sectionColor(section)
-                    Button {
-                        YLHaptics.tap()
-                        model.selectSection(section.id)
-                    } label: {
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(selected ? Color.white : color)
-                                .frame(width: 8, height: 8)
-                            Text(section.title)
-                                .font(.subheadline.weight(.semibold))
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(selected ? Color.white : YLTheme.fg)
-                        .padding(.horizontal, 12)
-                        .frame(height: 34)
-                        .ylGlassCapsule(tint: selected ? color : color.opacity(0.14))
+    /// Segmented like Freeform's filters while the sections fit; a menu
+    /// picker after that.
+    @ViewBuilder
+    private var sectionPicker: some View {
+        let sections = model.notebook?.sections ?? []
+        if !sections.isEmpty {
+            let selection = Binding<String>(
+                get: { model.section?.id ?? "" },
+                set: { id in
+                    YLHaptics.tap()
+                    model.selectSection(id)
+                }
+            )
+            Group {
+                if sections.count <= Self.segmentedLimit {
+                    Picker("Section", selection: selection) {
+                        ForEach(sections) { Text($0.title).tag($0.id) }
                     }
-                    .buttonStyle(.plain)
+                    .pickerStyle(.segmented)
+                } else {
+                    Picker("Section", selection: selection) {
+                        ForEach(sections) { Text($0.title).tag($0.id) }
+                    }
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 2)
         }
     }
+
+    private static let segmentedLimit = 4
 
     private var pageList: some View {
         ScrollView {
@@ -185,7 +162,20 @@ struct WriteNavigatorView: View {
                     ) {
                         YLHaptics.tap()
                         model.selectPage(page.id)
-                        withAnimation(WriteLayout.spring) { model.isNavigatorOpen = false }
+                        model.settleNavigator(open: false)
+                    }
+                    .contextMenu {
+                        Button("Rename", systemImage: "pencil") {
+                            renameTitle = page.title
+                            renaming = page
+                        }
+                        Button("Duplicate", systemImage: "plus.square.on.square") {
+                            model.duplicatePage(page.id)
+                        }
+                        Divider()
+                        Button("Delete", systemImage: "trash", role: .destructive) {
+                            withAnimation { model.deletePage(page.id) }
+                        }
                     }
                 }
                 Button {
@@ -205,6 +195,13 @@ struct WriteNavigatorView: View {
             .padding(.bottom, 12)
         }
         .scrollIndicators(.hidden)
+        .alert("Rename Page", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Title", text: $renameTitle)
+            Button("Cancel", role: .cancel) {}
+            Button("Rename") {
+                if let page = renaming { model.renamePage(page.id, to: renameTitle) }
+            }
+        }
     }
 
     private func sectionColor(_ section: WriteNavSection?) -> Color {
@@ -240,6 +237,7 @@ private struct WriteNavPageRow: View {
         }
         .buttonStyle(.plain)
         .ylGlassRounded(cornerRadius: 14, tint: selected ? tint.opacity(0.22) : nil)
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private var thumbnail: some View {

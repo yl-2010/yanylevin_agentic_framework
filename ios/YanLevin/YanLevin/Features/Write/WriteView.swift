@@ -5,6 +5,7 @@ import SwiftUI
 /// `WritePanelSlot`. This file only arranges them.
 struct WriteTabView: View {
     @StateObject private var model = WriteShellModel()
+    @EnvironmentObject private var nav: AppNavigationStore
 
     var body: some View {
         WriteView(model: model, gap: WriteShellDebug.gap ?? 6) { context in
@@ -12,6 +13,25 @@ struct WriteTabView: View {
         } panel: { context in
             WritePanelSlot(context: context)
         }
+        .task {
+            await model.loadNotebooks()
+            notebooksLoaded = true
+            openLinkedPage(clear: true)
+        }
+        .onAppear { openLinkedPage(clear: notebooksLoaded) }
+        .onChange(of: nav.writePageHandoff) { _, _ in
+            openLinkedPage(clear: notebooksLoaded)
+        }
+    }
+
+    /// False while the first notebook load is still in flight. A link applied
+    /// then stays set so the load can select the page in the real tree.
+    @State private var notebooksLoaded = false
+
+    private func openLinkedPage(clear: Bool) {
+        guard let handoff = nav.writePageHandoff else { return }
+        model.open(pageId: handoff.pageId, notebookId: handoff.notebookId, sectionId: handoff.sectionId)
+        if clear { nav.writePageHandoff = nil }
     }
 }
 
@@ -70,12 +90,24 @@ final class WriteShellModel: ObservableObject {
     /// Finger-driven reveal while a swipe is live; nil when settled.
     @Published var panelDrag: CGFloat?
     @Published var historyDrag: CGFloat?
+    @Published var navigatorDrag: CGFloat?
 
     let panelHapticGate = YLHalfwayHapticGate()
     let historyHapticGate = YLHalfwayHapticGate()
+    let navigatorHapticGate = YLHalfwayHapticGate()
 
     var panelReveal: CGFloat { panelDrag ?? (isPanelOpen ? 1 : 0) }
     var historyReveal: CGFloat { historyDrag ?? (isHistoryOpen ? 1 : 0) }
+    var navigatorReveal: CGFloat { navigatorDrag ?? (isNavigatorOpen ? 1 : 0) }
+
+    func settleNavigator(open: Bool) {
+        withAnimation(YLEdgeDrawer.spring) {
+            navigatorDrag = nil
+            isNavigatorOpen = open
+        } completion: { [weak self] in
+            self?.navigatorHapticGate.reset()
+        }
+    }
 
     func settlePanel(open: Bool) {
         withAnimation(YLEdgeDrawer.spring) {
@@ -144,6 +176,56 @@ final class WriteShellModel: ObservableObject {
         selectedPageID = id
     }
 
+    /// Deep link from a home chip. Selects the page, or inserts a stub until the tree has it.
+    func open(pageId: String, notebookId: String? = nil, sectionId: String? = nil) {
+        let id = pageId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else { return }
+        if let hit = notebookAndSection(containing: id) {
+            selectedNotebookID = hit.notebook
+            selectedSectionID = hit.section
+            selectedPageID = id
+            isNavigatorOpen = false
+            return
+        }
+        if let notebookId, notebooks.contains(where: { $0.id == notebookId }) {
+            selectedNotebookID = notebookId
+        }
+        if let sectionId, notebook?.sections.contains(where: { $0.id == sectionId }) == true {
+            selectedSectionID = sectionId
+        }
+        insertLinkedPage(id)
+        selectedPageID = id
+        isNavigatorOpen = false
+    }
+
+    private func notebookAndSection(containing pageId: String) -> (notebook: String, section: String)? {
+        for notebook in notebooks {
+            for section in notebook.sections where section.pages.contains(where: { $0.id == pageId }) {
+                return (notebook.id, section.id)
+            }
+        }
+        return nil
+    }
+
+    private func insertLinkedPage(_ id: String) {
+        let stub = WriteNavPage(id: id, title: "Page", updated: Date())
+        guard let nbIndex = notebooks.firstIndex(where: { $0.id == notebook?.id }) ?? notebooks.indices.first else {
+            let section = WriteNavSection(id: "linked", title: "Linked", colorHex: "#E0803A", pages: [stub])
+            notebooks = [WriteNavNotebook(id: "linked", title: "Notebook", sections: [section])]
+            selectedNotebookID = "linked"
+            selectedSectionID = "linked"
+            return
+        }
+        guard let secIndex = notebooks[nbIndex].sections.firstIndex(where: { $0.id == section?.id })
+            ?? notebooks[nbIndex].sections.indices.first
+        else { return }
+        if !notebooks[nbIndex].sections[secIndex].pages.contains(where: { $0.id == id }) {
+            notebooks[nbIndex].sections[secIndex].pages.insert(stub, at: 0)
+        }
+        selectedNotebookID = notebooks[nbIndex].id
+        selectedSectionID = notebooks[nbIndex].sections[secIndex].id
+    }
+
     /// Local stand-in until the API creates pages.
     func addPage() {
         guard let nb = notebooks.firstIndex(where: { $0.id == notebook?.id }),
@@ -153,6 +235,85 @@ final class WriteShellModel: ObservableObject {
         let page = WriteNavPage(id: UUID().uuidString, title: "Page \(count + 1)", updated: Date())
         notebooks[nb].sections[sec].pages.append(page)
         selectedPageID = page.id
+    }
+
+    var pageActions = WritePageActions()
+
+    /// Swaps the placeholders for the store's tree. Keeps the current
+    /// selection when it still exists.
+    func loadNotebooks() async {
+        guard let tree = try? await pageActions.notebooks(), !tree.isEmpty else { return }
+        let keep = (selectedNotebookID, selectedSectionID, selectedPageID)
+        notebooks = tree
+        if let id = keep.0, tree.contains(where: { $0.id == id }) {
+            selectedNotebookID = id
+            selectedSectionID = keep.1
+            selectedPageID = keep.2
+        } else {
+            selectNotebook(tree[0].id)
+        }
+    }
+
+    func renamePage(_ id: String, to title: String) {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, let old = locatePage(id)?.3.title, old != title else { return }
+        updatePage(id) { $0.title = title }
+        Task {
+            do { try await pageActions.rename(id, to: title) } catch { updatePage(id) { $0.title = old } }
+        }
+    }
+
+    func deletePage(_ id: String) {
+        guard let (nb, sec, index, page) = locatePage(id) else { return }
+        notebooks[nb].sections[sec].pages.remove(at: index)
+        if selectedPageID == id {
+            let pages = notebooks[nb].sections[sec].pages
+            selectedPageID = pages.indices.contains(index) ? pages[index].id : pages.last?.id
+        }
+        Task {
+            do {
+                try await pageActions.delete(id)
+            } catch {
+                let count = notebooks[nb].sections[sec].pages.count
+                notebooks[nb].sections[sec].pages.insert(page, at: min(index, count))
+            }
+        }
+    }
+
+    func duplicatePage(_ id: String) {
+        guard let (nb, sec, _, page) = locatePage(id) else { return }
+        let sectionId = notebooks[nb].sections[sec].id
+        Task {
+            guard let copy = try? await pageActions.duplicate(
+                id, sectionId: sectionId, title: "\(page.title) copy", background: page.background
+            ) else { return }
+            var row = page
+            row.id = copy.id
+            row.title = copy.title
+            row.updated = Date()
+            row.thumbnailURL = nil
+            guard let nb = notebooks.firstIndex(where: { $0.sections.contains { $0.id == sectionId } }),
+                  let sec = notebooks[nb].sections.firstIndex(where: { $0.id == sectionId })
+            else { return }
+            notebooks[nb].sections[sec].pages.append(row)
+            selectedPageID = row.id
+        }
+    }
+
+    private func locatePage(_ id: String) -> (Int, Int, Int, WriteNavPage)? {
+        for (nb, notebook) in notebooks.enumerated() {
+            for (sec, section) in notebook.sections.enumerated() {
+                if let index = section.pages.firstIndex(where: { $0.id == id }) {
+                    return (nb, sec, index, section.pages[index])
+                }
+            }
+        }
+        return nil
+    }
+
+    private func updatePage(_ id: String, _ change: (inout WriteNavPage) -> Void) {
+        guard let (nb, sec, index, _) = locatePage(id) else { return }
+        change(&notebooks[nb].sections[sec].pages[index])
     }
 }
 
@@ -201,9 +362,11 @@ struct WriteView<Canvas: View, Panel: View>: View {
             .offset(x: -inset.leading, y: -inset.top)
             .modifier(YLProgressMonitor(progress: model.panelReveal) { model.panelHapticGate.handle($0) })
             .modifier(YLProgressMonitor(progress: model.historyReveal) { model.historyHapticGate.handle($0) })
+            .modifier(YLProgressMonitor(progress: model.navigatorReveal) { model.navigatorHapticGate.handle($0) })
             .gesture(WriteEdgeSwipe(
                 model: model,
-                panelWidth: WriteLayout.panelWidth(screenWidth: full.width)
+                panelWidth: WriteLayout.panelWidth(screenWidth: full.width),
+                navigatorWidth: WriteLayout.navigatorWidth(canvasWidth: full.width)
             ))
         }
         .background(YLPageFillBackground().ignoresSafeArea())
@@ -225,6 +388,9 @@ struct WriteView<Canvas: View, Panel: View>: View {
             if !model.isPanelOpen { model.settlePanel(open: true) }
             model.settleHistory(open: !model.isHistoryOpen)
         }
+        .accessibilityAction(named: model.isNavigatorOpen ? "Close notebooks" : "Open notebooks") {
+            model.settleNavigator(open: !model.isNavigatorOpen)
+        }
     }
 }
 
@@ -233,18 +399,21 @@ struct WriteView<Canvas: View, Panel: View>: View {
 /// Chat's `DragGesture` because only UIKit can drop Pencil touches.
 /// - Closed, swipe in from the edge: panel opens.
 /// - Panel open, swipe in from the edge: history slides over the panel.
-/// - History open, swipe right on the panel: history closes.
-/// - Panel open, swipe right on the panel: panel closes.
+/// - History open, swipe right on the panel or from the left edge: history closes.
+/// - Panel open, swipe right on the panel or from the left edge: panel closes.
+/// - Nothing on the right open, swipe in from the left edge: the navigator opens.
+/// - Navigator open, swipe left anywhere: the navigator closes before anything else.
 private struct WriteEdgeSwipe: UIGestureRecognizerRepresentable {
     let model: WriteShellModel
     let panelWidth: CGFloat
+    let navigatorWidth: CGFloat
 
     /// Fingers also pan the canvas, so opening needs the edge strip, unlike
     /// Chat, which opens from anywhere on the page background.
     static let edgeWidth: CGFloat = 24
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
-        Coordinator(model: model, panelWidth: panelWidth)
+        Coordinator(model: model, panelWidth: panelWidth, navigatorWidth: navigatorWidth)
     }
 
     func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
@@ -257,6 +426,7 @@ private struct WriteEdgeSwipe: UIGestureRecognizerRepresentable {
 
     func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
         context.coordinator.panelWidth = panelWidth
+        context.coordinator.navigatorWidth = navigatorWidth
     }
 
     func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
@@ -265,16 +435,18 @@ private struct WriteEdgeSwipe: UIGestureRecognizerRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        enum Target { case panel, history }
+        enum Target { case panel, history, navigator }
 
         let model: WriteShellModel
         var panelWidth: CGFloat
+        var navigatorWidth: CGFloat
         private var target: Target = .panel
         private var origin: CGFloat = 0
 
-        init(model: WriteShellModel, panelWidth: CGFloat) {
+        init(model: WriteShellModel, panelWidth: CGFloat, navigatorWidth: CGFloat) {
             self.model = model
             self.panelWidth = panelWidth
+            self.navigatorWidth = navigatorWidth
         }
 
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
@@ -289,30 +461,53 @@ private struct WriteEdgeSwipe: UIGestureRecognizerRepresentable {
             let startX = pan.location(in: view).x - t.x
             let width = view.bounds.width
             let fromEdge = startX >= width - WriteEdgeSwipe.edgeWidth
+            let fromLeadingEdge = startX <= WriteEdgeSwipe.edgeWidth
             let onPanel = startX >= width - panelWidth
-            if model.isHistoryOpen {
-                target = .history
-                return !inward && onPanel
+            if inward {
+                if model.isNavigatorOpen {
+                    target = .navigator
+                    return true
+                }
+                if model.isHistoryOpen { return false }
+                target = model.isPanelOpen ? .history : .panel
+                return fromEdge
             }
-            if model.isPanelOpen {
-                target = inward ? .history : .panel
-                return inward ? fromEdge : onPanel
+            if model.isHistoryOpen || model.isPanelOpen {
+                target = model.isHistoryOpen ? .history : .panel
+                return onPanel || fromLeadingEdge
             }
-            target = .panel
-            return inward && fromEdge
+            target = .navigator
+            return fromLeadingEdge && !model.isNavigatorOpen
+        }
+
+        private var edge: YLEdgeDrawer.Edge { target == .navigator ? .leading : .trailing }
+
+        private var gate: YLHalfwayHapticGate {
+            switch target {
+            case .panel: model.panelHapticGate
+            case .history: model.historyHapticGate
+            case .navigator: model.navigatorHapticGate
+            }
+        }
+
+        private var reveal: CGFloat {
+            switch target {
+            case .panel: model.panelReveal
+            case .history: model.historyReveal
+            case .navigator: model.navigatorReveal
+            }
         }
 
         func handle(_ pan: UIPanGestureRecognizer) {
             guard let view = pan.view else { return }
-            let width = max(panelWidth, 1)
-            let gate = target == .panel ? model.panelHapticGate : model.historyHapticGate
+            let width = max(target == .navigator ? navigatorWidth : panelWidth, 1)
             switch pan.state {
             case .began:
-                origin = YLEdgeDrawer.clamp(target == .panel ? model.panelReveal : model.historyReveal)
+                origin = YLEdgeDrawer.clamp(reveal)
                 YLEdgeDrawer.began(origin: origin, gate: gate)
             case .changed:
-                let reveal = YLEdgeDrawer.reveal(
-                    .trailing,
+                let value = YLEdgeDrawer.reveal(
+                    edge,
                     origin: origin,
                     dx: pan.translation(in: view).x,
                     width: width,
@@ -321,19 +516,18 @@ private struct WriteEdgeSwipe: UIGestureRecognizerRepresentable {
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
                 withTransaction(transaction) {
-                    if target == .panel {
-                        model.panelDrag = reveal
-                    } else {
-                        model.historyDrag = reveal
+                    switch target {
+                    case .panel: model.panelDrag = value
+                    case .history: model.historyDrag = value
+                    case .navigator: model.navigatorDrag = value
                     }
                 }
             case .ended, .cancelled, .failed:
-                let reveal = target == .panel ? model.panelReveal : model.historyReveal
-                let open = YLEdgeDrawer.settlesOpen(.trailing, reveal: reveal, velocity: pan.velocity(in: view).x)
-                if target == .panel {
-                    model.settlePanel(open: open)
-                } else {
-                    model.settleHistory(open: open)
+                let open = YLEdgeDrawer.settlesOpen(edge, reveal: reveal, velocity: pan.velocity(in: view).x)
+                switch target {
+                case .panel: model.settlePanel(open: open)
+                case .history: model.settleHistory(open: open)
+                case .navigator: model.settleNavigator(open: open)
                 }
             default:
                 break
@@ -581,7 +775,7 @@ private struct WriteSplit<Canvas: View, Panel: View>: View, Animatable {
             closeHistory: { [model] in model.settleHistory(open: false) },
             togglePanel: { [model] in model.settlePanel(open: !model.isPanelOpen) },
             toggleNavigator: { [model] in
-                withAnimation(WriteLayout.spring) { model.isNavigatorOpen.toggle() }
+                model.settleNavigator(open: !model.isNavigatorOpen)
             }
         )
     }
@@ -605,48 +799,22 @@ private struct WriteCanvasPanel<Canvas: View>: View {
             canvas(context)
                 .frame(width: context.size.width, height: context.size.height)
 
-            if model.isNavigatorOpen {
-                Color.black.opacity(0.08)
+            let reveal = YLEdgeDrawer.clamp(model.navigatorReveal)
+            if reveal > 0 {
+                Color.black.opacity(0.08 * reveal)
                     .contentShape(Rectangle())
-                    .onTapGesture {
-                        withAnimation(WriteLayout.spring) { model.isNavigatorOpen = false }
-                    }
-                    .transition(.opacity)
+                    .onTapGesture { model.settleNavigator(open: false) }
             }
 
             WriteNavigatorView(model: model, topInset: context.headerRowTop)
                 .frame(width: navWidth)
                 .padding(.vertical, 8)
                 .padding(.leading, 8 + context.safeArea.leading)
-                .offset(x: model.isNavigatorOpen ? 0 : -(navWidth + 24 + context.safeArea.leading))
+                .offset(x: -(1 - model.navigatorReveal) * (navWidth + 24 + context.safeArea.leading))
                 .accessibilityHidden(!model.isNavigatorOpen)
-
-            chromeButtons
         }
         .frame(width: context.size.width, height: context.size.height)
         .clipShape(shape)
-    }
-
-    private var chromeTop: CGFloat { context.chromeRowTop }
-
-    private var chromeButtons: some View {
-        HStack {
-            if !model.isNavigatorOpen {
-                Button(action: context.toggleNavigator) {
-                    Image(systemName: "sidebar.left")
-                        .font(.system(size: 17, weight: .semibold))
-                }
-                .ylSizedGlassCircle(side: 44)
-                .accessibilityLabel("Notebooks")
-                .transition(.opacity)
-            }
-            Spacer(minLength: 0)
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(YLTheme.fg)
-        .padding(.top, chromeTop)
-        .padding(.leading, 16 + context.safeArea.leading)
-        .padding(.trailing, 16 + context.safeArea.trailing)
     }
 }
 

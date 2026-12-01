@@ -195,3 +195,11 @@ A call from history is `{ "pageId": "01PAGE", "call": "ipad:01CALL" }`.
 ```
 
 A refused large call is the same arguments plus `"confirm": "large"`, and only after you have checked the diff and both PNGs.
+
+`write_link_page` puts this page on a home todo, date, project, or class. The chip uses the title from `page.json`. `kind` is `todo`, `date`, `project`, or `class`. `id` is that object's folder id. Pass `classId` or `projectId` when it lives under one. `detach` true removes the link. The href is `https://yanylevin.com/write/?page=<pageId>`.
+
+```json
+{ "pageId": "01PAGE", "kind": "todo", "id": "hw-torque", "classId": "physics" }
+```
+
+Detach is the same call with `"detach": true`.

@@ -22,7 +22,6 @@ struct WritePanelSlot: View {
     @State private var showFileImporter = false
     @State private var showPhotoPicker = false
     @State private var chatFilePreview: ChatOpenedFile?
-    @State private var copyMenuMessageID: UUID?
     @State private var chatRowsMemo = ChatRowsMemo()
     @State private var composerFieldGlobalFrame: CGRect = .zero
     @State private var pendingSendFlights: [ChatSendFlightPending] = []
@@ -44,10 +43,6 @@ struct WritePanelSlot: View {
             usesEducation: true,
             workingLabel: thread.workingLabel
         )
-    }
-
-    private var firstUserMessageID: UUID? {
-        thread.messages.first(where: { $0.role == "user" })?.id
     }
 
     private var queuedAnimationSignature: Int {
@@ -159,7 +154,6 @@ struct WritePanelSlot: View {
                             case .message(let msg):
                                 bubbleRow(msg: msg, flying: sendFlight?.messageID == msg.id)
                                     .id(msg.id)
-                                    .zIndex(copyMenuMessageID == msg.id ? 10 : 0)
                             case .working(let label):
                                 ChatOrbBubble(label: label, isWide: Self.isWide)
                                     .equatable()
@@ -182,7 +176,6 @@ struct WritePanelSlot: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: thread.messages.count) { _, _ in
-                dismissCopyMenu()
                 bindSendFlightIfNeeded()
                 if let id = sendFlight?.messageID, !thread.messages.contains(where: { $0.id == id }) {
                     finishSendFlight()
@@ -201,9 +194,6 @@ struct WritePanelSlot: View {
             .onChange(of: thread.sessionId) { _, _ in
                 scrollToEnd(proxy, animated: false)
             }
-            .onScrollPhaseChange { _, phase in
-                if phase != .idle { dismissCopyMenu() }
-            }
         }
     }
 
@@ -213,18 +203,9 @@ struct WritePanelSlot: View {
             usesEducation: true,
             isWide: Self.isWide,
             chatPagePadding: Self.pagePadding,
-            showCopyMenu: copyMenuMessageID == msg.id,
-            copyMenuBelow: msg.id == firstUserMessageID,
             colorScheme: colorScheme,
             palette: Self.palette,
             reportsBubbleFrame: flying,
-            onShowCopyMenu: {
-                YLHaptics.medium()
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                    copyMenuMessageID = msg.id
-                }
-            },
-            onDismissCopyMenu: dismissCopyMenu,
             onInterruptQueued: {
                 let id = msg.id
                 guard let token = auth.session?.token else { return }
@@ -249,13 +230,6 @@ struct WritePanelSlot: View {
         }
         withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
             proxy.scrollTo(Self.scrollEndID, anchor: .bottom)
-        }
-    }
-
-    private func dismissCopyMenu() {
-        guard copyMenuMessageID != nil else { return }
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.9)) {
-            copyMenuMessageID = nil
         }
     }
 

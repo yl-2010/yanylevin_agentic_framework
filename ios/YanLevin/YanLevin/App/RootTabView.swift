@@ -86,6 +86,8 @@ final class AppNavigationStore: ObservableObject {
     @Published var chatHandoffStartNew = false
     /// Widget / `yanylevin://todo` handoff until Education has a tree to open.
     @Published var educationTodoHandoff: PendingOpenTodo?
+    /// Home chip / `yanylevin://write?page=` until the Write tab selects that page.
+    @Published var writePageHandoff: WritePageHandoff?
     /// Live Activity / `yanylevin://class` handoff until Education has a tree.
     @Published var educationClassHandoff: String?
     /// Live Activity / `yanylevin://chat?sessionId=` resume.
@@ -153,8 +155,36 @@ final class AppNavigationStore: ObservableObject {
             openEducationClass(classId: val("id") ?? "")
             return
         }
+        if url.host == "write" {
+            openWriteLink(pageId: val("page") ?? "", notebookId: val("notebook"), sectionId: val("section"))
+            return
+        }
         if url.host == "todo" {
             openEducationTodo(from: url)
+        }
+    }
+
+    /// iPad switches to Write and opens the page. iPhone opens the public viewer.
+    func openWritePage(pageId: String, notebookId: String? = nil, sectionId: String? = nil) {
+        openWriteLink(pageId: pageId, notebookId: notebookId, sectionId: sectionId)
+    }
+
+    private func openWriteLink(pageId: String, notebookId: String?, sectionId: String?) {
+        let id = pageId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else { return }
+        if AdaptiveLayout.isPad {
+            writePageHandoff = WritePageHandoff(
+                pageId: id,
+                notebookId: notebookId.flatMap { $0.isEmpty ? nil : $0 },
+                sectionId: sectionId.flatMap { $0.isEmpty ? nil : $0 }
+            )
+            selectedTab = .write
+            return
+        }
+        var parts = URLComponents(string: "https://yanylevin.com/write/")
+        parts?.queryItems = [URLQueryItem(name: "page", value: id)]
+        if let url = parts?.url {
+            UIApplication.shared.open(url)
         }
     }
 
@@ -241,6 +271,12 @@ final class AppNavigationStore: ObservableObject {
         chatHandoffID = UUID()
         openChat()
     }
+}
+
+struct WritePageHandoff: Equatable {
+    var pageId: String
+    var notebookId: String?
+    var sectionId: String?
 }
 
 struct RootTabView: View {
@@ -498,6 +534,11 @@ enum SimulatorPreview {
 
     static var forcesFullAccess: Bool {
         UserDefaults.standard.bool(forKey: "YLSimFullAccess")
+    }
+
+    /// `-YLSimWriteLink YES` shows one todo whose chip opens a Write page. No sign-in.
+    static var writeLinkDemo: Bool {
+        UserDefaults.standard.bool(forKey: "YLSimWriteLink")
     }
 
     static var initialTab: RootTab? {

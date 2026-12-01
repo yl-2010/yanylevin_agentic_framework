@@ -14,7 +14,7 @@ struct WriteCanvasSlot: View {
     var body: some View {
         ZStack {
             background
-            WriteCanvasView(controller: controller)
+            WriteCanvasView(controller: controller, pageIsLight: WriteCanvasBackground.isLight(pageColor))
             overlays
         }
         .onAppear { open() }
@@ -29,8 +29,12 @@ struct WriteCanvasSlot: View {
         controller.open(pageId: context.page?.id, title: context.page?.title ?? "")
     }
 
+    private var pageColor: Color {
+        controller.backgroundHex.flatMap { Color(writeHex: $0) } ?? context.canvasBackground
+    }
+
     private var background: some View {
-        (controller.backgroundHex.flatMap { Color(writeHex: $0) } ?? context.canvasBackground)
+        pageColor
             .ignoresSafeArea()
             .allowsHitTesting(false)
     }
@@ -117,6 +121,7 @@ struct WriteCanvasSlot: View {
 /// The UIKit canvas host inside SwiftUI.
 struct WriteCanvasView: UIViewRepresentable {
     let controller: WriteCanvasController
+    var pageIsLight = true
 
     func makeUIView(context: Context) -> WriteCanvasHostView {
         let v = WriteCanvasHostView(frame: .zero)
@@ -126,5 +131,7 @@ struct WriteCanvasView: UIViewRepresentable {
         return v
     }
 
-    func updateUIView(_ uiView: WriteCanvasHostView, context: Context) {}
+    func updateUIView(_ uiView: WriteCanvasHostView, context: Context) {
+        uiView.setPageIsLight(pageIsLight)
+    }
 }

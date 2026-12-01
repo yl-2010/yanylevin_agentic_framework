@@ -1089,6 +1089,25 @@ a.home-comment-body {
   -webkit-backdrop-filter: blur(12px) saturate(1.5);
 }
 
+.home-file-tile[data-home-write] .home-file-name {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+}
+
+.home-file-write-icon {
+  flex: 0 0 auto;
+  width: 1.15em;
+  height: 1.15em;
+  margin-top: 0.16em;
+}
+
+.home-file-write-icon svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
 .home-file-name {
   display: block;
   font-family: var(--display);

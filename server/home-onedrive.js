@@ -7,6 +7,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
 import { isTransientCloudError, withCloudRetry } from "./cloud-storage-io.js";
 import { stripTodoTagPrefix } from "./todo-tags.js";
+import { attachWriteTileFields } from "./notebooks/page-links.js";
 
 const PROPERTY_JSON = new Set([
   "class.json",
@@ -89,6 +90,9 @@ const URL_TILE_KEYS = new Set([
   "pageid",
   "onenote",
   "main",
+  "write",
+  "notebookid",
+  "sectionid",
 ]);
 
 /**
@@ -117,6 +121,7 @@ export function urlTileFromObject(obj, fallbackName) {
   };
   const clientUrl = String(obj.clientUrl || obj.oneNoteClientUrl || "").trim();
   if (/^onenote:/i.test(clientUrl)) tile.officeUri = clientUrl;
+  attachWriteTileFields(obj, tile);
   return tile;
 }
 

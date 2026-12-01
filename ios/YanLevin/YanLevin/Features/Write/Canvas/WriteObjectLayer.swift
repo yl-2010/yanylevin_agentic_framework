@@ -106,6 +106,16 @@ final class WriteObjectLayerView: UIView, UITextViewDelegate {
             }
     }
 
+    /// Topmost text box, shape, image, or PDF page under `p`, and its frame in this view.
+    func object(atPage p: CGPoint) -> (object: WriteObject, frame: CGRect)? {
+        guard let o = objects.values
+            .filter({ [.text, .shape, .image, .pdf].contains($0.type) && Self.pageFrame($0).contains(p) })
+            .sorted(by: WriteTileCache.zOrder)
+            .last
+        else { return nil }
+        return (o, frame(for: o))
+    }
+
     // MARK: Text editing
 
     func beginEditing(_ o: WriteObject, origin: CGPoint, isNew: Bool = false) {

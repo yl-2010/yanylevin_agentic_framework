@@ -1350,6 +1350,31 @@ export class NotebookStore extends EventEmitter {
     return tile ? clone(tileToJson(tile)) : null;
   }
 
+  /**
+   * Title and parent ids from page.json. Does not load tiles.
+   * @param {string} pageId
+   * @returns {Promise<{ pageId: string, title: string, notebookId: string|null, sectionId: string|null }|null>}
+   */
+  async pageLinkMeta(pageId) {
+    if (!isSafeId(pageId)) return null;
+    const entry = await this.index.lookup(pageId, "page");
+    if (!entry) return null;
+    const page = await readJsonFile(join(entry.dir, "page.json"));
+    if (!page) return null;
+    const sectionId = entry.parentId || null;
+    let notebookId = null;
+    if (sectionId) {
+      const section = await this.index.lookup(sectionId, "section");
+      notebookId = section?.parentId || null;
+    }
+    return {
+      pageId: page.id || pageId,
+      title: String(page.title || "").trim() || "Untitled",
+      notebookId,
+      sectionId,
+    };
+  }
+
   async getPage(pageId) {
     return this._enqueuePage(pageId, async () => {
       const state = await this._loadPage(pageId);

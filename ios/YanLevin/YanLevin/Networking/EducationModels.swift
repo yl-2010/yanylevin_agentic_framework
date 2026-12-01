@@ -108,9 +108,30 @@ struct EducationContextFile: Decodable, Identifiable, Hashable {
     let webUrl: String?
     let officeUri: String?
     let webViewUrl: String?
+    /// `"page"` when this chip opens a Write notebook page.
+    let write: String?
+    let pageId: String?
+    let notebookId: String?
+    let sectionId: String?
 
     var id: String {
-        "\(source ?? "home")|\(kind ?? "file")|\(path ?? name)"
+        if isWritePage, let pageId, !pageId.isEmpty {
+            return "write|\(pageId)"
+        }
+        return "\(source ?? "home")|\(kind ?? "file")|\(path ?? name)"
+    }
+
+    var isWritePage: Bool {
+        write == "page" && !(pageId ?? "").isEmpty
+    }
+
+    /// https://yanylevin.com/write/?page=<pageId>
+    var writePageURL: URL? {
+        guard isWritePage, let pageId else { return nil }
+        if let web = browserURL, web.query?.contains("page=") == true { return web }
+        var parts = URLComponents(string: "https://yanylevin.com/write/")
+        parts?.queryItems = [URLQueryItem(name: "page", value: pageId)]
+        return parts?.url
     }
 
     var displayName: String { name }

@@ -1,4 +1,5 @@
 import QuickLook
+import SafariServices
 import SwiftUI
 import UIKit
 
@@ -22,6 +23,7 @@ struct EducationContextFilesView: View {
     @EnvironmentObject private var auth: AuthStore
 
     @State private var previewItem: PreviewItem?
+    @State private var safariLink: SafariLink?
     @State private var openingName: String?
     @State private var openError: String?
     @State private var expandedIds: Set<String> = []
@@ -49,6 +51,10 @@ struct EducationContextFilesView: View {
             }
             .sheet(item: $previewItem) { item in
                 EducationQuickLookPreview(url: item.url)
+                    .ignoresSafeArea()
+            }
+            .sheet(item: $safariLink) { link in
+                WritePageSafari(url: link.url)
                     .ignoresSafeArea()
             }
             .alert("Couldn’t open file", isPresented: Binding(
@@ -85,6 +91,20 @@ struct EducationContextFilesView: View {
     }
 
     private func open(_ file: EducationContextFile) {
+        if file.isWritePage, let pageId = file.pageId {
+            if AdaptiveLayout.isPad {
+                AppNavigationStore.shared.openWritePage(
+                    pageId: pageId,
+                    notebookId: file.notebookId,
+                    sectionId: file.sectionId
+                )
+                return
+            }
+            if let url = file.writePageURL {
+                safariLink = SafariLink(url: url)
+            }
+            return
+        }
         if file.kind == "url" {
             if file.opensInOfficeApp {
                 openInOffice(file)
@@ -220,21 +240,46 @@ private struct EducationContextFileCell: View {
         Button {
             onOpen(file)
         } label: {
-            Text(file.displayName)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(YLTheme.fg(colorScheme))
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-                .ylGlassRounded(cornerRadius: 22, interactive: true)
-                .opacity(openingName == file.id ? 0.55 : 1)
+            HStack(alignment: .top, spacing: 8) {
+                if file.isWritePage {
+                    Image(systemName: "pencil.and.scribble")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(YLTheme.fg(colorScheme))
+                        .frame(width: 22, height: 22)
+                        .accessibilityHidden(true)
+                }
+                Text(file.displayName)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(YLTheme.fg(colorScheme))
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .ylGlassRounded(cornerRadius: 22, interactive: true)
+            .opacity(openingName == file.id ? 0.55 : 1)
         }
         .buttonStyle(.plain)
         .ylHapticOnTap()
         .disabled(openingName != nil)
-        .accessibilityLabel("Open \(file.displayName)")
+        .accessibilityLabel(file.isWritePage ? "Open Write page \(file.displayName)" : "Open \(file.displayName)")
     }
+}
+
+private struct SafariLink: Identifiable {
+    let url: URL
+    var id: String { url.absoluteString }
+}
+
+/// iPhone opens the public Write page in Safari's in-app browser.
+private struct WritePageSafari: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> SFSafariViewController {
+        SFSafariViewController(url: url)
+    }
+
+    func updateUIViewController(_ uiViewController: SFSafariViewController, context: Context) {}
 }
 
 private struct PreviewItem: Identifiable, Equatable {

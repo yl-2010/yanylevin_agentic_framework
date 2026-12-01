@@ -1,5 +1,6 @@
 import PencilKit
 import UIKit
+import UniformTypeIdentifiers
 
 /// PKCanvasView whose undo manager routes to `WritePageSession`, so buttons,
 /// ⌘Z, and the system two- and three-finger gestures share one stack.
@@ -32,11 +33,11 @@ final class WriteRoutedUndoManager: UndoManager {
 /// The canvas: object layer, ink, and agent effects in one zoom transform.
 /// Page point = canvas point + `contentOrigin`.
 @MainActor
-final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecognizerDelegate {
+final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecognizerDelegate, @preconcurrency UIEditMenuInteractionDelegate {
     let canvas = WriteInkCanvasView()
     let objectLayer = WriteObjectLayerView()
     let effects = WriteAgentEffectsView()
-    let tools = WriteSystemToolPicker(agentColor: UIColor(YLTheme.chatOrange))
+    let tools = WriteSystemToolPicker()
 
     weak var controller: WriteCanvasController?
 
@@ -55,10 +56,15 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     private let glowTrail = CAShapeLayer()
     private let glowPath = UIBezierPath()
     private lazy var textTap = UITapGestureRecognizer(target: self, action: #selector(handleTextTap(_:)))
+    private lazy var objectPress = UILongPressGestureRecognizer(target: self, action: #selector(handleObjectPress(_:)))
+    private lazy var objectMenu = UIEditMenuInteraction(delegate: self)
+    private var menuObject: (object: WriteObject, frame: CGRect)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
+        overrideUserInterfaceStyle = .light
+        tools.setPageStyle(.light)
 
         canvas.delegate = self
         canvas.backgroundColor = .clear
@@ -94,6 +100,12 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
         textTap.delegate = self
         addGestureRecognizer(textTap)
 
+        // Fingers only, so a resting Pencil keeps drawing.
+        objectPress.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        objectPress.delegate = self
+        addGestureRecognizer(objectPress)
+        addInteraction(objectMenu)
+
         tools.onChange = { [weak self] in self?.applyTool() }
         tools.onRulerChange = { [weak self] on in self?.canvas.isRulerActive = on }
         applyTool()
@@ -123,6 +135,15 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
         guard window != nil else { return }
         tools.picker.setVisible(true, forFirstResponder: canvas)
         canvas.becomeFirstResponder()
+    }
+
+    /// The page, not the system appearance, sets how ink renders. Left to dark mode,
+    /// PencilKit turns black ink white on the white page.
+    func setPageIsLight(_ light: Bool) {
+        let style: UIUserInterfaceStyle = light ? .light : .dark
+        guard overrideUserInterfaceStyle != style else { return }
+        overrideUserInterfaceStyle = style
+        tools.setPageStyle(style)
     }
 
     var zoom: CGFloat { canvas.zoomScale }
@@ -482,6 +503,90 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
             session.commit([.put(o)])
             objectLayer.upsert(o, origin: contentOrigin, animated: false, glow: nil)
         }
+        controller?.didCommitLocal()
+    }
+
+    // MARK: Object edit menu
+
+    @objc private func handleObjectPress(_ g: UILongPressGestureRecognizer) {
+        guard g.state == .began else { return }
+        let point = g.location(in: self)
+        guard let hit = objectLayer.object(atPage: pagePoint(view: point)) else { return }
+        menuObject = (hit.object, objectLayer.convert(hit.frame, to: self))
+        objectMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: point))
+    }
+
+    func editMenuInteraction(
+        _ interaction: UIEditMenuInteraction,
+        menuFor configuration: UIEditMenuConfiguration,
+        suggestedActions: [UIMenuElement]
+    ) -> UIMenu? {
+        guard let object = menuObject?.object else { return nil }
+        return UIMenu(children: [
+            UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+                self?.copyObject(object)
+            },
+            UIAction(title: "Duplicate", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
+                self?.duplicateObject(object)
+            },
+            UIAction(title: "Delete", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+                self?.deleteObject(object)
+            },
+        ])
+    }
+
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, targetRectFor configuration: UIEditMenuConfiguration) -> CGRect {
+        menuObject?.frame ?? .null
+    }
+
+    func editMenuInteraction(
+        _ interaction: UIEditMenuInteraction,
+        willDismissMenuFor configuration: UIEditMenuConfiguration,
+        animator: any UIEditMenuInteractionAnimating
+    ) {
+        animator.addCompletion { [weak self] in self?.menuObject = nil }
+    }
+
+    static let objectPasteboardType = "com.yanylevin.write.object"
+
+    private func copyObject(_ object: WriteObject) {
+        var item: [String: Any] = [:]
+        if let json = try? JSONEncoder().encode(object) { item[Self.objectPasteboardType] = json }
+        if let text = object.text, !text.isEmpty { item[UTType.utf8PlainText.identifier] = text }
+        UIPasteboard.general.items = [item]
+        guard object.type == .image || object.type == .pdf,
+              let asset = object.asset, let pageId = objectLayer.pageId, let source = objectLayer.assets
+        else { return }
+        Task { @MainActor in
+            guard let data = await source.assetData(pageId: pageId, assetId: asset) else { return }
+            let type = object.type == .pdf ? UTType.pdf : (UIImage(data: data) != nil ? UTType.image : UTType.data)
+            UIPasteboard.general.addItems([[type.identifier: data]])
+        }
+    }
+
+    private func duplicateObject(_ object: WriteObject) {
+        guard let session = controller?.session else { return }
+        let step = 24.0
+        var o = object
+        o.id = WriteULID.make()
+        o.rev = nil
+        o.by = WriteAuthor.iPad
+        o.updated = WriteDrawingConverter.isoString(Date())
+        o.locked = nil
+        if let x = o.x, let y = o.y { o.x = x + step; o.y = y + step }
+        o.points = o.points?.map { p in p.enumerated().map { $0.offset < 2 ? $0.element + step : $0.element } }
+        o.bbox = o.bbox.map { b in b.map { $0 + step } }
+        topZ = WriteZIndex.after(topZ)
+        o.z = topZ
+        session.commit([.put(o)])
+        objectLayer.upsert(o, origin: contentOrigin, animated: true, glow: nil)
+        controller?.didCommitLocal()
+    }
+
+    private func deleteObject(_ object: WriteObject) {
+        guard let session = controller?.session else { return }
+        session.commit([.del(object.id)])
+        objectLayer.remove(object.id)
         controller?.didCommitLocal()
     }
 

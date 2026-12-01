@@ -140,6 +140,11 @@ struct EducationView: View {
             store.focus = educationFocus
             applyEducationTodoHandoff()
             applyEducationClassHandoff()
+            #if DEBUG && targetEnvironment(simulator)
+            if SimulatorPreview.writeLinkDemo {
+                showWriteLinkDemo()
+            }
+            #endif
         }
         .onChange(of: nav.educationTodoHandoff) { _, handoff in
             if handoff != nil {
@@ -3048,3 +3053,68 @@ private struct EducationTodoCheckbox: View {
         .accessibilityLabel(done ? "Mark not done" : "Mark done")
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+extension EducationView {
+    /// One todo and a Write page chip, so a signed-out simulator can show the link.
+    fileprivate func showWriteLinkDemo() {
+        let file = EducationContextFile(
+            name: "Moment of inertia",
+            size: nil,
+            mtime: nil,
+            kind: "url",
+            source: "site",
+            path: nil,
+            files: nil,
+            webUrl: "https://yanylevin.com/write/?page=p2",
+            officeUri: nil,
+            webViewUrl: "https://yanylevin.com/write/?page=p2",
+            write: "page",
+            pageId: "p2",
+            notebookId: "physics",
+            sectionId: "physics-rot"
+        )
+        let todo = EducationTodo(
+            todoId: "write-link-demo",
+            name: "Torque practice",
+            title: nil,
+            tag: "HW",
+            type: nil,
+            dueDate: "2026-11-30",
+            dueTime: nil,
+            due: nil,
+            done: false,
+            completedAt: nil,
+            createdAt: "2026-11-30T12:00:00Z",
+            showInDates: false,
+            hiddenFromHome: false,
+            canvasLink: nil,
+            canvasWork: nil,
+            canvasComments: nil,
+            classId: nil,
+            projectId: nil,
+            detail: nil,
+            notes: nil,
+            files: [file],
+            kind: nil,
+            capsules: nil,
+            citations: nil
+        )
+        store.tree = EducationTreeResponse(
+            ok: true,
+            email: "you@example.com",
+            meta: EducationMeta(displayName: "Yan"),
+            schedule: nil,
+            classes: nil,
+            projects: nil,
+            todos: [todo],
+            dates: nil,
+            todayKey: "2026-11-30",
+            activeClassIdsByDate: nil,
+            nowContext: nil,
+            error: nil
+        )
+        educationFocus.path = [.todoDetail(todo)]
+    }
+}
+#endif

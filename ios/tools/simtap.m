@@ -1,5 +1,5 @@
-// simtap <udid> <xRatio> <yRatio>
-// One finger tap on a booted simulator. Ratios are 0...1 of the native (portrait) screen,
+// simtap <udid> <xRatio> <yRatio> [holdSeconds]
+// One finger tap, or a press held for holdSeconds (a long press), on a booted simulator. Ratios are 0...1 of the native (portrait) screen,
 // so a landscape-right (simrotate 4) point (lx, ly) is (ly, 1 - lx).
 // Wire format and envelope from facebook/idb FBSimulatorControl/HID/SimulatorIndigoHID.swift.
 // Build: clang -fobjc-arc -I. -framework Foundation -F/Library/Developer/PrivateFrameworks -framework CoreSimulator simtap.m -o /tmp/simtap
@@ -34,9 +34,10 @@ static IndigoMessage *touch(MouseFn fn, CGPoint p, int direction, size_t *size) 
 
 int main(int argc, const char **argv) {
   @autoreleasepool {
-    if (argc < 4) { fprintf(stderr, "usage: simtap <udid> <xRatio> <yRatio>\n"); return 2; }
+    if (argc < 4) { fprintf(stderr, "usage: simtap <udid> <xRatio> <yRatio> [holdSeconds]\n"); return 2; }
     NSString *udid = [NSString stringWithUTF8String:argv[1]];
     CGPoint p = CGPointMake(atof(argv[2]), atof(argv[3]));
+    double hold = argc > 4 ? atof(argv[4]) : 0;
     NSString *dev = @"/Applications/Xcode-beta.app/Contents/Developer";
     void *kit = dlopen("/Applications/Xcode-beta.app/Contents/SharedFrameworks/SimulatorKit.framework/SimulatorKit", RTLD_NOW);
     MouseFn fn = (MouseFn)dlsym(kit, "IndigoHIDMessageForMouseNSEvent");
@@ -63,7 +64,7 @@ int main(int argc, const char **argv) {
         dispatch_semaphore_signal(done);
       });
       dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC));
-      usleep(80000);
+      usleep(direction == 1 && hold > 0 ? (useconds_t)(hold * 1e6) : 80000);
     }
     printf("tapped %.3f,%.3f\n", p.x, p.y);
   }

@@ -436,6 +436,7 @@ describe("Personal Agent system prompt", () => {
       "write_undo",
       "write_history",
       "write_read_pdf_text",
+      "write_link_page",
       "write_set_background",
     ]) {
       assert.match(skill, new RegExp(name));

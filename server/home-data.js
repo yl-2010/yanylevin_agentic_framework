@@ -54,6 +54,8 @@ import {
 } from "./identity.js";
 import { normalizeJypeWorkspace } from "./jype.js";
 import { stripTodoTagPrefix } from "./todo-tags.js";
+import { refreshWriteLinkNames } from "./notebooks/page-links.js";
+import { getNotebookStore } from "./notebooks/store.js";
 
 export { highestTodoTag, stripTodoTagPrefix } from "./todo-tags.js";
 
@@ -657,32 +659,14 @@ async function resolveOnedriveContextFile(root, opts) {
  * }} opts
  * @returns {Promise<{ path: string, name: string, size: number, mtime: string }>}
  */
-export async function resolveContextFile(email, opts) {
-  opts = decodeHomeFileQuery(opts);
+/**
+ * Folder for a class, project, todo, or date. Missing folders come back
+ * as a path so the caller can 404. A bad scope is 400.
+ * @param {string} email
+ * @param {{ scope?: string, id?: string|null, classId?: string|null, projectId?: string|null, workspace?: string }} opts
+ */
+async function objectFolderFor(email, opts) {
   const root = userHomeRoot(email, opts);
-  const source = String(opts?.source || "").trim().toLowerCase();
-  if (source === "onedrive") {
-    return resolveOnedriveContextFile(root, opts);
-  }
-
-  // `rel` is the folder path. Vercel's `/api/home/:path*` rewrite
-  // overwrites a query param named path, so a clicked link arrived as path=file.
-  const relFromPath = opts?.rel
-    ? isSafeRelativePath(opts.rel)
-    : opts?.path
-      ? isSafeRelativePath(opts.path)
-      : null;
-  const fileName = isSafeContextFileName(opts?.name);
-  const rel = relFromPath || fileName;
-  if (!rel) {
-    const err = new Error("invalid file name");
-    err.status = 400;
-    throw err;
-  }
-  const leafName = basename(rel);
-  const downloadName =
-    fileName && fileName.toLowerCase() === leafName.toLowerCase() ? fileName : leafName;
-
   const scope = String(opts?.scope || "").trim().toLowerCase();
   const id = opts?.id != null && opts.id !== "" ? isSafeObjectId(opts.id) : null;
   const classId =
@@ -696,7 +680,6 @@ export async function resolveContextFile(email, opts) {
 
   /** @type {string|null} */
   let folder = null;
-  /** Class folder used to follow linkedFiles when this todo does not have the file. */
   /** @type {string|null} */
   let classFolderForLinks = null;
   if (scope === "user") {
@@ -773,6 +756,113 @@ export async function resolveContextFile(email, opts) {
     missing.status = 404;
     throw missing;
   }
+  return { root, folder, scope, id, classId, projectId, classFolderForLinks };
+}
+
+/**
+ * class.json / project.json / todo.json / date.json for one home object.
+ * Todos use findTodo, including a hidden folder and the OneDrive snapshot.
+ * A date with no class or project is looked up at the user level, then classes, then projects.
+ * @param {string} email
+ * @param {{ scope?: string, id?: string, classId?: string|null, projectId?: string|null, workspace?: string }} opts
+ * @returns {Promise<{ path: string, props: object, classId: string|null, projectId: string|null }>}
+ */
+export async function readHomeObjectFile(email, opts = {}) {
+  const scope = String(opts.scope || "").trim().toLowerCase();
+  if (scope === "todo") {
+    const found = await findTodo(email, opts.id, {
+      classId: opts.classId || null,
+      projectId: opts.projectId || null,
+      workspace: opts.workspace || "",
+    });
+    if (!found) {
+      const err = new Error("not found");
+      err.status = 404;
+      throw err;
+    }
+    return found;
+  }
+  const fileName = { class: "class.json", project: "project.json", date: "date.json" }[scope];
+  if (!fileName) {
+    const err = new Error("kind must be todo, date, project, or class");
+    err.status = 400;
+    throw err;
+  }
+  /** @type {object[]} */
+  const attempts = [opts];
+  if (scope === "date" && !opts.classId && !opts.projectId) {
+    const root = userHomeRoot(email, opts);
+    for (const entry of await listClassEntriesForRoot(root)) {
+      attempts.push({ ...opts, classId: entry.id });
+    }
+    if (usesTopLevelProjects(email, opts.workspace)) {
+      for (const row of await listTopLevelProjects({ includeBackend: true })) {
+        attempts.push({ ...opts, projectId: row.id });
+      }
+    } else {
+      for (const pid of await listDirs(join(root, "projects"))) {
+        attempts.push({ ...opts, projectId: pid });
+      }
+    }
+  }
+  /** @type {Error|null} */
+  let last = null;
+  for (const attempt of attempts) {
+    try {
+      const located = await objectFolderFor(email, attempt);
+      const path = await resolveBookkeepingFile(located.folder, fileName);
+      const props = path ? await readJsonFile(path) : null;
+      if (!path || !props || typeof props !== "object" || Array.isArray(props)) {
+        const err = new Error("not found");
+        err.status = 404;
+        throw err;
+      }
+      return {
+        path,
+        props,
+        classId: located.classId,
+        projectId: located.projectId,
+      };
+    } catch (err) {
+      if (err?.status !== 404) throw err;
+      last = err;
+    }
+  }
+  if (last) throw last;
+  const err = new Error("not found");
+  err.status = 404;
+  throw err;
+}
+
+export async function resolveContextFile(email, opts) {
+  opts = decodeHomeFileQuery(opts);
+  const root = userHomeRoot(email, opts);
+  const source = String(opts?.source || "").trim().toLowerCase();
+  if (source === "onedrive") {
+    return resolveOnedriveContextFile(root, opts);
+  }
+
+  // `rel` is the folder path. Vercel's `/api/home/:path*` rewrite
+  // overwrites a query param named path, so a clicked link arrived as path=file.
+  const relFromPath = opts?.rel
+    ? isSafeRelativePath(opts.rel)
+    : opts?.path
+      ? isSafeRelativePath(opts.path)
+      : null;
+  const fileName = isSafeContextFileName(opts?.name);
+  const rel = relFromPath || fileName;
+  if (!rel) {
+    const err = new Error("invalid file name");
+    err.status = 400;
+    throw err;
+  }
+  const leafName = basename(rel);
+  const downloadName =
+    fileName && fileName.toLowerCase() === leafName.toLowerCase() ? fileName : leafName;
+
+  const located = await objectFolderFor(email, opts);
+  const { scope, id, folder } = located;
+  const classFolderForLinks = located.classFolderForLinks;
 
   const absFolder = resolve(folder);
   const absRoot = resolve(root);
@@ -3092,6 +3182,12 @@ async function loadHomeTree(
     } catch (err) {
       console.error("[home-data] canvas grades", err);
     }
+  }
+
+  try {
+    await refreshWriteLinkNames(tree, (id) => getNotebookStore().pageLinkMeta(id));
+  } catch (err) {
+    console.error("[home-data] write link titles", err);
   }
 
   return tree;

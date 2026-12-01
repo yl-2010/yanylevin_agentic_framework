@@ -48,8 +48,6 @@ struct ChatView: View {
     @State private var sendFlightGeneration = 0
     /// Bumped to cancel/restart SSE + polling (same as Home tab).
     @State private var liveSessionID = 0
-    /// Long-press Copy pill target — message stays put (no context-menu lift).
-    @State private var copyMenuMessageID: UUID?
     /// 0 = closed, 1 = open. Tracks the finger while dragging.
     /// iPad landscape starts open so the column is there on the first frame.
     @State private var historyReveal: CGFloat = ChatView.initialPadLandscape() ? 1 : 0
@@ -185,11 +183,6 @@ struct ChatView: View {
         )
     }
 
-    /// Opening user bubble sits under the nav chrome, so Copy must drop below.
-    private var firstUserMessageID: UUID? {
-        messages.first(where: { $0.role == "user" })?.id
-    }
-
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
@@ -208,9 +201,6 @@ struct ChatView: View {
                                         flying: sendFlight?.messageID == msg.id
                                     )
                                     .id(msg.id)
-                                    // Later LazyVStack rows paint on top; lift the open Copy row
-                                    // so the pill is not covered by the next bubble.
-                                    .zIndex(copyMenuMessageID == msg.id ? 10 : 0)
                                 case .working(let label):
                                     ChatOrbBubble(label: label, isWide: isWide)
                                         .equatable()
@@ -257,7 +247,6 @@ struct ChatView: View {
                     }
                 }
                 .onChange(of: messages.count) { _, _ in
-                    dismissCopyMenu()
                     bindSendFlightIfNeeded()
                     if let id = sendFlight?.messageID,
                        !messages.contains(where: { $0.id == id })
@@ -279,9 +268,6 @@ struct ChatView: View {
                 }
                 .onChange(of: nav.tabReselectGeneration) { _, _ in
                     handleChatTabReselect(proxy: proxy)
-                }
-                .onScrollPhaseChange { _, newPhase in
-                    if newPhase != .idle { dismissCopyMenu() }
                 }
             }
             .ylPageBackground()
@@ -318,7 +304,6 @@ struct ChatView: View {
                 consumeChatHandoff()
             }
             .onChange(of: usesEducation) { _, edu in
-                dismissCopyMenu()
                 if !edu {
                     pendingAttachments = []
                     closeChatHistory(animated: false)
@@ -473,18 +458,9 @@ struct ChatView: View {
             usesEducation: usesEducation,
             isWide: isWide,
             chatPagePadding: chatPagePadding,
-            showCopyMenu: copyMenuMessageID == msg.id,
-            copyMenuBelow: msg.id == firstUserMessageID,
             colorScheme: colorScheme,
             palette: palette,
             reportsBubbleFrame: flying,
-            onShowCopyMenu: {
-                YLHaptics.medium()
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                    copyMenuMessageID = msg.id
-                }
-            },
-            onDismissCopyMenu: dismissCopyMenu,
             onInterruptQueued: {
                 let id = msg.id
                 guard let token = auth.session?.token else { return }
@@ -593,13 +569,6 @@ struct ChatView: View {
         .accessibilityHint(
             "Switch between Personal Agent and public chat. Opening the Personal Agent starts a new chat."
         )
-    }
-
-    private func dismissCopyMenu() {
-        guard copyMenuMessageID != nil else { return }
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.9)) {
-            copyMenuMessageID = nil
-        }
     }
 
     private func historyPanelWidth(_ containerWidth: CGFloat) -> CGFloat {

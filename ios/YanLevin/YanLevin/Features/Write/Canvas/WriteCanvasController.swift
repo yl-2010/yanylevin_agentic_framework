@@ -89,7 +89,10 @@ final class WriteCanvasController: ObservableObject {
             sync = demo
             assets = demo
         } else {
-            let token: () async -> String? = { await MainActor.run { AuthStore.shared.session?.token } }
+            // A signed-in session without full access takes the guest path, so it sends no token.
+            let token: () async -> String? = {
+                await MainActor.run { AuthStore.shared.hasFullAccess ? AuthStore.shared.session?.token : nil }
+            }
             sync = WriteSyncClient(apiBase: APIConfig.apiBaseURL, token: token)
             assets = WriteRemoteAssets(apiBase: APIConfig.apiBaseURL, token: token)
         }

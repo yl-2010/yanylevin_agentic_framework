@@ -466,6 +466,39 @@ describe("siteFilesFromProps", () => {
     assert.deepEqual(siteFilesFromProps({}), []);
     assert.deepEqual(siteFilesFromProps(null), []);
   });
+
+  it("turns a Write page site into the same url chip", () => {
+    const files = siteFilesFromProps({
+      sites: [
+        {
+          name: "stale title",
+          url: "https://yanylevin.com/write/?page=01PAGE",
+          write: "page",
+          pageId: "01PAGE",
+          notebookId: "01NB",
+          sectionId: "01SEC",
+        },
+        {
+          name: "QA #1",
+          url: "https://yanylevin.com/spanish4/fall-qa-1/",
+        },
+      ],
+    });
+    assert.equal(files.length, 2);
+    assert.deepEqual(files[0], {
+      name: "stale title",
+      kind: "url",
+      source: "site",
+      url: "https://yanylevin.com/write/?page=01PAGE",
+      webUrl: "https://yanylevin.com/write/?page=01PAGE",
+      webViewUrl: "https://yanylevin.com/write/?page=01PAGE",
+      write: "page",
+      pageId: "01PAGE",
+      notebookId: "01NB",
+      sectionId: "01SEC",
+    });
+    assert.equal(files[1].write, undefined);
+  });
 });
 
 function oneNoteTile(name, url) {

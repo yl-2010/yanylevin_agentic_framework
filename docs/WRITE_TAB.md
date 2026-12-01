@@ -91,6 +91,7 @@ Agent tools use `Authorization: Bearer <loopback token>` and `X-Write-By: agent:
 | `POST /pages/:id/images` | Place one image from `source` |
 | `POST /pages/:id/pdf-text` | `{ id }` of a placed PDF, or `{ assetId, page }`. Runs use `str`. |
 | `POST /agent/start` | `{ pageId, batchId, viewport: [x, y, w, h], note }`. Returns `{ ok: true, sessionId }`. |
+| `POST /links` | Attach or detach a Write page on a home object. Body is `{ pageId, kind, id, classId?, projectId?, detach? }`. `kind` is `todo`, `date`, `project`, or `class`. The site stored on that object's `sites` is `{ name, url, write: "page", pageId, notebookId, sectionId }`. `url` is `https://yanylevin.com/write/?page=<pageId>`. The chip name is refreshed from `page.json` when the home tree is read. |
 
 `POST /agent/start` renders two PNGs. One is the agentic batch bbox plus 200 pt of padding at scale 2. The other is the viewport at scale 1. The first message carries both, named `batch.png` and `viewport.png`, plus the page, section, and notebook names, the stroke ids, the batch bbox, the viewport, and any typed note. The session starts with `workspace: "write"`, `origin: "write"`, and `model: "write"`. That model is Grok 4.7, reasoning high, Fast on, and it stays there when the turn has images. The worker logs one line:
 
@@ -124,6 +125,7 @@ The tools exist only on a write-origin session. `pageId` defaults to the open pa
 | `write_history` | Those calls, with author, time, counts, and whether the call is already undone |
 | `write_read_pdf_text` | Text runs for a placed PDF, in page coordinates |
 | `write_set_background` | Set the page to a `#RRGGBB` color. Journaled and undoable. |
+| `write_link_page` | Attach this page as a file link on a home todo, date, project, or class. `detach` true removes it. The chip title comes from `page.json`. |
 
 `write_update` and `write_delete` take ids, never a rect. `write_select` is how a region becomes ids. A point hits the stroke outline, not the bbox. The default radius is 6 pt. Before changing something this call did not create, the agent selects, runs the same edit with `dryRun: true`, then applies it with `expectRev` copied from that selection.
 

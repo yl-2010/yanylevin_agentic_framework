@@ -867,6 +867,40 @@ export function writeCanvasTools(sid, session, opts = {}) {
         return done(res);
       },
     },
+    write_link_page: {
+      description:
+        "Attach this Write page as a file link on a home todo, date, project, or class. The chip title comes from page.json. Pass detach true to remove that link. kind is todo, date, project, or class. id is that object's folder id. classId or projectId when the object lives under one.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          pageId: { type: "string" },
+          kind: { type: "string", description: "todo, date, project, or class" },
+          id: { type: "string", description: "Home object id" },
+          classId: { type: "string" },
+          projectId: { type: "string" },
+          detach: { type: "boolean" },
+        },
+        required: ["kind", "id"],
+      },
+      async execute(input = {}) {
+        const page = needPage(input);
+        if (page.error) return page.error;
+        const kind = String(input.kind || "").trim();
+        const id = String(input.id || "").trim();
+        if (!kind || !id) return JSON.stringify({ ok: false, error: "kind and id are required" });
+        const res = await request("POST", "/links", {
+          json: {
+            pageId: page.pageId,
+            kind,
+            id,
+            classId: input.classId,
+            projectId: input.projectId,
+            detach: input.detach === true,
+          },
+        });
+        return done(res);
+      },
+    },
     write_set_background: {
       description: 'Set the page background to a #RRGGBB color. Journaled and undoable.',
       inputSchema: {
@@ -907,5 +941,6 @@ export const WRITE_TOOL_NAMES = [
   "write_undo",
   "write_history",
   "write_read_pdf_text",
+  "write_link_page",
   "write_set_background",
 ];

@@ -6,13 +6,9 @@ struct ChatBubbleView: View, Equatable {
     let usesEducation: Bool
     let isWide: Bool
     let chatPagePadding: CGFloat
-    let showCopyMenu: Bool
-    let copyMenuBelow: Bool
     let colorScheme: ColorScheme
     var palette: YLPalette = .standard
     var reportsBubbleFrame: Bool = false
-    var onShowCopyMenu: () -> Void
-    var onDismissCopyMenu: () -> Void
     var onInterruptQueued: () -> Void = {}
     var onOpenFile: (ChatMessageFile) -> Void = { _ in }
     var onBubbleFrame: ((CGRect) -> Void)?
@@ -29,7 +25,6 @@ struct ChatBubbleView: View, Equatable {
                 guard canQueueInterrupt else { return }
                 interruptArmed = true
                 YLHaptics.medium()
-                onDismissCopyMenu()
             }
     }
 
@@ -54,8 +49,6 @@ struct ChatBubbleView: View, Equatable {
             && lhs.usesEducation == rhs.usesEducation
             && lhs.isWide == rhs.isWide
             && lhs.chatPagePadding == rhs.chatPagePadding
-            && lhs.showCopyMenu == rhs.showCopyMenu
-            && lhs.copyMenuBelow == rhs.copyMenuBelow
             && lhs.colorScheme == rhs.colorScheme
             && lhs.palette == rhs.palette
             && lhs.reportsBubbleFrame == rhs.reportsBubbleFrame
@@ -116,38 +109,7 @@ struct ChatBubbleView: View, Equatable {
                     .opacity((msg.queued || msg.pending) && !interruptArmed ? 0.42 : 1)
                     .scaleEffect(interruptArmed ? 1.04 : 1)
                     .animation(.spring(response: 0.28, dampingFraction: 0.72), value: interruptArmed)
-                    .overlay {
-                        if showCopyMenu {
-                            Color.clear
-                                .contentShape(Rectangle())
-                                .onTapGesture { onDismissCopyMenu() }
-                        }
-                    }
-                    .overlay(alignment: copyMenuBelow ? .bottom : .top) {
-                        if showCopyMenu {
-                            copyMessagePill {
-                                UIPasteboard.general.string = bubbleText
-                                YLHaptics.tap()
-                                onDismissCopyMenu()
-                            }
-                            .offset(y: copyMenuBelow ? 40 : -40)
-                            .transition(
-                                .opacity.combined(
-                                    with: .scale(
-                                        scale: 0.92,
-                                        anchor: copyMenuBelow ? .top : .bottom
-                                    )
-                                )
-                            )
-                        }
-                    }
-                    .simultaneousGesture(
-                        LongPressGesture(minimumDuration: 0.35)
-                            .onEnded { _ in
-                                guard copyable, !interruptArmed else { return }
-                                onShowCopyMenu()
-                            }
-                    )
+                    .modifier(BubbleCopyMenu(text: bubbleText, enabled: !canQueueInterrupt))
                     .simultaneousGesture(queueArmGesture)
                     .simultaneousGesture(queueReleaseGesture)
                     .onChange(of: msg.queued) { _, queued in
@@ -159,13 +121,6 @@ struct ChatBubbleView: View, Equatable {
                             action: onInterruptQueued
                         )
                     )
-                    .simultaneousGesture(
-                        TapGesture().onEnded {
-                            if !showCopyMenu {
-                                onDismissCopyMenu()
-                            }
-                        }
-                    )
                     .accessibilityAction(named: "Copy") {
                         guard copyable else { return }
                         UIPasteboard.general.string = bubbleText
@@ -174,7 +129,6 @@ struct ChatBubbleView: View, Equatable {
                 }
                 if !fromMe { Spacer(minLength: isWide ? 120 : 40) }
             }
-            .zIndex(showCopyMenu ? 2 : 0)
             }
 
             if showWidgets {
@@ -194,20 +148,24 @@ struct ChatBubbleView: View, Equatable {
         }
         .frame(maxWidth: .infinity, alignment: fromMe ? .trailing : .leading)
     }
+}
 
-    private func copyMessagePill(action: @escaping () -> Void) -> some View {
-        Text("Copy")
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(YLTheme.fg(colorScheme))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .ylGlassCapsule(interactive: true)
-            .fixedSize()
-            .highPriorityGesture(
-                TapGesture().onEnded { action() }
-            )
-            .accessibilityAddTraits(.isButton)
-            .accessibilityLabel("Copy")
+/// System long-press menu with Copy. A queued bubble gets an empty menu, so
+/// none shows: the one second hold there interrupts with that message.
+private struct BubbleCopyMenu: ViewModifier {
+    let text: String
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .contextMenu {
+                if enabled {
+                    Button("Copy", systemImage: "doc.on.doc") {
+                        UIPasteboard.general.string = text
+                    }
+                }
+            }
     }
 }
 
