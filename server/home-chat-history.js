@@ -4,8 +4,8 @@
  * expire with the in-memory session; these markdown files do not.
  */
 
-import { createHash } from "node:crypto";
-import { mkdir, open, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { createHash, randomBytes } from "node:crypto";
+import { mkdir, open, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1862,7 +1862,7 @@ async function mapPool(items, width, fn) {
   );
 }
 
-function chatIndexPath(dir) {
+export function chatIndexPath(dir) {
   const key = createHash("sha1").update(dir).digest("hex").slice(0, 16);
   return join(homedir(), "Library/Application Support/yanylevin/chat-history-index", `${key}.json`);
 }
@@ -1901,15 +1901,22 @@ async function loadChatListIndex(dir) {
  * @param {string} dir
  * @param {Map<string, { mtimeMs: number, size: number, row: object }>} map
  */
-async function saveChatListIndex(dir, map) {
+export async function saveChatListIndex(dir, map) {
   const file = chatIndexPath(dir);
   /** @type {Record<string, { mtimeMs: number, size: number, row: object }>} */
   const files = {};
   for (const [sessionId, entry] of map) files[sessionId] = entry;
   await mkdir(dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  await writeFile(tmp, JSON.stringify({ version: 1, files }));
-  await rename(tmp, file);
+  // Two lists in this process used to share one temp name. The first rename
+  // removed it, and the second rename threw ENOENT.
+  const tmp = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    await writeFile(tmp, JSON.stringify({ version: 1, files }));
+    await rename(tmp, file);
+  } catch (err) {
+    await unlink(tmp).catch(() => {});
+    throw err;
+  }
 }
 
 /**

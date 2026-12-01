@@ -206,6 +206,20 @@ final class WritePageSession: ObservableObject {
                     continue
                 }
                 let res = try await sync.opsSince(pageId, rev: cache.rev)
+                // The rev moved and the journal named nothing. A stale journal
+                // read does this. The page snapshot has the agent's text.
+                if (res.ops ?? []).isEmpty && res.pageSets.isEmpty && res.reload != true && res.rev > cache.rev {
+                    let snap = try await sync.openPage(pageId)
+                    cache.removeTiles(Array(cache.tiles.keys))
+                    cache.updateManifest(snap.page)
+                    cache.replaceTiles(snap.tiles)
+                    rev = cache.rev
+                    change.reloaded = true
+                    change = mergeQueued(into: change)
+                    onChange?(change)
+                    isOffline = false
+                    continue
+                }
                 if res.reload == true {
                     let serverRevs = res.tiles ?? [:]
                     let (stale, gone) = cache.staleKeys(serverRevs: serverRevs)

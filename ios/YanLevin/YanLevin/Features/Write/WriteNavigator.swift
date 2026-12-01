@@ -72,6 +72,48 @@ struct WriteNavigatorView: View {
 
     @State private var renaming: WriteNavPage?
     @State private var renameTitle = ""
+    @State private var naming: Naming?
+    @State private var namingTitle = ""
+    @State private var trashing: Trash?
+
+    private enum Naming: Equatable {
+        case newNotebook, newSection
+        case notebook(String), section(String)
+
+        var title: String {
+            switch self {
+            case .newNotebook: "New Notebook"
+            case .newSection: "New Section"
+            case .notebook: "Rename Notebook"
+            case .section: "Rename Section"
+            }
+        }
+
+        var action: String {
+            switch self {
+            case .newNotebook, .newSection: "Create"
+            case .notebook, .section: "Rename"
+            }
+        }
+    }
+
+    private enum Trash: Equatable {
+        case notebook(String, title: String)
+        case section(String, title: String)
+
+        var title: String {
+            switch self {
+            case let .notebook(_, title), let .section(_, title): "Delete \"\(title)\"?"
+            }
+        }
+
+        var button: String {
+            switch self {
+            case .notebook: "Delete Notebook"
+            case .section: "Delete Section"
+            }
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -83,20 +125,92 @@ struct WriteNavigatorView: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .background(YLTheme.pageFill(colorScheme, palette: palette), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .shadow(color: .black.opacity(0.12), radius: 16, x: 4, y: 0)
+        .alert(naming?.title ?? "", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
+            TextField("Name", text: $namingTitle)
+            Button("Cancel", role: .cancel) {}
+            Button(naming?.action ?? "OK") { commitNaming() }
+        }
+        .confirmationDialog(
+            trashing?.title ?? "",
+            isPresented: Binding(get: { trashing != nil }, set: { if !$0 { trashing = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button(trashing?.button ?? "Delete", role: .destructive) { commitTrash() }
+        } message: {
+            Text("Its pages move to the trash.")
+        }
+        #if DEBUG
+        .task {
+            guard let prompt = UserDefaults.standard.string(forKey: "YLWriteNavPrompt") else { return }
+            try? await Task.sleep(for: .seconds(3))
+            if model.notebooks.isEmpty, let first = WriteNavNotebook.placeholders.first {
+                model.notebooks = WriteNavNotebook.placeholders
+                model.selectNotebook(first.id)
+            }
+            switch prompt {
+            case "notebook": name(.newNotebook)
+            case "section": name(.newSection)
+            default: break
+            }
+        }
+        #endif
+    }
+
+    private func name(_ next: Naming, current: String = "") {
+        namingTitle = current
+        naming = next
+    }
+
+    private func commitNaming() {
+        guard let naming else { return }
+        YLHaptics.tap()
+        withAnimation {
+            switch naming {
+            case .newNotebook: model.addNotebook(titled: namingTitle)
+            case .newSection: model.addSection(titled: namingTitle)
+            case let .notebook(id): model.renameNotebook(id, to: namingTitle)
+            case let .section(id): model.renameSection(id, to: namingTitle)
+            }
+        }
+    }
+
+    private func commitTrash() {
+        guard let trashing else { return }
+        withAnimation {
+            switch trashing {
+            case let .notebook(id, _): model.deleteNotebook(id)
+            case let .section(id, _): model.deleteSection(id)
+            }
+        }
     }
 
     private var header: some View {
         HStack(spacing: 10) {
             Menu {
-                ForEach(model.notebooks) { notebook in
-                    Button {
-                        YLHaptics.tap()
-                        model.selectNotebook(notebook.id)
-                    } label: {
-                        if notebook.id == model.notebook?.id {
-                            Label(notebook.title, systemImage: "checkmark")
-                        } else {
-                            Text(notebook.title)
+                Section {
+                    ForEach(model.notebooks) { notebook in
+                        Button {
+                            YLHaptics.tap()
+                            model.selectNotebook(notebook.id)
+                        } label: {
+                            if notebook.id == model.notebook?.id {
+                                Label(notebook.title, systemImage: "checkmark")
+                            } else {
+                                Text(notebook.title)
+                            }
+                        }
+                    }
+                }
+                Section {
+                    Button("New Notebook", systemImage: "plus") { name(.newNotebook) }
+                }
+                if let notebook = model.notebook {
+                    Section {
+                        Button("Rename Notebook", systemImage: "pencil") {
+                            name(.notebook(notebook.id), current: notebook.title)
+                        }
+                        Button("Delete Notebook", systemImage: "trash", role: .destructive) {
+                            trashing = .notebook(notebook.id, title: notebook.title)
                         }
                     }
                 }
@@ -128,7 +242,7 @@ struct WriteNavigatorView: View {
     @ViewBuilder
     private var sectionPicker: some View {
         let sections = model.notebook?.sections ?? []
-        if !sections.isEmpty {
+        if model.notebook != nil {
             let selection = Binding<String>(
                 get: { model.section?.id ?? "" },
                 set: { id in
@@ -136,19 +250,44 @@ struct WriteNavigatorView: View {
                     model.selectSection(id)
                 }
             )
-            Group {
-                if sections.count <= Self.segmentedLimit {
-                    Picker("Section", selection: selection) {
-                        ForEach(sections) { Text($0.title).tag($0.id) }
+            HStack(spacing: 8) {
+                Group {
+                    if sections.isEmpty {
+                        Spacer(minLength: 0)
+                    } else if sections.count <= Self.segmentedLimit {
+                        Picker("Section", selection: selection) {
+                            ForEach(sections) { Text($0.title).tag($0.id) }
+                        }
+                        .pickerStyle(.segmented)
+                    } else {
+                        Picker("Section", selection: selection) {
+                            ForEach(sections) { Text($0.title).tag($0.id) }
+                        }
+                        .pickerStyle(.menu)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .pickerStyle(.segmented)
-                } else {
-                    Picker("Section", selection: selection) {
-                        ForEach(sections) { Text($0.title).tag($0.id) }
-                    }
-                    .pickerStyle(.menu)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .contextMenu {
+                    if let section = model.section {
+                        Button("Rename Section", systemImage: "pencil") {
+                            name(.section(section.id), current: section.title)
+                        }
+                        Button("Delete Section", systemImage: "trash", role: .destructive) {
+                            trashing = .section(section.id, title: section.title)
+                        }
+                    }
+                }
+
+                Button {
+                    name(.newSection)
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(YLTheme.fg)
+                        .ylSizedGlassCircle(side: 32)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("New Section")
             }
             .padding(.horizontal, 12)
         }

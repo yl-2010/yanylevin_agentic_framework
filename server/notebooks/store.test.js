@@ -708,6 +708,37 @@ describe("notebook store", () => {
     }
   });
 
+  it("opsSince still returns an agent write when the journal stat is stale", async () => {
+    const ctx = await tempPage();
+    try {
+      await ctx.store.applyOps(ctx.pageId, {
+        by: "ipad",
+        call: "c1",
+        ops: [{ op: "put", object: stroke("s1", 10, 10) }],
+      });
+      await ctx.store.opsSince(ctx.pageId, 0);
+      const pageDir = await ctx.store.pageDir(ctx.pageId);
+      const journal = join(pageDir, "journal", "2026-12-01.jsonl");
+      const before = await readFile(journal);
+      await ctx.store.applyOps(ctx.pageId, {
+        by: "agent:s",
+        call: "agent:1",
+        ops: [{ op: "put", object: textBox("t1", "4.8") }],
+      });
+      await writeFile(journal, before);
+      const state = ctx.store.pageCache.get(ctx.pageId);
+      const hit = state.journalCache.get("2026-12-01");
+      const st = await stat(journal);
+      hit.size = st.size;
+      hit.mtimeMs = st.mtimeMs;
+      const since = await ctx.store.opsSince(ctx.pageId, 1);
+      assert.notEqual(since.reload, true);
+      assert.ok(since.ops.some((entry) => entry.op.object?.id === "t1"));
+    } finally {
+      await ctx.cleanup();
+    }
+  });
+
   it("17 lists history newest first, filters agent calls, and flags an undo", async () => {
     const ctx = await tempPage();
     try {

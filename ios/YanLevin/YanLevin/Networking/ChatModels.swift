@@ -97,7 +97,16 @@ struct ChatMessage: Identifiable, Equatable, Codable {
         role == "user" && !(mailFrom ?? "").isEmpty
     }
 
+    /// The Ask agent turn. The model still gets the full prompt and both
+    /// images. The bubble shows only the crop of the handwriting.
+    var isWriteInkPrompt: Bool {
+        role == "user"
+            && content.contains("Agentic strokes")
+            && allFiles.contains { $0.name == "batch.png" }
+    }
+
     var bubbleText: String {
+        if isWriteInkPrompt { return "" }
         var text = ChatFileTag.split(content).text
         if !displayFiles.isEmpty && (text == "(attachment)" || text == "(empty)") {
             text = ""
@@ -105,9 +114,17 @@ struct ChatMessage: Identifiable, Equatable, Codable {
         return text
     }
 
-    var displayFiles: [ChatMessageFile] {
+    private var allFiles: [ChatMessageFile] {
         if !files.isEmpty { return files }
         return ChatFileTag.split(content).files
+    }
+
+    var displayFiles: [ChatMessageFile] {
+        let all = allFiles
+        if isWriteInkPrompt {
+            return all.filter { $0.name == "batch.png" }
+        }
+        return all
     }
 
     enum CodingKeys: String, CodingKey {

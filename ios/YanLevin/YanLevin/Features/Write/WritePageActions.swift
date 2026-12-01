@@ -19,6 +19,38 @@ struct WritePageActions {
         _ = try await data("DELETE", "pages/\(pageId)")
     }
 
+    func createNotebook(title: String) async throws -> String {
+        let made: Created = try await json("POST", "notebooks", body: try encode(["title": title]), headers: jsonHeader)
+        return made.id
+    }
+
+    func renameNotebook(_ id: String, to title: String) async throws {
+        _ = try await data("PATCH", "notebooks/\(id)", body: try encode(["title": title]), headers: jsonHeader)
+    }
+
+    /// The store moves the folder to `.trash/`.
+    func deleteNotebook(_ id: String) async throws {
+        _ = try await data("DELETE", "notebooks/\(id)")
+    }
+
+    func createSection(notebookId: String, title: String, color: String) async throws -> String {
+        let body = ["notebookId": notebookId, "title": title, "color": color]
+        let made: Created = try await json("POST", "sections", body: try encode(body), headers: jsonHeader)
+        return made.id
+    }
+
+    func renameSection(_ id: String, to title: String) async throws {
+        _ = try await data("PATCH", "sections/\(id)", body: try encode(["title": title]), headers: jsonHeader)
+    }
+
+    func deleteSection(_ id: String) async throws {
+        _ = try await data("DELETE", "sections/\(id)")
+    }
+
+    private struct Created: Decodable {
+        var id: String
+    }
+
     /// Returns the new page, placed last in `sectionId`.
     func duplicate(_ pageId: String, sectionId: String, title: String, background: String?) async throws -> WritePage {
         let source: WritePageSnapshot = try await json("GET", "pages/\(pageId)")
@@ -130,5 +162,136 @@ struct WritePageActions {
             throw WriteSyncError.http(status: http.statusCode, body: String(decoding: data.prefix(500), as: UTF8.self))
         }
         return data
+    }
+}
+
+/// New, rename, and delete for notebooks and sections. A new notebook or
+/// section gets a first page so it opens straight onto a canvas.
+extension WriteShellModel {
+    static let sectionColors = ["#2BA8A0", "#E0803A", "#7A6FD6", "#D65A7A", "#3A86E0", "#8A7BB8"]
+
+    func addNotebook(titled raw: String) {
+        let title = Self.cleanTitle(raw) ?? "Untitled"
+        let color = Self.sectionColors[0]
+        guard loadsFromAPI else {
+            let page = WriteNavPage(id: UUID().uuidString, title: "Page 1", updated: Date())
+            let section = WriteNavSection(id: UUID().uuidString, title: "Notes", colorHex: color, pages: [page])
+            let notebook = WriteNavNotebook(id: UUID().uuidString, title: title, sections: [section])
+            notebooks.append(notebook)
+            selectNotebook(notebook.id)
+            return
+        }
+        Task {
+            let actions = WritePageActions()
+            guard let notebookId = try? await actions.createNotebook(title: title) else { return }
+            if let sectionId = try? await actions.createSection(notebookId: notebookId, title: "Notes", color: color) {
+                _ = try? await WriteAPI.createPage(sectionId: sectionId, title: "Page 1")
+            }
+            await loadNotebooks()
+            if notebooks.contains(where: { $0.id == notebookId }) { selectNotebook(notebookId) }
+        }
+    }
+
+    func addSection(titled raw: String) {
+        guard let nb = notebooks.firstIndex(where: { $0.id == notebook?.id }) else { return }
+        let notebookId = notebooks[nb].id
+        let title = Self.cleanTitle(raw) ?? "Untitled"
+        let color = Self.sectionColors[notebooks[nb].sections.count % Self.sectionColors.count]
+        guard loadsFromAPI else {
+            let page = WriteNavPage(id: UUID().uuidString, title: "Page 1", updated: Date())
+            let section = WriteNavSection(id: UUID().uuidString, title: title, colorHex: color, pages: [page])
+            notebooks[nb].sections.append(section)
+            selectSection(section.id)
+            return
+        }
+        Task {
+            let actions = WritePageActions()
+            guard let sectionId = try? await actions.createSection(notebookId: notebookId, title: title, color: color) else { return }
+            _ = try? await WriteAPI.createPage(sectionId: sectionId, title: "Page 1")
+            await loadNotebooks()
+            guard notebooks.contains(where: { $0.id == notebookId && $0.sections.contains { $0.id == sectionId } }) else { return }
+            selectedNotebookID = notebookId
+            selectSection(sectionId)
+        }
+    }
+
+    func renameNotebook(_ id: String, to raw: String) {
+        guard let title = Self.cleanTitle(raw),
+              let nb = notebooks.firstIndex(where: { $0.id == id }),
+              notebooks[nb].title != title
+        else { return }
+        let old = notebooks[nb].title
+        notebooks[nb].title = title
+        guard loadsFromAPI else { return }
+        Task {
+            do { try await WritePageActions().renameNotebook(id, to: title) } catch {
+                if let nb = notebooks.firstIndex(where: { $0.id == id }) { notebooks[nb].title = old }
+            }
+        }
+    }
+
+    func renameSection(_ id: String, to raw: String) {
+        guard let title = Self.cleanTitle(raw), let (nb, sec) = locateSection(id),
+              notebooks[nb].sections[sec].title != title
+        else { return }
+        let old = notebooks[nb].sections[sec].title
+        notebooks[nb].sections[sec].title = title
+        guard loadsFromAPI else { return }
+        Task {
+            do { try await WritePageActions().renameSection(id, to: title) } catch {
+                if let (nb, sec) = locateSection(id) { notebooks[nb].sections[sec].title = old }
+            }
+        }
+    }
+
+    func deleteNotebook(_ id: String) {
+        guard let nb = notebooks.firstIndex(where: { $0.id == id }) else { return }
+        let removed = notebooks.remove(at: nb)
+        if selectedNotebookID == id || notebook == nil {
+            let next = notebooks.indices.contains(nb) ? notebooks[nb] : notebooks.last
+            if let next { selectNotebook(next.id) } else {
+                selectedNotebookID = nil
+                selectedSectionID = nil
+                selectedPageID = nil
+            }
+        }
+        guard loadsFromAPI else { return }
+        Task {
+            do { try await WritePageActions().deleteNotebook(id) } catch {
+                notebooks.insert(removed, at: min(nb, notebooks.count))
+            }
+        }
+    }
+
+    func deleteSection(_ id: String) {
+        guard let (nb, sec) = locateSection(id) else { return }
+        let notebookId = notebooks[nb].id
+        let removed = notebooks[nb].sections.remove(at: sec)
+        if selectedSectionID == id {
+            let sections = notebooks[nb].sections
+            let next = sections.indices.contains(sec) ? sections[sec] : sections.last
+            selectedSectionID = next?.id
+            selectedPageID = next?.pages.first?.id
+        }
+        guard loadsFromAPI else { return }
+        Task {
+            do { try await WritePageActions().deleteSection(id) } catch {
+                if let nb = notebooks.firstIndex(where: { $0.id == notebookId }) {
+                    notebooks[nb].sections.insert(removed, at: min(sec, notebooks[nb].sections.count))
+                }
+            }
+        }
+    }
+
+    private func locateSection(_ id: String) -> (Int, Int)? {
+        for (nb, notebook) in notebooks.enumerated() {
+            if let sec = notebook.sections.firstIndex(where: { $0.id == id }) { return (nb, sec) }
+        }
+        return nil
+    }
+
+    private static func cleanTitle(_ raw: String) -> String? {
+        let title = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? nil : title
     }
 }

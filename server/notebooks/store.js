@@ -938,19 +938,22 @@ export class NotebookStore extends EventEmitter {
     }
 
     const at = nowIso;
-    const journalText = lines
-      .map((l) => {
-        const line = { at, rev: newRev, call, by, op: l.op, before: l.before };
-        if (req.clientId) line.clientId = String(req.clientId);
-        if (req.undoes) line.undoes = req.undoes;
-        return JSON.stringify(line);
-      })
-      .join("\n");
-    const journalPath = this._inside(join(state.dir, "journal", `${this._day()}.jsonl`));
+    const day = this._day();
+    const appended = lines.map((l) => {
+      const line = { at, rev: newRev, call, by, op: l.op, before: l.before };
+      if (req.clientId) line.clientId = String(req.clientId);
+      if (req.undoes) line.undoes = req.undoes;
+      return line;
+    });
+    const journalText = appended.map((line) => JSON.stringify(line)).join("\n");
+    const journalPath = this._inside(join(state.dir, "journal", `${day}.jsonl`));
     await withCloudRetry(journalPath, async () => {
       await mkdir(dirname(journalPath), { recursive: true });
       await appendFile(journalPath, `${journalText}\n`);
     });
+    // OneDrive can report the old size after this append. opsSince would then
+    // return the new rev and none of these lines, and the open page would skip them.
+    this._rememberJournal(state, day, appended);
 
     const m = state.manifest;
     m.rev = newRev;
@@ -1033,6 +1036,17 @@ export class NotebookStore extends EventEmitter {
 
   // ---------- journal, undo, history ----------
 
+  _rememberJournal(state, day, appended) {
+    const hit = state.journalCache.get(day);
+    if (hit && !hit.partial) {
+      hit.lines.push(...appended);
+      hit.fresh = true;
+      return;
+    }
+    const lines = hit ? hit.lines.concat(appended) : appended;
+    state.journalCache.set(day, { size: -1, mtimeMs: -1, lines, fresh: false, partial: true });
+  }
+
   async _journalLines(state) {
     const dir = join(state.dir, "journal");
     const cutoff = this._cutoffDay();
@@ -1041,16 +1055,26 @@ export class NotebookStore extends EventEmitter {
       .filter((d) => d && d >= cutoff)
       .sort();
     const out = [];
+    const seen = new Set(days);
+    for (const day of state.journalCache.keys()) {
+      if (!seen.has(day) && day >= cutoff) days.push(day);
+    }
+    days.sort();
     for (const day of days) {
+      const hit = state.journalCache.get(day);
+      if (hit?.fresh && !hit.partial) {
+        out.push(...hit.lines);
+        continue;
+      }
       const path = join(dir, `${day}.jsonl`);
       let st;
       try {
         st = await stat(path);
       } catch {
+        if (hit?.partial) out.push(...hit.lines);
         continue;
       }
-      const hit = state.journalCache.get(day);
-      if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) {
+      if (hit && !hit.partial && hit.size === st.size && hit.mtimeMs === st.mtimeMs) {
         out.push(...hit.lines);
         continue;
       }
@@ -1064,7 +1088,14 @@ export class NotebookStore extends EventEmitter {
           // A torn last line from a crash; skip it.
         }
       }
-      state.journalCache.set(day, { size: st.size, mtimeMs: st.mtimeMs, lines });
+      if (hit?.partial) {
+        const have = new Set(lines.map((l) => `${l.rev}\0${l.call}\0${l.at}`));
+        for (const extra of hit.lines) {
+          const key = `${extra.rev}\0${extra.call}\0${extra.at}`;
+          if (!have.has(key)) lines.push(extra);
+        }
+      }
+      state.journalCache.set(day, { size: st.size, mtimeMs: st.mtimeMs, lines, fresh: false, partial: false });
       out.push(...lines);
     }
     return out;

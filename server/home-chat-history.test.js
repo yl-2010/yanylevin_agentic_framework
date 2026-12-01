@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -14,6 +14,8 @@ import {
   formatChatHistoryMarkdown,
   groupChatHistory,
   listChatHistory,
+  chatIndexPath,
+  saveChatListIndex,
   listChatHistoryFiles,
   listRecentChatHistory,
   loadChatHistory,
@@ -1657,6 +1659,19 @@ describe("write chat headers", () => {
       assert.equal(ignored.length, 2);
     } finally {
       await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("parallel history index writes keep the file", async () => {
+    const dir = join(tmpdir(), `yl-chat-index-${process.pid}`, "Library", "CloudStorage", "fake");
+    const row = { role: "", parentSession: "", origin: "", sessionId: "abc" };
+    const map = new Map([["abc", { mtimeMs: 1, size: 2, row }]]);
+    try {
+      await Promise.all(Array.from({ length: 12 }, () => saveChatListIndex(dir, map)));
+      const parsed = JSON.parse(await readFile(chatIndexPath(dir), "utf8"));
+      assert.equal(parsed.files.abc.size, 2);
+    } finally {
+      await unlink(chatIndexPath(dir)).catch(() => {});
     }
   });
 });

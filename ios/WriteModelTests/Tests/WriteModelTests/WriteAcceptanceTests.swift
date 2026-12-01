@@ -204,6 +204,29 @@ final class WriteAcceptanceTests: XCTestCase {
         s.close()
     }
 
+    @MainActor
+    func testEmptyJournalRefetchesTheOpenPage() async throws {
+        let tile = WriteTile(key: WriteTileKey(tx: 0, ty: 0), rev: 5, objects: [Self.stroke("01A", x: 10, y: 10)])
+        let fake = FakeSync(page: Self.page(rev: 5), tiles: [tile])
+        let s = WritePageSession(pageId: "p1", cache: WriteTileCache(snapshot: fake.snapshot), sync: fake, queue: WriteOpQueue(directory: dir), directory: dir, clientId: "c")
+        var answer = Self.stroke("01TXT", x: 400, y: 200)
+        answer.by = "agent:s"
+        var fresh = tile
+        fresh.rev = 8
+        fresh.objects.append(answer)
+        fake.serverTiles["0_0"] = fresh
+        fake.page.rev = 8
+        fake.rev = 8
+        fake.sinceResponse = WriteOpsSince(rev: 8, ops: [], reload: nil, tiles: nil)
+        var changes: [WriteChange] = []
+        s.onChange = { changes.append($0) }
+        await s.catchUp()
+        XCTAssertEqual(s.rev, 8)
+        XCTAssertNotNil(s.cache.object("01TXT"))
+        XCTAssertTrue(changes.contains { $0.reloaded })
+        s.close()
+    }
+
     // MARK: Undo
 
     @MainActor

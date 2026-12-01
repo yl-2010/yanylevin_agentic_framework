@@ -380,21 +380,18 @@ final class WriteShellModel: ObservableObject {
         change(&notebooks[nb].sections[sec].pages[index])
     }
 
-    /// Signed-in sessions follow SSE `write` events. Guest test mode has no
-    /// token, and guest writes are not on Yan's event stream, so the open
-    /// page polls `ops?since` instead.
+    /// SSE `write` events are instant when the stream stays up. The public
+    /// host often resets that stream, so the open page also polls `ops?since`.
+    /// Guest test mode has no token and is not on Yan's event stream, so it
+    /// only polls.
     func liveLoop() async {
         guard loadsFromAPI else { return }
         if let token = WriteBearer.token() {
             sse.start(path: "api/home/events", bearer: token) { data in
                 _ = WriteLiveEvents.ingest(data)
             }
-            defer { sse.stop() }
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(60)) } catch { return }
-            }
-            return
         }
+        defer { sse.stop() }
         while !Task.isCancelled {
             if let id = selectedPageID, let session = WriteLiveEvents.session(for: id) {
                 await session.catchUp()
