@@ -97,11 +97,26 @@ final class WritePDFInbox: ObservableObject {
 @MainActor
 enum WriteAPI {
     static func notebooks() async throws -> [WriteNavNotebook] {
+        try await notebooksWithVersion().notebooks
+    }
+
+    /// The tree and the `version` the server stamped before it read it.
+    static func notebooksWithVersion() async throws -> (version: String?, notebooks: [WriteNavNotebook]) {
         let res: Tree = try await APIClient.shared.request(
             "api/home/write/notebooks",
             bearer: WriteBearer.token()
         )
-        return res.notebooks.map(nav)
+        return (res.version, res.notebooks.map(nav))
+    }
+
+    /// Changes whenever a notebook, section, or page is created, edited, or
+    /// deleted, and when the API restarts. Cheap enough to poll.
+    static func treeVersion() async throws -> String? {
+        let res: TreeVersion = try await APIClient.shared.request(
+            "api/home/write/tree-version",
+            bearer: WriteBearer.token()
+        )
+        return res.version
     }
 
     static func createPage(sectionId: String, title: String) async throws -> String {
@@ -170,7 +185,8 @@ enum WriteAPI {
                         )
                     }
                 )
-            }
+            },
+            colorHex: notebook.color
         )
     }
 
@@ -198,10 +214,15 @@ enum WriteAPI {
         return f
     }()
 
-    private struct Tree: Decodable { var notebooks: [TreeNotebook] }
+    private struct Tree: Decodable {
+        var version: String?
+        var notebooks: [TreeNotebook]
+    }
+    private struct TreeVersion: Decodable { var version: String? }
     private struct TreeNotebook: Decodable {
         var id: String
         var title: String
+        var color: String?
         var sections: [TreeSection]
     }
     private struct TreeSection: Decodable {

@@ -138,6 +138,7 @@ final class WriteShellModel: ObservableObject {
     private let sse = MacSSEClient()
     private let pageActions = WritePageActions()
     private var queuedPDF: URL?
+    private var treeVersion: String?
 
     let panelHapticGate = YLHalfwayHapticGate()
     let historyHapticGate = YLHalfwayHapticGate()
@@ -352,7 +353,8 @@ final class WriteShellModel: ObservableObject {
         guard loadsFromAPI else { return }
         let keepPage = selectedPageID
         do {
-            let next = try await WriteAPI.notebooks()
+            let (version, next) = try await WriteAPI.notebooksWithVersion()
+            treeVersion = version
             notebooks = next
             navMemoryApplied = true
             if let keepPage, page(keepPage) != nil {
@@ -442,17 +444,26 @@ final class WriteShellModel: ObservableObject {
     func liveLoop() async {
         guard loadsFromAPI else { return }
         if let token = WriteBearer.token() {
-            sse.start(path: "api/home/events", bearer: token) { data in
+            sse.start(path: "api/home/events", bearer: token) { [weak self] data in
                 _ = WriteLiveEvents.ingest(data)
+                if data.contains("\"type\":\"tree\"") { Task { await self?.refreshTreeIfChanged() } }
             }
         }
         defer { sse.stop() }
         while !Task.isCancelled {
+            await refreshTreeIfChanged()
             if let id = selectedPageID, let session = WriteLiveEvents.session(for: id) {
                 await session.catchUp()
             }
             do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
         }
+    }
+
+    /// Colors, names, and sections are data on the server (the agent edits
+    /// them), so a changed `tree-version` reloads the tree.
+    private func refreshTreeIfChanged() async {
+        guard let version = try? await WriteAPI.treeVersion(), version != treeVersion else { return }
+        await loadNotebooks()
     }
 
     func askAgent(_ req: WriteAskAgentRequest) async {

@@ -5,6 +5,8 @@ struct WriteNavNotebook: Identifiable, Hashable {
     var id: String
     var title: String
     var sections: [WriteNavSection]
+    /// `#RRGGBB` from the notebook, or nil when none is set.
+    var colorHex: String? = nil
 }
 
 struct WriteNavSection: Identifiable, Hashable {
@@ -175,7 +177,9 @@ struct WriteNavigatorView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "book.closed.fill")
-                        .foregroundStyle(sectionColor(model.section))
+                        .foregroundStyle(
+                            model.notebook?.colorHex.flatMap { Color(writeHex: $0) } ?? sectionColor(model.section)
+                        )
                     Text(model.notebook?.title ?? "Notebooks")
                         .font(.headline)
                         .lineLimit(1)

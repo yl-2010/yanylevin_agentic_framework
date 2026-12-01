@@ -66,9 +66,10 @@ Agent tools use `Authorization: Bearer <loopback token>` and `X-Write-By: agent:
 
 | Route | What it does |
 | --- | --- |
-| `GET /notebooks` | Tree. Each page stub includes `thumb`. |
-| `POST /notebooks` | `{ title, color }` |
-| `PATCH /notebooks/:id` | `{ title, color, sectionOrder }` |
+| `GET /notebooks` | Tree, plus `version`. Each page stub includes `thumb`. Notebooks and sections carry `color`, `#RRGGBB` or null. |
+| `GET /tree-version` | `{ version }`. Changes on every notebook, section, or page create, edit, move, or delete, and on every API restart. The iPad polls this every 1.5 s and reloads the tree when it differs. |
+| `POST /notebooks` | `{ title, color }`. `color` is `#RRGGBB`, or null or empty for none. Anything else is 400. |
+| `PATCH /notebooks/:id` | `{ title, color, sectionOrder }`. `color: null` clears it. |
 | `DELETE /notebooks/:id` | Move to `.trash/` |
 | `POST /sections` | `{ notebookId, title, color }` |
 | `PATCH /sections/:id` | `{ title, color, pageOrder, notebookId }` |
@@ -127,6 +128,14 @@ The tools exist only on a write-origin session. `pageId` defaults to the open pa
 | `write_read_pdf_text` | Text runs for a placed PDF, in page coordinates |
 | `write_set_background` | Set the page to a `#RRGGBB` color. Journaled and undoable. |
 | `write_link_page` | Attach this page as a file link on a home todo, date, project, or class. `detach` true removes it. The chip title comes from `page.json`. |
+| `write_create_notebook` | New notebook from `title`, optional `color` (`#RRGGBB`) |
+| `write_rename_notebook` | Rename a notebook by `notebookId` |
+| `write_set_notebook_color` | Set a notebook color to `#RRGGBB`, empty string clears it |
+| `write_delete_notebook` | Move a notebook to the trash |
+| `write_create_section` | New section in `notebookId`, optional `color` |
+| `write_rename_section` | Rename a section by `sectionId` |
+| `write_set_section_color` | Set a section color to `#RRGGBB`, empty string clears it |
+| `write_delete_section` | Move a section to the trash |
 
 `write_update` and `write_delete` take ids, never a rect. `write_select` is how a region becomes ids. A point hits the stroke outline, not the bbox. The default radius is 6 pt. Before changing something this call did not create, the agent selects, runs the same edit with `dryRun: true`, then applies it with `expectRev` copied from that selection.
 

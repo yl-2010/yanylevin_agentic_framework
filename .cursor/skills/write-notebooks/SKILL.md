@@ -203,3 +203,23 @@ A refused large call is the same arguments plus `"confirm": "large"`, and only a
 ```
 
 Detach is the same call with `"detach": true`.
+
+## Notebooks and sections
+
+The iPad has no buttons to create, rename, recolor, or delete a notebook or section. You do that when Yan asks. Call `write_list_notebooks` first for the ids. Colors are `#RRGGBB`. Turn "red" or "teal" into a hex yourself, and pass an empty string to clear one. The color is stored on the notebook or section, and the open iPad picks it up within a few seconds with no relaunch. Do not delete unless he asked. A delete goes to the trash.
+
+`write_create_notebook` and `write_create_section` take `title` and an optional `color`. A section needs `notebookId`.
+
+```json
+{ "notebookId": "01NOTEBOOK", "title": "Rotation", "color": "#2BA8A0" }
+```
+
+`write_rename_notebook` takes `notebookId` and `title`. `write_rename_section` takes `sectionId` and `title`.
+
+`write_set_notebook_color` and `write_set_section_color` take the id and a `color`.
+
+```json
+{ "sectionId": "01SECTION", "color": "#D65A7A" }
+```
+
+`write_delete_notebook` and `write_delete_section` take only the id.

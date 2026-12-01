@@ -440,6 +440,14 @@ describe("Personal Agent system prompt", () => {
       "write_read_pdf_text",
       "write_link_page",
       "write_set_background",
+      "write_create_notebook",
+      "write_rename_notebook",
+      "write_set_notebook_color",
+      "write_delete_notebook",
+      "write_create_section",
+      "write_rename_section",
+      "write_set_section_color",
+      "write_delete_section",
     ]) {
       assert.match(skill, new RegExp(name));
     }

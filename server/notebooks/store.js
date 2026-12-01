@@ -55,6 +55,9 @@
  *
  * Events: the store is an EventEmitter. Every committed write emits
  *   "write" { type: "write", pageId, rev, by }
+ * Every committed tree change (notebook, section, or page created, edited,
+ * moved, or deleted) bumps `treeRev` and emits
+ *   "tree" { type: "tree", rev, version }
  *
  * Errors are NotebookError { code, status, message, extra }.
  */
@@ -105,6 +108,15 @@ export const DEFAULT_BACKGROUND = "#FFFFFF";
 function cleanBackground(value) {
   if (typeof value !== "string" || !HEX_RE.test(value)) {
     throw new NotebookError("bad_request", "background must be a #RRGGBB hex color");
+  }
+  return value.toUpperCase();
+}
+
+/** A notebook or section color is `#RRGGBB`, or null for the default. */
+function cleanColor(value) {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value !== "string" || !HEX_RE.test(value)) {
+    throw new NotebookError("bad_request", "color must be a #RRGGBB hex color, or null to clear it");
   }
   return value.toUpperCase();
 }
@@ -269,6 +281,8 @@ export class NotebookStore extends EventEmitter {
     this.tombstoneDays = tombstoneDays;
     this.index = new NotebookIndex(this.root);
     this.treeQueue = Promise.resolve();
+    this.treeRev = 0;
+    this.treeBoot = randomBytes(4).toString("hex");
     this.pageQueues = new Map();
     this.moveGate = Promise.resolve();
     this.pageCache = new Map();
@@ -334,10 +348,21 @@ export class NotebookStore extends EventEmitter {
     throw new NotebookError("name_taken", "Too many folders with that name", 409);
   }
 
+  /** Changes on every tree edit and on every API restart, so a client only compares for inequality. */
+  get treeVersion() {
+    return `${this.treeBoot}.${this.treeRev}`;
+  }
+
   // ---------- queues ----------
 
-  _enqueueTree(fn) {
-    const task = this.treeQueue.then(fn);
+  _enqueueTree(fn, { mutates = true } = {}) {
+    const task = this.treeQueue.then(fn).then((result) => {
+      if (mutates) {
+        this.treeRev += 1;
+        this.emit("tree", { type: "tree", rev: this.treeRev, version: this.treeVersion });
+      }
+      return result;
+    });
     this.treeQueue = task.then(
       () => {},
       () => {}
@@ -420,7 +445,7 @@ export class NotebookStore extends EventEmitter {
         notebooks.push({ id: nb.id, title: nb.title, color: nb.color ?? null, created: nb.created, sections: order(sections, nb.sectionOrder) });
       }
       return notebooks.sort(byCreated);
-    });
+    }, { mutates: false });
   }
 
   async createNotebook({ title, color } = {}) {
@@ -428,7 +453,7 @@ export class NotebookStore extends EventEmitter {
       await mkdir(this.root, { recursive: true });
       const id = ulid(this._date().getTime());
       const dir = await this._uniqueDir(this.root, safeName(title));
-      const nb = { id, title: String(title ?? "").trim() || "Untitled", color: color ?? null, sectionOrder: [], created: this._iso() };
+      const nb = { id, title: String(title ?? "").trim() || "Untitled", color: cleanColor(color), sectionOrder: [], created: this._iso() };
       await this._writeJson(join(dir, "notebook.json"), nb, true);
       this.index.set(id, { kind: "notebook", dir, parentId: null });
       return nb;
@@ -438,7 +463,7 @@ export class NotebookStore extends EventEmitter {
   async updateNotebook(id, patch = {}) {
     return this._enqueueTree(async () => {
       const { entry, data } = await this._manifest(id, "notebook");
-      if (patch.color !== undefined) data.color = patch.color;
+      if (patch.color !== undefined) data.color = cleanColor(patch.color);
       if (patch.sectionOrder !== undefined) data.sectionOrder = this._validOrder(patch.sectionOrder, id);
       if (patch.title !== undefined) {
         data.title = String(patch.title).trim() || "Untitled";
@@ -461,7 +486,7 @@ export class NotebookStore extends EventEmitter {
       const { entry: nbEntry, data: nb } = await this._manifest(notebookId, "notebook");
       const id = ulid(this._date().getTime());
       const dir = await this._uniqueDir(nbEntry.dir, safeName(title));
-      const sec = { id, title: String(title ?? "").trim() || "Untitled", color: color ?? null, pageOrder: [], created: this._iso() };
+      const sec = { id, title: String(title ?? "").trim() || "Untitled", color: cleanColor(color), pageOrder: [], created: this._iso() };
       await this._writeJson(join(dir, "section.json"), sec, true);
       this.index.set(id, { kind: "section", dir, parentId: notebookId });
       nb.sectionOrder = [...(nb.sectionOrder || []).filter((x) => x !== id), id];
@@ -473,7 +498,7 @@ export class NotebookStore extends EventEmitter {
   async updateSection(id, patch = {}) {
     return this._enqueueTree(async () => {
       const { entry, data } = await this._manifest(id, "section");
-      if (patch.color !== undefined) data.color = patch.color;
+      if (patch.color !== undefined) data.color = cleanColor(patch.color);
       if (patch.pageOrder !== undefined) data.pageOrder = this._validOrder(patch.pageOrder, id);
       if (patch.title !== undefined) data.title = String(patch.title).trim() || "Untitled";
       const target = patch.notebookId && patch.notebookId !== entry.parentId ? patch.notebookId : null;

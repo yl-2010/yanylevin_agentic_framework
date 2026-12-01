@@ -920,6 +920,119 @@ export function writeCanvasTools(sid, session, opts = {}) {
         return done(res);
       },
     },
+    write_create_notebook: {
+      description:
+        "Create a notebook. title is its name. color is an optional #RRGGBB. Turn a color name into a hex yourself. The iPad shows it within seconds.",
+      inputSchema: {
+        type: "object",
+        properties: { title: { type: "string" }, color: { type: "string", description: "#RRGGBB" } },
+        required: ["title"],
+      },
+      async execute(input = {}) {
+        return done(await request("POST", "/notebooks", { json: { title: input.title, color: input.color } }));
+      },
+    },
+    write_rename_notebook: {
+      description: "Rename a notebook. Its folder is renamed with it.",
+      inputSchema: {
+        type: "object",
+        properties: { notebookId: { type: "string" }, title: { type: "string" } },
+        required: ["notebookId", "title"],
+      },
+      async execute(input = {}) {
+        if (!input.notebookId) return "notebookId required";
+        return done(
+          await request("PATCH", `/notebooks/${input.notebookId}`, { json: { title: input.title } })
+        );
+      },
+    },
+    write_set_notebook_color: {
+      description:
+        "Set a notebook's color to #RRGGBB, or pass an empty string to clear it. Turn a color name into a hex yourself. The color is stored on the notebook and the open iPad updates within seconds, with no relaunch.",
+      inputSchema: {
+        type: "object",
+        properties: { notebookId: { type: "string" }, color: { type: "string", description: "#RRGGBB, or empty to clear" } },
+        required: ["notebookId", "color"],
+      },
+      async execute(input = {}) {
+        if (!input.notebookId) return "notebookId required";
+        return done(
+          await request("PATCH", `/notebooks/${input.notebookId}`, { json: { color: input.color ?? "" } })
+        );
+      },
+    },
+    write_delete_notebook: {
+      description: "Delete a notebook and everything in it. It moves to the trash. Only when Yan asked.",
+      inputSchema: {
+        type: "object",
+        properties: { notebookId: { type: "string" } },
+        required: ["notebookId"],
+      },
+      async execute(input = {}) {
+        if (!input.notebookId) return "notebookId required";
+        return done(await request("DELETE", `/notebooks/${input.notebookId}`));
+      },
+    },
+    write_create_section: {
+      description:
+        "Create a section at the end of a notebook. color is an optional #RRGGBB. Turn a color name into a hex yourself.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          notebookId: { type: "string" },
+          title: { type: "string" },
+          color: { type: "string", description: "#RRGGBB" },
+        },
+        required: ["notebookId", "title"],
+      },
+      async execute(input = {}) {
+        if (!input.notebookId) return "notebookId required";
+        return done(
+          await request("POST", "/sections", {
+            json: { notebookId: input.notebookId, title: input.title, color: input.color },
+          })
+        );
+      },
+    },
+    write_rename_section: {
+      description: "Rename a section. Its folder is renamed with it.",
+      inputSchema: {
+        type: "object",
+        properties: { sectionId: { type: "string" }, title: { type: "string" } },
+        required: ["sectionId", "title"],
+      },
+      async execute(input = {}) {
+        if (!input.sectionId) return "sectionId required";
+        return done(await request("PATCH", `/sections/${input.sectionId}`, { json: { title: input.title } }));
+      },
+    },
+    write_set_section_color: {
+      description:
+        "Set a section's color to #RRGGBB, or pass an empty string to clear it. Turn a color name into a hex yourself. The color is stored on the section and the open iPad updates within seconds, with no relaunch.",
+      inputSchema: {
+        type: "object",
+        properties: { sectionId: { type: "string" }, color: { type: "string", description: "#RRGGBB, or empty to clear" } },
+        required: ["sectionId", "color"],
+      },
+      async execute(input = {}) {
+        if (!input.sectionId) return "sectionId required";
+        return done(
+          await request("PATCH", `/sections/${input.sectionId}`, { json: { color: input.color ?? "" } })
+        );
+      },
+    },
+    write_delete_section: {
+      description: "Delete a section and its pages. It moves to the trash. Only when Yan asked.",
+      inputSchema: {
+        type: "object",
+        properties: { sectionId: { type: "string" } },
+        required: ["sectionId"],
+      },
+      async execute(input = {}) {
+        if (!input.sectionId) return "sectionId required";
+        return done(await request("DELETE", `/sections/${input.sectionId}`));
+      },
+    },
   };
 }
 
@@ -943,4 +1056,12 @@ export const WRITE_TOOL_NAMES = [
   "write_read_pdf_text",
   "write_link_page",
   "write_set_background",
+  "write_create_notebook",
+  "write_rename_notebook",
+  "write_set_notebook_color",
+  "write_delete_notebook",
+  "write_create_section",
+  "write_rename_section",
+  "write_set_section_color",
+  "write_delete_section",
 ];

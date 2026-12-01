@@ -424,6 +424,13 @@ function bindWriteEvents(store, notify) {
       console.error("[write] sse", err);
     }
   });
+  store.on("tree", (ev) => {
+    try {
+      notify(YAN_EMAIL, "write", { type: "tree", rev: ev.rev, version: ev.version });
+    } catch (err) {
+      console.error("[write] sse", err);
+    }
+  });
 }
 
 function requireWriteUser(deps) {
@@ -628,7 +635,12 @@ export function attachWriteRoutes(app, deps = {}) {
   }));
 
   app.get(`${prefix}/notebooks`, guard, wrap(async (req, res) => {
-    res.json({ ok: true, notebooks: withThumbs(await req.writeStore.listTree()) });
+    const version = req.writeStore.treeVersion;
+    res.json({ ok: true, version, notebooks: withThumbs(await req.writeStore.listTree()) });
+  }));
+
+  app.get(`${prefix}/tree-version`, guard, wrap(async (req, res) => {
+    res.json({ ok: true, version: req.writeStore.treeVersion });
   }));
 
   app.post(`${prefix}/notebooks`, guard, wrap(async (req, res) => {

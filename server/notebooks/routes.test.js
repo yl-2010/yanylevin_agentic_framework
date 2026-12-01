@@ -64,17 +64,21 @@ async function listen(app) {
 
 function testApp(store, extra = {}) {
   const events = [];
+  const treeEvents = [];
   const app = express();
   app.use(express.json({ limit: "2mb" }));
   attachWriteRoutes(app, {
     store,
     watch: false,
     loopbackToken: LOOPBACK,
-    notify: (_email, event, data) => events.push({ event, data }),
+    notify: (_email, event, data) => {
+      if (data?.type === "tree") treeEvents.push(data);
+      else events.push({ event, data });
+    },
     startAgent: extra.startAgent,
     messageAgent: extra.messageAgent,
   });
-  return { app, events };
+  return { app, events, treeEvents };
 }
 
 async function call(base, method, path, { token, body, raw, headers = {} } = {}) {
@@ -356,6 +360,82 @@ describe("write routes", { concurrency: 1 }, () => {
       await server.close();
       await rm(root, { recursive: true, force: true });
       await rm(guestRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("stores notebook and section colors, rejects a bad one, and bumps the tree version", async () => {
+    const root = await mkdtemp(join(tmpdir(), "write-routes-color-"));
+    const store = new NotebookStore({ root });
+    const { app, treeEvents } = testApp(store);
+    const server = await listen(app);
+    const base = "/api/home/write";
+    try {
+      const yan = await tokenFor(YAN_EMAIL);
+      const v0 = await call(server.base, "GET", `${base}/tree-version`, { token: yan });
+      assert.equal(v0.status, 200);
+      assert.match(v0.json.version, /^[0-9a-f]{8}\.0$/);
+      assert.equal((await call(server.base, "GET", `${base}/tree-version`)).status, 401);
+
+      const nb = await call(server.base, "POST", `${base}/notebooks`, {
+        token: yan,
+        body: { title: "Color test", color: "#3d5a80" },
+      });
+      assert.equal(nb.json.color, "#3D5A80");
+      const sec = await call(server.base, "POST", `${base}/sections`, {
+        token: yan,
+        body: { notebookId: nb.json.id, title: "Mechanics" },
+      });
+      assert.equal(sec.json.color, null);
+      const readBefore = await call(server.base, "GET", `${base}/notebooks`, { token: yan });
+      const seenVersion = readBefore.json.version;
+      const countBefore = treeEvents.length;
+
+      const bad = await call(server.base, "PATCH", `${base}/sections/${sec.json.id}`, {
+        token: yan,
+        body: { color: "red" },
+      });
+      assert.equal(bad.status, 400);
+      assert.equal(treeEvents.length, countBefore);
+
+      const painted = await call(server.base, "PATCH", `${base}/sections/${sec.json.id}`, {
+        token: yan,
+        body: { color: "#d65a7a" },
+      });
+      assert.equal(painted.status, 200);
+      assert.equal(painted.json.color, "#D65A7A");
+      const repainted = await call(server.base, "PATCH", `${base}/notebooks/${nb.json.id}`, {
+        token: yan,
+        body: { color: "#2BA8A0" },
+      });
+      assert.equal(repainted.json.color, "#2BA8A0");
+      assert.equal(treeEvents.length, countBefore + 2);
+      assert.equal(treeEvents.at(-1).type, "tree");
+      assert.equal(treeEvents.at(-1).version, store.treeVersion);
+
+      const v1 = await call(server.base, "GET", `${base}/tree-version`, { token: yan });
+      assert.notEqual(v1.json.version, seenVersion);
+      const tree = await call(server.base, "GET", `${base}/notebooks`, { token: yan });
+      assert.equal(tree.json.version, v1.json.version);
+      assert.equal(tree.json.notebooks[0].color, "#2BA8A0");
+      assert.equal(tree.json.notebooks[0].sections[0].color, "#D65A7A");
+
+      const cleared = await call(server.base, "PATCH", `${base}/sections/${sec.json.id}`, {
+        token: yan,
+        body: { color: null },
+      });
+      assert.equal(cleared.json.color, null);
+      const renamed = await call(server.base, "PATCH", `${base}/sections/${sec.json.id}`, {
+        token: yan,
+        body: { title: "Forces" },
+      });
+      assert.equal(renamed.json.color, null);
+      const after = await call(server.base, "GET", `${base}/tree-version`, { token: yan });
+      assert.notEqual(after.json.version, v1.json.version);
+      const quiet = await call(server.base, "GET", `${base}/tree-version`, { token: yan });
+      assert.equal(quiet.json.version, after.json.version);
+    } finally {
+      await server.close();
+      await rm(root, { recursive: true, force: true });
     }
   });
 });

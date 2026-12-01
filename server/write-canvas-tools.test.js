@@ -113,13 +113,17 @@ describe("write canvas tools", () => {
     const uploads = await mkdtemp(join(tmpdir(), "write-views-"));
     const store = new NotebookStore({ root });
     const events = [];
+    const treeEvents = [];
     const app = express();
     app.use(express.json({ limit: "4mb" }));
     attachWriteRoutes(app, {
       store,
       watch: false,
       loopbackToken: LOOPBACK,
-      notify: (_email, event, data) => events.push({ event, data }),
+      notify: (_email, event, data) => {
+        if (data?.type === "tree") treeEvents.push(data);
+        else events.push({ event, data });
+      },
       startAgent: async () => {
         throw new Error("tools must not start an agent");
       },
@@ -343,6 +347,65 @@ describe("write canvas tools", () => {
       await server.close();
       await rm(root, { recursive: true, force: true });
       await rm(uploads, { recursive: true, force: true });
+    }
+  });
+
+  it("creates, recolors, renames, and deletes notebooks and sections", async () => {
+    const root = await mkdtemp(join(tmpdir(), "write-tools-tree-"));
+    const store = new NotebookStore({ root });
+    const treeEvents = [];
+    const app = express();
+    app.use(express.json({ limit: "4mb" }));
+    attachWriteRoutes(app, {
+      store,
+      watch: false,
+      loopbackToken: LOOPBACK,
+      notify: (_email, _event, data) => {
+        if (data?.type === "tree") treeEvents.push(data);
+      },
+    });
+    const server = await listen(app);
+    const tools = writeCanvasTools("sess-tree-12345678", { origin: "write" }, {
+      baseUrl: server.base,
+      token: LOOPBACK,
+    });
+    try {
+      const nb = jsonOf(await tools.write_create_notebook.execute({ title: "Recolor test", color: "#3d5a80" }));
+      assert.equal(nb.color, "#3D5A80");
+      const sec = jsonOf(await tools.write_create_section.execute({ notebookId: nb.id, title: "Rotation" }));
+      assert.equal(sec.color, null);
+
+      const before = store.treeVersion;
+      const painted = jsonOf(await tools.write_set_section_color.execute({ sectionId: sec.id, color: "#D65A7A" }));
+      assert.equal(painted.color, "#D65A7A");
+      assert.notEqual(store.treeVersion, before);
+      assert.equal(treeEvents.at(-1).version, store.treeVersion);
+      const tree = jsonOf(await tools.write_list_notebooks.execute({}));
+      assert.equal(tree.notebooks[0].sections[0].color, "#D65A7A");
+
+      const nbPainted = jsonOf(await tools.write_set_notebook_color.execute({ notebookId: nb.id, color: "#2BA8A0" }));
+      assert.equal(nbPainted.color, "#2BA8A0");
+      const refused = jsonOf(await tools.write_set_section_color.execute({ sectionId: sec.id, color: "teal" }));
+      assert.equal(refused.ok, false);
+      assert.match(refused.error, /#RRGGBB/);
+      const cleared = jsonOf(await tools.write_set_section_color.execute({ sectionId: sec.id, color: "" }));
+      assert.equal(cleared.color, null);
+
+      const renamedSec = jsonOf(await tools.write_rename_section.execute({ sectionId: sec.id, title: "Forces" }));
+      assert.equal(renamedSec.title, "Forces");
+      const renamedNb = jsonOf(await tools.write_rename_notebook.execute({ notebookId: nb.id, title: "Physics C" }));
+      assert.equal(renamedNb.title, "Physics C");
+
+      const gone = jsonOf(await tools.write_delete_section.execute({ sectionId: sec.id }));
+      assert.equal(gone.ok, true);
+      assert.equal(jsonOf(await tools.write_list_notebooks.execute({})).notebooks[0].sections.length, 0);
+      const goneNb = jsonOf(await tools.write_delete_notebook.execute({ notebookId: nb.id }));
+      assert.equal(goneNb.ok, true);
+      assert.equal(jsonOf(await tools.write_list_notebooks.execute({})).notebooks.length, 0);
+      assert.equal(await tools.write_set_section_color.execute({ color: "#FFFFFF" }), "sectionId required");
+    } finally {
+      await server.close();
+      await rm(root, { recursive: true, force: true });
     }
   });
 });
