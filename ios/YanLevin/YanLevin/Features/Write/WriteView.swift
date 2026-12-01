@@ -7,7 +7,7 @@ import SwiftUI
 /// `WritePanelSlot`. This file only arranges them.
 struct WriteTabView: View {
     @StateObject private var model = WriteShellDebug.placeholders
-        ? WriteShellModel(notebooks: WriteNavNotebook.placeholders, loadsFromAPI: false)
+        ? WriteShellModel(notebooks: WriteNavNotebook.placeholders, loadsFromAPI: false, memory: .standard)
         : WriteShellModel(notebooks: [], loadsFromAPI: true)
     @ObservedObject private var pdfInbox = WritePDFInbox.shared
     @EnvironmentObject private var auth: AuthStore
@@ -130,6 +130,11 @@ final class WriteShellModel: ObservableObject {
     var isNavigatorOpen: Bool { navigatorReveal >= 0.5 }
 
     let loadsFromAPI: Bool
+    let navMemory: WriteNavMemory
+    var navSaveSink: AnyCancellable?
+    /// Saved selection is written only after it has been applied, so the
+    /// empty tree at launch cannot overwrite it.
+    var navMemoryApplied = false
     private let sse = MacSSEClient()
     private let pageActions = WritePageActions()
     private var queuedPDF: URL?
@@ -222,9 +227,14 @@ final class WriteShellModel: ObservableObject {
         }
     }
 
-    init(notebooks: [WriteNavNotebook] = WriteNavNotebook.placeholders, loadsFromAPI: Bool = false) {
+    init(
+        notebooks: [WriteNavNotebook] = WriteNavNotebook.placeholders,
+        loadsFromAPI: Bool = false,
+        memory: WriteNavMemory? = nil
+    ) {
         self.notebooks = notebooks
         self.loadsFromAPI = loadsFromAPI
+        navMemory = memory ?? (loadsFromAPI ? .standard : WriteNavMemory(defaults: nil))
         let panelOpen = WriteShellDebug.panelOpen ?? false
         panelReveal = panelOpen ? 1 : 0
         navigatorReveal = WriteShellDebug.navigatorOpen == true ? 1 : 0
@@ -234,6 +244,8 @@ final class WriteShellModel: ObservableObject {
         selectedNotebookID = notebook?.id
         selectedSectionID = section?.id
         selectedPageID = section?.pages.first?.id
+        if !loadsFromAPI { restoreNavSelection() }
+        startSavingNavSelection()
     }
 
     var notebook: WriteNavNotebook? {
@@ -264,6 +276,7 @@ final class WriteShellModel: ObservableObject {
     }
 
     func selectPage(_ id: String) {
+        alignSelection(toPage: id)
         selectedPageID = id
     }
 
@@ -318,13 +331,14 @@ final class WriteShellModel: ObservableObject {
     }
 
     /// Local stand-in when this shell is not talking to the API.
-    func addPage() {
+    func addPage(inSection sectionID: String? = nil) {
+        let target = sectionID ?? section?.id
         if loadsFromAPI {
-            Task { await createPageOnServer() }
+            Task { await createPageOnServer(sectionID: target) }
             return
         }
         guard let nb = notebooks.firstIndex(where: { $0.id == notebook?.id }),
-              let sec = notebooks[nb].sections.firstIndex(where: { $0.id == section?.id })
+              let sec = notebooks[nb].sections.firstIndex(where: { $0.id == target })
         else { return }
         let count = notebooks[nb].sections[sec].pages.count
         let page = WriteNavPage(id: UUID().uuidString, title: "Page \(count + 1)", updated: Date())
@@ -340,10 +354,11 @@ final class WriteShellModel: ObservableObject {
         do {
             let next = try await WriteAPI.notebooks()
             notebooks = next
+            navMemoryApplied = true
             if let keepPage, page(keepPage) != nil {
                 alignSelection(toPage: keepPage)
-            } else if let first = notebooks.first {
-                selectNotebook(first.id)
+            } else if !notebooks.isEmpty {
+                restoreNavSelection()
             } else {
                 selectedNotebookID = nil
                 selectedSectionID = nil
@@ -472,9 +487,9 @@ final class WriteShellModel: ObservableObject {
         }
     }
 
-    private func createPageOnServer() async {
-        guard let sectionId = section?.id else { return }
-        let count = section?.pages.count ?? 0
+    private func createPageOnServer(sectionID: String?) async {
+        guard let sectionId = sectionID ?? section?.id else { return }
+        let count = notebook?.sections.first { $0.id == sectionId }?.pages.count ?? 0
         do {
             let id = try await WriteAPI.createPage(sectionId: sectionId, title: "Page \(count + 1)")
             await loadNotebooks()

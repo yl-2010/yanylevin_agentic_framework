@@ -65,7 +65,14 @@ extension WriteNavNotebook {
 /// No backdrop of its own: the rows float over the page.
 struct WriteNavigatorView: View {
     @ObservedObject var model: WriteShellModel
+    @ObservedObject private var memory: WriteNavMemory
     var topInset: CGFloat
+
+    init(model: WriteShellModel, topInset: CGFloat) {
+        self.model = model
+        memory = model.navMemory
+        self.topInset = topInset
+    }
 
     @State private var renaming: WriteNavPage?
     @State private var renameTitle = ""
@@ -191,15 +198,16 @@ struct WriteNavigatorView: View {
             List {
                 ForEach(model.notebook?.sections ?? []) { section in
                     let selected = section.id == model.section?.id
-                    sectionRow(section, selected: selected)
+                    let expanded = !isCollapsed(section)
+                    sectionRow(section, selected: selected, expanded: expanded)
                         .id(section.id)
-                    if selected {
+                    if expanded {
                         ForEach(section.pages) { page in
                             pageRow(page, tint: sectionColor(section))
                         }
                         Button {
                             YLHaptics.tap()
-                            model.addPage()
+                            model.addPage(inSection: section.id)
                         } label: {
                             Label("New page", systemImage: "plus")
                                 .font(.subheadline.weight(.semibold))
@@ -233,27 +241,54 @@ struct WriteNavigatorView: View {
         }
     }
 
-    private func sectionRow(_ section: WriteNavSection, selected: Bool) -> some View {
+    private func isCollapsed(_ section: WriteNavSection) -> Bool {
+        memory.isCollapsed(section: section.id, in: model.notebook?.id)
+    }
+
+    private func setCollapsed(_ collapsed: Bool, _ section: WriteNavSection) {
+        memory.setCollapsed(collapsed, section: section.id, in: model.notebook?.id)
+    }
+
+    private func sectionRow(_ section: WriteNavSection, selected: Bool, expanded: Bool) -> some View {
         let color = sectionColor(section)
-        return Button {
-            YLHaptics.tap()
-            withAnimation(.snappy) { model.selectSection(section.id) }
-        } label: {
-            HStack(spacing: 12) {
-                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .fill(color)
-                    .frame(width: 6, height: 22)
-                Text(section.title)
-                    .font(.body.weight(selected ? .semibold : .regular))
-                    .foregroundStyle(YLTheme.fg)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
+        return HStack(spacing: 0) {
+            Button {
+                YLHaptics.tap()
+                withAnimation(.snappy) {
+                    setCollapsed(false, section)
+                    model.selectSection(section.id)
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(color)
+                        .frame(width: 6, height: 22)
+                    Text(section.title)
+                        .font(.body.weight(selected ? .semibold : .regular))
+                        .foregroundStyle(YLTheme.fg)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.leading, 12)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            Button {
+                YLHaptics.tap()
+                withAnimation(.snappy) { setCollapsed(expanded, section) }
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(YLTheme.muted)
+                    .rotationEffect(.degrees(expanded ? 90 : 0))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(expanded ? "Collapse \(section.title)" : "Expand \(section.title)")
         }
-        .buttonStyle(.plain)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(selected ? color.opacity(0.22) : Color.clear)
