@@ -48,6 +48,7 @@ const ALLOWED_RETURN_PATHS = new Set([
   "/study/",
   "/usage/",
   "/brain/",
+  "/write/",
 ]);
 
 function getAuthSecret() {
@@ -148,13 +149,21 @@ function redirectUri(req) {
 function sanitizeReturnPath(raw, fallback = "/home/") {
   const value = String(raw || "").trim();
   if (!value) return fallback;
-  let path = value.split("?")[0].split("#")[0];
+  const hash = value.indexOf("#");
+  const noHash = hash === -1 ? value : value.slice(0, hash);
+  const q = noHash.indexOf("?");
+  let path = q === -1 ? noHash : noHash.slice(0, q);
+  let query = "";
+  if (q !== -1) {
+    const page = new URLSearchParams(noHash.slice(q + 1)).get("page");
+    if (page && /^[0-9A-Za-z_-]{1,64}$/.test(page)) query = `?page=${encodeURIComponent(page)}`;
+  }
   if (!path.startsWith("/")) return fallback;
   // Main site is exactly "/"; everything else gets a trailing slash.
   if (path === "/") return "/";
   if (path === "/JYPE" || path === "/JYPE/") return "/jype/";
   if (!path.endsWith("/")) path = `${path}/`;
-  if (ALLOWED_RETURN_PATHS.has(path)) return path;
+  if (ALLOWED_RETURN_PATHS.has(path)) return path === "/write/" ? `${path}${query}` : path;
   // Quiz pages live at /<section>/<page>/. Send the login back there.
   if (/^\/[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*\/$/.test(path)) return path;
   return fallback;

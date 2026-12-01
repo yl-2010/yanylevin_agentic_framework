@@ -203,6 +203,18 @@ describe("write routes", { concurrency: 1 }, () => {
       assert.equal(events.at(-1).data.rev, wrote.json.rev);
 
       const snap = await call(server.base, "GET", `/api/home/write/pages/${pageId}`, { token: yan });
+      const manifest = await call(server.base, "GET", `/api/home/write/pages/${pageId}?manifest=1`, {
+        token: yan,
+      });
+      assert.equal(manifest.json.page.id, pageId);
+      assert.equal(manifest.json.tiles, undefined);
+      const missingRaster = await call(
+        server.base,
+        "GET",
+        `/api/home/write/pages/${pageId}/rasters/no-such-asset/0`,
+        { token: yan }
+      );
+      assert.equal(missingRaster.status, 404);
       const tileKey = Object.keys(snap.json.tiles)[0];
       assert.ok(tileKey);
       assert.ok(Array.isArray(snap.json.tiles[tileKey].objects));

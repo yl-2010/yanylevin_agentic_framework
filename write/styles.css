@@ -1,0 +1,100 @@
+html,
+body.write-body {
+  height: 100%;
+  overflow: hidden;
+}
+
+body.write-body {
+  overscroll-behavior: none;
+}
+
+#stage-full.write-stage {
+  display: block;
+  min-height: 0;
+  height: 100%;
+  padding: 0;
+}
+
+#stage-full.write-stage[hidden] {
+  display: none !important;
+}
+
+#write-view {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+  background: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#write-view.has-paper {
+  background: var(--paper, #fff);
+}
+
+#write-view.is-panning {
+  cursor: grabbing;
+}
+
+#write-world {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+}
+
+.write-tile {
+  position: absolute;
+  display: block;
+}
+
+.write-title {
+  position: fixed;
+  z-index: 70;
+  top: calc(var(--corner-pad) + 0.15rem);
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(42vw, 24rem);
+  margin: 0;
+  padding: 0.28rem 0.8rem;
+  border-radius: 999px;
+  background: rgba(var(--lg-tint-rgb), 0.84);
+  color: var(--fg);
+  font-family: var(--apple);
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.write-status {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 2rem;
+  color: var(--fg);
+  font-family: var(--apple);
+  font-size: 1.15rem;
+  text-align: center;
+}
+
+.write-status[hidden] {
+  display: none !important;
+}
+
+/* The page stays paper-colored. Keep the Y readable on that paper. */
+html[data-write-paper="light"] .corner {
+  color: #14181d;
+}
+
+html[data-write-paper="dark"] .corner {
+  color: #e9eef2;
+}

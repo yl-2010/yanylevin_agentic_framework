@@ -27,7 +27,7 @@
 
 import express from "express";
 import { createReadStream } from "node:fs";
-import { readFile, readdir, writeFile } from "node:fs/promises";
+import { readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { requireAuth } from "../auth.js";
 import { notifyHomeClients } from "../home-events.js";
@@ -43,7 +43,7 @@ import {
 import { ingestImage } from "./images.js";
 import { isSafeId } from "./paths.js";
 import { importPdf, placePdfPages, readPdfText, pdfRunsToWorld } from "./pdf.js";
-import { renderRegion, renderThumbnail, NotebookFileError } from "./render.js";
+import { pdfRasterPath, renderRegion, renderThumbnail, NotebookFileError } from "./render.js";
 import { renderSelection, selectResult } from "./select.js";
 import { getNotebookStore, NotebookError } from "./store.js";
 import { linkWritePage } from "./page-link-home.js";
@@ -705,7 +705,12 @@ export function attachWriteRoutes(app, deps = {}) {
   }));
 
   app.get(`${prefix}/pages/:id`, guard, wrap(async (req, res) => {
-    res.json(await req.writeStore.getPage(assertId(req.params.id, "page id")));
+    const snap = await req.writeStore.getPage(assertId(req.params.id, "page id"));
+    if (req.query.manifest === "1") {
+      res.json({ page: snap.page });
+      return;
+    }
+    res.json(snap);
   }));
 
   app.get(`${prefix}/pages/:id/tiles`, guard, wrap(async (req, res) => {
@@ -898,6 +903,25 @@ export function attachWriteRoutes(app, deps = {}) {
     }
     res.setHeader("Content-Type", "image/png");
     createReadStream(thumb).pipe(res);
+  }));
+
+  app.get(`${prefix}/pages/:id/rasters/:assetId/:pageIndex`, guard, wrap(async (req, res) => {
+    const id = assertId(req.params.id, "page id");
+    const assetId = assertId(req.params.assetId, "asset id");
+    const pageIndex = Number(req.params.pageIndex);
+    if (!Number.isInteger(pageIndex) || pageIndex < 0 || pageIndex > 999) {
+      throw new NotebookError("bad_request", "Bad PDF page");
+    }
+    const pageDir = await req.writeStore.pageDir(id);
+    const path = pdfRasterPath(pageDir, assetId, pageIndex);
+    if (!path) throw new NotebookError("bad_request", "Bad PDF page");
+    try {
+      await stat(path);
+    } catch {
+      throw new NotebookError("not_found", "No raster for that page", 404);
+    }
+    res.setHeader("Content-Type", "image/png");
+    createReadStream(path).pipe(res);
   }));
 
   app.get(`${prefix}/pages/:id/assets/:assetId`, guard, wrap(async (req, res) => {

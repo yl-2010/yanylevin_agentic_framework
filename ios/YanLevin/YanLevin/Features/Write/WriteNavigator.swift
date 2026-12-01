@@ -61,10 +61,13 @@ extension WriteNavNotebook {
 }
 
 /// Notebooks, sections, and pages, sliding in from the canvas's left edge.
-/// Same glass as Chat's history drawer.
+/// Opaque Home page fill, like the agent panel, so the canvas never shows through.
 struct WriteNavigatorView: View {
     @ObservedObject var model: WriteShellModel
     var topInset: CGFloat
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.ylPalette) private var palette
 
     @State private var renaming: WriteNavPage?
     @State private var renameTitle = ""
@@ -77,7 +80,8 @@ struct WriteNavigatorView: View {
         }
         .padding(.top, max(topInset - 8, 12))
         .frame(maxHeight: .infinity, alignment: .top)
-        .ylGlassRounded(cornerRadius: 22, interactive: true, clear: true)
+        .background(YLTheme.pageFill(colorScheme, palette: palette), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .shadow(color: .black.opacity(0.12), radius: 16, x: 4, y: 0)
     }
 
     private var header: some View {

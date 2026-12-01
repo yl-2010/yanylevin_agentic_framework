@@ -76,7 +76,8 @@ Agent tools use `Authorization: Bearer <loopback token>` and `X-Write-By: agent:
 | `POST /pages` | `{ sectionId, title, background, home }`. `background` is `#RRGGBB`. |
 | `PATCH /pages/:id` | `{ title, home, background, sectionId, call, clientId }`. A background change is journaled and can be undone. |
 | `DELETE /pages/:id` | Move to `.trash/` |
-| `GET /pages/:id` | `{ page, tiles }` with tiles keyed by `tx_ty`. No `ok` wrapper. |
+| `GET /pages/:id` | `{ page, tiles }` with tiles keyed by `tx_ty`. No `ok` wrapper. `?manifest=1` returns `{ page }` only. |
+| `GET /pages/:id/rasters/:assetId/:page` | PNG of a placed PDF page, the file already in `derived/pdf/`. 404 when it is not there. |
 | `GET /pages/:id/tiles?keys=0_0,0_1` | `{ tiles }` |
 | `GET /pages/:id/ops?since=` | `{ rev, ops }` or `{ rev, reload: true, tiles, background }` |
 | `POST /pages/:id/ops` | Apply ops, or preview them with `dryRun` |
@@ -160,6 +161,14 @@ The journal keeps 7 days. Pruning deletes whole day files older than that and do
 A committed write emits event name `write` on `GET /api/home/events`. The data line is `{ type: "write", pageId, rev, by, at }`. `at` is added by `notifyHomeClients`. It is not a `change` event, so the home dashboard does not refetch on every stroke. Guest writes do not emit it. The open page pulls `ops?since=` and applies the result.
 
 The iPad draws with PencilKit. The JSON files are the source of truth. The iPad converts to and from `PKDrawing` when it loads and saves. Undo on the iPad uses this journal, not PencilKit's undo stack.
+
+## Web viewer
+
+`https://yanylevin.com/write/?page=<pageId>` is a read-only view of one page. Sign-in is the same Google session as /home, and only Yan can open it.
+
+The browser asks for the manifest, then the tiles that intersect the window, and draws them on canvas elements the size of a 2048 pt tile. Strokes use the same pressure outline as the PNG renderer. Images come from the asset route. A placed PDF uses the raster route when that PNG exists, and otherwise the browser draws the PDF file. Pan and zoom stay in the browser.
+
+An SSE `write` event for that page pulls `ops?since`. The page also polls every few seconds. A server that does not know `manifest=1` still returns the tiles, and the viewer uses those.
 
 ## Guest test mode
 
