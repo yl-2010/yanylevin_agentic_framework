@@ -9,11 +9,21 @@ description: >-
 
 # AP study
 
-Yan only. One 30-minute PDF a day, printed onto a page in the Write notebook **AP Study 2026-27**. He writes on that page with a stylus. The 04:00 job grades the last few days, plans the day, writes the packet, and puts the PDF on a page. The next morning that same page has red typed notes beside his work. There is no separate key page.
+Yan only. One 30-minute PDF a day, printed onto a page in the Write notebook **AP Study 2026-27**. He writes on that page with a stylus. He does not place the PDF. The 04:00 job does that itself.
+
+`startApStudyScheduler` in `server/ap-study.js` is started from `server/index.js` when schedulers are on. It fires `runDay` at 04:00 (`apStudyLocalTime`, otherwise `04:00`). A missed morning is picked up by `maybeRunMissed` about 45 seconds after the API boots, if today's page is not already published. Opus retries wait 20 minutes, then 60.
+
+`runDay` does this, in order:
+
+1. Grade the previous three days that have a Write page and are not graded yet. Ink comes from that Write page. Red notes are typed on that same page.
+2. On Sunday, write the pace note as a text page in the Write notebook.
+3. If the saved class syllabi are older than 25 days, read them again from the class OneNote notebooks: Advanced Calculus 26-27, US History 26-27, Am. Lit, and Physics 26-27. Class todos come from the grade folders, not from OneNote.
+4. Plan the day from that class context, the learner model, and the grades already taken off the Write pages.
+5. Write the question PDF and place it on a new Write page.
+
+The job does not read or write the OneNote notebook named AP Study 2026-27. Older packets still sit there. Leave those pages there.
 
 Do not generate a week of packets ahead. Tomorrow's packet is supposed to see today's ink.
-
-The job does not publish to OneNote. Older packets still sit in the school OneNote notebook. Leave those pages there.
 
 Once the Write page exists, the job writes a College Prep todo for that day (`College Prep/todos/ap-study-<date>/todo.json`). The file tile is the Write page, `{ write: "page", pageId, url: "https://yanylevin.com/write/?page=<id>" }`. No todo before the page exists. Do not create that todo by hand. A day that already has a todo gets the Write link on that todo.
 
@@ -52,7 +62,7 @@ Exams: `physics-2`, `physics-c-mech`, `us-history`, `lit`, `calc-bc`. Topic keys
 
 ## Commands
 
-From the repo root. Add `--env-file=server/.env` for `syllabi`, which still reads the class notebooks. Publish, grade, mark, run, pace, and ink-check talk to the Write notebook and do not need OneNote.
+From the repo root. `syllabi` and a `run` whose saved syllabi are older than 25 days need `--env-file=server/.env`, because those reads go to the four class notebooks above. They do not open the AP Study OneNote notebook. Publish, grade, mark, pace, and ink-check talk only to the Write notebook.
 
 ```bash
 node server/ap-study.js status
@@ -63,7 +73,7 @@ node --env-file=server/.env server/ap-study.js know --topic calc-bc:10.1 --topic
 
 `grade` reads the ink on the Write page, grades, and types red notes beside his work. Say you graded it, and the score. A page with no ink is a missed day, not a zero. A day whose OneNote ink was baked into the imported picture regrades from the saved `crops.json`. A Write page that still has his strokes regrades from those strokes.
 
-`run` is the nightly job. Use it when a morning packet never showed up. It will not rewrite a day that already has a Write page.
+`run` is the 04:00 job. Use it when a morning packet never showed up. It will not rewrite a day that already has a Write page. It places the new PDF itself.
 
 **Redo a packet.** `plan`, `write`, `render` for that date, look at `days/<date>/pages/page-*.png`, then `publish --force`. Force publish refuses when the old page has his ink. Otherwise it places a new PDF, deletes the empty Write page, and repoints the College Prep todo. It does not delete the OneNote page.
 

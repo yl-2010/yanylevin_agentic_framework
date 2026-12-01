@@ -300,7 +300,8 @@ export function looksLikeTest(todo) {
 }
 
 /**
- * Capture class syllabi and unit outlines from the class notebooks.
+ * Capture class syllabi and unit outlines from the class notebooks in
+ * SCHOOL_CLASSES. Never the AP Study notebook.
  * @param {{ force?: boolean }} [opts]
  */
 export async function captureSyllabi(opts = {}) {
@@ -847,7 +848,9 @@ export async function publishPace(date) {
 // ---------------------------------------------------------------- run
 
 /**
- * Nightly job: grade recent days, plan, write, render, publish.
+ * 04:00 job. Grades the last few days from Write ink, reads class syllabi
+ * from the class OneNote notebooks, writes the next PDF, and places that
+ * PDF on a new Write page. Does not read or write the AP Study OneNote notebook.
  * @param {{ date?: string, force?: boolean }} [opts]
  */
 export async function runDay(opts = {}) {
@@ -1003,7 +1006,7 @@ export async function apStudyBriefingCapsule(date) {
   const name = (e) => S?.curricula?.[e]?.short || e;
   const lines = [];
   if (s.error && !s.url) lines.push(`Today's packet failed: ${s.error}`);
-  else if (s.summary) lines.push(`${s.summary}.${s.url ? " It's in OneNote under AP Study 2026-27." : ""}`);
+  else if (s.summary) lines.push(`${s.summary}.${s.url ? " It's on today's Write page." : ""}`);
   if (s.yesterday?.skipped) lines.push("Yesterday's packet had no ink, so it counted as a missed day.");
   else if (s.yesterday) lines.push(`Yesterday: ${s.yesterday.answered} of ${s.yesterday.items} answered, ${s.yesterday.percent}%.${s.yesterday.marksUrl ? " Red marks are on that page." : ""}`);
   if (s.behind?.length) lines.push(`Behind: ${s.behind.map((b) => `${name(b.exam)} by ${b.weeks} wk`).join(", ")}.`);
@@ -1097,6 +1100,8 @@ async function maybeRunMissed() {
 }
 
 export function startApStudyScheduler() {
+  // Started from server/index.js when schedulers are on. Fires runDay at
+  // apStudyLocalTime (04:00). That job reads class notebooks only.
   if (String(process.env.AP_STUDY_SCHEDULER || "1") === "0") return;
   armTimer().catch((err) => console.error("[ap-study] scheduler start failed", err));
   setTimeout(() => {

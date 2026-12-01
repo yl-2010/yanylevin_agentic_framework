@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import {
   DAILY_MINUTES,
@@ -32,8 +35,9 @@ import {
   packetRules,
   parseJsonLoose,
 } from "./ap-study-agents.js";
-import { buildStudyTodo, fallbackAlign, insertApStudyCapsule, looksLikeTest, mergeStudyTodo, shortDate } from "./ap-study.js";
+import { SCHOOL_CLASSES, apStudyBriefingCapsule, buildStudyTodo, captureSyllabi, fallbackAlign, insertApStudyCapsule, looksLikeTest, mergeStudyTodo, runDay, shortDate } from "./ap-study.js";
 import { mapWriteStrokes } from "./ap-study-write.js";
+import * as studyOnenote from "./ap-study-onenote.js";
 import { buildPrintoutPageHtml, stablePageId } from "./ap-study-onenote.js";
 import { CELL, inkEnd, noteSize, parseNote, placeMarks } from "./ap-study-marks.js";
 
@@ -515,6 +519,36 @@ describe("overrides", () => {
     assert.equal(stablePageId({ clientUrl: `onenote:https://x/Nov%202026.one#T&section-id=a745&page-id=${guid}&end` }), guid);
     assert.equal(stablePageId({ webUrl: `https://x?wd=target%28Nov%202026.one%7Ca745%2FTue%7C${guid}%2F%29` }), guid);
     assert.equal(stablePageId({}), "");
+  });
+
+  it("keeps the morning job off the AP Study OneNote notebook", async () => {
+    const notebooks = SCHOOL_CLASSES.map((c) => c.notebook);
+    assert.deepEqual(notebooks, ["Advanced Calculus 26-27", "US History 26-27", "Am. Lit", "Physics 26-27"]);
+    assert.equal(notebooks.some((name) => /AP Study/i.test(name)), false);
+    assert.match(String(captureSyllabi), /readClassNotebookOutline/);
+    assert.doesNotMatch(String(runDay), /publishPrintoutPage|harvestInk|deletePublishedPage|ensureOwnedNotebook/);
+    assert.match(String(runDay), /captureSyllabi/);
+    assert.match(String(runDay), /publishPdfPage|publishDay/);
+    assert.equal(studyOnenote.publishPrintoutPage, undefined);
+    assert.equal(studyOnenote.harvestInk, undefined);
+    assert.equal(studyOnenote.deletePublishedPage, undefined);
+    const dir = await mkdtemp(join(tmpdir(), "ap-study-brief-"));
+    const prev = process.env.AP_STUDY_DIR;
+    process.env.AP_STUDY_DIR = dir;
+    try {
+      await writeFile(join(dir, "status.json"), `${JSON.stringify({
+        date: "2026-12-01",
+        summary: "Physics 2, 30 min",
+        url: "https://yanylevin.com/write/?page=abc",
+      })}\n`);
+      const cap = await apStudyBriefingCapsule("2026-12-01");
+      assert.match(cap.body, /Write page/);
+      assert.doesNotMatch(cap.body, /OneNote/);
+    } finally {
+      if (prev === undefined) delete process.env.AP_STUDY_DIR;
+      else process.env.AP_STUDY_DIR = prev;
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("inserts the briefing card after the recap", () => {
