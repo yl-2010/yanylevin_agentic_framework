@@ -1,3 +1,4 @@
+import PencilKit
 import UIKit
 
 /// Above the ink, in canvas points: agent draw-on and glow, dashed ghosts of
@@ -7,18 +8,24 @@ import UIKit
 final class WriteAgentEffectsView: UIView {
     private let dot = CAShapeLayer()
     private let batchGlow = CAShapeLayer()
+    /// The glow under the agentic pen while it is down, styled like `batchGlow`
+    /// so pen-up hands over without a change.
+    private let liveGlow = CAShapeLayer()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
         backgroundColor = .clear
-        batchGlow.fillColor = nil
-        batchGlow.lineCap = .round
-        batchGlow.lineJoin = .round
-        batchGlow.shadowOffset = .zero
-        batchGlow.shadowRadius = 5
-        batchGlow.shadowOpacity = 0.7
-        layer.addSublayer(batchGlow)
+        for glow in [batchGlow, liveGlow] {
+            glow.fillColor = nil
+            glow.lineCap = .round
+            glow.lineJoin = .round
+            glow.shadowOffset = .zero
+            glow.shadowRadius = 5
+            glow.shadowOpacity = 0.7
+            glow.actions = ["path": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull()]
+            layer.addSublayer(glow)
+        }
         dot.isHidden = true
         layer.addSublayer(dot)
     }
@@ -107,23 +114,50 @@ final class WriteAgentEffectsView: UIView {
         dot.isHidden = true
     }
 
-    /// Soft glow on the open agentic batch until Ask agent or dismiss.
-    func setBatchGlow(ids: [String], objects: [String: WriteObject], origin: CGPoint, color: UIColor) {
+    /// Soft glow on the open agentic batch until Ask agent or dismiss. It
+    /// follows the curve PencilKit renders for each stroke, not the control
+    /// points, which a fast stroke spaces far apart. Erasing a stroke takes its glow.
+    func setBatchGlow(strokes: [PKStroke], color: UIColor) {
         let p = UIBezierPath()
         var width: CGFloat = 2.5
-        for id in ids {
-            guard let o = objects[id], let sp = Self.path(o, origin: origin) else { continue }
-            p.append(sp)
-            width = CGFloat(o.width ?? 2.5)
+        for s in strokes {
+            let pts = s.path.interpolatedPoints(by: .distance(1)).map { $0.location.applying(s.transform) }
+            guard let first = pts.first else { continue }
+            p.move(to: first)
+            for q in pts.dropFirst() { p.addLine(to: q) }
+            if pts.count == 1 { p.addLine(to: CGPoint(x: first.x + 0.1, y: first.y)) }
+            width = s.path.first?.size.width ?? width
         }
-        batchGlow.path = ids.isEmpty ? nil : p.cgPath
-        batchGlow.lineWidth = width + 5
-        batchGlow.strokeColor = color.withAlphaComponent(0.22).cgColor
-        batchGlow.shadowColor = color.cgColor
+        batchGlow.path = p.isEmpty ? nil : p.cgPath
+        style(batchGlow, width: width, color: color)
     }
 
     func clearBatchGlow() {
         batchGlow.path = nil
+    }
+
+    /// The glow under the pen, from that stroke's samples only.
+    func setLiveGlow(points: [CGPoint], width: CGFloat, color: UIColor) {
+        guard let first = points.first else { return clearLiveGlow() }
+        let p = UIBezierPath()
+        p.move(to: first)
+        for q in points.dropFirst() { p.addLine(to: q) }
+        if points.count == 1 { p.addLine(to: CGPoint(x: first.x + 0.1, y: first.y)) }
+        liveGlow.path = p.cgPath
+        style(liveGlow, width: width, color: color)
+    }
+
+    func clearLiveGlow() {
+        liveGlow.path = nil
+    }
+
+    var batchGlowPath: CGPath? { batchGlow.path }
+    var liveGlowPath: CGPath? { liveGlow.path }
+
+    private func style(_ glow: CAShapeLayer, width: CGFloat, color: UIColor) {
+        glow.lineWidth = width + 5
+        glow.strokeColor = color.withAlphaComponent(0.22).cgColor
+        glow.shadowColor = color.cgColor
     }
 
     /// Content grew left or top: every layer moves with the ink.

@@ -139,11 +139,11 @@ final class WriteCanvasLogicTests: XCTestCase {
 
         let firstBox = CGRect(x: 0, y: 0, width: 10, height: 10)
         let secondBox = CGRect(x: 8, y: 20, width: 5, height: 6)
-        tracker.add(strokeId: "s1", bbox: firstBox)
+        tracker.add(strokeId: "s1", batch: "batch-1", bbox: firstBox)
         XCTAssertTrue(tracker.isOpen)
         XCTAssertEqual(tracker.bounds, firstBox)
-        tracker.add(strokeId: "s2", bbox: secondBox)
-        tracker.add(strokeId: "s1", bbox: CGRect(x: -100, y: -100, width: 400, height: 400))
+        tracker.add(strokeId: "s2", batch: "batch-1", bbox: secondBox)
+        tracker.add(strokeId: "s1", batch: "batch-1", bbox: CGRect(x: -100, y: -100, width: 400, height: 400))
         XCTAssertEqual(tracker.strokeIds, ["s1", "s2"])
         XCTAssertEqual(tracker.bounds, firstBox.union(secondBox))
 
@@ -162,8 +162,8 @@ final class WriteCanvasLogicTests: XCTestCase {
 
         var open = WriteAgenticTracker()
         XCTAssertEqual(open.batchForNewStroke { "batch-9" }, "batch-9")
-        open.add(strokeId: "a", bbox: firstBox)
-        open.add(strokeId: "b", bbox: secondBox)
+        open.add(strokeId: "a", batch: "batch-9", bbox: firstBox)
+        open.add(strokeId: "b", batch: "batch-9", bbox: secondBox)
         let closed = try XCTUnwrap(open.close())
         XCTAssertEqual(closed.batch, "batch-9")
         XCTAssertEqual(closed.strokeIds, ["a", "b"])
@@ -209,48 +209,129 @@ final class WriteCanvasLogicTests: XCTestCase {
         XCTAssertFalse(WriteAgentEditCheck.needsGhost(old: text, new: nil, author: "agent"))
     }
 
-    // MARK: Fast agentic pen
+    func testAgenticTrackerErasedStrokeLeavesTheBatchAndItsBounds() {
+        var tracker = WriteAgenticTracker()
+        _ = tracker.batchForNewStroke { "b" }
+        let left = CGRect(x: 0, y: 0, width: 10, height: 10)
+        let right = CGRect(x: 200, y: 0, width: 10, height: 10)
+        tracker.add(strokeId: "l", batch: "b", bbox: left)
+        tracker.add(strokeId: "r", batch: "b", bbox: right)
+        tracker.add(strokeId: "old", batch: "asked-before", bbox: CGRect(x: 900, y: 900, width: 1, height: 1))
+        tracker.add(strokeId: "plain", batch: nil, bbox: CGRect(x: 900, y: 900, width: 1, height: 1))
+        XCTAssertEqual(tracker.strokeIds, ["l", "r"], "only strokes saved with this batch join it")
 
-    /// Many points in a short time. PencilKit's pen-up path stops in a gap
-    /// wider than 48pt, which is the cutoff that used to drop the tail.
-    func testFastStrokeSolidInkContainsTheTail() {
-        let count = 80
-        let duration = 0.06
-        var x: CGFloat = 0
-        var samples: [WriteInkPoint] = []
-        for i in 0..<count {
-            let step: CGFloat = i == 60 ? 160 : 7
-            x += step
-            samples.append(WriteInkPoint(
-                point: CGPoint(x: x, y: 200 + CGFloat(i) * 0.4),
-                time: duration * Double(i) / Double(count - 1)
-            ))
-        }
-        let left = samples[59].point
-        let right = samples[60].point
-        let mid = CGPoint(x: (left.x + right.x) / 2, y: (left.y + right.y) / 2)
-        var pencil = Array(samples.prefix(59))
-        pencil.append(WriteInkPoint(
-            point: mid,
-            time: (samples[59].time + samples[60].time) / 2
-        ))
-        let nearest = samples.map { hypot($0.point.x - mid.x, $0.point.y - mid.y) }.min() ?? 0
-        XCTAssertGreaterThan(nearest, 48, "the old graft bailed past 48pt and dropped the tail")
-        XCTAssertEqual(samples.count, 80)
-        XCTAssertLessThan(samples.last!.time - samples.first!.time, 0.08)
+        tracker.remove(strokeId: "r")
+        XCTAssertEqual(tracker.bounds, left, "the Ask box shrinks to what is left")
 
-        let solid = WriteLiveStroke.solidInk(pencil: pencil, samples: samples)
-        let tail = samples[count - 1]
-        XCTAssertEqual(solid.last?.point.x ?? -1, tail.point.x, accuracy: 0.01)
-        XCTAssertEqual(solid.last?.point.y ?? -1, tail.point.y, accuracy: 0.01)
-        XCTAssertLessThan((solid.last?.time ?? 9) - (solid.first?.time ?? 0), 0.1)
-        for sample in samples {
-            XCTAssertTrue(
-                solid.contains { hypot($0.point.x - sample.point.x, $0.point.y - sample.point.y) < 0.05 },
-                "solid ink dropped \(sample.point)"
-            )
+        tracker.add(strokeId: "r2", batch: "b", bbox: right)
+        tracker.keep(only: ["r2", "unrelated"])
+        XCTAssertEqual(tracker.strokeIds, ["r2"])
+        XCTAssertEqual(tracker.bounds, right)
+        tracker.keep(only: [])
+        XCTAssertFalse(tracker.isOpen)
+        XCTAssertEqual(tracker.bounds, .null)
+    }
+
+    // MARK: Live trail
+
+    /// A letter: `count` samples along a short arc starting at `origin`. A fast
+    /// stroke arrives as a few far-apart coalesced batches, a slow one as many close ones.
+    private func letter(at origin: CGPoint, count: Int, step: CGFloat) -> [CGPoint] {
+        (0..<count).map { i in
+            let t = CGFloat(i)
+            return CGPoint(x: origin.x + t * step, y: origin.y + sin(t / 3) * 6)
         }
-        XCTAssertTrue(solid.contains { hypot($0.point.x - mid.x, $0.point.y - mid.y) < 0.05 })
+    }
+
+    private func batches(_ points: [CGPoint], size: Int) -> [[CGPoint]] {
+        stride(from: 0, to: points.count, by: size).map { Array(points[$0..<min($0 + size, points.count)]) }
+    }
+
+    /// Records strokes one after another, the way the sampler sees pen-down,
+    /// moves, and pen-up, and returns what the trail held at each pen-up.
+    private func record(_ strokes: [(touch: Int, points: [CGPoint], batch: Int)]) -> [[CGPoint]] {
+        var trail = WriteLiveTrail()
+        var out: [[CGPoint]] = []
+        for s in strokes {
+            let parts = batches(s.points, size: s.batch)
+            trail.begin(touch: s.touch, points: parts[0])
+            for part in parts.dropFirst() { XCTAssertTrue(trail.move(touch: s.touch, points: part)) }
+            XCTAssertTrue(trail.end(touch: s.touch))
+            out.append(trail.points)
+        }
+        return out
+    }
+
+    func testMultiStrokeTrailKeepsEachLetterToItself() {
+        let slow = [
+            letter(at: CGPoint(x: 100, y: 100), count: 60, step: 0.8),
+            letter(at: CGPoint(x: 140, y: 100), count: 60, step: 0.8),
+            letter(at: CGPoint(x: 180, y: 100), count: 60, step: 0.8),
+        ]
+        let fast = [
+            letter(at: CGPoint(x: 100, y: 300), count: 10, step: 12),
+            letter(at: CGPoint(x: 160, y: 300), count: 10, step: 12),
+            letter(at: CGPoint(x: 220, y: 300), count: 10, step: 12),
+            letter(at: CGPoint(x: 280, y: 300), count: 10, step: 12),
+        ]
+        let slowSeen = record(slow.enumerated().map { (touch: $0.offset + 1, points: $0.element, batch: 2) })
+        XCTAssertEqual(slowSeen, slow, "slow strokes keep every sample, in order, and nothing else")
+        let fastSeen = record(fast.enumerated().map { (touch: $0.offset + 10, points: $0.element, batch: 4) })
+        XCTAssertEqual(fastSeen, fast, "fast strokes keep every sample, in order, and nothing else")
+
+        let mixed = [slow[0], fast[1], slow[2], fast[3]]
+        let mixedSeen = record(mixed.enumerated().map { (touch: $0.offset + 20, points: $0.element, batch: $0.offset.isMultiple(of: 2) ? 1 : 5) })
+        XCTAssertEqual(mixedSeen, mixed)
+    }
+
+    func testSameTouchIdentityAcrossStrokesStillStartsFresh() {
+        let a = letter(at: CGPoint(x: 0, y: 0), count: 20, step: 2)
+        let b = letter(at: CGPoint(x: 30, y: 0), count: 20, step: 2)
+        XCTAssertEqual(record([(7, a, 3), (7, b, 3)]), [a, b], "UIKit can reuse a touch object; pen-down still resets")
+    }
+
+    func testLateSamplesFromALiftedStrokeStayOut() {
+        var trail = WriteLiveTrail()
+        let a = letter(at: .zero, count: 10, step: 3)
+        let b = letter(at: CGPoint(x: 50, y: 0), count: 10, step: 3)
+        trail.begin(touch: 1, points: Array(a.prefix(5)))
+        trail.move(touch: 1, points: Array(a.suffix(5)))
+        trail.end(touch: 1)
+        XCTAssertFalse(trail.move(touch: 1, points: [CGPoint(x: 999, y: 999)]), "a move after pen-up belongs to no stroke")
+        XCTAssertFalse(trail.end(touch: 1))
+        XCTAssertEqual(trail.points, a)
+
+        trail.begin(touch: 2, points: Array(b.prefix(3)))
+        XCTAssertFalse(trail.move(touch: 1, points: [CGPoint(x: 999, y: 999)]), "the previous letter's touch cannot reach the new one")
+        XCTAssertFalse(trail.end(touch: 1))
+        XCTAssertTrue(trail.isActive)
+        trail.move(touch: 2, points: Array(b.dropFirst(3)))
+        trail.end(touch: 2)
+        XCTAssertEqual(trail.points, b)
+        XCTAssertFalse(trail.isActive)
+    }
+
+    func testPenDownBeforeThePreviousPenUpReplacesTheOldStroke() {
+        var trail = WriteLiveTrail()
+        let a = letter(at: .zero, count: 8, step: 4)
+        let b = letter(at: CGPoint(x: 60, y: 0), count: 8, step: 4)
+        trail.begin(touch: 1, points: a)
+        trail.begin(touch: 2, points: Array(b.prefix(4)))
+        XCTAssertFalse(trail.end(touch: 1), "the old touch's pen-up arrives late and is ignored")
+        trail.move(touch: 2, points: Array(b.suffix(4)))
+        trail.end(touch: 2)
+        XCTAssertEqual(trail.points, b)
+    }
+
+    func testTrailDropsRepeatsAndShiftsWithTheCanvas() {
+        var trail = WriteLiveTrail()
+        trail.begin(touch: 1, points: [CGPoint(x: 1, y: 1), CGPoint(x: 1.1, y: 1), CGPoint(x: 5, y: 1)])
+        XCTAssertEqual(trail.points, [CGPoint(x: 1, y: 1), CGPoint(x: 5, y: 1)])
+        trail.shift(dx: 10, dy: -1)
+        XCTAssertEqual(trail.points, [CGPoint(x: 11, y: 0), CGPoint(x: 15, y: 0)])
+        trail.clear()
+        XCTAssertEqual(trail.points, [])
+        XCTAssertFalse(trail.isActive)
     }
 
     // MARK: Helpers

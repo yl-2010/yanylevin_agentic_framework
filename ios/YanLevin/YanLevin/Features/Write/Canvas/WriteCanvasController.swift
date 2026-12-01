@@ -121,7 +121,7 @@ final class WriteCanvasController: ObservableObject {
         }
     }
 
-    private func attach(_ session: WritePageSession) {
+    func attach(_ session: WritePageSession) {
         self.session = session
         backgroundHex = session.cache.page.background?.hex
         session.onChange = { [weak self] change in self?.sessionChanged(change) }

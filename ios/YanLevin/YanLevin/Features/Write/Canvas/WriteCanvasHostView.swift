@@ -14,7 +14,7 @@ final class WriteInkCanvasView: PKCanvasView {
 /// Records every coalesced point of a stroke. It does not cancel PencilKit's
 /// drawing gesture, so the pen still receives the same touches.
 final class WriteStrokeSampler: UIGestureRecognizer {
-    enum Phase { case began, moved, ended }
+    enum Phase { case began, moved, ended, cancelled }
     var onEvent: ((Set<UITouch>, UIEvent, Phase) -> Void)?
 
     override init(target: Any?, action: Selector?) {
@@ -47,7 +47,7 @@ final class WriteStrokeSampler: UIGestureRecognizer {
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesCancelled(touches, with: event)
-        onEvent?(touches, event, .ended)
+        onEvent?(touches, event, .cancelled)
         state = .cancelled
     }
 }
@@ -94,22 +94,15 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     private var gestureTool: WriteTool = .pen
     private var pendingAgentStrokes: [WriteObject] = []
     private var toolInUse = false
-    /// Coalesced points of the stroke under the pen. Kept until the next stroke
-    /// starts, so a late PencilKit update can still grow the tail.
-    private struct PenSample {
-        var overlay: CGPoint
-        var content: CGPoint
-        var time: TimeInterval
-    }
-    private var live: [PenSample] = []
-    private var strokeT0: TimeInterval?
-    /// The sampler saw this stroke, so the gesture's single location is not added on top.
-    private var samplerSawStroke = false
+    /// The agentic stroke under the pen, for its glow only. PencilKit draws and
+    /// keeps the ink itself.
+    private var trail = WriteLiveTrail()
+    /// Bumped on every pen-down, so a stale hand-off timer leaves the next glow alone.
+    private var trailGeneration = 0
+    /// Start points of agentic strokes PencilKit saved while the trail was down,
+    /// so pen-up can tell whether this trail's own stroke already landed.
+    private var landedStarts: [CGPoint] = []
     private let sampler = WriteStrokeSampler()
-
-    private let inkTrail = CAShapeLayer()
-    private let glowTrail = CAShapeLayer()
-    private let glowPath = UIBezierPath()
     private lazy var objectPress = UILongPressGestureRecognizer(target: self, action: #selector(handleObjectPress(_:)))
     private lazy var objectMenu = UIEditMenuInteraction(delegate: self)
     private var menuObject: (object: WriteObject, frame: CGRect)?
@@ -143,22 +136,9 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
         canvas.insertSubview(objectLayer, at: 0)
         canvas.addSubview(effects)
 
-        for trail in [inkTrail, glowTrail] {
-            trail.fillColor = nil
-            trail.lineCap = .round
-            trail.lineJoin = .round
-        }
-        effects.layer.addSublayer(inkTrail)
-        effects.layer.addSublayer(glowTrail)
         hideScrollEdgeEffects()
 
-        canvas.drawingGestureRecognizer.addTarget(self, action: #selector(trackDrawing(_:)))
-        var sampleTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
-        if WriteCanvasDemo.anyInput {
-            sampleTypes.append(NSNumber(value: UITouch.TouchType.direct.rawValue))
-            sampleTypes.append(NSNumber(value: UITouch.TouchType.indirectPointer.rawValue))
-        }
-        sampler.allowedTouchTypes = sampleTypes
+        sampler.allowedTouchTypes = [UITouch.TouchType.pencil, .direct, .indirectPointer].map { NSNumber(value: $0.rawValue) }
         sampler.delegate = self
         sampler.onEvent = { [weak self] touches, event, phase in
             self?.absorb(touches, event: event, phase: phase)
@@ -291,6 +271,7 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
         topZ = objects.compactMap(\.z).max()
         pendingAgentStrokes = []
         setDrawing(drawing)
+        refreshAgenticGlow()
         objectLayer.reload(objects.filter { $0.type != .stroke }, origin: contentOrigin)
         applyExtent()
         if scrollHome {
@@ -351,13 +332,7 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
             setDrawing(moved)
             objectLayer.shift(origin: contentOrigin)
             effects.shift(dx: g.left, dy: g.top)
-            live = live.map {
-                var s = $0
-                s.overlay = s.overlay.applying(shift)
-                s.content = s.content.applying(shift)
-                return s
-            }
-            rebuildLivePath()
+            trail.shift(dx: g.left, dy: g.top)
             let offset = canvas.contentOffset
             applyExtent()
             canvas.contentOffset = CGPoint(x: offset.x + g.left * zoom, y: offset.y + g.top * zoom)
@@ -371,9 +346,6 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     private func applyTool() {
         if let ink = tools.inkTool { canvas.tool = ink }
         canvas.drawingGestureRecognizer.isEnabled = true
-        let agent = controller?.agentUIColor ?? UIColor(YLTheme.chatOrange)
-        inkTrail.strokeColor = agent.cgColor
-        glowTrail.strokeColor = agent.withAlphaComponent(0.35).cgColor
         controller?.toolChanged(tools.tool)
     }
 
@@ -381,66 +353,65 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
 
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
         toolInUse = true
-        // The sampler may already be recording this stroke. Clearing here
-        // would drop the start, and on a fast stroke that start is already
-        // far from the first point PencilKit kept.
-        if !samplerSawStroke {
-            live.removeAll()
-            strokeT0 = nil
-            glowPath.removeAllPoints()
-            inkTrail.path = nil
-            glowTrail.path = nil
-        }
         gestureCall = WriteCallID.newGesture()
         gestureTool = tools.tool
     }
 
     func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
         toolInUse = false
-        finishLiveStroke()
         diffAndCommit()
-        clearLiveLayers()
-        samplerSawStroke = false
     }
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
         guard suppress == 0 else { return }
-        // Diffing and replacing the drawing mid-stroke drops the tail of a fast pen.
+        // Replacing the drawing mid-stroke would cut the stroke PencilKit is still inking.
         if toolInUse { return }
-        finishLiveStroke()
         diffAndCommit()
     }
 
     private func diffAndCommit() {
         guard let session = controller?.session else { return }
-        let (drawing, rewrite) = normalized(canvas.drawing)
+        let (drawing, rewrite, parents) = normalized(canvas.drawing)
         if rewrite { setDrawing(drawing) }
         let isAgentic = gestureTool == .agentic
-        let diff = WriteDrawingConverter.diff(drawing, table: &table, contentOrigin: contentOrigin, topZ: topZ) { [weak controller] _ in
+        // What is left of a partly erased agentic stroke stays in its batch.
+        let inherited = parents.compactMapValues { table.ids[$0].flatMap { table.objects[$0]?.agentic } }
+        let diff = WriteDrawingConverter.diff(drawing, table: &table, contentOrigin: contentOrigin, topZ: topZ) { [weak controller] s in
+            if let batch = inherited[WriteStrokeKey(s)] { return batch }
             guard isAgentic, let controller else { return nil }
             return controller.agentic.batchForNewStroke { WriteULID.make() }
         }
         canvas.routedUndo.removeAllActions()
         guard !diff.isEmpty else { return }
         if let z = diff.added.compactMap(\.z).max(), z > (topZ ?? "") { topZ = z }
-        for o in diff.added where o.agentic != nil {
-            if let r = WriteCanvasGeometry.rect(o.bbox) { controller?.agentic.add(strokeId: o.id, bbox: r) }
-        }
         for id in diff.removed { controller?.agentic.remove(strokeId: id) }
+        if trail.isActive {
+            for o in diff.added where o.agentic != nil {
+                guard let p = o.pts?.first, p.count >= 2 else { continue }
+                landedStarts.append(WriteCanvasGeometry.canvasPoint(page: CGPoint(x: p[0], y: p[1]), origin: contentOrigin))
+            }
+        }
+        for o in diff.added + diff.changed {
+            guard let r = WriteCanvasGeometry.rect(o.bbox) else { continue }
+            controller?.agentic.update(strokeId: o.id, bbox: r)
+            controller?.agentic.add(strokeId: o.id, batch: o.agentic, bbox: r)
+        }
         session.commit(diff.ops, call: gestureCall)
+        refreshAgenticGlow()
         controller?.didCommitLocal()
-        if isAgentic { effects.setBatchGlow(ids: controller?.agentic.strokeIds ?? [], objects: table.objects, origin: contentOrigin, color: controller?.agentUIColor ?? .orange) }
     }
 
     /// Splits partly erased strokes into their visible runs and gives pasted
     /// copies (same seed and date as the original) a key of their own.
-    private func normalized(_ drawing: PKDrawing) -> (PKDrawing, Bool) {
+    /// `parents` maps each split run's key to the erased stroke's key.
+    private func normalized(_ drawing: PKDrawing) -> (PKDrawing, Bool, [WriteStrokeKey: WriteStrokeKey]) {
         var out: [PKStroke] = []
         out.reserveCapacity(drawing.strokes.count)
         var seen = Set<WriteStrokeKey>()
         var rewrite = false
         let now = Date()
         var bump = 0
+        var parents: [WriteStrokeKey: WriteStrokeKey] = [:]
         func fresh(_ s: PKStroke) -> PKStroke {
             bump += 1
             let path = PKStrokePath(controlPoints: Array(s.path), creationDate: now.addingTimeInterval(Double(bump) / 1000))
@@ -450,18 +421,21 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
             var pieces = [original]
             if original.mask != nil {
                 pieces = split(original).map(fresh)
+                for piece in pieces { parents[WriteStrokeKey(piece)] = WriteStrokeKey(original) }
                 rewrite = true
             }
             for var piece in pieces {
                 if seen.contains(WriteStrokeKey(piece)) {
+                    let parent = parents[WriteStrokeKey(piece)]
                     piece = fresh(piece)
+                    parents[WriteStrokeKey(piece)] = parent
                     rewrite = true
                 }
                 seen.insert(WriteStrokeKey(piece))
                 out.append(piece)
             }
         }
-        return rewrite ? (PKDrawing(strokes: out), true) : (drawing, false)
+        return rewrite ? (PKDrawing(strokes: out), true, parents) : (drawing, false, parents)
     }
 
     /// Point runs of a masked (partly erased) stroke that are still visible.
@@ -544,6 +518,7 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
             strokes = strokes.enumerated().filter { !drop.contains($0.offset) }.map(\.element)
         }
         setDrawing(PKDrawing(strokes: strokes))
+        syncAgenticBatch(after: change)
         if !newAgent.isEmpty { drawOn(newAgent) }
         if let p = lastAgentPoint {
             effects.markAgentEdit(at: WriteCanvasGeometry.canvasPoint(page: p, origin: contentOrigin), color: controller?.agentUIColor ?? .orange, zoom: zoom)
@@ -693,84 +668,37 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
 
     // MARK: Agentic glow
 
-    /// PencilKit's pen-up stroke on a fast move stops short of the finger. The
-    /// old graft bailed when that end was more than 48pt from the nearest
-    /// sample, so the tail never landed in the ink. The solid stroke is every
-    /// coalesced sample, with PencilKit's own points kept where they still sit
-    /// on that path. A stroke PencilKit already covered is left alone.
-    private func finishLiveStroke() {
-        guard gestureTool == .agentic, live.count >= 2 else { return }
-        var strokes = Array(canvas.drawing.strokes)
-        guard let index = strokes.indices.last else { return }
-        let stroke = strokes[index]
-        let existing = Array(stroke.path)
-        guard let pkStart = existing.first?.location else { return }
-        let overlayD = hypot(pkStart.x - live[0].overlay.x, pkStart.y - live[0].overlay.y)
-        let contentD = hypot(pkStart.x - live[0].content.x, pkStart.y - live[0].content.y)
-        guard min(overlayD, contentD) < 80 else { return }
-        let useContent = contentD < overlayD
-        let samples = live.map { WriteInkPoint(point: useContent ? $0.content : $0.overlay, time: $0.time) }
-        let pathPoints = existing.map(\.location)
-        if samples.allSatisfy({ covered($0.point, by: pathPoints) }) { return }
-        let pencil = existing.map { WriteInkPoint(point: $0.location, time: $0.timeOffset) }
-        let solid = WriteLiveStroke.solidInk(pencil: pencil, samples: samples)
-        guard solid.count >= 2 else { return }
-        let width = max(tools.agenticWidth, 1)
-        var built: [PKStrokePoint] = []
-        built.reserveCapacity(solid.count)
-        for p in solid {
-            let kept = nearest(existing, to: p.point, within: 0.75)
-            let src = kept ?? existing[existing.count - 1]
-            let size = kept == nil
-                ? CGSize(width: width, height: width)
-                : src.size
-            built.append(PKStrokePoint(
-                location: p.point,
-                timeOffset: p.time,
-                size: size,
-                opacity: kept == nil ? 1 : src.opacity,
-                force: kept == nil ? max(src.force, 0.5) : src.force,
-                azimuth: src.azimuth,
-                altitude: src.altitude,
-                secondaryScale: src.secondaryScale
-            ))
+    /// The batch glow is drawn from the saved strokes still in the batch, so
+    /// ink and glow are one unit: whatever erases, undoes, or fades the ink
+    /// takes the glow too. A finished stroke's live glow hands over here.
+    private func refreshAgenticGlow() {
+        guard let controller else { return }
+        controller.agentic.keep(only: Set(table.objects.keys))
+        let ids = Set(controller.agentic.strokeIds)
+        if ids.isEmpty {
+            effects.clearBatchGlow()
+        } else {
+            let strokes = canvas.drawing.strokes.filter { table.id(for: $0).map(ids.contains) ?? false }
+            effects.setBatchGlow(strokes: strokes, color: controller.agentUIColor)
         }
-        let path = PKStrokePath(controlPoints: built, creationDate: stroke.path.creationDate)
-        strokes[index] = PKStroke(ink: stroke.ink, path: path, transform: stroke.transform, mask: stroke.mask, randomSeed: stroke.randomSeed)
-        setDrawing(PKDrawing(strokes: strokes))
-    }
-
-    private func covered(_ point: CGPoint, by path: [CGPoint], slack: CGFloat = 8) -> Bool {
-        guard let first = path.first else { return false }
-        if hypot(point.x - first.x, point.y - first.y) <= slack { return true }
-        for i in 1..<path.count where distanceToSegment(point, path[i - 1], path[i]) <= slack { return true }
-        return false
-    }
-
-    private func distanceToSegment(_ p: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat {
-        let abx = b.x - a.x, aby = b.y - a.y
-        let ab2 = abx * abx + aby * aby
-        if ab2 < 0.01 { return hypot(p.x - a.x, p.y - a.y) }
-        let t = min(1, max(0, ((p.x - a.x) * abx + (p.y - a.y) * aby) / ab2))
-        return hypot(p.x - (a.x + abx * t), p.y - (a.y + aby * t))
-    }
-
-    private func nearest(_ points: [PKStrokePoint], to p: CGPoint, within: CGFloat) -> PKStrokePoint? {
-        var best: PKStrokePoint?
-        var bestD = within
-        for q in points {
-            let d = hypot(q.location.x - p.x, q.location.y - p.y)
-            if d <= bestD {
-                bestD = d
-                best = q
-            }
+        if !trail.isActive {
+            trail.clear()
+            effects.clearLiveGlow()
         }
-        return best
     }
 
-    private func clearLiveLayers() {
-        inkTrail.path = nil
-        glowTrail.path = nil
+    /// Undo, redo, and other clients change batch strokes too. A stroke that
+    /// comes back with the open batch's id rejoins it.
+    private func syncAgenticBatch(after change: WriteChange) {
+        guard let controller else { return }
+        for id in change.removed { controller.agentic.remove(strokeId: id) }
+        for o in change.upserted where o.type == .stroke && table.key(for: o.id) != nil {
+            guard let r = WriteCanvasGeometry.rect(o.bbox) else { continue }
+            controller.agentic.update(strokeId: o.id, bbox: r)
+            controller.agentic.add(strokeId: o.id, batch: o.agentic, bbox: r)
+        }
+        refreshAgenticGlow()
+        controller.viewportChanged()
     }
 
     /// The strokes stay on the page. A snapshot of the ink fades out, then the
@@ -803,6 +731,7 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
         strokes = strokes.enumerated().filter { !drop.contains($0.offset) }.map(\.element)
         setDrawing(PKDrawing(strokes: strokes))
         session.commit(puts.map { .put($0) })
+        refreshAgenticGlow()
         controller?.didCommitLocal()
         UIView.animate(withDuration: 0.48, delay: 0, options: .curveEaseOut) {
             ghosts.forEach { $0.alpha = 0 }
@@ -811,96 +740,65 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
         }
     }
 
-    private func absorb(_ touches: Set<UITouch>, event: UIEvent, phase: WriteStrokeSampler.Phase) {
-        let drawing = touches.filter { touch in
-            if touch.type == .pencil { return true }
-            return WriteCanvasDemo.anyInput && (touch.type == .direct || touch.type == .indirectPointer)
-        }
-        guard !drawing.isEmpty else { return }
-        guard gestureTool == .agentic || tools.tool == .agentic else { return }
-        if tools.tool == .agentic { gestureTool = .agentic }
-        var batch: [PenSample] = []
-        for touch in drawing {
-            for sample in event.coalescedTouches(for: touch) ?? [touch] {
-                let view = sample.location(in: canvas)
-                batch.append(PenSample(
-                    overlay: sample.location(in: effects),
-                    content: CGPoint(
-                        x: (view.x + canvas.contentOffset.x) / max(zoom, 0.01),
-                        y: (view.y + canvas.contentOffset.y) / max(zoom, 0.01)
-                    ),
-                    time: sample.timestamp
-                ))
+    /// Whether PencilKit inks with this touch under the canvas's drawing policy.
+    private func inks(_ touch: UITouch) -> Bool {
+        switch touch.type {
+        case .pencil:
+            return true
+        case .direct, .indirectPointer:
+            switch canvas.drawingPolicy {
+            case .anyInput: return true
+            case .pencilOnly: return false
+            default: return !UIPencilInteraction.prefersPencilOnlyDrawing
             }
-        }
-        if phase == .began { samplerSawStroke = true }
-        take(batch, reset: phase == .began && !toolInUse)
-        if phase == .ended, !toolInUse {
-            finishLiveStroke()
-            diffAndCommit()
-        }
-    }
-
-    /// One gesture location, used only when the sampler got nothing. A fast
-    /// stroke's coalesced points are the real list. This is the fallback.
-    @objc private func trackDrawing(_ g: UIGestureRecognizer) {
-        guard !samplerSawStroke else { return }
-        guard gestureTool == .agentic || tools.tool == .agentic else { return }
-        let view = g.location(in: canvas)
-        let sample = PenSample(
-            overlay: g.location(in: effects),
-            content: CGPoint(
-                x: (view.x + canvas.contentOffset.x) / max(zoom, 0.01),
-                y: (view.y + canvas.contentOffset.y) / max(zoom, 0.01)
-            ),
-            time: CACurrentMediaTime()
-        )
-        switch g.state {
-        case .began:
-            take([sample], reset: true)
-        case .changed:
-            take([sample], reset: false)
         default:
-            break
+            return false
         }
     }
 
-    private func take(_ batch: [PenSample], reset: Bool) {
-        guard gestureTool == .agentic || tools.tool == .agentic else { return }
-        if reset {
-            live.removeAll()
-            strokeT0 = nil
+    private func absorb(_ touches: Set<UITouch>, event: UIEvent, phase: WriteStrokeSampler.Phase) {
+        for touch in touches where inks(touch) {
+            let points = (event.coalescedTouches(for: touch) ?? [touch]).map { $0.location(in: effects) }
+            penSamples(touch: ObjectIdentifier(touch).hashValue, points: points, phase: phase)
         }
-        guard !batch.isEmpty else {
-            rebuildLivePath()
-            return
-        }
-        if strokeT0 == nil { strokeT0 = batch.map(\.time).min() }
-        let t0 = strokeT0 ?? 0
-        for var s in batch {
-            s.time -= t0
-            if s.time < 0 { s.time = 0 }
-            if let last = live.last, hypot(last.overlay.x - s.overlay.x, last.overlay.y - s.overlay.y) < 0.3 { continue }
-            live.append(s)
-        }
-        rebuildLivePath()
     }
 
-    private func rebuildLivePath() {
-        glowPath.removeAllPoints()
-        guard let first = live.first else {
-            inkTrail.path = nil
-            glowTrail.path = nil
+    /// One touch's coalesced samples, in canvas points. Only a pen-down with
+    /// the agentic pen opens a trail; each pen-down starts a new one.
+    func penSamples(touch: Int, points: [CGPoint], phase: WriteStrokeSampler.Phase) {
+        switch phase {
+        case .began:
+            guard tools.tool == .agentic else { return }
+            trailGeneration += 1
+            landedStarts = []
+            trail.begin(touch: touch, points: points)
+        case .moved:
+            guard trail.move(touch: touch, points: points) else { return }
+        case .ended:
+            guard trail.end(touch: touch, points: points) else { return }
+            if let start = trail.points.first, landedStarts.contains(where: { hypot($0.x - start.x, $0.y - start.y) < 2 }) {
+                trail.clear()
+                effects.clearLiveGlow()
+                return
+            }
+            // The saved stroke takes over the glow when PencilKit commits it.
+            // A touch PencilKit never inked (a tap, a scroll) lets go here.
+            let generation = trailGeneration
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self, self.trailGeneration == generation, !self.trail.isActive else { return }
+                self.trail.clear()
+                self.effects.clearLiveGlow()
+            }
+        case .cancelled:
+            guard trail.touch == touch else { return }
+            trail.clear()
+            effects.clearLiveGlow()
             return
         }
-        glowPath.move(to: first.overlay)
-        for s in live.dropFirst() { glowPath.addLine(to: s.overlay) }
-        let width = tools.agenticWidth
-        inkTrail.lineWidth = width
-        glowTrail.lineWidth = width + 6
-        inkTrail.path = glowPath.cgPath
-        glowTrail.path = glowPath.cgPath
+        effects.setLiveGlow(points: trail.points, width: tools.agenticWidth, color: controller?.agentUIColor ?? .orange)
     }
+
+    var liveTrailPoints: [CGPoint] { trail.points }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         true
