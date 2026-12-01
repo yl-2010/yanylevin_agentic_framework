@@ -89,12 +89,3 @@ body.write-body {
 .write-status[hidden] {
   display: none !important;
 }
-
-/* The page stays paper-colored. Keep the Y readable on that paper. */
-html[data-write-paper="light"] .corner {
-  color: #14181d;
-}
-
-html[data-write-paper="dark"] .corner {
-  color: #e9eef2;
-}
