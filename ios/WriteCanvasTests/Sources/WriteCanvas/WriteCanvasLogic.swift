@@ -261,3 +261,120 @@ enum WriteAskAgentVisibility {
         old == .agentic && (new == .pen || new == .highlighter)
     }
 }
+
+// MARK: - Fast agentic-pen strokes
+
+struct WriteInkPoint: Equatable {
+    var point: CGPoint
+    /// Seconds since the first sample of this stroke.
+    var time: TimeInterval
+}
+
+enum WriteLiveStroke {
+    /// Solid ink for one agentic-pen stroke.
+    ///
+    /// `pencil` is the PencilKit stroke at pen-up. A fast stroke stops short of
+    /// the finger, and the gap from that end to the nearest sample is wider
+    /// than 48pt. `samples` is every coalesced point, in order. Every sample
+    /// is kept, and so is every pencil point. The last point is the last
+    /// sample, so the tail is in the ink.
+    static func solidInk(pencil: [WriteInkPoint], samples: [WriteInkPoint]) -> [WriteInkPoint] {
+        guard !samples.isEmpty else { return monotonic(pencil) }
+        guard samples.count > 1 else { return monotonic(unique(pencil + samples)) }
+
+        var used = Array(repeating: false, count: pencil.count)
+        var out: [WriteInkPoint] = []
+        out.reserveCapacity(pencil.count + samples.count)
+
+        func push(_ p: WriteInkPoint) {
+            if let last = out.last, hypot(last.point.x - p.point.x, last.point.y - p.point.y) < 0.35 { return }
+            out.append(p)
+        }
+
+        push(samples[0])
+        for i in 0..<(samples.count - 1) {
+            let a = samples[i].point
+            let b = samples[i + 1].point
+            let abx = b.x - a.x
+            let aby = b.y - a.y
+            let ab2 = abx * abx + aby * aby
+            if ab2 > 0.01 {
+                let limit = max(CGFloat(80), hypot(abx, aby))
+                var hits: [(CGFloat, Int)] = []
+                for (pi, p) in pencil.enumerated() where !used[pi] {
+                    let t = ((p.point.x - a.x) * abx + (p.point.y - a.y) * aby) / ab2
+                    let off = hypot(p.point.x - (a.x + abx * t), p.point.y - (a.y + aby * t))
+                    guard t >= -0.02, t <= 1.02, off <= limit else { continue }
+                    let atEnd = hypot(p.point.x - a.x, p.point.y - a.y) < 0.35
+                        || hypot(p.point.x - b.x, p.point.y - b.y) < 0.35
+                    if atEnd || t <= 0.002 || t >= 0.998 {
+                        used[pi] = true
+                        continue
+                    }
+                    hits.append((t, pi))
+                }
+                hits.sort { $0.0 < $1.0 }
+                for (_, pi) in hits {
+                    used[pi] = true
+                    push(pencil[pi])
+                }
+            }
+            push(samples[i + 1])
+        }
+
+        var extras: [(index: Int, point: WriteInkPoint)] = []
+        for (pi, p) in pencil.enumerated() where !used[pi] {
+            var best = 0
+            var bestD = CGFloat.greatestFiniteMagnitude
+            for (i, o) in out.enumerated() {
+                let d = hypot(o.point.x - p.point.x, o.point.y - p.point.y)
+                if d < bestD {
+                    bestD = d
+                    best = i
+                }
+            }
+            extras.append((best, p))
+        }
+        for item in extras.enumerated().sorted(by: { a, b in
+            if a.element.index != b.element.index { return a.element.index > b.element.index }
+            return a.offset > b.offset
+        }) {
+            let p = item.element.point
+            let index = item.element.index
+            if hypot(out[index].point.x - p.point.x, out[index].point.y - p.point.y) < 0.35 { continue }
+            if index == out.count - 1, let start = out.first?.point {
+                let tail = out[index].point
+                let past = hypot(p.point.x - start.x, p.point.y - start.y) > hypot(tail.x - start.x, tail.y - start.y) + 0.5
+                if past {
+                    push(p)
+                    continue
+                }
+            }
+            out.insert(p, at: index)
+        }
+        return monotonic(out)
+    }
+
+    private static func unique(_ points: [WriteInkPoint]) -> [WriteInkPoint] {
+        var out: [WriteInkPoint] = []
+        for p in points {
+            if let last = out.last, hypot(last.point.x - p.point.x, last.point.y - p.point.y) < 0.35 { continue }
+            out.append(p)
+        }
+        return out
+    }
+
+    private static func monotonic(_ points: [WriteInkPoint]) -> [WriteInkPoint] {
+        guard !points.isEmpty else { return [] }
+        var out: [WriteInkPoint] = []
+        out.reserveCapacity(points.count)
+        var t = -Double.greatestFiniteMagnitude
+        for p in points {
+            var q = p
+            if q.time <= t { q.time = t + 0.0001 }
+            t = q.time
+            out.append(q)
+        }
+        return out
+    }
+}

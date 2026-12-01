@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import XCTest
 @testable import WriteCanvas
 
@@ -206,6 +207,50 @@ final class WriteCanvasLogicTests: XCTestCase {
         var text = WriteObject(id: "t1", type: .text)
         text.by = WriteAuthor.iPad
         XCTAssertFalse(WriteAgentEditCheck.needsGhost(old: text, new: nil, author: "agent"))
+    }
+
+    // MARK: Fast agentic pen
+
+    /// Many points in a short time. PencilKit's pen-up path stops in a gap
+    /// wider than 48pt, which is the cutoff that used to drop the tail.
+    func testFastStrokeSolidInkContainsTheTail() {
+        let count = 80
+        let duration = 0.06
+        var x: CGFloat = 0
+        var samples: [WriteInkPoint] = []
+        for i in 0..<count {
+            let step: CGFloat = i == 60 ? 160 : 7
+            x += step
+            samples.append(WriteInkPoint(
+                point: CGPoint(x: x, y: 200 + CGFloat(i) * 0.4),
+                time: duration * Double(i) / Double(count - 1)
+            ))
+        }
+        let left = samples[59].point
+        let right = samples[60].point
+        let mid = CGPoint(x: (left.x + right.x) / 2, y: (left.y + right.y) / 2)
+        var pencil = Array(samples.prefix(59))
+        pencil.append(WriteInkPoint(
+            point: mid,
+            time: (samples[59].time + samples[60].time) / 2
+        ))
+        let nearest = samples.map { hypot($0.point.x - mid.x, $0.point.y - mid.y) }.min() ?? 0
+        XCTAssertGreaterThan(nearest, 48, "the old graft bailed past 48pt and dropped the tail")
+        XCTAssertEqual(samples.count, 80)
+        XCTAssertLessThan(samples.last!.time - samples.first!.time, 0.08)
+
+        let solid = WriteLiveStroke.solidInk(pencil: pencil, samples: samples)
+        let tail = samples[count - 1]
+        XCTAssertEqual(solid.last?.point.x ?? -1, tail.point.x, accuracy: 0.01)
+        XCTAssertEqual(solid.last?.point.y ?? -1, tail.point.y, accuracy: 0.01)
+        XCTAssertLessThan((solid.last?.time ?? 9) - (solid.first?.time ?? 0), 0.1)
+        for sample in samples {
+            XCTAssertTrue(
+                solid.contains { hypot($0.point.x - sample.point.x, $0.point.y - sample.point.y) < 0.05 },
+                "solid ink dropped \(sample.point)"
+            )
+        }
+        XCTAssertTrue(solid.contains { hypot($0.point.x - mid.x, $0.point.y - mid.y) < 0.05 })
     }
 
     // MARK: Helpers
