@@ -50,7 +50,7 @@ struct WriteCanvasSlot: View {
     private var overlays: some View {
         ZStack(alignment: .topLeading) {
             Color.clear.allowsHitTesting(false)
-            if let a = controller.askAgentAnchor {
+            if controller.showsAskAgent, let a = controller.askAgentAnchor {
                 askAgentButton
                     .fixedSize()
                     .position(x: a.x + 30, y: max(a.y - 30, context.safeArea.top + 28))
@@ -94,7 +94,7 @@ struct WriteCanvasSlot: View {
                     .allowsHitTesting(false)
             }
         }
-        .animation(.easeOut(duration: 0.3), value: controller.askAgentAnchor == nil)
+        .animation(.easeOut(duration: 0.3), value: controller.showsAskAgent)
         .animation(.easeOut(duration: 0.2), value: controller.undoChips.count)
         .animation(.easeOut(duration: 0.2), value: controller.toast)
     }

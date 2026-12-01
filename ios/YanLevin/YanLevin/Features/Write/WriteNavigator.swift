@@ -74,39 +74,28 @@ struct WriteNavigatorView: View {
     @State private var trashing: Trash?
 
     private enum Naming: Equatable {
-        case newNotebook, newSection
-        case notebook(String), section(String)
+        case section(String)
 
         var title: String {
             switch self {
-            case .newNotebook: "New Notebook"
-            case .newSection: "New Section"
-            case .notebook: "Rename Notebook"
             case .section: "Rename Section"
             }
         }
 
-        var action: String {
-            switch self {
-            case .newNotebook, .newSection: "Create"
-            case .notebook, .section: "Rename"
-            }
-        }
+        var action: String { "Rename" }
     }
 
     private enum Trash: Equatable {
-        case notebook(String, title: String)
         case section(String, title: String)
 
         var title: String {
             switch self {
-            case let .notebook(_, title), let .section(_, title): "Delete \"\(title)\"?"
+            case let .section(_, title): "Delete \"\(title)\"?"
             }
         }
 
         var button: String {
             switch self {
-            case .notebook: "Delete Notebook"
             case .section: "Delete Section"
             }
         }
@@ -133,21 +122,6 @@ struct WriteNavigatorView: View {
         } message: {
             Text("Its pages move to the trash.")
         }
-        #if DEBUG
-        .task {
-            guard let prompt = UserDefaults.standard.string(forKey: "YLWriteNavPrompt") else { return }
-            try? await Task.sleep(for: .seconds(3))
-            if model.notebooks.isEmpty, let first = WriteNavNotebook.placeholders.first {
-                model.notebooks = WriteNavNotebook.placeholders
-                model.selectNotebook(first.id)
-            }
-            switch prompt {
-            case "notebook": name(.newNotebook)
-            case "section": name(.newSection)
-            default: break
-            }
-        }
-        #endif
     }
 
     private func name(_ next: Naming, current: String = "") {
@@ -160,9 +134,6 @@ struct WriteNavigatorView: View {
         YLHaptics.tap()
         withAnimation {
             switch naming {
-            case .newNotebook: model.addNotebook(titled: namingTitle)
-            case .newSection: model.addSection(titled: namingTitle)
-            case let .notebook(id): model.renameNotebook(id, to: namingTitle)
             case let .section(id): model.renameSection(id, to: namingTitle)
             }
         }
@@ -172,7 +143,6 @@ struct WriteNavigatorView: View {
         guard let trashing else { return }
         withAnimation {
             switch trashing {
-            case let .notebook(id, _): model.deleteNotebook(id)
             case let .section(id, _): model.deleteSection(id)
             }
         }
@@ -195,19 +165,6 @@ struct WriteNavigatorView: View {
                         }
                     }
                 }
-                Section {
-                    Button("New Notebook", systemImage: "plus") { name(.newNotebook) }
-                }
-                if let notebook = model.notebook {
-                    Section {
-                        Button("Rename Notebook", systemImage: "pencil") {
-                            name(.notebook(notebook.id), current: notebook.title)
-                        }
-                        Button("Delete Notebook", systemImage: "trash", role: .destructive) {
-                            trashing = .notebook(notebook.id, title: notebook.title)
-                        }
-                    }
-                }
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "book.closed.fill")
@@ -225,21 +182,6 @@ struct WriteNavigatorView: View {
                 .ylGlassCapsule()
             }
             .accessibilityLabel("Notebook")
-
-            Spacer(minLength: 0)
-
-            if model.notebook != nil {
-                Button {
-                    name(.newSection)
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(YLTheme.fg)
-                        .ylSizedGlassCircle(side: 40)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("New Section")
-            }
         }
         .padding(.horizontal, 12)
     }

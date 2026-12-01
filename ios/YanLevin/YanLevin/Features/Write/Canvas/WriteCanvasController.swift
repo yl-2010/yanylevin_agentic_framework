@@ -258,12 +258,14 @@ final class WriteCanvasController: ObservableObject {
     // MARK: Tools
 
     func toolChanged(_ next: WriteTool) {
-        let old = tool
         tool = next
-        if agentic.isOpen, WriteAskAgentVisibility.hides(from: old, to: next) { dismissAskAgent() }
     }
 
     // MARK: Overlays
+
+    var showsAskAgent: Bool {
+        WriteAskAgentVisibility.isShown(tool: tool, batchOpen: askAgentAnchor != nil)
+    }
 
     func viewportChanged() {
         refreshOverlays()

@@ -256,9 +256,10 @@ enum WriteInkDefaults {
 }
 
 enum WriteAskAgentVisibility {
-    /// Picking a system ink after the agentic pen drops the open batch and its button.
-    static func hides(from old: WriteTool, to new: WriteTool) -> Bool {
-        old == .agentic && (new == .pen || new == .highlighter)
+    /// The button shows only under the agentic pen, and only while an unsent batch is open.
+    /// Another tool hides it and keeps the batch, so the agentic pen brings it back.
+    static func isShown(tool: WriteTool, batchOpen: Bool) -> Bool {
+        tool == .agentic && batchOpen
     }
 }
 
