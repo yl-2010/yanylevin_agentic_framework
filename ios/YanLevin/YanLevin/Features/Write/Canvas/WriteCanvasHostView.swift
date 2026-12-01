@@ -15,20 +15,28 @@ final class WriteInkCanvasView: PKCanvasView {
 final class WriteRoutedUndoManager: UndoManager {
     var onUndo: (() -> Void)?
     var onRedo: (() -> Void)?
+    var undoable: () -> Bool = { false }
+    var redoable: () -> Bool = { false }
 
-    override var canUndo: Bool { onUndo != nil }
-    override var canRedo: Bool { onRedo != nil }
+    override var canUndo: Bool { undoable() }
+    override var canRedo: Bool { redoable() }
     override func undo() { onUndo?() }
     override func redo() { onRedo?() }
+
+    /// Tells the system undo controls (tool picker, Edit menu) to re-read `canUndo` and `canRedo`.
+    func stateChanged() {
+        NotificationCenter.default.post(name: .NSUndoManagerCheckpoint, object: self)
+    }
 }
 
 /// The canvas: object layer, ink, and agent effects in one zoom transform.
 /// Page point = canvas point + `contentOrigin`.
 @MainActor
-final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIPencilInteractionDelegate, UIGestureRecognizerDelegate {
+final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecognizerDelegate {
     let canvas = WriteInkCanvasView()
     let objectLayer = WriteObjectLayerView()
     let effects = WriteAgentEffectsView()
+    let tools = WriteSystemToolPicker(agentColor: UIColor(YLTheme.chatOrange))
 
     weak var controller: WriteCanvasController?
 
@@ -44,11 +52,9 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIPencilInteracti
     private var gestureTool: WriteTool = .pen
     private var pendingAgentStrokes: [WriteObject] = []
 
-    private(set) var lastPencilPoint: CGPoint?
     private let glowTrail = CAShapeLayer()
     private let glowPath = UIBezierPath()
     private lazy var textTap = UITapGestureRecognizer(target: self, action: #selector(handleTextTap(_:)))
-    private lazy var paletteHold = UILongPressGestureRecognizer(target: self, action: #selector(handlePaletteHold(_:)))
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -57,7 +63,7 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIPencilInteracti
         canvas.delegate = self
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
-        canvas.drawingPolicy = WriteCanvasDemo.anyInput ? .anyInput : .pencilOnly
+        canvas.drawingPolicy = WriteCanvasDemo.anyInput ? .anyInput : .default
         canvas.minimumZoomScale = 0.25
         canvas.maximumZoomScale = 6
         canvas.showsVerticalScrollIndicator = false
@@ -88,20 +94,17 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIPencilInteracti
         textTap.delegate = self
         addGestureRecognizer(textTap)
 
-        paletteHold.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
-        paletteHold.minimumPressDuration = 0.5
-        paletteHold.delegate = self
-        addGestureRecognizer(paletteHold)
-
-        addInteraction(UIPencilInteraction(delegate: self))
-        let hover = UIHoverGestureRecognizer(target: self, action: #selector(trackHover(_:)))
-        addGestureRecognizer(hover)
+        tools.onChange = { [weak self] in self?.applyTool() }
+        tools.onRulerChange = { [weak self] on in self?.canvas.isRulerActive = on }
+        applyTool()
 
         canvas.routedUndo.onUndo = { [weak self] in self?.controller?.undo() }
         canvas.routedUndo.onRedo = { [weak self] in self?.controller?.redo() }
 
         objectLayer.onCommitText = { [weak self] object in self?.commitText(object) }
-        objectLayer.onEditingChanged = { [weak self] editing in self?.controller?.isEditingText = editing }
+        objectLayer.onEditingChanged = { [weak self] editing in
+            if !editing { self?.canvas.becomeFirstResponder() }
+        }
     }
 
     @available(*, unavailable)
@@ -117,7 +120,9 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIPencilInteracti
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil { canvas.becomeFirstResponder() }
+        guard window != nil else { return }
+        tools.picker.setVisible(true, forFirstResponder: canvas)
+        canvas.becomeFirstResponder()
     }
 
     var zoom: CGFloat { canvas.zoomScale }
@@ -246,37 +251,22 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIPencilInteracti
 
     // MARK: Tools
 
-    func apply(tools: WriteToolState, agentColor: UIColor) {
-        let tool: PKTool
-        switch tools.tool {
-        case .pen:
-            let p = tools.currentPen
-            tool = PKInkingTool(.pen, color: WriteDrawingConverter.color(p.colorHex), width: p.width)
-        case .highlighter:
-            let p = tools.currentHighlighter
-            tool = PKInkingTool(.marker, color: WriteDrawingConverter.color(p.colorHex).withAlphaComponent(WriteToolState.highlighterAlpha), width: p.width)
-        case .agentic:
-            tool = PKInkingTool(.pen, color: agentColor, width: tools.agenticWidth)
-        case .eraser:
-            tool = PKEraserTool(tools.eraserMode == .stroke ? .vector : .bitmap)
-        case .lasso:
-            tool = PKLassoTool()
-        case .text:
-            tool = PKLassoTool()
-        }
-        canvas.tool = tool
+    private func applyTool() {
+        if let ink = tools.inkTool { canvas.tool = ink }
         let texting = tools.tool == .text
         canvas.drawingGestureRecognizer.isEnabled = !texting
         textTap.isEnabled = texting
-        glowTrail.strokeColor = agentColor.withAlphaComponent(0.35).cgColor
-        glowTrail.shadowColor = agentColor.cgColor
+        let agent = controller?.agentUIColor ?? UIColor(YLTheme.chatOrange)
+        glowTrail.strokeColor = agent.withAlphaComponent(0.35).cgColor
+        glowTrail.shadowColor = agent.cgColor
+        controller?.toolChanged(tools.tool)
     }
 
     // MARK: Drawing changes
 
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
         gestureCall = WriteCallID.newGesture()
-        gestureTool = controller?.tools.tool ?? .pen
+        gestureTool = tools.tool
     }
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
@@ -470,7 +460,7 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIPencilInteracti
         o.text = ""
         o.font = "SF Pro"
         o.size = 18
-        o.color = "#1c1c1e"
+        o.color = WriteDrawingConverter.hex(tools.textColor)
         o.by = WriteAuthor.iPad
         topZ = WriteZIndex.after(topZ)
         o.z = topZ
@@ -495,12 +485,10 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIPencilInteracti
         controller?.didCommitLocal()
     }
 
-    // MARK: Pencil
+    // MARK: Agentic glow
 
     @objc private func trackDrawing(_ g: UIGestureRecognizer) {
-        let p = g.location(in: self)
-        lastPencilPoint = p
-        guard gestureTool == .agentic || controller?.tools.tool == .agentic else { return }
+        guard gestureTool == .agentic || tools.tool == .agentic else { return }
         let c = g.location(in: effects)
         switch g.state {
         case .began:
@@ -508,7 +496,7 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIPencilInteracti
             glowPath.move(to: c)
         case .changed:
             glowPath.addLine(to: c)
-            glowTrail.lineWidth = CGFloat(controller?.tools.agenticWidth ?? 2.5) + 4
+            glowTrail.lineWidth = tools.agenticWidth + 4
             glowTrail.path = glowPath.cgPath
         default:
             glowPath.removeAllPoints()
@@ -517,26 +505,6 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIPencilInteracti
             glowTrail.path = nil
             CATransaction.commit()
         }
-    }
-
-    @objc private func trackHover(_ g: UIHoverGestureRecognizer) {
-        guard g.zOffset > 0 else { return }
-        lastPencilPoint = g.location(in: self)
-    }
-
-    @objc private func handlePaletteHold(_ g: UILongPressGestureRecognizer) {
-        guard g.state == .began else { return }
-        controller?.showPalette(.all, at: g.location(in: self))
-    }
-
-    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
-        let at = tap.hoverPose.map { interaction.view?.convert($0.location, to: self) ?? $0.location }
-        controller?.handlePencilTap(WritePencilAction(UIPencilInteraction.preferredTapAction), hover: at)
-    }
-
-    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
-        let at = squeeze.hoverPose.map { interaction.view?.convert($0.location, to: self) ?? $0.location }
-        controller?.handlePencilSqueeze(WritePencilAction(UIPencilInteraction.preferredSqueezeAction), ended: squeeze.phase == .ended, hover: at)
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
@@ -577,7 +545,7 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIPencilInteracti
     /// Writes "τ?" with the agentic pen as if Yan had, for the simulator.
     func debugDrawAgentic() {
         guard let controller else { return }
-        controller.tools.select(.agentic)
+        tools.select(WriteSystemToolPicker.agenticID)
         gestureTool = .agentic
         gestureCall = WriteCallID.newGesture()
         let hex = WriteDrawingConverter.hex(controller.agentUIColor)

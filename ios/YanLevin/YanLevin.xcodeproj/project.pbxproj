@@ -82,6 +82,7 @@
 		824D6E2F1C587C1EFEBBF1E5 /* EducationContextFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23283A3D071E6F63E623FD38 /* EducationContextFiles.swift */; };
 		826F6BD0C6720A6D4550B518 /* GlassChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4533B0C052E08A466A1A195A /* GlassChrome.swift */; };
 		8855992881D58F17A8FE5242 /* KaTeX_Size1-Regular.woff2 in Resources */ = {isa = PBXBuildFile; fileRef = F833CB1445F5C3B9B8CF1568 /* KaTeX_Size1-Regular.woff2 */; };
+		8B8AE403BB27167AA1BB11DA /* WriteSystemToolPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01123A1F85674AA9B191F78D /* WriteSystemToolPicker.swift */; };
 		8FAE4B88252344D6BB17F0AD /* WriteObjectLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2485BD352E89778D6A268DFE /* WriteObjectLayer.swift */; };
 		92256BF88B7E71B034BBDE21 /* WriteCanvasController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14751A3F396368F556949BF2 /* WriteCanvasController.swift */; };
 		92B5F17CAFBFD2DE8AA97AEB /* YLMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A015C81FA07EC99A09C44AE /* YLMotion.swift */; };
@@ -103,7 +104,6 @@
 		AFEE5D756883EFA48D330F94 /* APIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3696B966768BE75F409A9700 /* APIClient.swift */; };
 		B1D99F7011A4A4F668A1CFB2 /* AppGroupStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E7DDEA1EF28086A8752029D /* AppGroupStore.swift */; };
 		B40C25FBC305B1121634EE49 /* EducationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29892B1F97CCD28845DB2EEF /* EducationModels.swift */; };
-		B610C083EC6FCA141742CA98 /* WriteToolCapsule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0417F8AB11F25508E49A53B4 /* WriteToolCapsule.swift */; };
 		B6F580E7F659994D82092817 /* YanLevinApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD7AE7215F57F3740AB87531 /* YanLevinApp.swift */; };
 		B79622D01FE2EDD6FA1C3105 /* AgentThreadController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E369EC6A225F1AAE6F5CEC18 /* AgentThreadController.swift */; };
 		BAD466920FBF9FE5E5915CED /* KaTeX_Math-Italic.woff2 in Resources */ = {isa = PBXBuildFile; fileRef = 23A8DA167332868C7EA57B06 /* KaTeX_Math-Italic.woff2 */; };
@@ -174,8 +174,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		01123A1F85674AA9B191F78D /* WriteSystemToolPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteSystemToolPicker.swift; sourceTree = "<group>"; };
 		03B019B6E0B0488314D38BD9 /* ChatControlWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatControlWidget.swift; sourceTree = "<group>"; };
-		0417F8AB11F25508E49A53B4 /* WriteToolCapsule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteToolCapsule.swift; sourceTree = "<group>"; };
 		04A8DB8C41E27CE6AF4D0CE1 /* WriteModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteModels.swift; sourceTree = "<group>"; };
 		04CDAACEDCB8632DFA206E04 /* KaTeX_Main-BoldItalic.woff2 */ = {isa = PBXFileReference; path = "KaTeX_Main-BoldItalic.woff2"; sourceTree = "<group>"; };
 		057315720E940707A886B356 /* YanLevinWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = YanLevinWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -448,7 +448,7 @@
 				CC331A2AB1187EBD5297D803 /* WriteCanvasHostView.swift */,
 				842D60FCA47195ABAF36B844 /* WriteCanvasLogic.swift */,
 				2485BD352E89778D6A268DFE /* WriteObjectLayer.swift */,
-				0417F8AB11F25508E49A53B4 /* WriteToolCapsule.swift */,
+				01123A1F85674AA9B191F78D /* WriteSystemToolPicker.swift */,
 			);
 			path = Canvas;
 			sourceTree = "<group>";
@@ -819,8 +819,8 @@
 				0E4323944BDA021B65C5E437 /* WritePageSession.swift in Sources */,
 				DAB6E8C4B92035E7B01900F3 /* WritePanelSlot.swift in Sources */,
 				326069C217248D27EFD70F04 /* WriteSyncClient.swift in Sources */,
+				8B8AE403BB27167AA1BB11DA /* WriteSystemToolPicker.swift in Sources */,
 				BF21580E4657F0C18D3C5C2A /* WriteTileCache.swift in Sources */,
-				B610C083EC6FCA141742CA98 /* WriteToolCapsule.swift in Sources */,
 				955BAB1431768E325C05A101 /* WriteUndoList.swift in Sources */,
 				4EE7AD7934E1A446C84EA178 /* WriteView.swift in Sources */,
 				FDD4021B84648D43BC4778CE /* YLBorderBeam.swift in Sources */,

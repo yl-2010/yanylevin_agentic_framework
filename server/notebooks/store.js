@@ -30,7 +30,9 @@
  *   getObjects(id, ids)           { id: object | null }
  *   listObjects(id, { includeDeleted })
  *   opsSince(id, since)           { rev, ops: [{ rev, call, by, op }] }
- *                                 or { rev, reload: true, tiles: { key: tileRev } }
+ *                                 or { rev, reload: true, tiles: { key: tileRev }, background }
+ *                                 `background` is the current page hex. A reload has no journal,
+ *                                 so the client cannot recover a background change from ops.
  *   history(id, { by, since, limit })  calls newest first, see `history` below
  *   pageDir(id) / assetPath(id, assetId)   absolute paths, inside the root
  *
@@ -1221,7 +1223,7 @@ export class NotebookStore extends EventEmitter {
       if (n < minRev - 1) {
         const tiles = {};
         for (const [key, tile] of state.tiles) tiles[key] = tile.rev;
-        return { rev, reload: true, tiles };
+        return { rev, reload: true, tiles, background: state.manifest.background };
       }
       return { rev, ops: lines.filter((l) => l.rev > n).map((l) => ({ rev: l.rev, call: l.call, by: l.by, op: l.op })) };
     });

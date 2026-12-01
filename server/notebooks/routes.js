@@ -4,7 +4,7 @@
  * Page reads and ops match the store and the iPad client:
  *   GET  /pages/:id            { page, tiles } tiles keyed by "tx_ty"
  *   GET  /pages/:id/tiles      { tiles: { "tx_ty": tile|null } }
- *   GET  /pages/:id/ops        { rev, ops } or { rev, reload, tiles }
+ *   GET  /pages/:id/ops        { rev, ops } or { rev, reload, tiles, background }
  *   POST /pages/:id/ops        { baseRev, clientId, call?, dryRun?, ops }
  *   POST /pages/:id/undo       { call } or { by, last: true }
  *   GET  /pages/:id/history    calls use `at`. `since` is an ISO time or a rev.

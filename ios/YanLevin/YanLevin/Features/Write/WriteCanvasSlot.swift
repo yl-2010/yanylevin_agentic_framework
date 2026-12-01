@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Fills the Write canvas panel: the page background, the canvas, its overlays,
-/// and the tool capsule. Draws edge to edge and pads controls with `context.safeArea`.
+/// Fills the Write canvas panel: the page background, the canvas, and its overlays.
+/// Tools are the system tool picker the canvas shows when it is first responder.
 struct WriteCanvasSlot: View {
     let context: WriteSlotContext
 
@@ -9,27 +9,23 @@ struct WriteCanvasSlot: View {
     @Environment(\.writeAskAgent) private var askAgent
     @Environment(\.writeInsertPDF) private var insertPDF
 
-    private var capsuleBottom: CGFloat { max(context.safeArea.bottom, 12) + 8 }
+    private var toastBottom: CGFloat { max(context.safeArea.bottom, 12) + 96 }
 
     var body: some View {
         ZStack {
             background
             WriteCanvasView(controller: controller)
             overlays
-            VStack {
-                Spacer()
-                WriteToolCapsule(controller: controller, insertPDF: insertPDF)
-                    .padding(.bottom, capsuleBottom)
-            }
-            palette
         }
         .onAppear { open() }
         .onChange(of: context.page?.id) { _, _ in open() }
         .onChange(of: askAgent == nil) { _, _ in controller.onAskAgent = askAgent }
+        .onChange(of: insertPDF == nil) { _, _ in controller.onInsertPDF = insertPDF }
     }
 
     private func open() {
         controller.onAskAgent = askAgent
+        controller.onInsertPDF = insertPDF
         controller.open(pageId: context.page?.id, title: context.page?.title ?? "")
     }
 
@@ -82,7 +78,7 @@ struct WriteCanvasSlot: View {
                     .ylGlassCapsule(interactive: false)
                     .fixedSize()
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .padding(.bottom, capsuleBottom + 64)
+                    .padding(.bottom, toastBottom)
                     .transition(.opacity)
                     .allowsHitTesting(false)
             }
@@ -106,29 +102,6 @@ struct WriteCanvasSlot: View {
         .buttonStyle(.plain)
         .ylGlassRounded(cornerRadius: 13, tint: agentAccent.opacity(0.85))
         .accessibilityLabel("Ask agent")
-    }
-
-    @ViewBuilder
-    private var palette: some View {
-        if let req = controller.palette {
-            GeometryReader { geo in
-                let size = WriteToolPalette.size(req.row)
-                let frame = WritePalettePlacement.frame(
-                    size: size,
-                    hover: req.hover,
-                    lastPencil: nil,
-                    capsuleTop: CGPoint(x: geo.size.width / 2, y: geo.size.height - capsuleBottom - 52),
-                    in: CGRect(origin: .zero, size: geo.size).inset(by: UIEdgeInsets(top: context.safeArea.top, left: 0, bottom: 0, right: 0))
-                )
-                ZStack(alignment: .topLeading) {
-                    Color.black.opacity(0.001)
-                        .onTapGesture { controller.palette = nil }
-                    WriteToolPalette(controller: controller, row: req.row)
-                        .offset(x: frame.minX, y: frame.minY)
-                }
-            }
-            .transition(.opacity)
-        }
     }
 
     static func arrow(_ edge: WriteEdge) -> String {

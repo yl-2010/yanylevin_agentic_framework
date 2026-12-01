@@ -5,8 +5,8 @@ import UIKit
 /// (`SIMCTL_CHILD_<NAME>=…` with `xcrun simctl launch`). All off by default.
 ///
 /// - `WRITE_CANVAS_DEMO=1`: an in-memory page server with sample ink, text, shapes, an image, and a PDF page.
-/// - `WRITE_CANVAS_DEMO_AGENT=draw|move|move-undo|agentic|colors|colors-picker|palette|grow`: 1.5 s after opening, play an agent
-///   draw-on, an agent move of Yan's stroke (ghost and Undo chip), an agentic-pen batch, or open the palette.
+/// - `WRITE_CANVAS_DEMO_AGENT=draw|move|move-undo|agentic|grow`: 1.5 s after opening, play an agent
+///   draw-on, an agent move of Yan's stroke (ghost and Undo chip), an agentic-pen batch, or grow the canvas.
 /// - `WRITE_SPIKE_STROKES=20000`: seed that many strokes and log load time and memory.
 /// - `WRITE_CANVAS_ANY_INPUT=1`: let a finger or the mouse draw.
 /// - `WRITE_CANVAS_FIXED=1`: the fixed 100,000 pt square instead of growing content.
@@ -120,12 +120,6 @@ final class WriteCanvasDemo: WriteSyncing, WriteAssetSource {
                 }
             case "agentic":
                 controller.host?.debugDrawAgentic()
-            case "colors", "colors-picker":
-                controller.tools.setColor("#007aff", for: .pen)
-                guard script == "colors-picker" else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { controller.showColorPicker(from: nil) }
-            case "palette":
-                controller.showPalette(.all, at: CGPoint(x: 520, y: 420))
             case "grow":
                 controller.host?.debugScrollAround()
             default:

@@ -42,42 +42,43 @@ struct WriteUndoChip: Identifiable, Equatable {
     var view: CGPoint = .zero
 }
 
-struct WritePaletteRequest: Equatable {
-    var row: WritePaletteRow
-    var hover: CGPoint?
-}
-
 /// Per-page canvas state for the slot: the open session, tools, and the overlays
-/// (Ask agent, Undo chips, edge chip, palette, toast).
+/// (Ask agent, Undo chips, edge chip, toast). Tools live in the system tool picker.
 @MainActor
 final class WriteCanvasController: ObservableObject {
-    @Published var tools = WriteToolState() {
-        didSet {
-            host?.apply(tools: tools, agentColor: agentUIColor)
-            if agentic.isOpen, WriteAskAgentVisibility.hides(from: oldValue.tool, to: tools.tool) { dismissAskAgent() }
-        }
-    }
+    @Published private(set) var tool: WriteTool = .pen
     @Published private(set) var pageId: String?
     @Published private(set) var backgroundHex: String?
-    @Published var palette: WritePaletteRequest?
     @Published private(set) var askAgentAnchor: CGPoint?
     @Published private(set) var undoChips: [WriteUndoChip] = []
     @Published private(set) var edgeChip: (edge: WriteEdge, center: CGPoint)?
     @Published var toast: String?
-    @Published var isEditingText = false
-    @Published private(set) var canRedo = false
+    @Published private(set) var canRedo = false {
+        didSet { host?.canvas.routedUndo.stateChanged() }
+    }
 
     var agentic = WriteAgenticTracker()
     private(set) var session: WritePageSession?
     weak var host: WriteCanvasHostView? {
-        didSet { host?.apply(tools: tools, agentColor: agentUIColor) }
+        didSet {
+            host?.canvas.routedUndo.undoable = { [weak self] in self?.session != nil }
+            host?.canvas.routedUndo.redoable = { [weak self] in self?.canRedo ?? false }
+        }
     }
     var onAskAgent: ((WriteAskAgentRequest) -> Void)?
+    /// Shown as the tool picker's accessory item when set.
+    var onInsertPDF: (() -> Void)? {
+        didSet {
+            guard (oldValue == nil) != (onInsertPDF == nil) else { return }
+            host?.tools.picker.accessoryItem = onInsertPDF == nil ? nil : UIBarButtonItem(
+                title: "Insert PDF", image: UIImage(systemName: "doc.badge.plus"),
+                primaryAction: UIAction { [weak self] _ in self?.onInsertPDF?() })
+        }
+    }
 
     private var lastAgentEdit: CGPoint?
     private var opening: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
-    private var colorPickerDelegate: WriteColorPickerDelegate?
     private let sync: WriteSyncing
     let assets: WriteAssetSource
 
@@ -163,7 +164,7 @@ final class WriteCanvasController: ObservableObject {
     // MARK: Undo
 
     func undo() {
-        guard let session, !isEditingText else { return }
+        guard let session else { return }
         Task {
             do {
                 _ = try await session.undo()
@@ -175,7 +176,7 @@ final class WriteCanvasController: ObservableObject {
     }
 
     func redo() {
-        guard let session, !isEditingText else { return }
+        guard let session else { return }
         Task {
             _ = try? await session.redo()
             canRedo = session.canRedo
@@ -248,52 +249,12 @@ final class WriteCanvasController: ObservableObject {
         host?.effects.clearBatchGlow()
     }
 
-    // MARK: Pencil
+    // MARK: Tools
 
-    func handlePencilTap(_ action: WritePencilAction, hover: CGPoint?) {
-        var t = tools
-        let outcome = t.handleTap(action)
-        tools = t
-        route(outcome, hover: hover)
-    }
-
-    func handlePencilSqueeze(_ action: WritePencilAction, ended: Bool, hover: CGPoint?) {
-        var t = tools
-        let outcome = t.handleSqueeze(action, ended: ended)
-        tools = t
-        route(outcome, hover: hover)
-    }
-
-    private func route(_ outcome: WritePencilOutcome, hover: CGPoint?) {
-        if case .showPalette(let row) = outcome { showPalette(row, at: hover) }
-    }
-
-    func showPalette(_ row: WritePaletteRow, at hover: CGPoint?) {
-        palette = WritePaletteRequest(row: row, hover: hover ?? host?.lastPencilPoint)
-    }
-
-    /// The system picker for colors the row has no dot for, anchored at `source` (window coordinates).
-    func showColorPicker(from source: CGRect?) {
-        let tool = tools.activePresetTool
-        guard tool != .agentic, let host, var presenter = host.window?.rootViewController else { return }
-        while let next = presenter.presentedViewController { presenter = next }
-        palette = nil
-        let picker = UIColorPickerViewController()
-        picker.supportsAlpha = false
-        picker.selectedColor = UIColor(Color(writeHex: tools.colorHex(for: tool)) ?? .black)
-        let delegate = WriteColorPickerDelegate { [weak self] color in
-            self?.tools.setColor(WriteDrawingConverter.hex(color), for: tool)
-        }
-        colorPickerDelegate = delegate
-        picker.delegate = delegate
-        picker.modalPresentationStyle = .popover
-        if let pop = picker.popoverPresentationController {
-            pop.sourceView = host
-            pop.sourceRect = source.map { host.convert($0, from: nil) }
-                ?? CGRect(x: host.bounds.midX, y: host.bounds.maxY - 80, width: 1, height: 1)
-            pop.permittedArrowDirections = [.down, .up]
-        }
-        presenter.present(picker, animated: true)
+    func toolChanged(_ next: WriteTool) {
+        let old = tool
+        tool = next
+        if agentic.isOpen, WriteAskAgentVisibility.hides(from: old, to: next) { dismissAskAgent() }
     }
 
     // MARK: Overlays
@@ -327,19 +288,5 @@ final class WriteCanvasController: ObservableObject {
             guard !Task.isCancelled else { return }
             toast = nil
         }
-    }
-}
-
-
-@MainActor
-final class WriteColorPickerDelegate: NSObject, UIColorPickerViewControllerDelegate {
-    private let onPick: (UIColor) -> Void
-
-    init(onPick: @escaping (UIColor) -> Void) {
-        self.onPick = onPick
-    }
-
-    func colorPickerViewController(_ viewController: UIColorPickerViewController, didSelect color: UIColor, continuously: Bool) {
-        onPick(color)
     }
 }
