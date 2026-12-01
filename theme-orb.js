@@ -38,8 +38,14 @@
       : "light";
   }
 
+  function onWritePage() {
+    const path = location.pathname.replace(/\/+$/, "") || "/";
+    return path === "/write" || path.startsWith("/write/");
+  }
+
   /** @param {ThemePreference} preference @returns {ResolvedTheme} */
   function applyTheme(preference) {
+    if (onWritePage()) preference = "light";
     themePreference = preference;
     const resolved = resolveTheme(preference);
     const html = document.documentElement;
@@ -54,14 +60,19 @@
   }
 
   function toggleTheme() {
+    if (onWritePage()) return;
     const current = resolveTheme(themePreference);
     applyTheme(current === "dark" ? "light" : "dark");
   }
 
   window.__refreshSiteTheme = () => applyTheme(themePreference);
 
-  // Keep in sync with the head bootstrap (system).
-  applyTheme("system");
+  // Write stays light. Everywhere else follows the system until a click.
+  applyTheme(onWritePage() ? "light" : "system");
+  if (onWritePage()) {
+    el.setAttribute("aria-label", "Theme");
+    el.setAttribute("aria-disabled", "true");
+  }
 
   const schemeQuery = window.matchMedia("(prefers-color-scheme: dark)");
   const onSchemeChange = () => {

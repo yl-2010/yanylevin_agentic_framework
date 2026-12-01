@@ -3,24 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="color-scheme" content="light dark" />
+    <meta name="color-scheme" content="light" />
     <meta name="robots" content="noindex, nofollow" />
     <script>
       (function () {
-        try {
-          var dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-          var r = document.documentElement;
-          r.dataset.theme = "system";
-          r.dataset.resolvedTheme = dark ? "dark" : "light";
-          r.style.colorScheme = dark ? "dark" : "light";
-        } catch (e) {}
+        var r = document.documentElement;
+        r.dataset.theme = "light";
+        r.dataset.resolvedTheme = "light";
+        r.style.colorScheme = "light";
       })();
     </script>
     <title>Write</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" media="(prefers-color-scheme: light)" />
     <link rel="icon" href="/favicon-dark.svg" type="image/svg+xml" media="(prefers-color-scheme: dark)" />
     <link rel="stylesheet" href="/home/styles.css?v=agent-mail-side" />
-    <link rel="stylesheet" href="/write/styles.css?v=3" />
+    <link rel="stylesheet" href="/write/styles.css?v=4" />
   </head>
   <body class="write-body">
     <a
@@ -92,9 +89,9 @@
 
     <script src="/js/connecting-orb.js?v=2"></script>
     <script src="/liquid-glass.js?v=frost-2"></script>
-    <script src="/theme-orb.js?v=dock-brain2"></script>
+    <script src="/theme-orb.js?v=write-light"></script>
     <script src="/yl-home-link.js?v=4"></script>
     <script src="/js/mac-api.js?v=sse-watchdog"></script>
-    <script type="module" src="/write/app.js?v=3"></script>
+    <script type="module" src="/write/app.js?v=4"></script>
   </body>
 </html>

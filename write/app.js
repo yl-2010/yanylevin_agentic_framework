@@ -394,86 +394,8 @@ function drawTile(key) {
   for (const obj of missing) loadAsset(obj);
 }
 
-const SVG_NS = "http://www.w3.org/2000/svg";
-
-function ensureBloomMask() {
-  if (document.getElementById("write-bloom-mask")) return;
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.id = "write-bloom-mask";
-  svg.setAttribute("aria-hidden", "true");
-  svg.style.cssText = "position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:-2";
-  const mask = document.createElementNS(SVG_NS, "mask");
-  mask.id = "write-bloom";
-  mask.setAttribute("maskUnits", "userSpaceOnUse");
-  mask.setAttribute("maskContentUnits", "userSpaceOnUse");
-  const base = document.createElementNS(SVG_NS, "rect");
-  base.id = "write-bloom-base";
-  base.setAttribute("fill", "white");
-  const holes = document.createElementNS(SVG_NS, "g");
-  holes.id = "write-bloom-holes";
-  mask.append(base, holes);
-  const defs = document.createElementNS(SVG_NS, "defs");
-  defs.append(mask);
-  svg.append(defs);
-  document.body.append(svg);
-  viewEl.style.webkitMask = "url(#write-bloom)";
-  viewEl.style.mask = "url(#write-bloom)";
-}
-
-function cornerOnPage(el) {
-  if (!el || el.hidden || el.closest("[hidden]")) return null;
-  const cs = getComputedStyle(el);
-  if (cs.display === "none" || cs.visibility === "hidden") return null;
-  const rect = el.getBoundingClientRect();
-  if (rect.width < 8 || rect.height < 8) return null;
-  return { rect, radius: Number.parseFloat(cs.borderTopLeftRadius) || 0 };
-}
-
-let bloomQueued = false;
-function scheduleBloom() {
-  if (bloomQueued) return;
-  bloomQueued = true;
-  requestAnimationFrame(() => {
-    bloomQueued = false;
-    bloomHoles();
-  });
-}
-
-function bloomHoles() {
-  if (!viewEl) return;
-  ensureBloomMask();
-  const base = document.getElementById("write-bloom-base");
-  const holes = document.getElementById("write-bloom-holes");
-  const width = window.innerWidth;
-  const height = window.innerHeight;
-  const svg = document.getElementById("write-bloom-mask");
-  svg.setAttribute("width", String(width));
-  svg.setAttribute("height", String(height));
-  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-  base.setAttribute("x", "0");
-  base.setAttribute("y", "0");
-  base.setAttribute("width", String(width));
-  base.setAttribute("height", String(height));
-  const next = document.createDocumentFragment();
-  for (const el of document.querySelectorAll(".corner")) {
-    const hit = cornerOnPage(el);
-    if (!hit) continue;
-    const { rect, radius } = hit;
-    const shape = document.createElementNS(SVG_NS, "rect");
-    shape.setAttribute("x", String(rect.x));
-    shape.setAttribute("y", String(rect.y));
-    shape.setAttribute("width", String(rect.width));
-    shape.setAttribute("height", String(rect.height));
-    shape.setAttribute("rx", String(Math.min(radius, rect.width / 2, rect.height / 2)));
-    shape.setAttribute("fill", "black");
-    next.append(shape);
-  }
-  holes.replaceChildren(next);
-}
-
 function layout() {
   worldEl.style.transform = `translate(${-view.x * view.zoom}px, ${-view.y * view.zoom}px) scale(${view.zoom})`;
-  bloomHoles();
   const visible = new Set(keysInView());
   for (const [key, canvas] of canvases) {
     if (visible.has(key)) continue;
@@ -887,19 +809,6 @@ async function boot() {
   show("loading");
   bindPointer();
   window.addEventListener("resize", onResize);
-  window.addEventListener("pointermove", scheduleBloom, { passive: true });
-  new MutationObserver((records) => {
-    const own = records.every((record) => {
-      const node = record.target;
-      return node.id === "write-bloom-mask" || node.closest?.("#write-bloom-mask");
-    });
-    if (!own) scheduleBloom();
-  }).observe(document.body, {
-    childList: true,
-    subtree: true,
-    attributes: true,
-    attributeFilter: ["hidden", "class"],
-  });
 
   if (loopbackPort()) {
     try {
