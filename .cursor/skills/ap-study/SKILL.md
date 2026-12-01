@@ -11,7 +11,7 @@ description: >-
 
 Yan only. One 30-minute PDF a day, printed onto a page in the Write notebook **AP Study 2026-27**. He writes on that page with a stylus. He does not place the PDF. The 04:00 job does that itself.
 
-`startApStudyScheduler` in `server/ap-study.js` is started from `server/index.js` when schedulers are on. It fires `runDay` at 04:00 (`apStudyLocalTime`, otherwise `04:00`). A missed morning is picked up by `maybeRunMissed` about 45 seconds after the API boots, if today's page is not already published. Opus retries wait 20 minutes, then 60.
+`startApStudyScheduler` in `server/ap-study.js` is started from `server/index.js` when schedulers are on. It fires `runDay` at 04:00 (`apStudyLocalTime`, otherwise `04:00`). The status URL is written only after the Write page exists. If publish throws, `status.json` can keep the error and an empty url, and `maybeRunMissed` runs that day again about 45 seconds after the next boot. A day that planned nothing is left alone. Opus retries wait 20 minutes, then 60.
 
 `runDay` does this, in order:
 

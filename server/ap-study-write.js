@@ -290,11 +290,21 @@ export async function studyNotebook(opts = {}) {
  * @param {string} title
  * @param {{ store?: import("./notebooks/store.js").NotebookStore, notebook?: any }} ctx
  */
-async function ensureSection(date, ctx) {
+/**
+ * The month section on ctx.notebook. Reads notebook.sections.
+ * A context shaped { nb } throws, which is the Dec 1 crash.
+ * @param {{ notebook?: { id?: string, sections?: { id?: string, title?: string }[] } }} ctx
+ * @param {string} date
+ */
+export function packetSection(ctx, date) {
   const name = monthSectionName(date);
-  const found = (ctx.notebook.sections || []).find((s) => s.title === name);
+  return (ctx.notebook.sections || []).find((s) => s.title === name) || null;
+}
+
+async function ensureSection(date, ctx) {
+  const found = packetSection(ctx, date);
   if (found) return found;
-  return ctx.store.createSection({ notebookId: ctx.notebook.id, title: name });
+  return ctx.store.createSection({ notebookId: ctx.notebook.id, title: monthSectionName(date) });
 }
 
 /**

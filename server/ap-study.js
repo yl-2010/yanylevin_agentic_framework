@@ -573,6 +573,27 @@ export function studyPageUrl(page) {
   return String(page?.writeUrl || page?.webUrl || "").trim();
 }
 
+/** Status and briefing URL. Empty until a Write page exists. */
+export function statusPageUrl(page) {
+  return studyPageId(page) ? studyPageUrl(page) : "";
+}
+
+/**
+ * Boot recovery after 04:00. A rendered packet with no Write page retries,
+ * including when status.json has an error and an empty url. A day that
+ * planned nothing stays quiet.
+ * @param {{ date: string, publish?: any, status?: any, packetReady?: boolean }} row
+ */
+export function shouldRecoverMissed(row) {
+  if (studyPageId(row.publish)) return false;
+  if (row.publish?.id) return false;
+  if (row.packetReady) return true;
+  const status = row.status;
+  if (status?.date === row.date && status.error) return true;
+  if (status?.date === row.date && !status.error && status.mode && !status.url) return false;
+  return !status || status.date !== row.date;
+}
+
 /**
  * Todo written only after the Write page exists. The tile is the Write page.
  * @param {{ date: string, plan?: any, page?: any, createdAt?: string }} opts
@@ -916,9 +937,10 @@ export async function runDay(opts = {}) {
     step("write", await writePacket(date));
     step("render", await renderDay(date));
     const pub = await publishDay(date, { force: opts.force });
-    step("publish", { url: studyPageUrl(pub.page) });
+    if (!studyPageId(pub?.page)) throw new Error(pub?.reason || "publish did not create a Write page");
+    step("publish", { url: statusPageUrl(pub.page) });
     await writeStatus(P, date);
-    return { ok: true, date, mode: plan.mode, summary: plan.summary, url: studyPageUrl(pub.page) };
+    return { ok: true, date, mode: plan.mode, summary: plan.summary, url: statusPageUrl(pub.page) };
   } catch (err) {
     step("failed", { error: err instanceof Error ? err.message : String(err) });
     await writeStatus(P, date, err instanceof Error ? err.message : String(err)).catch(() => {});
@@ -951,7 +973,7 @@ async function writeStatus(P, date, error = "") {
     mode: plan?.mode || "",
     summary: plan?.summary || "",
     minutes: plan?.minutes || 0,
-    url: studyPageUrl(pub),
+    url: statusPageUrl(pub),
     clientUrl: pub?.clientUrl || "",
     yesterday,
     behind: pace ? EXAM_IDS.filter((e) => pace.exams[e]?.behindWeeks > 0).map((e) => ({ exam: e, weeks: pace.exams[e].behindWeeks })) : [],
@@ -1093,9 +1115,10 @@ async function maybeRunMissed() {
   if (now.minutes < hmToMinutes(apStudyHm(meta))) return;
   if (now.dateKey < DIAGNOSTIC_DAYS[0].date) return;
   const P = apPaths();
-  if (existsSync(join(P.days, now.dateKey, "publish.json"))) return;
-  const s = await readJson(P.status);
-  if (s?.date === now.dateKey && !s.error && s.mode && !s.url) return;
+  const publish = await readJson(join(P.days, now.dateKey, "publish.json"));
+  const status = await readJson(P.status);
+  const packetReady = existsSync(join(P.days, now.dateKey, "pages", "work.pdf"));
+  if (!shouldRecoverMissed({ date: now.dateKey, publish, status, packetReady })) return;
   console.log(`[ap-study] missed-run recovery for ${now.dateKey}`);
   await runScheduled();
 }

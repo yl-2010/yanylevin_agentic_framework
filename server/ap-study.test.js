@@ -35,8 +35,8 @@ import {
   packetRules,
   parseJsonLoose,
 } from "./ap-study-agents.js";
-import { SCHOOL_CLASSES, apStudyBriefingCapsule, buildStudyTodo, captureSyllabi, fallbackAlign, insertApStudyCapsule, looksLikeTest, mergeStudyTodo, runDay, shortDate } from "./ap-study.js";
-import { mapWriteStrokes, studyNotebook } from "./ap-study-write.js";
+import { SCHOOL_CLASSES, apStudyBriefingCapsule, buildStudyTodo, captureSyllabi, fallbackAlign, insertApStudyCapsule, looksLikeTest, mergeStudyTodo, runDay, shouldRecoverMissed, shortDate, statusPageUrl } from "./ap-study.js";
+import { mapWriteStrokes, packetSection, studyNotebook } from "./ap-study-write.js";
 import * as studyOnenote from "./ap-study-onenote.js";
 import { buildPrintoutPageHtml, stablePageId } from "./ap-study-onenote.js";
 import { CELL, inkEnd, noteSize, parseNote, placeMarks } from "./ap-study-marks.js";
@@ -521,11 +521,12 @@ describe("overrides", () => {
     assert.equal(stablePageId({}), "");
   });
 
-  it("returns the study notebook under notebook, which is what the placer reads", async () => {
+  it("places the packet from notebook.sections, not nb", async () => {
     const notebook = { id: "nb", title: "AP Study 2026-27", sections: [{ id: "sec", title: "Dec 2026" }] };
     const ctx = await studyNotebook({ store: { async listTree() { return [notebook]; } } });
-    assert.equal(ctx.notebook, notebook);
-    assert.equal(ctx.notebook.sections[0].id, "sec");
+    assert.equal(ctx.nb, undefined);
+    assert.equal(packetSection(ctx, "2026-12-01").id, "sec");
+    assert.throws(() => packetSection({ nb: notebook }, "2026-12-01"), /sections/);
     const created = { id: "new", title: "AP Study 2026-27" };
     const fresh = await studyNotebook({
       store: {
@@ -534,6 +535,32 @@ describe("overrides", () => {
       },
     });
     assert.equal(fresh.notebook, created);
+    assert.equal(fresh.nb, undefined);
+  });
+
+  it("retries a rendered day that never got a Write page", () => {
+    const failed = { date: "2026-12-01", mode: "learn", url: "", error: "Cannot read properties of undefined (reading 'sections')" };
+    assert.equal(shouldRecoverMissed({ date: "2026-12-01", publish: null, status: failed, packetReady: true }), true);
+    assert.equal(shouldRecoverMissed({
+      date: "2026-12-01",
+      publish: null,
+      status: { date: "2026-12-01", mode: "learn", url: "", error: "" },
+      packetReady: true,
+    }), true);
+    assert.equal(statusPageUrl({ id: "old", webUrl: "https://example.com/onenote" }), "");
+    assert.equal(statusPageUrl({ writePageId: "p", writeUrl: "https://yanylevin.com/write/?page=p" }), "https://yanylevin.com/write/?page=p");
+    assert.equal(shouldRecoverMissed({
+      date: "2026-12-01",
+      publish: { id: "p", writePageId: "p", writeUrl: "https://yanylevin.com/write/?page=p" },
+      status: { date: "2026-12-01", mode: "learn", url: "https://yanylevin.com/write/?page=p" },
+      packetReady: true,
+    }), false);
+    assert.equal(shouldRecoverMissed({
+      date: "2026-12-01",
+      publish: null,
+      status: { date: "2026-12-01", mode: "off", url: "", error: "" },
+      packetReady: false,
+    }), false);
   });
 
   it("keeps the morning job off the AP Study OneNote notebook", async () => {
