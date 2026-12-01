@@ -1,3 +1,4 @@
+import Combine
 import PencilKit
 import SwiftUI
 
@@ -149,44 +150,97 @@ final class WriteShellModel: ObservableObject {
     let historyHapticGate = YLHalfwayHapticGate()
     let navigatorHapticGate = YLHalfwayHapticGate()
 
+    /// True while a finger is down on one of the three drawers. The shell
+    /// turns its spring off for that time so the drawer stays under the finger.
+    @Published var drawerDragging = false
+
     /// Strokes to fade when the agent turn that was started from them finishes.
     private var agentFadeBySession: [String: (pageId: String, strokeIds: [String])] = [:]
     @Published private(set) var inkFade: WriteInkFadeRequest?
+
+    private var panelGeneration = 0
+    private var historyGeneration = 0
+    private var navigatorGeneration = 0
+
+    enum Drawer { case panel, history, navigator }
 
     var panelReveal: CGFloat { panelDrag ?? (isPanelOpen ? 1 : 0) }
     var historyReveal: CGFloat { historyDrag ?? (isHistoryOpen ? 1 : 0) }
     var navigatorReveal: CGFloat { navigatorDrag ?? (isNavigatorOpen ? 1 : 0) }
 
+    /// A new finger on this drawer outranks a spring that has not committed yet.
+    func noteDragBegan(_ drawer: Drawer) {
+        switch drawer {
+        case .panel: panelGeneration += 1
+        case .history: historyGeneration += 1
+        case .navigator: navigatorGeneration += 1
+        }
+    }
+
     func settleNavigator(open: Bool) {
+        navigatorGeneration += 1
+        let generation = navigatorGeneration
+        drawerDragging = false
         withAnimation(YLEdgeDrawer.spring) {
-            navigatorDrag = nil
-            isNavigatorOpen = open
+            navigatorDrag = open ? 1 : 0
         } completion: { [weak self] in
-            self?.navigatorHapticGate.reset()
+            guard let self, self.navigatorGeneration == generation else { return }
+            self.commitSettled {
+                self.navigatorDrag = nil
+                self.isNavigatorOpen = open
+            }
+            self.navigatorHapticGate.reset()
         }
     }
 
     func settlePanel(open: Bool) {
+        panelGeneration += 1
+        let generation = panelGeneration
+        var historyGen: Int?
+        if !open {
+            historyGeneration += 1
+            historyGen = historyGeneration
+        }
+        drawerDragging = false
         withAnimation(YLEdgeDrawer.spring) {
-            panelDrag = nil
-            isPanelOpen = open
-            if !open {
-                historyDrag = nil
-                isHistoryOpen = false
-            }
+            panelDrag = open ? 1 : 0
+            if !open { historyDrag = 0 }
         } completion: { [weak self] in
-            self?.panelHapticGate.reset()
-            self?.historyHapticGate.reset()
+            guard let self, self.panelGeneration == generation else { return }
+            self.commitSettled {
+                self.panelDrag = nil
+                self.isPanelOpen = open
+                if !open, self.historyGeneration == historyGen {
+                    self.historyDrag = nil
+                    self.isHistoryOpen = false
+                }
+            }
+            self.panelHapticGate.reset()
+            if !open { self.historyHapticGate.reset() }
         }
     }
 
     func settleHistory(open: Bool) {
+        historyGeneration += 1
+        let generation = historyGeneration
+        let show = open && isPanelOpen
+        drawerDragging = false
         withAnimation(YLEdgeDrawer.spring) {
-            historyDrag = nil
-            isHistoryOpen = open && isPanelOpen
+            historyDrag = show ? 1 : 0
         } completion: { [weak self] in
-            self?.historyHapticGate.reset()
+            guard let self, self.historyGeneration == generation else { return }
+            self.commitSettled {
+                self.historyDrag = nil
+                self.isHistoryOpen = show
+            }
+            self.historyHapticGate.reset()
         }
+    }
+
+    private func commitSettled(_ apply: () -> Void) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction, apply)
     }
 
     init(notebooks: [WriteNavNotebook] = WriteNavNotebook.placeholders, loadsFromAPI: Bool = false) {
@@ -506,6 +560,12 @@ struct WriteView<Canvas: View, Panel: View>: View {
 
     @Environment(\.colorScheme) private var inheritedScheme
     @State private var systemScheme: ColorScheme?
+    /// Measured once the shell lays out. The reader itself does not rerun
+    /// while a finger is down, so the drawers are positioned from these.
+    @State private var shellWidth: CGFloat = 0
+    @State private var shellHeight: CGFloat = 0
+    @State private var shellLeading: CGFloat = 0
+    @State private var shellTop: CGFloat = 0
 
     var body: some View {
         GeometryReader { geo in
@@ -514,18 +574,53 @@ struct WriteView<Canvas: View, Panel: View>: View {
                 width: geo.size.width + inset.leading + inset.trailing,
                 height: geo.size.height + inset.top + inset.bottom
             )
-            WriteSplit(
-                reveal: model.panelReveal,
-                model: model,
-                size: full,
-                safeArea: inset,
-                radius: YLDisplayCorner.radius,
-                gap: gap,
-                canvas: canvas,
-                panel: panel
+            let W = full.width
+            let H = full.height
+            Color.clear
+            .frame(width: W, height: H)
+            .overlay(alignment: .topLeading) {
+            // GeometryReader keeps the lets from its first pass. Reading the
+            // model in this overlay is what actually tracks the finger.
+            let reveal = model.panelReveal
+            let historyReveal = model.historyReveal
+            let R = YLDisplayCorner.radius
+            let landscape = W > H || WriteShellDebug.sideBySide
+            let panelWidth = WriteLayout.panelWidth(screenWidth: W)
+            let travel = panelWidth + gap
+            let canvasWidth = landscape ? W - reveal * travel : W
+            let shape = WriteAgentPanelShape(radius: R, gap: gap)
+            let paper = RoundedRectangle(cornerRadius: R, style: .continuous)
+            let canvasContext = slotContext(
+                size: CGSize(width: canvasWidth, height: H),
+                safeArea: EdgeInsets(
+                    top: inset.top,
+                    leading: inset.leading,
+                    bottom: inset.bottom,
+                    trailing: landscape && reveal > 0.5 ? 0 : inset.trailing
+                ),
+                landscape: landscape,
+                isPanel: false,
+                shape: shape,
+                historyReveal: historyReveal
             )
-            .id("\(model.isPanelOpen)-\(model.isHistoryOpen)-\(model.isNavigatorOpen)")
-            .frame(width: full.width, height: full.height)
+
+            ZStack(alignment: .topLeading) {
+                ZStack(alignment: .topLeading) {
+                    paper.fill(WriteCanvasBackground.color(for: model.page))
+                    canvas(canvasContext.withLivePage(from: model))
+                        .frame(width: landscape ? W - model.panelReveal * travel : W, height: H)
+                }
+                .background(WriteDrawerMark(name: "write-mark-canvas"))
+                .frame(width: landscape ? W - model.panelReveal * travel : W, height: H)
+                .clipShape(paper)
+            }
+            .onAppear {
+                shellWidth = W
+                shellHeight = H
+                shellLeading = inset.leading
+                shellTop = inset.top
+            }
+            }
             .offset(x: -inset.leading, y: -inset.top)
             .background {
                 Color.clear
@@ -536,10 +631,13 @@ struct WriteView<Canvas: View, Panel: View>: View {
                 WriteEdgeSwipeInstaller(
                     model: model,
                     panelWidth: WriteLayout.panelWidth(screenWidth: full.width),
-                    navigatorWidth: WriteLayout.navigatorWidth(canvasWidth: full.width)
+                    navigatorWidth: WriteLayout.navigatorWidth(canvasWidth: W)
                 )
                 .allowsHitTesting(false)
             }
+        }
+        .overlay {
+            fingerPanel().ignoresSafeArea()
         }
         .background(YLPageFillBackground().ignoresSafeArea())
         // The tab's controller is pinned to the style that keeps status bar
@@ -564,6 +662,67 @@ struct WriteView<Canvas: View, Panel: View>: View {
             model.settleNavigator(open: !model.isNavigatorOpen)
         }
     }
+
+
+    private func fingerPanel() -> some View {
+        let W = shellWidth > 1 ? shellWidth : 1376
+        let H = shellHeight > 1 ? shellHeight : 1032
+        let R = YLDisplayCorner.radius
+        let panelWidth = WriteLayout.panelWidth(screenWidth: W)
+        let shape = WriteAgentPanelShape(radius: R, gap: gap)
+        return FingerPanelBox(
+            model: model,
+            width: W,
+            height: H,
+            gap: gap,
+            top: shellTop
+        ) { history in
+            panel(slotContext(
+                size: CGSize(width: panelWidth, height: H),
+                safeArea: EdgeInsets(top: shellTop, leading: 0, bottom: 0, trailing: 0),
+                landscape: W > H,
+                isPanel: true,
+                shape: shape,
+                historyReveal: history
+            ))
+        }
+    }
+
+    private func slotContext(
+        size: CGSize,
+        safeArea: EdgeInsets,
+        landscape: Bool,
+        isPanel: Bool,
+        shape: WriteAgentPanelShape,
+        historyReveal: CGFloat
+    ) -> WriteSlotContext {
+        let row = WriteLayout.statusBarHeight + 7
+        let radius = YLDisplayCorner.radius
+        return WriteSlotContext(
+            notebook: model.notebook,
+            section: model.section,
+            page: model.page,
+            cornerRadius: radius,
+            size: size,
+            safeArea: safeArea,
+            chromeRowTop: row,
+            headerRowTop: isPanel && landscape ? row : row + 52,
+            canvasBackground: WriteCanvasBackground.color(for: model.page),
+            isPanelOpen: model.isPanelOpen,
+            isPanelOverlay: !landscape,
+            panelShape: shape,
+            flareWidth: radius,
+            historyProgress: historyReveal,
+            isHistoryOpen: model.isHistoryOpen,
+            openHistory: { [model] in model.settleHistory(open: true) },
+            closeHistory: { [model] in model.settleHistory(open: false) },
+            togglePanel: { [model] in model.settlePanel(open: !model.isPanelOpen) },
+            toggleNavigator: { [model] in
+                model.settleNavigator(open: !model.isNavigatorOpen)
+            },
+            agentTurnEnded: { [model] id in model.noteAgentFinished(sessionId: id) }
+        )
+    }
 }
 
 /// The agentic-pen strokes from one Ask, faded once that turn finishes.
@@ -574,9 +733,10 @@ struct WriteInkFadeRequest: Equatable {
 }
 
 /// Finger swipes drive the navigator, the agent panel, and its history through
-/// `YLEdgeDrawer`, the same haptics as the Chat history drawer. The pan sits
-/// on the window so it can take an edge swipe away from the canvas scroll view.
-/// Pencil touches are ignored, so the pen still draws at the edge.
+/// `YLEdgeDrawer`, the same math and haptics as the Chat history drawer.
+/// The drawer stays on the finger. The spring runs after the finger lifts.
+/// The pan sits on the page so it can take an edge swipe away from the canvas
+/// scroll view. Pencil touches are ignored, so the pen still draws at the edge.
 /// - Closed, swipe in from the right edge: the panel opens.
 /// - Panel open, swipe in from the right edge: history slides over the panel.
 /// - History open, swipe the other way: history closes.
@@ -634,6 +794,48 @@ private struct WriteEdgeSwipeInstaller: UIViewRepresentable {
         private var origin: CGFloat = 0
         private weak var anchor: UIView?
         private var pan: WriteEdgePan?
+        private var catcher: EdgeCatcher?
+
+        /// The finger's view. It stays put while the split lays out, so the
+        /// touch is not cancelled when a drawer moves. Hits outside a drawer
+        /// gesture fall through to the canvas, the panel, and the navigator.
+        final class EdgeCatcher: UIView {
+            weak var coordinator: Coordinator?
+            private var probing = false
+
+            override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+                // SwiftUI's hosting view calls this again while we look through
+                // it. Without the flag that walk never ends.
+                if probing || !isUserInteractionEnabled { return nil }
+                guard let coordinator else { return nil }
+                let claim = MainActor.assumeIsolated { coordinator.claims(point) }
+                guard claim else { return nil }
+                if event?.allTouches?.contains(where: { $0.type == .pencil }) == true { return nil }
+                probing = true
+                isUserInteractionEnabled = false
+                let below = superview?.hitTest(convert(point, to: superview), with: event)
+                isUserInteractionEnabled = true
+                probing = false
+                let onEdge = point.x <= Coordinator.edgeWidth || point.x >= bounds.width - Coordinator.edgeWidth
+                // The screen edge is the drawer's. Buttons inside an open drawer still get their taps.
+                if !onEdge, Self.passesThrough(below) { return nil }
+                return self
+            }
+
+            /// Buttons and rows keep their taps. A swipe that starts on one
+            /// still has the screen edge, which this view does take.
+            private static func passesThrough(_ view: UIView?) -> Bool {
+                var current = view
+                var depth = 0
+                while let view = current, depth < 8 {
+                    if view is UIControl { return true }
+                    if view.accessibilityTraits.contains(.button) { return true }
+                    current = view.superview
+                    depth += 1
+                }
+                return false
+            }
+        }
 
         /// Tracks the finger itself. A pan attached to this canvas's hosting
         /// view reaches `.began` and then stays there, so `translation` and
@@ -642,51 +844,66 @@ private struct WriteEdgeSwipeInstaller: UIViewRepresentable {
             var onChange: ((CGPoint, CGPoint) -> Void)?
             var onFinish: ((CGPoint, CGPoint) -> Void)?
             private var origin: CGPoint?
-            private var last: CGPoint?
-            private var lastTimestamp: TimeInterval = 0
+            var startPoint: CGPoint? { origin }
+            private var samples: [(CGPoint, TimeInterval)] = []
 
             override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
                 super.touchesBegan(touches, with: event)
                 guard let touch = touches.first else { return }
-                origin = touch.location(in: view)
-                last = origin
-                lastTimestamp = touch.timestamp
+                let point = touch.location(in: view)
+                origin = point
+                samples = [(point, touch.timestamp)]
+                onBegan?(point)
             }
 
+            var onBegan: ((CGPoint) -> Void)?
+            var onCancel: (() -> Void)?
+
             override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-                super.touchesMoved(touches, with: event)
-                guard state == .began || state == .changed else { return }
+                // Leaving this to the system pan fails the gesture as soon as
+                // the drawer lays out. The finger is still down; follow it.
                 guard let touch = touches.first, let origin else { return }
+                if state == .possible { state = .began }
+                if state == .began || state == .changed { state = .changed }
                 let point = touch.location(in: view)
                 onChange?(CGPoint(x: point.x - origin.x, y: point.y - origin.y), velocity(to: point, at: touch.timestamp))
             }
 
             override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-                super.touchesEnded(touches, with: event)
                 finish(touches)
+                if state != .possible { super.touchesEnded(touches, with: event) }
             }
 
             override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-                super.touchesCancelled(touches, with: event)
+                onCancel?()
                 finish(touches)
+                if state != .possible { super.touchesCancelled(touches, with: event) }
             }
 
             private func finish(_ touches: Set<UITouch>) {
                 guard let origin else { return }
-                let point = touches.first?.location(in: view) ?? last ?? origin
-                let timestamp = touches.first?.timestamp ?? lastTimestamp
+                let point = touches.first?.location(in: view) ?? samples.last?.0 ?? origin
+                let timestamp = touches.first?.timestamp ?? samples.last?.1 ?? 0
                 let translation = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
                 let velocity = velocity(to: point, at: timestamp)
                 self.origin = nil
+                samples = []
                 onFinish?(translation, velocity)
             }
 
+            /// Displacement over the last tenth of a second. That is the window
+            /// UIKit uses for `velocity(in:)`, which is what the Chat drawer flicks on.
+            /// A single frame makes a slow finger look like a flick.
             private func velocity(to point: CGPoint, at timestamp: TimeInterval) -> CGPoint {
-                let previous = last ?? point
-                let dt = max(timestamp - lastTimestamp, 0.008)
-                last = point
-                lastTimestamp = timestamp
-                return CGPoint(x: (point.x - previous.x) / dt, y: (point.y - previous.y) / dt)
+                samples.append((point, timestamp))
+                let cutoff = timestamp - 0.1
+                while samples.count > 2, samples[0].1 < cutoff {
+                    samples.removeFirst()
+                }
+                guard let first = samples.first else { return .zero }
+                let dt = timestamp - first.1
+                guard dt >= 0.008 else { return .zero }
+                return CGPoint(x: (point.x - first.0.x) / dt, y: (point.y - first.0.y) / dt)
             }
         }
 
@@ -699,10 +916,31 @@ private struct WriteEdgeSwipeInstaller: UIViewRepresentable {
         func install(on anchor: UIView) {
             self.anchor = anchor
             guard let page = pageView(), page.window != nil else { return }
-            if pan?.view !== page {
-                if tracking { return }
-                remove()
+            ensureCatcher(on: page)
+        }
+
+        /// Puts the catcher on the window. A touch that starts on the page is
+        /// cancelled when the split lays out under the finger. The window is not.
+        private func ensureCatcher(on page: UIView) {
+            guard let window = page.window else { return }
+            if catcher?.superview !== window {
+                if tracking || fingerDown { return }
+                catcher?.removeFromSuperview()
+                if let pan { pan.view?.removeGestureRecognizer(pan) }
+                let catcher = EdgeCatcher()
+                catcher.coordinator = self
+                catcher.backgroundColor = .clear
+                catcher.isAccessibilityElement = false
+                catcher.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                window.addSubview(catcher)
                 let pan = WriteEdgePan()
+                pan.onBegan = { [weak self] _ in
+                    self?.fingerDown = true
+                }
+                pan.onCancel = { [weak self] in
+                    self?.fingerDown = false
+                    self?.tracking = false
+                }
                 pan.onChange = { [weak self] translation, _ in
                     self?.handlePan(translation: translation)
                 }
@@ -715,34 +953,40 @@ private struct WriteEdgeSwipeInstaller: UIViewRepresentable {
                     NSNumber(value: UITouch.TouchType.indirectPointer.rawValue),
                 ]
                 pan.maximumNumberOfTouches = 1
-                // Cancelling the touch in the hosting view also drops the rest
-                // of this swipe. The finger keeps moving; the canvas scroll
-                // waits on `require(toFail:)` instead.
                 pan.cancelsTouchesInView = false
                 pan.delegate = self
-                page.addGestureRecognizer(pan)
+                catcher.addGestureRecognizer(pan)
+                self.catcher = catcher
                 self.pan = pan
             }
-            guard let pan else { return }
-            func claim(_ view: UIView) {
-                if let scroll = view as? UIScrollView {
-                    scroll.panGestureRecognizer.require(toFail: pan)
-                }
-                if let canvas = view as? PKCanvasView {
-                    canvas.drawingGestureRecognizer.require(toFail: pan)
-                }
-                view.subviews.forEach(claim)
+            if !tracking, !fingerDown {
+                catcher?.frame = page.convert(page.bounds, to: window)
+                if let catcher { window.bringSubviewToFront(catcher) }
             }
-            claim(page)
         }
 
         func remove() {
+            if tracking || fingerDown { return }
             if let pan { pan.view?.removeGestureRecognizer(pan) }
             pan = nil
+            catcher?.removeFromSuperview()
+            catcher = nil
         }
 
-        /// The Write tab's view. The pan lives here so it sees the canvas, and
-        /// so its edges are the landscape edges rather than the window's.
+        /// Where a drawer swipe is allowed to begin. The same places
+        /// `gestureRecognizerShouldBegin` will accept once the direction is known.
+        func claims(_ point: CGPoint) -> Bool {
+            guard let page = pageView() else { return false }
+            let width = page.bounds.width
+            guard width > 1 else { return false }
+            let onEdge = point.x <= Self.edgeWidth || point.x >= width - Self.edgeWidth
+            let nav = model.isNavigatorOpen || model.navigatorReveal > 0.02
+            let rightOpen = model.isPanelOpen || model.isHistoryOpen || model.panelReveal > 0.02 || model.historyReveal > 0.02
+            return nav || onEdge || (rightOpen && point.x >= width - panelWidth)
+        }
+
+        /// The Write tab's view. Edges are this view's edges, which in
+        /// landscape are the screen edges rather than the window's.
         private func pageView() -> UIView? {
             guard let anchor else { return nil }
             var responder: UIResponder? = anchor
@@ -758,31 +1002,12 @@ private struct WriteEdgeSwipeInstaller: UIViewRepresentable {
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            if let pan {
-                var cursor: UIView? = touch.view
-                while let current = cursor {
-                    if let scroll = current as? UIScrollView {
-                        scroll.panGestureRecognizer.require(toFail: pan)
-                    }
-                    if let canvas = current as? PKCanvasView {
-                        canvas.drawingGestureRecognizer.require(toFail: pan)
-                    }
-                    cursor = current.superview
-                }
-            }
-            guard touch.type != .pencil, let page = pageView(), let window = page.window else { return false }
-            let frame = page.convert(page.bounds, to: window)
-            guard frame.intersects(window.bounds), frame.width > 100, frame.height > 100 else { return false }
-            let windowPoint = touch.location(in: window)
-            guard let hit = window.hitTest(windowPoint, with: nil) else { return false }
-            guard hit === page || hit.isDescendant(of: page) else { return false }
+            guard touch.type != .pencil, let page = pageView() else { return false }
+            // The catcher lives on the window, so it is not inside the page.
+            // The finger's page location is still what the drawer rules use.
             let p = touch.location(in: page)
             guard page.bounds.contains(p) else { return false }
-            let rightOpen = model.isPanelOpen || model.isHistoryOpen || model.panelReveal > 0.02 || model.historyReveal > 0.02
-            let onEdge = p.x <= Self.edgeWidth || p.x >= page.bounds.width - Self.edgeWidth
-            let nav = model.isNavigatorOpen || model.navigatorReveal > 0.02
-            let take = nav || onEdge || (rightOpen && p.x >= page.bounds.width - panelWidth)
-            return take
+            return claims(p)
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
@@ -790,38 +1015,36 @@ private struct WriteEdgeSwipeInstaller: UIViewRepresentable {
         }
 
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-            guard let pan = recognizer as? UIPanGestureRecognizer, let page = pageView() else { return false }
-            let v = pan.velocity(in: page)
-            let t = pan.translation(in: page)
-            guard YLEdgeDrawer.isHorizontalStart(dx: t.x, dy: t.y, minimum: 0)
-                || YLEdgeDrawer.isHorizontalStart(dx: v.x, dy: v.y, minimum: 0)
-            else { return false }
-            let dx = abs(t.x) > 1 ? t.x : v.x
+            // The catcher already limited this to a drawer edge. Direction and
+            // which drawer is decided in `handlePan`, from the finger itself.
+            // The system's translation is still zero here, so it cannot decide.
+            recognizer.view != nil
+        }
+
+        /// The Chat drawer's routing: which drawer, and whether this finger may take it.
+        private func accepts(dx: CGFloat, dy: CGFloat, startX: CGFloat) -> Bool {
+            guard let page = pageView() else { return false }
+            guard YLEdgeDrawer.isHorizontalStart(dx: dx, dy: dy) else { return false }
             let inward = YLEdgeDrawer.opens(.trailing, dx: dx)
-            let startX = pan.location(in: page).x - t.x
             let width = page.bounds.width
             let fromTrailingEdge = startX >= width - Self.edgeWidth
             let fromLeadingEdge = startX <= Self.edgeWidth
             let onPanel = startX >= width - panelWidth
-            let begin: Bool
             if inward {
                 if model.isNavigatorOpen {
                     target = .navigator
-                    begin = true
-                } else if model.isHistoryOpen {
-                    begin = false
-                } else {
-                    target = model.isPanelOpen || model.panelReveal > 0.5 ? .history : .panel
-                    begin = fromTrailingEdge
+                    return true
                 }
-            } else if model.isHistoryOpen || model.isPanelOpen {
-                target = model.isHistoryOpen ? .history : .panel
-                begin = onPanel || fromLeadingEdge
-            } else {
-                target = .navigator
-                begin = fromLeadingEdge && !model.isNavigatorOpen
+                if model.isHistoryOpen { return false }
+                target = model.isPanelOpen || model.panelReveal > 0.5 ? .history : .panel
+                return fromTrailingEdge
             }
-            return begin
+            if model.isHistoryOpen || model.isPanelOpen {
+                target = model.isHistoryOpen ? .history : .panel
+                return onPanel || fromLeadingEdge
+            }
+            target = .navigator
+            return fromLeadingEdge && !model.isNavigatorOpen
         }
 
         private var edge: YLEdgeDrawer.Edge { target == .navigator ? .leading : .trailing }
@@ -843,34 +1066,97 @@ private struct WriteEdgeSwipeInstaller: UIViewRepresentable {
         }
 
         private var tracking = false
+        private var fingerDown = false
         private var latest: CGFloat = 0
+        private var followQueued = false
+        private var drawer: WriteShellModel.Drawer {
+            switch target {
+            case .panel: .panel
+            case .history: .history
+            case .navigator: .navigator
+            }
+        }
 
         private func handlePan(translation: CGPoint) {
-            guard pageView() != nil else { return }
+            guard let page = pageView(), let pan, let start = pan.startPoint else { return }
             if !tracking {
+                let startX = pan.view?.convert(start, to: page).x ?? start.x
+                let ok = accepts(dx: translation.x, dy: translation.y, startX: startX)
+                guard ok else { return }
                 tracking = true
                 origin = YLEdgeDrawer.clamp(reveal)
                 YLEdgeDrawer.began(origin: origin, gate: gate)
+                model.noteDragBegan(drawer)
+                // The spring has to be off before the first reveal, or it
+                // eases the drawer instead of leaving it on the finger.
+                model.drawerDragging = true
             }
             let width = max(target == .navigator ? navigatorWidth : panelWidth, 1)
-            // Publishing here rebuilds the split and drops the rest of the touch.
             latest = YLEdgeDrawer.reveal(edge, origin: origin, dx: translation.x, width: width, gate: gate)
+            // Off the touch callback. Publishing in the callback drops the finger.
+            scheduleFollow()
+        }
+
+        private func scheduleFollow() {
+            guard !followQueued else { return }
+            followQueued = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.followQueued = false
+                guard self.tracking else { return }
+                self.publish(self.latest)
+            }
+        }
+
+        private func publish(_ value: CGFloat) {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                model.drawerDragging = true
+                switch target {
+                case .panel: model.panelDrag = value
+                case .history: model.historyDrag = value
+                case .navigator: model.navigatorDrag = value
+                }
+            }
         }
 
         private func finishPan(translation: CGPoint, velocity: CGPoint) {
+            fingerDown = false
             guard tracking else { return }
-            let width = max(target == .navigator ? navigatorWidth : panelWidth, 1)
-            let sampled = YLEdgeDrawer.reveal(edge, origin: origin, dx: translation.x, width: width, gate: gate)
-            let value = max(sampled, latest)
-            let open = YLEdgeDrawer.settlesOpen(edge, reveal: value, velocity: velocity.x)
             tracking = false
-            latest = 0
-            switch target {
-            case .panel: model.settlePanel(open: open)
-            case .history: model.settleHistory(open: open)
-            case .navigator: model.settleNavigator(open: open)
+            let width = max(target == .navigator ? navigatorWidth : panelWidth, 1)
+            let value = YLEdgeDrawer.reveal(edge, origin: origin, dx: translation.x, width: width, gate: gate)
+            let open = YLEdgeDrawer.settlesOpen(edge, reveal: value, velocity: velocity.x)
+            let finished = drawer
+            // Hand the finger position to SwiftUI, then spring with Chat's curve.
+            publish(value)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.tracking else { return }
+                switch finished {
+                case .panel: self.model.settlePanel(open: open)
+                case .history: self.model.settleHistory(open: open)
+                case .navigator: self.model.settleNavigator(open: open)
+                }
             }
         }
+    }
+}
+
+/// Marks a drawer so the finger pass can find it after SwiftUI has laid it out.
+struct WriteDrawerMark: UIViewRepresentable {
+    var name: String
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        view.accessibilityIdentifier = name
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        uiView.accessibilityIdentifier = name
     }
 }
 
@@ -994,147 +1280,206 @@ private struct YLPageFillBackground: View {
     }
 }
 
-/// The panel position is a plain `reveal` input. Reading it off the model
-/// inside an observed child did not move the panel; the parent already
-/// re-renders, and the new number forces this body to run.
-private struct WriteSplit<Canvas: View, Panel: View>: View {
-    var reveal: CGFloat
-    @ObservedObject var model: WriteShellModel
-    let size: CGSize
-    let safeArea: EdgeInsets
-    let radius: CGFloat
-    let gap: CGFloat
-    let canvas: (WriteSlotContext) -> Canvas
-    let panel: (WriteSlotContext) -> Panel
 
-    var body: some View {
-        let W = size.width
-        let H = size.height
-        let R = radius
-        let landscape = W > H || WriteShellDebug.sideBySide
-        let panelWidth = WriteLayout.panelWidth(screenWidth: W)
-        let travel = panelWidth + gap
-        let canvasWidth = landscape ? W - reveal * travel : W
-        let panelX = W - panelWidth - R + (1 - reveal) * travel
-        let shape = WriteAgentPanelShape(radius: R, gap: gap)
+/// The shell's geometry reader does not rerun during a drag, so the panel
+/// lives in its own hosting view. That view observes the shell and moves
+/// with the finger.
+private struct FingerPanelBox<Content: View>: UIViewControllerRepresentable {
+    var model: WriteShellModel
+    var width: CGFloat
+    var height: CGFloat
+    var gap: CGFloat
+    var top: CGFloat
+    var content: (CGFloat) -> Content
 
-        ZStack(alignment: .topLeading) {
-            WriteCanvasPanel(
-                model: model,
-                context: context(
-                    size: CGSize(width: canvasWidth, height: H),
-                    safeArea: EdgeInsets(
-                        top: safeArea.top,
-                        leading: safeArea.leading,
-                        bottom: safeArea.bottom,
-                        trailing: landscape && reveal > 0.5 ? 0 : safeArea.trailing
-                    ),
-                    landscape: landscape,
-                    isPanel: false,
-                    shape: shape
-                ),
-                radius: R,
-                canvas: canvas
-            )
-            .frame(width: canvasWidth, height: H)
-
-            panel(context(
-                size: CGSize(width: panelWidth, height: H),
-                safeArea: EdgeInsets(top: safeArea.top, leading: 0, bottom: safeArea.bottom, trailing: safeArea.trailing),
-                landscape: landscape,
-                isPanel: true,
-                shape: shape
-            ))
-            .frame(width: panelWidth, height: H)
-            .padding(.leading, R)
-            .frame(width: panelWidth + R, height: H)
-            .background {
-                YLPageFillBackground()
-                    .frame(width: W, height: H)
-                    .offset(x: -panelX)
-                    .frame(width: panelWidth + R, height: H, alignment: .topLeading)
-                    .clipShape(shape)
-            }
-            .contentShape(shape)
-            .modifier(WriteHitTestProbe(shape: shape, safeTop: safeArea.top))
-            .offset(x: panelX)
-            .opacity(reveal > 0.001 ? 1 : 0)
-            .allowsHitTesting(reveal > 0.5)
+    final class Host: UIHostingController<FingerPanelLayout<Content>> {
+        var onLayout: (() -> Void)?
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            onLayout?()
         }
-        .frame(width: W, height: H, alignment: .topLeading)
     }
 
-    /// The top safe area also counts the tab bar, so the pill row is measured
-    /// from the status bar instead.
-    private func context(
-        size: CGSize,
-        safeArea: EdgeInsets,
-        landscape: Bool,
-        isPanel: Bool,
-        shape: WriteAgentPanelShape
-    ) -> WriteSlotContext {
-        let row = WriteLayout.statusBarHeight + 7
-        return WriteSlotContext(
-            notebook: model.notebook,
-            section: model.section,
-            page: model.page,
-            cornerRadius: radius,
-            size: size,
-            safeArea: safeArea,
-            chromeRowTop: row,
-            headerRowTop: isPanel && landscape ? row : row + 52,
-            canvasBackground: WriteCanvasBackground.color(for: model.page),
-            isPanelOpen: model.isPanelOpen,
-            isPanelOverlay: !landscape,
-            panelShape: shape,
-            flareWidth: radius,
-            historyProgress: model.historyReveal,
-            isHistoryOpen: model.isHistoryOpen,
-            openHistory: { [model] in model.settleHistory(open: true) },
-            closeHistory: { [model] in model.settleHistory(open: false) },
-            togglePanel: { [model] in model.settlePanel(open: !model.isPanelOpen) },
-            toggleNavigator: { [model] in
-                model.settleNavigator(open: !model.isNavigatorOpen)
-            },
-            agentTurnEnded: { [model] id in model.noteAgentFinished(sessionId: id) }
-        )
+    final class Ref {
+        var controller: Host?
+        var layout: FingerPanelLayout<Content>?
+        var token: AnyCancellable?
+        var queued = false
+        /// The closed origin of each panel piece. SwiftUI leaves these where
+        /// the first layout put them, so the finger moves the views themselves.
+        var resting: [ObjectIdentifier: CGFloat] = [:]
+        var leading: [ObjectIdentifier: CGFloat] = [:]
+
+        func push() {
+            guard !queued else { return }
+            queued = true
+            // The shell notifies before the new reveal is stored. Read it on
+            // the next turn, once the value is actually there.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.queued = false
+                guard let controller = self.controller, let layout = self.layout else { return }
+                self.place(host: controller.view, layout: layout)
+            }
+        }
+
+        /// SwiftUI draws each drawer once, parked offscreen, and then ignores
+        /// later reveals. These are the views it parked. Sliding them is what
+        /// puts the drawer on the finger.
+        func place(host: UIView, layout: FingerPanelLayout<Content>) {
+            let (reveal, history, navigator) = MainActor.assumeIsolated {
+                (layout.model.panelReveal, layout.model.historyReveal, layout.model.navigatorReveal)
+            }
+            let width = host.bounds.width
+            let panelWidth = WriteLayout.panelWidth(screenWidth: max(width, 1))
+            let travel = panelWidth + layout.gap
+            func show(_ view: UIView) {
+                view.clipsToBounds = false
+                var parent = view.superview
+                while let ancestor = parent, ancestor !== host {
+                    if ancestor.alpha < 1 { ancestor.alpha = 1 }
+                    ancestor.clipsToBounds = false
+                    parent = ancestor.superview
+                }
+            }
+            func walk(_ view: UIView) {
+                for sub in view.subviews {
+                    let id = ObjectIdentifier(sub)
+                    if sub.bounds.width > 280, resting[id] == nil, sub.frame.origin.x > width - 120 {
+                        resting[id] = sub.frame.origin.x
+                    }
+                    if resting[id] != nil {
+                        sub.transform = CGAffineTransform(translationX: -reveal * travel, y: 0)
+                        sub.alpha = reveal > 0.001 ? 1 : 0
+                        if reveal > 0.001 { show(sub) }
+                        continue
+                    }
+                    walk(sub)
+                }
+            }
+            walk(host)
+            let navTravel = WriteLayout.navigatorWidth(canvasWidth: max(width - reveal * travel, 1)) + 24
+            func walkLeading(_ view: UIView) {
+                for sub in view.subviews {
+                    let id = ObjectIdentifier(sub)
+                    if resting[id] != nil { continue }
+                    if leading[id] == nil, sub.frame.origin.x < -8, sub.bounds.width > 160 {
+                        leading[id] = sub.frame.origin.x
+                    }
+                    if let rest = leading[id] {
+                        sub.transform = CGAffineTransform(translationX: navigator * max(-rest, navTravel), y: 0)
+                        sub.alpha = navigator > 0.001 ? 1 : 0
+                        if navigator > 0.001 { show(sub) }
+                        continue
+                    }
+                    walkLeading(sub)
+                }
+            }
+            walkLeading(host)
+            func find(_ name: String, in view: UIView) -> UIView? {
+                if view.accessibilityIdentifier == name { return view }
+                for sub in view.subviews {
+                    if let found = find(name, in: sub) { return found }
+                }
+                return nil
+            }
+            // History sits inside the panel, a panel-width to the right of the chat.
+            if let mark = find("write-mark-history", in: host), let piece = mark.superview {
+                let id = ObjectIdentifier(piece)
+                if resting[id] == nil { resting[id] = piece.frame.origin.x }
+                if let rest = resting[id] {
+                    piece.transform = CGAffineTransform(translationX: -history * rest, y: 0)
+                    piece.alpha = history > 0.001 ? 1 : 0
+                    if history > 0.001 { show(piece) }
+                }
+            }
+        }
+    }
+
+    func makeCoordinator() -> Ref { Ref() }
+
+    func makeUIViewController(context: Context) -> Host {
+        let controller = Host(rootView: layout)
+        controller.view.backgroundColor = .clear
+        controller.safeAreaRegions = []
+        context.coordinator.controller = controller
+        context.coordinator.layout = layout
+        let ref = context.coordinator
+        controller.onLayout = { [weak controller, weak ref] in
+            guard let controller, let ref, let layout = ref.layout else { return }
+            ref.place(host: controller.view, layout: layout)
+        }
+        ref.token = model.objectWillChange.sink { _ in
+            ref.push()
+        }
+        return controller
+    }
+
+    func updateUIViewController(_ controller: Host, context: Context) {
+        context.coordinator.controller = controller
+        context.coordinator.layout = layout
+        if !model.drawerDragging {
+            controller.rootView = layout
+        }
+    }
+
+    private var layout: FingerPanelLayout<Content> {
+        FingerPanelLayout(model: model, width: width, height: height, gap: gap, top: top, content: content)
     }
 }
 
-/// Paper, the canvas slot, the navigator drawer, and the shell's own chrome,
-/// clipped to four continuous display-radius corners.
-private struct WriteCanvasPanel<Canvas: View>: View {
+private struct FingerPanelLayout<Content: View>: View {
     @ObservedObject var model: WriteShellModel
-    let context: WriteSlotContext
-    let radius: CGFloat
-    let canvas: (WriteSlotContext) -> Canvas
+    var width: CGFloat
+    var height: CGFloat
+    var gap: CGFloat
+    var top: CGFloat
+    var content: (CGFloat) -> Content
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let navWidth = WriteLayout.navigatorWidth(canvasWidth: context.size.width)
-
-        let live = context.withLivePage(from: model)
+        let reveal = model.panelReveal
+        let history = model.historyReveal
+        let navigator = model.navigatorReveal
+        let R = YLDisplayCorner.radius
+        let panelWidth = WriteLayout.panelWidth(screenWidth: max(width, 1))
+        let travel = panelWidth + gap
+        let panelX = width - panelWidth - R + (1 - reveal) * travel
+        let shape = WriteAgentPanelShape(radius: R, gap: gap)
+        let navWidth = WriteLayout.navigatorWidth(canvasWidth: max(width - reveal * travel, 1))
+        let navTravel = navWidth + 24
         ZStack(alignment: .topLeading) {
-            shape.fill(WriteCanvasBackground.color(for: model.page))
-            canvas(live)
-                .frame(width: context.size.width, height: context.size.height)
+            content(history)
+                .background(WriteDrawerMark(name: "write-mark-panel"))
+                .frame(width: panelWidth, height: height)
+                .padding(.leading, R)
+                .frame(width: panelWidth + R, height: height, alignment: .topLeading)
+                .background {
+                    YLPageFillBackground()
+                        .frame(width: width, height: height)
+                        .offset(x: -panelX)
+                        .frame(width: panelWidth + R, height: height, alignment: .topLeading)
+                        .clipShape(shape)
+                }
+                .contentShape(shape)
+                .offset(x: panelX, y: -top)
+                .opacity(reveal > 0.001 ? 1 : 0)
+                .allowsHitTesting(reveal > 0.5)
 
-            let reveal = YLEdgeDrawer.clamp(model.navigatorReveal)
-            if reveal > 0 {
-                Color.black.opacity(0.08 * reveal)
-                    .contentShape(Rectangle())
-                    .onTapGesture { model.settleNavigator(open: false) }
-            }
-
-            WriteNavigatorView(model: model, topInset: context.headerRowTop)
+            Color.black.opacity(0.08 * min(navigator, 1))
+                .frame(width: max(width - reveal * travel, 0), height: height)
+                .onTapGesture { model.settleNavigator(open: false) }
+                .allowsHitTesting(navigator > 0.5)
+            WriteNavigatorView(model: model, topInset: top + WriteLayout.statusBarHeight + 59)
                 .frame(width: navWidth)
                 .padding(.vertical, 8)
-                .padding(.leading, 8 + context.safeArea.leading)
-                .offset(x: -(1 - model.navigatorReveal) * (navWidth + 24 + context.safeArea.leading))
-                .accessibilityHidden(!model.isNavigatorOpen)
+                .padding(.leading, 8)
+                .offset(x: -(1 - navigator) * navTravel, y: -top)
+                .opacity(navigator > 0.001 ? 1 : 0)
         }
-        .frame(width: context.size.width, height: context.size.height)
-        .clipShape(shape)
+        .animation(model.drawerDragging ? nil : YLEdgeDrawer.spring, value: reveal)
+        .animation(model.drawerDragging ? nil : YLEdgeDrawer.spring, value: history)
+        .animation(model.drawerDragging ? nil : YLEdgeDrawer.spring, value: navigator)
+        .frame(width: width, height: height, alignment: .topLeading)
     }
 }
 
