@@ -4,8 +4,9 @@ import UIKit
 /// a 23 pt shaded cylinder, a long cone, an ink-colored nib, and a 3 pt color band.
 /// Each image carries a light and a dark variant so the picker swaps them itself.
 enum WriteToolArt {
-    /// Tall enough that the tip lines up with the stock pen's; the picker crops the bottom.
-    static let size = CGSize(width: 36, height: 104)
+    /// PencilKit asks for at least 150 pt. Shorter art is scaled up in the squeeze palette and looks fat.
+    /// The tip stays at the top so it lines up with the stock pen's; the tray crops the bottom.
+    static let size = CGSize(width: 36, height: 156)
     private static let left: CGFloat = 6.5, right: CGFloat = 29.5, mid: CGFloat = 18
     private static let band = CGRect(x: 6.5, y: 51, width: 23, height: 3)
 

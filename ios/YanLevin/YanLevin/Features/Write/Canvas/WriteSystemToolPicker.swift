@@ -16,7 +16,7 @@ final class WriteSystemToolPicker: NSObject, PKToolPickerObserver {
     private(set) var tool: WriteTool = .pen
     /// The tool to hand the canvas.
     private(set) var inkTool: PKTool?
-    private(set) var agenticWidth: CGFloat = 2.5
+    private(set) var agenticWidth = PKInkingTool.InkType.pen.defaultWidth
 
     var onChange: (() -> Void)?
     var onRulerChange: ((Bool) -> Void)?
@@ -31,8 +31,12 @@ final class WriteSystemToolPicker: NSObject, PKToolPickerObserver {
         var agentic = PKToolPickerCustomItem.Configuration(identifier: Self.agenticID, name: "Agentic pen")
         agentic.defaultColor = agent
         agentic.allowsColorSelection = false
-        agentic.defaultWidth = 2.5
-        agentic.widthVariants = [1.5: Self.tip(width: 1.5), 2.5: Self.tip(width: 2.5), 4: Self.tip(width: 4)]
+        let penWidth = PKInkingTool.InkType.pen.defaultWidth
+        agentic.defaultWidth = penWidth
+        agentic.widthVariants = Dictionary(uniqueKeysWithValues: [0.6, 1, 1.6].map { (ratio: CGFloat) in
+            let width = penWidth * ratio
+            return (width, Self.tip(width: width, of: penWidth * 1.6))
+        })
         let etchDark = UIColor(BrandPalette.agentAccentDark)
         agentic.imageProvider = { item in WriteToolArt.agenticPen(ink: item.color, accentLight: agent, accentDark: etchDark) }
 
@@ -97,11 +101,14 @@ final class WriteSystemToolPicker: NSObject, PKToolPickerObserver {
         onChange?()
     }
 
-    private static func tip(width: CGFloat) -> UIImage {
-        let size = CGSize(width: 24, height: 24)
+    /// A dot sized against the widest variant, in the 32 pt square PencilKit asks for, so the
+    /// inline squeeze palette draws it at the same scale as the tray.
+    private static func tip(width: CGFloat, of widest: CGFloat) -> UIImage {
+        let size = CGSize(width: 32, height: 32)
+        let diameter = 4 + 20 * width / widest
         return UIGraphicsImageRenderer(size: size).image { _ in
             UIColor.black.setFill()
-            UIBezierPath(ovalIn: CGRect(x: 12 - width, y: 12 - width, width: width * 2, height: width * 2)).fill()
+            UIBezierPath(ovalIn: CGRect(x: (32 - diameter) / 2, y: (32 - diameter) / 2, width: diameter, height: diameter)).fill()
         }
     }
 }
