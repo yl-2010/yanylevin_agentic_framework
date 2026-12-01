@@ -1569,3 +1569,94 @@ describe("orchestrator mail metadata", () => {
     }
   });
 });
+
+describe("write chat headers", () => {
+  const pageId = "01JNK7Q8F3A2M6Y4C9D1E5B7H0";
+  const batchId = "01JNK8BATCH000000000000000";
+  const writeId = "write-session-0001-4000-8000-000000000001";
+  const homeId = "home-session-00001-4000-8000-000000000001";
+
+  it("keeps origin, page, batch, and grok-fast on rewrite", async () => {
+    const root = await mkdtemp(join(tmpdir(), "home-chat-write-"));
+    try {
+      await persistChatHistory({
+        root,
+        email: EMAIL,
+        sessionId: writeId,
+        title: "Torque diagram",
+        origin: "write",
+        writePage: pageId,
+        writeBatch: batchId,
+        modelLock: "grok-fast",
+        messages: [{ role: "user", content: "circle the force", at: "2026-11-30T18:00:00.000Z" }],
+      });
+      const text = await readFile(join(root, chatHistoryFileRel(EMAIL, writeId)), "utf8");
+      assert.match(text, /^origin: write$/m);
+      assert.match(text, new RegExp(`^writePage: ${pageId}$`, "m"));
+      assert.match(text, new RegExp(`^writeBatch: ${batchId}$`, "m"));
+      assert.match(text, /^modelLock: grok-fast$/m);
+      assert.match(text, /^visibility: showing$/m);
+      assert.doesNotMatch(text, /^workspace:/m);
+
+      await persistChatHistory({
+        root,
+        email: EMAIL,
+        sessionId: writeId,
+        messages: [
+          { role: "user", content: "circle the force", at: "2026-11-30T18:00:00.000Z" },
+          { role: "assistant", content: "typed next to the arrow", at: "2026-11-30T18:01:00.000Z" },
+        ],
+      });
+      const kept = await loadChatHistory({ root, email: EMAIL, sessionId: writeId });
+      assert.equal(kept?.origin, "write");
+      assert.equal(kept?.writePage, pageId);
+      assert.equal(kept?.writeBatch, batchId);
+      assert.equal(kept?.modelLock, "grok-fast");
+      assert.equal(kept?.visibility, "showing");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("filters origin=write and leaves the unfiltered list intact", async () => {
+    const root = await mkdtemp(join(tmpdir(), "home-chat-write-list-"));
+    try {
+      await persistChatHistory({
+        root,
+        email: EMAIL,
+        sessionId: writeId,
+        title: "Torque diagram",
+        origin: "write",
+        writePage: pageId,
+        writeBatch: batchId,
+        modelLock: "grok-fast",
+        messages: [{ role: "user", content: "circle the force", at: "2026-11-30T18:00:00.000Z" }],
+      });
+      await persistChatHistory({
+        root,
+        email: EMAIL,
+        sessionId: homeId,
+        title: "Calc homework",
+        messages: [{ role: "user", content: "due Friday", at: "2026-11-30T17:00:00.000Z" }],
+      });
+      const filtered = await listChatHistory({ root, email: EMAIL, origin: "write" });
+      assert.equal(filtered.length, 1);
+      assert.equal(filtered[0].sessionId, writeId);
+      assert.equal(filtered[0].origin, "write");
+      assert.equal(filtered[0].writePage, pageId);
+      assert.equal(filtered[0].writeBatch, batchId);
+      const all = await listChatHistory({ root, email: EMAIL });
+      assert.deepEqual(
+        all.map((row) => row.sessionId).sort(),
+        [homeId, writeId].sort()
+      );
+      const home = all.find((row) => row.sessionId === homeId);
+      assert.equal(home.origin, undefined);
+      assert.equal(home.writePage, undefined);
+      const ignored = await listChatHistory({ root, email: EMAIL, origin: "nope" });
+      assert.equal(ignored.length, 2);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});

@@ -47,6 +47,7 @@ import {
   restoreOwedChannelDelivery,
   claimChannelDelivery,
   handOffOwedChannel,
+  orchestratorMentionUnrouted,
   INTERRUPT_NOTE,
   systemPrompt,
   formatVisibleTranscript,
@@ -73,12 +74,16 @@ import {
   getAgentState,
   getActiveAgent,
   startAgent,
+  listAgentChats,
+  resumeAgent,
+  WRITE_MODEL_SPEC,
+  writeTurnModelLog,
   claimsChatFocus,
   installAgentSessionForTests,
   discardAgentSessionForTests,
   persistSessionHistoryForTests,
 } from "./personal-agent.js";
-import { persistChatHistory } from "./home-chat-history.js";
+import { parseChatHistoryMeta, persistChatHistory } from "./home-chat-history.js";
 import { chatHistoryAbsDir } from "./onedrive-projects.js";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -1272,6 +1277,43 @@ describe("ephemeral @agent chats", () => {
   });
 });
 
+describe("orchestrator mention routing", () => {
+  it("routes only an orchestrator mention the model never handed off", () => {
+    assert.equal(
+      orchestratorMentionUnrouted({
+        role: "orchestrator",
+        mentionRouted: false,
+        pendingMention: "From Alex on Teams:\n\n@agent where is the code",
+      }),
+      true
+    );
+    assert.equal(
+      orchestratorMentionUnrouted({
+        role: "orchestrator",
+        mentionRouted: true,
+        pendingMention: "@agent already sent",
+      }),
+      false
+    );
+    assert.equal(
+      orchestratorMentionUnrouted({
+        role: "orchestrator",
+        mentionRouted: false,
+        pendingMention: "   ",
+      }),
+      false
+    );
+    assert.equal(
+      orchestratorMentionUnrouted({
+        role: "subagent",
+        mentionRouted: false,
+        pendingMention: "@agent no",
+      }),
+      false
+    );
+  });
+});
+
 describe("Personal Agent turn mode", () => {
   it("queues while running and interrupts without a queue slot", () => {
     assert.deepEqual(resolveIncomingTurnMode("idle", false, 0), {
@@ -2147,6 +2189,172 @@ describe("voice scratch and focus", () => {
     } finally {
       discardAgentSessionForTests(voice.sessionId);
       discardAgentSessionForTests(web.sessionId);
+    }
+  });
+});
+
+describe("write sessions", () => {
+  const fakeAgent = { send() { throw new Error("write test should not send"); } };
+  const pageId = "01JNK7Q8F3A2M6Y4C9D1E5B7H0";
+  const batchId = "01JNK8BATCH000000000000000";
+  const notebookId = "01JNK7NOTEBOOK000000000000";
+  const sectionId = "01JNK7SECTION0000000000000";
+  const writeOpts = {
+    agent: fakeAgent,
+    workspace: "write",
+    origin: "write",
+    model: "write",
+    page: { notebookId, sectionId, pageId },
+    batchId,
+  };
+
+  it("pins Grok 4.7 high Fast when the turn has images", () => {
+    const pinned = guestTurnModelSpec(
+      { workspace: "write", origin: "write", modelLock: "grok-fast" },
+      true
+    );
+    assert.equal(pinned.id, WRITE_MODEL_SPEC.id);
+    assert.equal(pinned.id, "grok-4.7");
+    assert.equal(
+      pinned.params.find((p) => p.id === "reasoning_effort")?.value,
+      "high"
+    );
+    assert.equal(pinned.params.find((p) => p.id === "fast")?.value, "true");
+    assert.equal(
+      writeTurnModelLog(pinned, 2),
+      "[personal-agent] write turn model grok-4.7 context=256k reasoning_effort=high fast=true files=2"
+    );
+    const fromLock = guestTurnModelSpec({ modelLock: "grok-fast" }, true);
+    assert.equal(fromLock.params.find((p) => p.id === "fast")?.value, "true");
+    const attached = guestTurnModelSpec({}, true);
+    assert.equal(attached.params.find((p) => p.id === "fast")?.value, "false");
+  });
+
+  it("does not take the Chat tab focus", async () => {
+    const web = await startAgent(YAN, { agent: fakeAgent });
+    const write = await startAgent(YAN, writeOpts);
+    try {
+      assert.equal(getActiveAgent(YAN).sessionId, web.sessionId);
+      assert.equal(getActiveAgent(YAN, { workspace: "write" }).sessionId, write.sessionId);
+      assert.notEqual(write.sessionId, web.sessionId);
+      assert.equal(write.workspace, "write");
+      assert.equal(write.origin, "write");
+      assert.equal(write.writePage, pageId);
+      assert.equal(write.writeBatch, batchId);
+      assert.equal(write.notebookId, notebookId);
+      assert.equal(write.sectionId, sectionId);
+      assert.equal(write.modelLock, "grok-fast");
+      const state = await getAgentState(web.sessionId, YAN);
+      assert.equal(state.sessionId, web.sessionId);
+      const writeState = await getAgentState(write.sessionId, YAN);
+      assert.equal(writeState.origin, "write");
+      assert.equal(writeState.writePage, pageId);
+      assert.equal(writeState.writeBatch, batchId);
+      assert.equal(writeState.modelLock, "grok-fast");
+      await assert.rejects(
+        () => startAgent(PRASHAM, { agent: fakeAgent, workspace: "write", page: { pageId } }),
+        (err) => err.status === 403
+      );
+      assert.equal(getActiveAgent(YAN).sessionId, web.sessionId);
+    } finally {
+      discardAgentSessionForTests(write.sessionId);
+      discardAgentSessionForTests(web.sessionId);
+    }
+  });
+
+  it("writes origin, page, batch, and grok-fast into the chat file", async () => {
+    const root = await mkdtemp(join(tmpdir(), "write-session-history-"));
+    const sid = "write-live-00000000-4000-8000-000000000001";
+    installAgentSessionForTests(sid, {
+      email: YAN,
+      workspace: "write",
+      origin: "write",
+      writePage: pageId,
+      writeBatch: batchId,
+      modelLock: "grok-fast",
+      status: "idle",
+      messages: [stampMessage("user", "what is the torque here", null)],
+      turnQueue: [],
+      uploads: [],
+    });
+    try {
+      await persistSessionHistoryForTests(sid, { root });
+      const text = await readFile(
+        join(root, "home", YAN, ".chat-history", `${sid}.md`),
+        "utf8"
+      );
+      const meta = parseChatHistoryMeta(text);
+      assert.equal(meta.origin, "write");
+      assert.equal(meta.writePage, pageId);
+      assert.equal(meta.writeBatch, batchId);
+      assert.equal(meta.modelLock, "grok-fast");
+      assert.equal(meta.visibility, "showing");
+      assert.equal(meta.workspace, "");
+    } finally {
+      discardAgentSessionForTests(sid);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("lists only Write chats for origin=write and keeps the open Chat tab", async () => {
+    const root = await mkdtemp(join(tmpdir(), "write-session-list-"));
+    const writeId = "write-list-00000000-4000-8000-000000000001";
+    const homeId = "home-list-000000000-4000-8000-000000000001";
+    const web = await startAgent(YAN, { agent: fakeAgent });
+    try {
+      await persistChatHistory({
+        root,
+        email: YAN,
+        sessionId: writeId,
+        title: "Torque diagram",
+        origin: "write",
+        writePage: pageId,
+        writeBatch: batchId,
+        modelLock: "grok-fast",
+        messages: [{ role: "user", content: "circle the force", at: "2026-11-30T18:00:00.000Z" }],
+      });
+      await persistChatHistory({
+        root,
+        email: YAN,
+        sessionId: homeId,
+        title: "Calc homework",
+        messages: [{ role: "user", content: "due Friday", at: "2026-11-30T17:00:00.000Z" }],
+      });
+      const filtered = await listAgentChats(YAN, { origin: "write", root });
+      assert.equal(filtered.chats.length, 1);
+      assert.equal(filtered.chats[0].sessionId, writeId);
+      assert.equal(filtered.chats[0].origin, "write");
+      assert.equal(filtered.chats[0].writePage, pageId);
+      assert.equal(filtered.chats[0].writeBatch, batchId);
+      assert.equal(filtered.origin, "write");
+      assert.equal(filtered.sessionId, null);
+      const all = await listAgentChats(YAN, { root });
+      assert.deepEqual(
+        all.chats.map((row) => row.sessionId).sort(),
+        [homeId, writeId].sort()
+      );
+      assert.equal(all.sessionId, web.sessionId);
+      assert.equal(all.origin, undefined);
+      const home = all.chats.find((row) => row.sessionId === homeId);
+      assert.equal(home.origin, undefined);
+      const resumed = await resumeAgent(writeId, YAN, {
+        workspace: "write",
+        agent: fakeAgent,
+        root,
+      });
+      assert.equal(resumed.modelLock, "grok-fast");
+      assert.equal(resumed.writePage, pageId);
+      assert.equal(getActiveAgent(YAN).sessionId, web.sessionId);
+      assert.equal(getActiveAgent(YAN, { workspace: "write" }).sessionId, writeId);
+      const spec = guestTurnModelSpec(
+        { origin: resumed.origin, modelLock: resumed.modelLock, workspace: resumed.workspace },
+        true
+      );
+      assert.equal(spec.params.find((p) => p.id === "fast")?.value, "true");
+    } finally {
+      discardAgentSessionForTests(writeId);
+      discardAgentSessionForTests(web.sessionId);
+      await rm(root, { recursive: true, force: true });
     }
   });
 });

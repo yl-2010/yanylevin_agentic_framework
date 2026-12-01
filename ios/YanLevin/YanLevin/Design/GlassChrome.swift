@@ -307,6 +307,53 @@ extension View {
         }
     }
 
+    /// Liquid Glass in any `Shape` (the Write agent panel's concave flare).
+    /// Passive (default) masks the UIKit `UIGlassEffect` view, so large static
+    /// panels avoid SwiftUI `glassEffect`. `interactive` uses SwiftUI glass with
+    /// finger warp. Taps anywhere inside `shape` hit this view, and taps outside
+    /// it fall through, even inside the frame.
+    @ViewBuilder
+    func ylGlass<S: Shape>(
+        in shape: S,
+        interactive: Bool = false,
+        clear: Bool = false,
+        tint: Color? = nil
+    ) -> some View {
+        if #available(iOS 26, *) {
+            if interactive {
+                self
+                    .glassEffect(Self.ylGlass(tint: tint, interactive: true, clear: clear), in: shape)
+                    .contentShape(shape)
+            } else {
+                self
+                    .background {
+                        ZStack {
+                            NativeLiquidGlassView(interactive: false)
+                            if let tint {
+                                Rectangle().fill(tint)
+                            }
+                        }
+                        .clipShape(shape)
+                    }
+                    .contentShape(shape)
+            }
+        } else {
+            self
+                .background {
+                    ZStack {
+                        shape.fill(.ultraThinMaterial)
+                        if let tint {
+                            shape.fill(tint)
+                        }
+                    }
+                }
+                .overlay {
+                    shape.stroke(Color.white.opacity(0.22), lineWidth: 0.5)
+                }
+                .contentShape(shape)
+        }
+    }
+
     @available(iOS 26, *)
     private static func ylGlass(tint: Color?, interactive: Bool, clear: Bool = false) -> Glass {
         var glass: Glass = clear ? .clear : .regular

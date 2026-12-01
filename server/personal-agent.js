@@ -18,6 +18,7 @@ import {
   closeAgentBrowser,
   sessionMayUseBrowser,
 } from "./agent-browser.js";
+import { writeCanvasTools } from "./write-canvas-tools.js";
 import {
   jypeEmailForSlug,
   jypeGivenName,
@@ -42,7 +43,9 @@ import {
   patchChatHistoryEphemeral,
   persistChatHistory,
   resolveChatStarter,
+  sanitizeChatOrigin,
   sanitizeSessionId,
+  sanitizeWriteId,
   normalizeChatFiles,
   splitChatMessageFiles,
   safeChatFileName,
@@ -214,7 +217,13 @@ const PA_ERROR_REPLY =
  *   cursorAgentId?: string,
  *   parentSessionId?: string,
  *   mailScope?: ''|'family'|'open',
- *   modelLock?: ''|'composer'|'grok',
+ *   modelLock?: ''|'composer'|'grok'|'grok-fast',
+ *   origin?: ''|'write',
+ *   writePage?: string,
+ *   writeBatch?: string,
+ *   writeNotebook?: string,
+ *   writeSection?: string,
+ *   historyRoot?: string,
  *   orchestratorKey?: string,
  *   childSessionIds?: string[],
  *   lastMailFromSessionId?: string,
@@ -255,12 +264,39 @@ const ephemeralHideTimers = new Map();
 const sessions = new Map();
 registerVoiceSessions(sessions);
 
-/** Focused session id per user (the chat the UI last opened). Others may still run. */
+/** Focused session id per user and workspace. Chat, JYPE, and Write each keep their own. */
 /** @type {Map<string, string>} */
 const activeByEmail = new Map();
 
+/** Write tab focus bucket. Chat history files still live in the personal folder. */
+export const WRITE_WORKSPACE = "write";
+/** History modelLock that means WRITE_MODEL_SPEC, Fast included. */
+export const WRITE_MODEL_LOCK = "grok-fast";
+
+/**
+ * jype and write are separate focus keys. Anything else is the Chat tab.
+ * @param {unknown} raw
+ * @returns {'jype'|'write'|''}
+ */
+export function focusWorkspace(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  if (s === "jype" || s === WRITE_WORKSPACE) return s;
+  return "";
+}
+
 function sessionWorkspace(session) {
-  return normalizeJypeWorkspace(session?.workspace);
+  return focusWorkspace(session?.workspace);
+}
+
+/**
+ * A Write chat. Attachments do not move it off WRITE_MODEL_SPEC.
+ * @param {object|null|undefined} session
+ */
+export function isWriteSession(session) {
+  if (!session || typeof session !== "object") return false;
+  if (sanitizeChatOrigin(session.origin) === "write") return true;
+  if (session.modelLock === WRITE_MODEL_LOCK) return true;
+  return focusWorkspace(session.workspace) === WRITE_WORKSPACE;
 }
 
 export function usagePerson(session) {
@@ -282,8 +318,27 @@ export function usageKind(session, opts) {
 
 function focusKey(email, workspace) {
   const normalized = canonicalizeEmail(email);
-  const ws = normalizeJypeWorkspace(workspace);
+  const ws = focusWorkspace(workspace);
   return ws ? `${ws}:${normalized}` : normalized;
+}
+
+/** History files for Write stay in the personal folder. Only jype has its own. */
+function chatFileWorkspace(raw) {
+  return focusWorkspace(raw) === "jype" ? "jype" : "";
+}
+
+/**
+ * Which focus key a resume updates.
+ * A Write chat opened from the Chat tab takes the Chat key.
+ * The Write panel passes workspace write and leaves the Chat key alone.
+ * @param {unknown} callerWorkspace
+ * @param {unknown} liveWorkspace
+ */
+function resumeFocusTarget(callerWorkspace, liveWorkspace) {
+  const caller = focusWorkspace(callerWorkspace);
+  if (caller) return caller;
+  if (focusWorkspace(liveWorkspace) === "jype") return "jype";
+  return "";
 }
 
 function canUseAgent(email, workspace) {
@@ -402,6 +457,30 @@ export const VOICE_HARD_MODEL_SPEC = {
     { id: "fast", value: "true" },
   ],
 };
+
+/**
+ * Every agent started from Write. Same shape as VOICE_HARD_MODEL_SPEC.
+ * Stays pinned when the turn has image attachments. Not a "-fast" id.
+ */
+export const WRITE_MODEL_SPEC = {
+  id: "grok-4.7",
+  params: [
+    { id: "context", value: "256k" },
+    { id: "reasoning_effort", value: "high" },
+    { id: "fast", value: "true" },
+  ],
+};
+
+/**
+ * One worker-log line for a Write turn. Grep this for the model pin.
+ * @param {{ id?: string, params?: { id: string, value: string }[] }|null|undefined} model
+ * @param {number} fileCount
+ */
+export function writeTurnModelLog(model, fileCount) {
+  const params = (model?.params || []).map((p) => `${p.id}=${p.value}`);
+  const files = Number(fileCount) || 0;
+  return `[personal-agent] write turn model ${String(model?.id || "")} ${params.join(" ")} files=${files}`;
+}
 
 /**
  * SDK subagent Composer may start on a really hard spoken turn.
@@ -2008,6 +2087,38 @@ async function routeOrchestratorMention(sid, session, choice) {
 }
 
 /**
+ * The router did not hand this mention to a worker. Teams would stay quiet.
+ * @param {Session|null|undefined} session
+ */
+export function orchestratorMentionUnrouted(session) {
+  if (!session || session.role !== "orchestrator") return false;
+  if (session.mentionRouted) return false;
+  return Boolean(String(session.pendingMention || "").trim());
+}
+
+/**
+ * Start a worker when the model finished, errored, or was cancelled
+ * without start_subagent or message_agent. A newer mention has to call
+ * this before it replaces pendingMention, or the older one is dropped.
+ * @param {string} sid
+ * @param {Session} session
+ */
+async function ensureOrchestratorRouted(sid, session) {
+  if (!orchestratorMentionUnrouted(session)) return "";
+  console.warn("[personal-agent] orchestrator missed the route, starting a worker");
+  try {
+    const result = await routeOrchestratorMention(sid, session, { create: true });
+    if (session.mentionRouted !== true) {
+      console.error("[personal-agent] mention left unrouted", result);
+    }
+    return String(result || "");
+  } catch (err) {
+    console.error("[personal-agent] mention route", err);
+    return "";
+  }
+}
+
+/**
  * @param {string} sid
  * @param {Session} session
  */
@@ -2088,6 +2199,7 @@ function sessionCustomTools(sid, session) {
     ...openHomePageTool(sid, session),
     ...hideChatSoonTool(sid, session),
     ...(sessionMayUseBrowser(session) ? browserCustomTools(session) : {}),
+    ...(session.origin === "write" ? writeCanvasTools(sid, session) : {}),
   };
 }
 
@@ -2199,6 +2311,16 @@ function persistSessionHistory(sid, session) {
   opts.parentSession = session.parentSessionId || "";
   opts.mailScope = session.mailScope || "";
   opts.modelLock = session.modelLock || "";
+  if (session.origin) opts.origin = session.origin;
+  if (session.writePage) opts.writePage = session.writePage;
+  if (session.writeBatch) opts.writeBatch = session.writeBatch;
+  if (session.historyRoot) opts.root = session.historyRoot;
+  if (isWriteSession(session)) {
+    opts.workspace = "";
+    opts.origin = "write";
+    opts.modelLock = WRITE_MODEL_LOCK;
+    opts.visibility = "showing";
+  }
   opts.orchestratorKey = session.orchestratorKey || "";
   opts.children = Array.isArray(session.childSessionIds) ? session.childSessionIds : [];
   const channelOrigin = channelOriginRecord(session);
@@ -2216,8 +2338,9 @@ function persistSessionHistory(sid, session) {
         enqueueChatTitle({
           email: session.email,
           sessionId: sid,
-          workspace: sessionWorkspace(session),
+          workspace: isWriteSession(session) ? "" : sessionWorkspace(session),
           starter: session.starter || "",
+          ...(session.historyRoot ? { root: session.historyRoot } : {}),
         });
       }
     })
@@ -3788,6 +3911,12 @@ function mentionAgentCreateOpts(_guest, _workspace, _platform, forceGrok) {
 }
 
 function modelLockCreateOpts(modelLock) {
+  if (modelLock === WRITE_MODEL_LOCK) {
+    return {
+      model: copyModelSpec(WRITE_MODEL_SPEC),
+      fallbackModel: copyModelSpec(GUEST_GROK_SPEC),
+    };
+  }
   if (modelLock === "grok") {
     return {
       model: copyModelSpec(GUEST_GROK_SPEC),
@@ -3801,6 +3930,7 @@ function modelLockCreateOpts(modelLock) {
 }
 
 export function guestTurnModelSpec(session, hasSessionFiles) {
+  if (isWriteSession(session)) return copyModelSpec(WRITE_MODEL_SPEC);
   if (session.voiceMode) return copyModelSpec(VOICE_LIVE_MODEL_SPEC);
   if (session.modelLock === "grok") return copyModelSpec(GUEST_GROK_SPEC);
   if (session.modelLock === "composer") return copyModelSpec(GUEST_COMPOSER_SPEC);
@@ -3868,17 +3998,51 @@ async function createPersonalCursorAgent(opts = {}) {
 /**
  * @param {string} email
  */
+/**
+ * Notebook page a Write chat is about. Ids only. Names stay out of the header.
+ * @param {object|null|undefined} opts
+ */
+function writeTargetFromOpts(opts) {
+  const page = opts?.page && typeof opts.page === "object" ? opts.page : {};
+  return {
+    notebookId: sanitizeWriteId(page.notebookId || opts?.notebookId),
+    sectionId: sanitizeWriteId(page.sectionId || opts?.sectionId),
+    pageId: sanitizeWriteId(opts?.writePage || opts?.pageId || page.pageId),
+    batchId: sanitizeWriteId(opts?.writeBatch || opts?.batchId || page.batchId),
+  };
+}
+
+/**
+ * workspace write, origin write, or model "write" all start a Write chat.
+ * model "write" is that selector, not an SDK model id.
+ * @param {object|null|undefined} opts
+ */
+function wantsWriteAgent(opts) {
+  if (focusWorkspace(opts?.workspace) === WRITE_WORKSPACE) return true;
+  if (sanitizeChatOrigin(opts?.origin) === "write") return true;
+  return opts?.model === "write";
+}
+
 export async function startAgent(email, opts = {}) {
-  const workspace = normalizeJypeWorkspace(opts.workspace);
+  const write = wantsWriteAgent(opts);
+  const workspace = write ? WRITE_WORKSPACE : normalizeJypeWorkspace(opts.workspace);
   const normalized = canonicalizeEmail(email);
   if (!canUseAgent(normalized, workspace)) {
     const err = new Error("forbidden");
     err.status = 403;
     throw err;
   }
+  if (write && normalized !== YAN_EMAIL) {
+    const err = new Error("forbidden");
+    err.status = 403;
+    throw err;
+  }
 
+  const page = write ? writeTargetFromOpts(opts) : null;
   const createOpts = { ...opts };
-  if (opts.voice) {
+  if (write) {
+    createOpts.model = copyModelSpec(WRITE_MODEL_SPEC);
+  } else if (opts.voice) {
     Object.assign(createOpts, voiceCursorCreateOpts());
   } else if (workspace === "jype") {
     createOpts.model = opts.model || copyModelSpec(DEFAULT_MODEL_SPEC);
@@ -3931,10 +4095,36 @@ export async function startAgent(email, opts = {}) {
     guestCaller: null,
     ephemeralPinned: workspace === "jype",
     voiceMode: opts.voice === true,
+    ...(write
+      ? {
+          origin: "write",
+          writePage: page.pageId,
+          writeBatch: page.batchId,
+          writeNotebook: page.notebookId,
+          writeSection: page.sectionId,
+          modelLock: WRITE_MODEL_LOCK,
+        }
+      : {}),
   });
   if (!opts.skipFocus) activeByEmail.set(key, id);
 
-  return { sessionId: id, email: normalized, status: "idle", messages: [], workspace };
+  /** @type {Record<string, unknown>} */
+  const started = {
+    sessionId: id,
+    email: normalized,
+    status: "idle",
+    messages: [],
+    workspace,
+  };
+  if (write) {
+    started.origin = "write";
+    started.writePage = page.pageId;
+    started.writeBatch = page.batchId;
+    started.notebookId = page.notebookId;
+    started.sectionId = page.sectionId;
+    started.modelLock = WRITE_MODEL_LOCK;
+  }
+  return started;
 }
 
 /**
@@ -4194,6 +4384,7 @@ export async function startAgentFromWhatsAppMention(message) {
  */
 export async function listAgentChats(email, opts = {}) {
   const workspace = normalizeJypeWorkspace(opts.workspace);
+  const origin = sanitizeChatOrigin(opts.origin);
   const normalized = canonicalizeEmail(email);
   if (!canUseAgent(normalized, workspace)) {
     const err = new Error("forbidden");
@@ -4215,6 +4406,8 @@ export async function listAgentChats(email, opts = {}) {
     email: normalized,
     workingIds,
     workspace,
+    origin,
+    root: opts.root,
   });
   for (const row of chats) {
     if (
@@ -4225,15 +4418,20 @@ export async function listAgentChats(email, opts = {}) {
         email: normalized,
         sessionId: row.sessionId,
         workspace,
+        ...(opts.root ? { root: opts.root } : {}),
       });
     }
   }
-  return {
+  const focus = origin === "write" ? WRITE_WORKSPACE : workspace;
+  /** @type {Record<string, unknown>} */
+  const listed = {
     ok: true,
-    sessionId: activeByEmail.get(focusKey(normalized, workspace)) || null,
+    sessionId: activeByEmail.get(focusKey(normalized, focus)) || null,
     workspace,
     chats: applyChatWorkingStatus(chats, workingIds),
   };
+  if (origin) listed.origin = origin;
+  return listed;
 }
 
 /**
@@ -4275,9 +4473,11 @@ export async function markAgentChatRead(sessionId, email, opts = {}) {
  * @param {string} email
  */
 export async function resumeAgent(sessionId, email, opts = {}) {
-  const workspace = normalizeJypeWorkspace(opts.workspace);
+  const callerFocus = focusWorkspace(opts.workspace);
+  const fileWorkspace =
+    callerFocus === WRITE_WORKSPACE ? "" : normalizeJypeWorkspace(opts.workspace);
   const normalized = canonicalizeEmail(email);
-  if (!canUseAgent(normalized, workspace)) {
+  if (!canUseAgent(normalized, fileWorkspace)) {
     const err = new Error("forbidden");
     err.status = 403;
     throw err;
@@ -4297,27 +4497,27 @@ export async function resumeAgent(sessionId, email, opts = {}) {
       throw err;
     }
     live.lastUsedAt = Date.now();
-    activeByEmail.set(focusKey(normalized, workspace || sessionWorkspace(live)), sid);
-    if (!live.messages?.length) {
-      /* empty live session */
-    }
+    const focus = resumeFocusTarget(opts.workspace, live.workspace);
+    activeByEmail.set(focusKey(normalized, focus), sid);
+    const historyWorkspace = chatFileWorkspace(live.workspace || fileWorkspace);
     await markChatHistoryRead({
       email: normalized,
       sessionId: sid,
-      workspace: workspace || sessionWorkspace(live),
+      workspace: historyWorkspace,
+      root: opts.root,
     });
     enqueueChatTitle({
       email: normalized,
       sessionId: sid,
-      workspace: workspace || sessionWorkspace(live),
+      workspace: historyWorkspace,
+      ...(opts.root ? { root: opts.root } : {}),
     });
+    const liveWorkspace = sessionWorkspace(live);
     notifyHomeClients(normalized, "change", {
       source: "agent",
       sessionId: sid,
       status: live.status || "idle",
-      ...(workspace || sessionWorkspace(live)
-        ? { workspace: workspace || sessionWorkspace(live) }
-        : {}),
+      ...(liveWorkspace ? { workspace: liveWorkspace } : {}),
     });
     return {
       ok: true,
@@ -4325,13 +4525,23 @@ export async function resumeAgent(sessionId, email, opts = {}) {
       status: live.status || "idle",
       messages: snapshotMessages(live),
       queueLength: queuedTurnCount(live),
+      ...(isWriteSession(live)
+        ? {
+            origin: "write",
+            workspace: WRITE_WORKSPACE,
+            writePage: live.writePage || "",
+            writeBatch: live.writeBatch || "",
+            modelLock: WRITE_MODEL_LOCK,
+          }
+        : {}),
     };
   }
 
   const loaded = await loadChatHistory({
     email: normalized,
     sessionId: sid,
-    workspace,
+    workspace: fileWorkspace,
+    root: opts.root,
   });
   if (!loaded) {
     const err = new Error("session not found");
@@ -4339,25 +4549,36 @@ export async function resumeAgent(sessionId, email, opts = {}) {
     throw err;
   }
 
-  const priorId = activeByEmail.get(focusKey(normalized, workspace));
+  const loadedIsWrite =
+    sanitizeChatOrigin(loaded.origin) === "write" ||
+    loaded.modelLock === WRITE_MODEL_LOCK;
+  const sessionWs = loadedIsWrite ? WRITE_WORKSPACE : fileWorkspace;
+  const focus = resumeFocusTarget(opts.workspace, null);
+  const priorId = activeByEmail.get(focusKey(normalized, focus));
   if (priorId && priorId !== sid) {
     await releaseFocusFrom(priorId);
   }
 
-  const agent = await createPersonalCursorAgent(
-    workspace === "jype" ? { model: copyModelSpec(DEFAULT_MODEL_SPEC) } : {}
-  );
+  const agent =
+    opts.agent ||
+    (await createPersonalCursorAgent(
+      sessionWs === "jype"
+        ? { model: copyModelSpec(DEFAULT_MODEL_SPEC) }
+        : loadedIsWrite
+          ? modelLockCreateOpts(WRITE_MODEL_LOCK)
+          : {}
+    ));
   /** @type {ChatMessage[]} */
   const messages = (loaded.messages || []).map((m) => messageFromHistory(m));
 
-  const uploadRoot = chatUploadDir(normalized, workspace, sid);
+  const uploadRoot = chatUploadDir(normalized, sessionWs, sid);
 
   sessions.set(sid, {
     agent,
     email: normalized,
-    workspace,
+    workspace: sessionWs,
     starter: resolveChatStarter({
-      workspace,
+      workspace: sessionWs,
       email: normalized,
       starter: loaded.starter,
       firstUserMessage: messages.find((m) => m.role === "user")?.content,
@@ -4379,7 +4600,12 @@ export async function resumeAgent(sessionId, email, opts = {}) {
     whatsappOrigin: null,
     whatsappDeliverFinal: false,
     guestCaller: null,
-    ephemeralPinned: workspace === "jype" ? true : !loaded.ephemeral,
+    ephemeralPinned: sessionWs === "jype" ? true : !loaded.ephemeral,
+    modelLock: loadedIsWrite ? WRITE_MODEL_LOCK : loaded.modelLock || "",
+    origin: loadedIsWrite ? "write" : "",
+    writePage: loaded.writePage || "",
+    writeBatch: loaded.writeBatch || "",
+    ...(opts.root ? { historyRoot: opts.root } : {}),
   });
   if (loaded.scheduled) {
     const record = await readFutureAgent(sid);
@@ -4392,20 +4618,31 @@ export async function resumeAgent(sessionId, email, opts = {}) {
       resumed.forceGrok = true;
     }
   }
-  activeByEmail.set(focusKey(normalized, workspace), sid);
-  await markChatHistoryRead({ email: normalized, sessionId: sid, workspace });
+  activeByEmail.set(focusKey(normalized, focus), sid);
+  const historyWorkspace = chatFileWorkspace(sessionWs);
+  await markChatHistoryRead({
+    email: normalized,
+    sessionId: sid,
+    workspace: historyWorkspace,
+    root: opts.root,
+  });
   const firstUser =
     loaded.messages?.find((m) => m.role === "user")?.content ||
     loaded.preview ||
     "";
   if (!loaded.title || isStubChatTitle(loaded.title, firstUser)) {
-    enqueueChatTitle({ email: normalized, sessionId: sid, workspace });
+    enqueueChatTitle({
+      email: normalized,
+      sessionId: sid,
+      workspace: historyWorkspace,
+      ...(opts.root ? { root: opts.root } : {}),
+    });
   }
   notifyHomeClients(normalized, "change", {
     source: "agent",
     sessionId: sid,
     status: "idle",
-    ...(workspace ? { workspace } : {}),
+    ...(sessionWs ? { workspace: sessionWs } : {}),
   });
   return {
     ok: true,
@@ -4413,6 +4650,15 @@ export async function resumeAgent(sessionId, email, opts = {}) {
     status: "idle",
     messages: snapshotMessages(sessions.get(sid)),
     queueLength: 0,
+    ...(loadedIsWrite
+      ? {
+          origin: "write",
+          workspace: WRITE_WORKSPACE,
+          writePage: loaded.writePage || "",
+          writeBatch: loaded.writeBatch || "",
+          modelLock: WRITE_MODEL_LOCK,
+        }
+      : {}),
   };
 }
 
@@ -4683,6 +4929,7 @@ async function executeAgentTurn(sid, session, opts) {
       if (opts.voiceUtteranceId) onVoiceUtteranceDropped(sid, opts.voiceUtteranceId);
       return;
     }
+    await ensureOrchestratorRouted(sid, session);
     if (opts.voiceUtteranceId) {
       onVoiceGrokFinished({
         sessionId: sid,
@@ -4747,6 +4994,7 @@ async function executeAgentTurn(sid, session, opts) {
     }
     console.error("[personal-agent] run", err);
     if (!sessions.has(sid) || sessions.get(sid) !== session) return;
+    await ensureOrchestratorRouted(sid, session);
     session.lastSentContext = null;
     if (opts.scheduledKickoff) {
       session.scheduledStatus = "failed";
@@ -4849,7 +5097,7 @@ export async function messageAgent(
   let session = sessions.get(sid);
   if (!session) {
     session = await hydrateAgentSession(sid, normalized, {
-      workspace: normalizeJypeWorkspace(uiContext?.workspace),
+      workspace: focusWorkspace(uiContext?.workspace) || normalizeJypeWorkspace(uiContext?.workspace),
     });
   }
   if (!session) {
@@ -4871,6 +5119,7 @@ export async function messageAgent(
     session.pendingMention = "";
     session.mentionRouted = true;
   } else if (session.role === "orchestrator" && !mentionForward) {
+    await ensureOrchestratorRouted(sid, session);
     session.pendingMention = text;
     const forwarded = String(opts?.mentionForwardText || "").trim();
     session.pendingForward = forwarded || text;
@@ -4948,6 +5197,9 @@ export async function messageAgent(
   } catch (err) {
     if (claimedIdleSlot || interrupting) session.status = "idle";
     throw err;
+  }
+  if (isWriteSession(session)) {
+    console.log(writeTurnModelLog(model, sessionFiles.length));
   }
 
   const orchestrator = session.role === "orchestrator";
@@ -5309,7 +5561,8 @@ async function hydrateAgentSession(sid, email, opts = {}) {
   const normalized = canonicalizeEmail(email);
   const live = sessions.get(sid);
   if (live) return live;
-  const hinted = normalizeJypeWorkspace(opts.workspace);
+  const hintedFocus = focusWorkspace(opts.workspace);
+  const hinted = hintedFocus === WRITE_WORKSPACE ? "" : normalizeJypeWorkspace(opts.workspace);
   /** @type {string[]} */
   const workspaces = [];
   if (hinted) workspaces.push(hinted);
@@ -5328,7 +5581,12 @@ async function hydrateAgentSession(sid, email, opts = {}) {
   if (!loaded) return null;
   const again = sessions.get(sid);
   if (again) return again;
-  const workspace = normalizeJypeWorkspace(loaded.workspace || hinted);
+  const loadedIsWrite =
+    sanitizeChatOrigin(loaded.origin) === "write" ||
+    loaded.modelLock === WRITE_MODEL_LOCK;
+  const workspace = loadedIsWrite
+    ? WRITE_WORKSPACE
+    : normalizeJypeWorkspace(loaded.workspace || hinted);
   const messages = (loaded.messages || []).map((m) => messageFromHistory(m));
   const role = loaded.role || "";
   let lastMailFromSessionId = "";
@@ -5375,7 +5633,10 @@ async function hydrateAgentSession(sid, email, opts = {}) {
     cursorAgentId: loaded.cursorAgent || "",
     parentSessionId: loaded.parentSession || "",
     mailScope: loaded.mailScope || "open",
-    modelLock: loaded.modelLock || "",
+    modelLock: loadedIsWrite ? WRITE_MODEL_LOCK : loaded.modelLock || "",
+    origin: loadedIsWrite ? "write" : "",
+    writePage: loaded.writePage || "",
+    writeBatch: loaded.writeBatch || "",
     orchestratorKey: loaded.orchestratorKey || "",
     relayOrigin: loaded.relayOrigin || null,
     childSessionIds: Array.isArray(loaded.children) ? [...loaded.children] : [],
@@ -5458,6 +5719,15 @@ export async function getAgentState(sessionId, email, opts = {}) {
   }
   const navigate = sessionNavigatePayload(session);
   if (navigate) out.navigate = navigate;
+  if (isWriteSession(session)) {
+    out.origin = "write";
+    out.workspace = WRITE_WORKSPACE;
+    out.modelLock = WRITE_MODEL_LOCK;
+    if (session.writePage) out.writePage = session.writePage;
+    if (session.writeBatch) out.writeBatch = session.writeBatch;
+    if (session.writeNotebook) out.notebookId = session.writeNotebook;
+    if (session.writeSection) out.sectionId = session.writeSection;
+  }
   return out;
 }
 
@@ -5465,14 +5735,15 @@ export async function getAgentState(sessionId, email, opts = {}) {
  * @param {string} email
  */
 export function getActiveAgent(email, opts = {}) {
-  const workspace = normalizeJypeWorkspace(opts.workspace);
+  const focus = focusWorkspace(opts.workspace);
+  const accessWorkspace = focus === WRITE_WORKSPACE ? "" : focus;
   const normalized = canonicalizeEmail(email);
-  if (!canUseAgent(normalized, workspace)) {
+  if (!canUseAgent(normalized, accessWorkspace)) {
     const err = new Error("forbidden");
     err.status = 403;
     throw err;
   }
-  const key = focusKey(normalized, workspace);
+  const key = focusKey(normalized, focus);
   const sid = activeByEmail.get(key) || null;
   if (!sid) {
     return { ok: true, sessionId: null, status: null, messages: [] };
@@ -6041,9 +6312,10 @@ export function discardAgentSessionForTests(id) {
 }
 
 /** @param {string} sid */
-export function persistSessionHistoryForTests(sid) {
+export function persistSessionHistoryForTests(sid, opts = {}) {
   const session = sessions.get(sid);
   if (!session) throw new Error("session missing");
+  if (opts.root) session.historyRoot = opts.root;
   return persistSessionHistory(sid, session);
 }
 

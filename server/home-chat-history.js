@@ -544,14 +544,37 @@ function sanitizeMailScope(raw) {
 }
 
 /**
- * composer or grok. Anything else is omitted.
+ * composer, grok, or grok-fast. Anything else is omitted.
+ * grok-fast is a Write chat. Resume keeps Grok 4.7, high, Fast on.
  * @param {unknown} raw
- * @returns {'composer'|'grok'|''}
+ * @returns {'composer'|'grok'|'grok-fast'|''}
  */
 function sanitizeModelLock(raw) {
   const s = String(raw || "").trim().toLowerCase();
-  if (s === "composer" || s === "grok") return s;
+  if (s === "composer" || s === "grok" || s === "grok-fast") return s;
   return "";
+}
+
+/**
+ * Write chats are the only origin stored on the history file.
+ * Channel delivery uses channelOrigin, not this line.
+ * @param {unknown} raw
+ * @returns {'write'|''}
+ */
+export function sanitizeChatOrigin(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  return s === "write" ? "write" : "";
+}
+
+/**
+ * Notebook, section, page, and batch ids. One token, no spaces.
+ * @param {unknown} raw
+ * @returns {string}
+ */
+export function sanitizeWriteId(raw) {
+  const s = String(raw || "").trim();
+  if (!/^[A-Za-z0-9_-]{8,80}$/.test(s)) return "";
+  return s;
 }
 
 /**
@@ -776,6 +799,12 @@ export function formatChatHistoryMarkdown(opts) {
   if (workspace) lines.push(`workspace: ${workspace}`);
   const starter = String(opts?.starter || "").trim();
   if (starter) lines.push(`starter: ${starter}`);
+  const origin = sanitizeChatOrigin(opts?.origin);
+  const writePage = sanitizeWriteId(opts?.writePage);
+  const writeBatch = sanitizeWriteId(opts?.writeBatch);
+  if (origin) lines.push(`origin: ${origin}`);
+  if (writePage) lines.push(`writePage: ${writePage}`);
+  if (writeBatch) lines.push(`writeBatch: ${writeBatch}`);
   lines.push(`visibility: ${visibility}`);
   if (ephemeral) {
     lines.push("ephemeral: true");
@@ -855,7 +884,10 @@ export function formatChatHistoryMarkdown(opts) {
  *   cursorAgent: string,
  *   parentSession: string,
  *   mailScope: ''|'family'|'open',
- *   modelLock: ''|'composer'|'grok',
+ *   modelLock: ''|'composer'|'grok'|'grok-fast',
+ *   origin: ''|'write',
+ *   writePage: string,
+ *   writeBatch: string,
  *   orchestratorKey: string,
  *   children: string[],
  * }}
@@ -904,6 +936,9 @@ export function parseChatHistoryMeta(markdown) {
     parentSession: sanitizeSessionId(field("parentSession")),
     mailScope: sanitizeMailScope(field("mailScope")),
     modelLock: sanitizeModelLock(field("modelLock")),
+    origin: sanitizeChatOrigin(field("origin")),
+    writePage: sanitizeWriteId(field("writePage")),
+    writeBatch: sanitizeWriteId(field("writeBatch")),
     orchestratorKey: sanitizeOrchestratorKey(rest("orchestratorKey")),
     relayOrigin: sanitizeRelayOrigin(rest("relay")),
     channelOrigin: sanitizeChannelOrigin(rest("channelOrigin")),
@@ -1302,6 +1337,9 @@ export async function persistChatHistory(opts) {
   let parentSession = provided("parentSession") ? sanitizeSessionId(opts.parentSession) : null;
   let mailScope = provided("mailScope") ? sanitizeMailScope(opts.mailScope) : null;
   let modelLock = provided("modelLock") ? sanitizeModelLock(opts.modelLock) : null;
+  let origin = provided("origin") ? sanitizeChatOrigin(opts.origin) : null;
+  let writePage = provided("writePage") ? sanitizeWriteId(opts.writePage) : null;
+  let writeBatch = provided("writeBatch") ? sanitizeWriteId(opts.writeBatch) : null;
   let orchestratorKey = provided("orchestratorKey")
     ? sanitizeOrchestratorKey(opts.orchestratorKey)
     : null;
@@ -1328,6 +1366,9 @@ export async function persistChatHistory(opts) {
     if (parentSession == null) parentSession = meta.parentSession;
     if (mailScope == null) mailScope = meta.mailScope;
     if (modelLock == null) modelLock = meta.modelLock;
+    if (origin == null) origin = meta.origin;
+    if (writePage == null) writePage = meta.writePage;
+    if (writeBatch == null) writeBatch = meta.writeBatch;
     if (orchestratorKey == null) orchestratorKey = meta.orchestratorKey;
     if (children == null) children = meta.children;
     if (!provided("relayOrigin")) relayOrigin = meta.relayOrigin;
@@ -1340,6 +1381,9 @@ export async function persistChatHistory(opts) {
   if (parentSession == null) parentSession = "";
   if (mailScope == null) mailScope = "";
   if (modelLock == null) modelLock = "";
+  if (origin == null) origin = "";
+  if (writePage == null) writePage = "";
+  if (writeBatch == null) writeBatch = "";
   if (orchestratorKey == null) orchestratorKey = "";
   if (children == null) children = [];
   const firstUser =
@@ -1414,6 +1458,9 @@ export async function persistChatHistory(opts) {
     parentSession,
     mailScope,
     modelLock,
+    origin,
+    writePage,
+    writeBatch,
     orchestratorKey,
     relayOrigin,
     channelOrigin,
@@ -1704,7 +1751,10 @@ export async function patchChatHistoryScheduled(opts) {
  *   cursorAgent: string,
  *   parentSession: string,
  *   mailScope: ''|'family'|'open',
- *   modelLock: ''|'composer'|'grok',
+ *   modelLock: ''|'composer'|'grok'|'grok-fast',
+ *   origin: ''|'write',
+ *   writePage: string,
+ *   writeBatch: string,
  *   orchestratorKey: string,
  *   children: string[],
  * }|null>}
@@ -1743,6 +1793,9 @@ export async function loadChatHistory(opts) {
     parentSession: meta.parentSession,
     mailScope: meta.mailScope,
     modelLock: meta.modelLock,
+    origin: meta.origin,
+    writePage: meta.writePage,
+    writeBatch: meta.writeBatch,
     orchestratorKey: meta.orchestratorKey,
     relayOrigin: meta.relayOrigin,
     channelOrigin: meta.channelOrigin,
@@ -1949,6 +2002,9 @@ async function readChatHistoryRows(opts) {
         started: meta.started,
         starter: meta.starter,
         workspace: meta.workspace || normalizeJypeWorkspace(opts?.workspace),
+        origin: meta.origin || "",
+        writePage: meta.writePage || "",
+        writeBatch: meta.writeBatch || "",
         role: meta.role || "",
         parentSession: meta.parentSession || "",
         mtimeMs: file.mtimeMs,
@@ -2061,6 +2117,7 @@ export async function listRecentChatHistory(opts) {
  */
 export async function listChatHistory(opts) {
   const limit = Math.max(1, Math.min(LIST_MAX, Number(opts?.limit) || LIST_MAX));
+  const originFilter = sanitizeChatOrigin(opts?.origin);
   const rows = await readChatHistoryRows(opts);
   const lastRead = await loadChatLastReadMap(opts);
   const now = opts?.now instanceof Date ? opts.now : new Date();
@@ -2071,15 +2128,23 @@ export async function listChatHistory(opts) {
   return rows
     .filter((row) => row.visibility !== "hidden")
     .filter((row) => !chatHistoryIsEphemeralHidden(row, now, workingIds))
+    .filter((row) => !originFilter || row.origin === originFilter)
     .slice(0, limit)
-    .map(({ sessionId, title, updated, preview, started }) => ({
-      sessionId,
-      title,
-      updated,
-      preview,
-      started,
-      unread: chatHistoryIsUnread(updated, lastRead[sessionId]),
-    }));
+    .map((row) => {
+      /** @type {Record<string, unknown>} */
+      const item = {
+        sessionId: row.sessionId,
+        title: row.title,
+        updated: row.updated,
+        preview: row.preview,
+        started: row.started,
+        unread: chatHistoryIsUnread(row.updated, lastRead[row.sessionId]),
+      };
+      if (row.origin) item.origin = row.origin;
+      if (row.writePage) item.writePage = row.writePage;
+      if (row.writeBatch) item.writeBatch = row.writeBatch;
+      return item;
+    });
 }
 
 /**

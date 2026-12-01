@@ -45,10 +45,13 @@
   },
   "dependencies": {
     "@cursor/sdk": "^1.0.26",
+    "@napi-rs/canvas": "1.2.1",
     "@typesafe-ai/sdk": "^0.6.0",
     "cors": "^2.8.5",
     "express": "^4.21.2",
     "jose": "^6.1.0",
+    "pdfjs-dist": "6.5.438",
+    "perfect-freehand": "1.2.3",
     "playwright-core": "^1.62.1"
   },
   "engines": {

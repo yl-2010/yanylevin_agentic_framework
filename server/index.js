@@ -119,6 +119,7 @@ import {
   stopFitnessAgent,
 } from "./fitness-agent.js";
 import { attachStudyRoutes } from "./study.js";
+import { attachWriteRoutes } from "./notebooks/routes.js";
 import { readQuizAttempt, saveQuizAttempt } from "./quiz-attempts.js";
 import {
   attachChatDraftRoutes,
@@ -743,10 +744,12 @@ async function postAgentMessage(req, workspace = "") {
 async function listAgentChatsWithDrafts(email, opts = {}) {
   const result = await listAgentChats(email, opts);
   let drafts = [];
-  try {
-    drafts = await listDrafts(chatDraftsRoot(email, opts.workspace));
-  } catch (err) {
-    console.error("[agent/chats] drafts", err);
+  if (!opts.origin) {
+    try {
+      drafts = await listDrafts(chatDraftsRoot(email, opts.workspace));
+    } catch (err) {
+      console.error("[agent/chats] drafts", err);
+    }
   }
   return { ...result, drafts };
 }
@@ -1079,9 +1082,19 @@ app.get("/api/home/events", requireHomeUser, (req, res) => {
   }
 });
 
+/** The iPad Write panel sends `{ workspace: "write", origin: "write" }`. */
+function writeAgentBody(body) {
+  const ws = String(body?.workspace || "").trim().toLowerCase();
+  const origin = String(body?.origin || "").trim().toLowerCase();
+  return ws === "write" || origin === "write";
+}
+
 app.post("/api/home/agent/start", requireHomeUser, async (req, res) => {
   try {
-    const result = await startAgent(req.user.email);
+    const result = await startAgent(
+      req.user.email,
+      writeAgentBody(req.body) ? { workspace: "write", origin: "write", model: "write" } : {}
+    );
     res.setHeader("Cache-Control", "no-store");
     res.json({ ok: true, ...result });
   } catch (err) {
@@ -1302,7 +1315,11 @@ app.get("/api/home/agent/running", requireHomeUser, async (req, res) => {
 
 app.get("/api/home/agent/chats", requireHomeUser, async (req, res) => {
   try {
-    const result = await listAgentChatsWithDrafts(req.user.email);
+    const origin = String(req.query?.origin || "").trim().toLowerCase();
+    const result = await listAgentChatsWithDrafts(
+      req.user.email,
+      origin === "write" ? { origin } : {}
+    );
     res.setHeader("Cache-Control", "no-store");
     res.json(result);
   } catch (err) {
@@ -1316,7 +1333,11 @@ app.get("/api/home/agent/chats", requireHomeUser, async (req, res) => {
 
 app.post("/api/home/agent/resume", requireHomeUser, async (req, res) => {
   try {
-    const result = await resumeAgent(req.body?.sessionId, req.user.email);
+    const result = await resumeAgent(
+      req.body?.sessionId,
+      req.user.email,
+      writeAgentBody(req.body) ? { workspace: "write" } : {}
+    );
     res.setHeader("Cache-Control", "no-store");
     res.json({ ok: true, ...result });
   } catch (err) {
@@ -1851,6 +1872,7 @@ app.post("/api/fitness/agent/stop", requireFitnessUser, async (req, res) => {
 });
 
 attachStudyRoutes(app);
+attachWriteRoutes(app, { startAgent, messageAgent });
 
 app.use((_req, res) => {
   res.status(404).json({ ok: false, error: "not found" });

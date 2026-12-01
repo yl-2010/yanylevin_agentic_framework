@@ -6,27 +6,42 @@ enum RootTab: Hashable {
     case chat
     case education
     case voice
+    /// iPad only, in Voice's slot. Guest iPads keep Voice (their sign-in screen).
+    case write
 
     static func defaultTab(fullAccess: Bool) -> RootTab {
         fullAccess ? .chat : .home
     }
 
+    /// Write is Yan only in v1, on iPad. Everyone else keeps Voice there,
+    /// except signed-out iPads while `WriteGuestTestAccess` is on.
+    static func showsWrite(fullAccess: Bool, email: String?) -> Bool {
+        guard AdaptiveLayout.isPad else { return false }
+        if fullAccess {
+            return false
+        }
+        return WriteGuestTestAccess.enabled
+    }
+
     /// iOS 27 TabView crashes if selection points at a tab that is not in the
     /// current set (Apple 164516837). Signed-in chrome has no portfolio Home.
-    /// Guests have no Fitness or Education. Voice is in both sets.
-    static func clamped(_ tab: RootTab, fullAccess: Bool) -> RootTab {
+    /// Guests have no Fitness or Education. Write and Voice share one slot, so
+    /// each maps to the other when its tab is not shown.
+    static func clamped(_ tab: RootTab, fullAccess: Bool, write: Bool = false) -> RootTab {
+        if write, tab == .voice { return .write }
+        if !write, tab == .write { return .voice }
         if fullAccess {
             switch tab {
             case .home:
                 return .chat
-            case .fitness, .education, .voice, .chat:
+            case .fitness, .education, .voice, .write, .chat:
                 return tab
             }
         }
         switch tab {
         case .fitness, .education:
             return .home
-        case .home, .voice, .chat:
+        case .home, .voice, .write, .chat:
             return tab
         }
     }
@@ -252,6 +267,24 @@ struct RootTabView: View {
         return "Home"
     }
 
+    private var fullAccess: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        if SimulatorPreview.forcesFullAccess { return true }
+        #endif
+        return auth.hasFullAccess
+    }
+
+    private var showsWrite: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        if SimulatorPreview.forcesFullAccess { return AdaptiveLayout.isPad }
+        #endif
+        return RootTab.showsWrite(fullAccess: auth.hasFullAccess, email: auth.session?.email)
+    }
+
+    private var tabSetID: String {
+        (fullAccess ? "tabs-full" : "tabs-guest") + (showsWrite ? "-write" : "")
+    }
+
     var body: some View {
         Group {
             if AdaptiveLayout.isPhone {
@@ -265,7 +298,7 @@ struct RootTabView: View {
         // Rebuild when the tab set changes so iOS 27 cannot keep a
         // sidebar/split selection that is no longer in the tree
         // (Apple 164516837).
-        .id(auth.hasFullAccess ? "tabs-full" : "tabs-guest")
+        .id(tabSetID)
         .environment(\.ylPalette, chromePalette)
         .background {
             TabReselectObserver {
@@ -280,7 +313,14 @@ struct RootTabView: View {
         .background(YLTheme.pageFill(colorScheme, palette: chromePalette).ignoresSafeArea())
         // Keyboard avoidance is owned by `ylKeyboardAccessory` (UIKit guide pin).
         .ignoresSafeArea(.keyboard, edges: .bottom)
-        .onAppear { applyAuthorizedDefaultIfNeeded() }
+        .onAppear {
+            #if DEBUG && targetEnvironment(simulator)
+            if let tab = SimulatorPreview.initialTab { nav.selectedTab = tab }
+            SimulatorPreview.applyOrientation()
+            #endif
+            applyAuthorizedDefaultIfNeeded()
+            syncWriteSlot()
+        }
         .onChange(of: auth.hasFullAccess) { _, full in
             nav.adoptAccess(fullAccess: full)
             if full {
@@ -288,13 +328,23 @@ struct RootTabView: View {
             } else {
                 didApplyAuthorizedDefault = false
             }
+            syncWriteSlot()
+        }
+        .onChange(of: showsWrite) { _, _ in syncWriteSlot() }
+    }
+
+    /// Keep `nav.selectedTab` naming the tab on screen when Voice and Write swap.
+    private func syncWriteSlot() {
+        let tab = RootTab.clamped(nav.selectedTab, fullAccess: fullAccess, write: showsWrite)
+        if tab != nav.selectedTab, tab == .write || tab == .voice {
+            nav.selectedTab = tab
         }
     }
 
     /// Never hand TabView a tag that is missing from this auth state's tabs.
     private var tabSelection: Binding<RootTab> {
         Binding(
-            get: { RootTab.clamped(nav.selectedTab, fullAccess: auth.hasFullAccess) },
+            get: { RootTab.clamped(nav.selectedTab, fullAccess: fullAccess, write: showsWrite) },
             set: { newTab in
                 // Coming back from another tab is a tap on the Home icon.
                 // A re-tap of the selected Home tab goes through TabReselectObserver.
@@ -310,7 +360,7 @@ struct RootTabView: View {
     /// it sits in its own circle on the trailing edge. Home keeps the house icon.
     private var phoneTabView: some View {
         TabView(selection: tabSelection) {
-            if auth.hasFullAccess {
+            if fullAccess {
                 Tab("Fitness", systemImage: "dumbbell.fill", value: RootTab.fitness) {
                     GymView()
                 }
@@ -351,24 +401,37 @@ struct RootTabView: View {
 
     /// Same order as the phone, without the prominent Chat circle. iPad uses the
     /// compact top tab bar. The giant sidebar stays available via the toggle.
+    /// Yan's iPad has Write in Voice's slot.
     private var padTabView: some View {
         TabView(selection: tabSelection) {
-            if auth.hasFullAccess {
+            if fullAccess {
                 Tab("Fitness", systemImage: "dumbbell.fill", value: RootTab.fitness) {
                     GymView()
                 }
                 Tab(educationTabTitle, systemImage: "house.fill", value: RootTab.education) {
                     EducationView()
                 }
-                Tab("Voice", systemImage: "waveform", value: RootTab.voice) {
-                    VoiceView()
+                if showsWrite {
+                    Tab("Write", systemImage: "pencil.and.scribble", value: RootTab.write) {
+                        WriteTabView()
+                    }
+                } else {
+                    Tab("Voice", systemImage: "waveform", value: RootTab.voice) {
+                        VoiceView()
+                    }
                 }
             } else {
                 Tab("Home", systemImage: "house.fill", value: RootTab.home) {
                     HomeView()
                 }
-                Tab("Voice", systemImage: "waveform", value: RootTab.voice) {
-                    VoiceView()
+                if showsWrite {
+                    Tab("Write", systemImage: "pencil.and.scribble", value: RootTab.write) {
+                        WriteTabView()
+                    }
+                } else {
+                    Tab("Voice", systemImage: "waveform", value: RootTab.voice) {
+                        VoiceView()
+                    }
                 }
             }
             Tab(
@@ -382,7 +445,8 @@ struct RootTabView: View {
         .defaultAdaptableTabBarPlacement(.tabBar)
     }
 
-    /// Full-access sessions open on Chat. Tab order is Fitness, Home, Voice, Chat.
+    /// Full-access sessions open on Chat. Tab order is Fitness, Home, Voice (or
+    /// Write), Chat.
     private func applyAuthorizedDefaultIfNeeded() {
         guard auth.hasFullAccess, !didApplyAuthorizedDefault else { return }
         didApplyAuthorizedDefault = true
@@ -396,6 +460,59 @@ struct RootTabView: View {
         }
     }
 }
+
+/// TODO(remove-after-notebooks): signed-out iPads get Write in Voice's slot,
+/// on the server's test notebooks with no token, while Google sign-in is
+/// broken in the simulator. That also hides the guest Voice sign-in screen on
+/// iPad; turn this off to sign in. iPhone and signed-in iPads are unaffected.
+enum WriteGuestTestAccess {
+    #if DEBUG
+    static let enabled = true
+    #else
+    static let enabled = false
+    #endif
+}
+
+#if DEBUG && targetEnvironment(simulator)
+/// Simulator-only launch arguments for layout screenshots without a Google
+/// sign-in. They change which tabs show, not the network session.
+/// `-YLSimFullAccess YES` shows the signed-in tab set (Write on iPad).
+/// `-YLSimTab write` selects a tab at launch.
+/// `-YLSimOrientation landscape` rotates the window scene at launch.
+enum SimulatorPreview {
+    @MainActor
+    static func applyOrientation() {
+        guard UserDefaults.standard.string(forKey: "YLSimOrientation") == "landscape" else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else {
+                NSLog("YLSimOrientation: no scene")
+                return
+            }
+            UIDevice.current.setValue(UIInterfaceOrientation.landscapeRight.rawValue, forKey: "orientation")
+            scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { error in
+                NSLog("YLSimOrientation: %@", "\(error)")
+            }
+        }
+    }
+
+    static var forcesFullAccess: Bool {
+        UserDefaults.standard.bool(forKey: "YLSimFullAccess")
+    }
+
+    static var initialTab: RootTab? {
+        switch UserDefaults.standard.string(forKey: "YLSimTab") {
+        case "fitness": return .fitness
+        case "education": return .education
+        case "voice": return .voice
+        case "write": return .write
+        case "chat": return .chat
+        case "home": return .home
+        default: return nil
+        }
+    }
+}
+#endif
 
 private struct AdaptiveTabStyleModifier: ViewModifier {
     func body(content: Content) -> some View {

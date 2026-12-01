@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftUI
 
@@ -759,18 +760,28 @@ final class EducationStore: ObservableObject {
     @Published var tree: EducationTreeResponse?
     @Published var isLoading = false
     @Published var errorText: String?
-    @Published var agentMessages: [ChatMessage] = []
-    @Published var agentSessionId: String?
-    @Published var agentBusy = false
-    @Published var agentWorkingLabel = "Working"
-    @Published var chatHistory: [AgentChatListItem] = []
-    @Published var chatHistoryLoading = false
+    /// Chat tab thread. A Write panel builds its own controller.
+    let thread: AgentThreadController
     @Published var agentNavigate: AgentEducationNavigate?
     @Published private(set) var treeEpoch = 0
-    @Published private(set) var pendingSends: [AgentPendingSend] = []
+
+    var agentMessages: [ChatMessage] { thread.messages }
+    var agentSessionId: String? { thread.sessionId }
+    var agentBusy: Bool { thread.busy }
+    var agentWorkingLabel: String { thread.workingLabel }
+    var chatHistory: [AgentChatListItem] { thread.chatHistory }
+    var chatHistoryLoading: Bool { thread.chatHistoryLoading }
+    var pendingSends: [AgentPendingSend] { thread.pendingSends }
+
     weak var focus: EducationFocusStore?
-    weak var draftStore: ChatDraftStore?
-    var workspace: String = ""
+    weak var draftStore: ChatDraftStore? {
+        didSet { thread.draftStore = draftStore }
+    }
+    var workspace: String = "" {
+        didSet { syncThreadWorkspace() }
+    }
+
+    private var threadSink: AnyCancellable?
 
     private var apiPrefix: String {
         workspace == "jype" ? "api/jype" : "api/home"
@@ -783,9 +794,6 @@ final class EducationStore: ObservableObject {
     private let sse = MacSSEClient()
     private var liveToken: String?
     private var sseReloadTask: Task<Void, Never>?
-    private var agentPollTask: Task<Void, Never>?
-    private var persistAgentChatTask: Task<Void, Never>?
-    private var persistEmail: String?
     /// Last `/api/home/data` payload. Identical bytes skip `@Published tree`
     /// so Chat map cards are not rebuilt on every agent-file SSE tick.
     private var lastEducationData: Data?
@@ -796,84 +804,32 @@ final class EducationStore: ObservableObject {
     private var lastOpenedProjectId: String?
     private var lastOpenedAt = Date.distantPast
     private var lastIngestedNavigateKey = ""
-    /// Bumped when the visible thread changes so in-flight polls/resumes cannot
-    /// paint an older chat.
-    private var agentViewGen = 0
-    /// True while `startNewChat` is replacing the visible thread. A resume
-    /// must not paint the previous session over the blank one.
-    private var startingNewChat = false
-    /// Queued bubble held before the server assigned a queueId.
-    private var pendingQueueInterruptID: UUID?
 
-    var isStartingNewChat: Bool { startingNewChat }
+    var isStartingNewChat: Bool { thread.isStartingNewChat }
+
+    init() {
+        let thread = AgentThreadController(base: "api/home", workspace: "", origin: nil)
+        self.thread = thread
+        thread.onNavigate = { [weak self] nav in
+            self?.ingestAgentNavigate(nav)
+        }
+        thread.onErrorText = { [weak self] text in
+            self?.errorText = text
+        }
+        threadSink = thread.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+    }
+
+    private func syncThreadWorkspace() {
+        thread.workspace = workspace
+        thread.base = apiPrefix
+    }
 
     func resetTreeCache() {
         lastEducationData = nil
         tree = nil
         errorText = nil
-    }
-
-    private func chatDefaultsKey(email: String) -> String {
-        let ws = workspace == "jype" ? "jype:" : ""
-        return "edu-chat-v1:\(ws)\(email.lowercased())"
-    }
-
-    /// Debounced persist for poll/SSE merges. Snapshot is taken when the wait fires.
-    private func persistAgentChat() {
-        persistAgentChatTask?.cancel()
-        persistAgentChatTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 500_000_000)
-            guard let self, !Task.isCancelled else { return }
-            self.persistAgentChatNow()
-        }
-    }
-
-    private func persistAgentChatNow() {
-        persistAgentChatTask?.cancel()
-        persistAgentChatTask = nil
-        guard let email = persistEmail, !email.isEmpty else { return }
-        let sessionId = agentSessionId
-        let messages = agentMessages.filter { !$0.pending }
-        // A nil sessionId (fresh thread being prepared, or /agent/start failed)
-        // must OMIT the key — `nil as Any` becomes NSNull in the dictionary and
-        // UserDefaults throws NSInvalidArgumentException ("non-property list
-        // object"), which crashed every lock-screen / toggle new-chat entry.
-        var payload: [String: Any] = [
-            "messages": messages.map { msg -> [String: Any] in
-                var row: [String: Any] = ["role": msg.role, "content": msg.content]
-                if msg.queued { row["queued"] = true }
-                if let queueId = msg.queueId, !queueId.isEmpty {
-                    row["queueId"] = queueId
-                }
-                if !msg.widgets.isEmpty,
-                   let data = try? APIClient.encoder.encode(msg.widgets),
-                   let obj = try? JSONSerialization.jsonObject(with: data)
-                {
-                    row["widgets"] = obj
-                }
-                if !msg.files.isEmpty,
-                   let data = try? APIClient.encoder.encode(msg.files),
-                   let obj = try? JSONSerialization.jsonObject(with: data)
-                {
-                    row["files"] = obj
-                }
-                if let mailFrom = msg.mailFrom, !mailFrom.isEmpty {
-                    row["mailFrom"] = mailFrom
-                }
-                return row
-            },
-        ]
-        if let sessionId, !sessionId.isEmpty {
-            payload["sessionId"] = sessionId
-        }
-        UserDefaults.standard.set(payload, forKey: chatDefaultsKey(email: email))
-    }
-
-    private func clearPersistedAgentChat() {
-        persistAgentChatTask?.cancel()
-        persistAgentChatTask = nil
-        guard let email = persistEmail, !email.isEmpty else { return }
-        UserDefaults.standard.removeObject(forKey: chatDefaultsKey(email: email))
     }
 
     private static func stableEducationPayload(_ data: Data) -> Data {
@@ -884,159 +840,12 @@ final class EducationStore: ObservableObject {
         return (try? JSONSerialization.data(withJSONObject: obj)) ?? data
     }
 
-    private func applyWireMessages(_ list: [AgentChatWireMessage]?) {
-        guard let list else { return }
-        let incoming: [ChatMessage] = list.compactMap { row in
-            guard let role = row.role, role == "user" || role == "assistant" else {
-                return nil
-            }
-            let queueId = row.queueId?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let mailFrom = row.mailFrom?.trimmingCharacters(in: .whitespacesAndNewlines)
-            return ChatMessage(
-                role: role,
-                content: row.content ?? "",
-                queued: row.queued == true,
-                queueId: (queueId?.isEmpty == false) ? queueId : nil,
-                widgets: row.widgets ?? [],
-                files: row.files ?? [],
-                mailFrom: (mailFrom?.isEmpty == false) ? mailFrom : nil
-            )
-        }
-        // Keep SwiftUI identities stable across poll/SSE snapshots so MapKit
-        // tiles and carousel state are not torn down on every "Working" tick.
-        // Pending sends are not on the server yet: keep them out of the index
-        // match and pinned to the tail until their POST returns.
-        let settled = agentMessages.filter { !$0.pending }
-        var merged: [ChatMessage] = incoming.enumerated().map { index, msg in
-            guard index < settled.count else { return msg }
-            var next = msg
-            next.id = settled[index].id
-            return next
-        }
-        merged.append(contentsOf: agentMessages.filter(\.pending))
-        guard merged != agentMessages else {
-            flushPendingQueueInterrupt()
-            return
-        }
-        agentMessages = merged
-        persistAgentChat()
-        flushPendingQueueInterrupt()
-    }
+    var queuedMessageCount: Int { thread.queuedMessageCount }
 
-    /// Hold-to-release on a queued bubble. If the server has not assigned an id
-    /// yet, remember the bubble and promote when the next snapshot arrives.
+    var isQueueFull: Bool { thread.isQueueFull }
+
     func interruptQueued(messageID: UUID, token: String) async {
-        guard let msg = agentMessages.first(where: { $0.id == messageID }) else { return }
-        guard msg.role == "user", msg.queued else { return }
-        if let queueId = msg.queueId, !queueId.isEmpty {
-            pendingQueueInterruptID = nil
-            await promoteQueuedTurn(queueId: queueId, token: token)
-            return
-        }
-        pendingQueueInterruptID = messageID
-    }
-
-    private func flushPendingQueueInterrupt() {
-        guard let pending = pendingQueueInterruptID else { return }
-        guard let msg = agentMessages.first(where: { $0.id == pending }) else {
-            pendingQueueInterruptID = nil
-            return
-        }
-        guard msg.queued, let queueId = msg.queueId, !queueId.isEmpty else { return }
-        pendingQueueInterruptID = nil
-        guard let token = liveToken else { return }
-        Task { await promoteQueuedTurn(queueId: queueId, token: token) }
-    }
-
-    private func promoteQueuedLocally(queueId: String) {
-        guard let index = agentMessages.firstIndex(where: {
-            $0.queued && $0.queueId == queueId
-        }) else { return }
-        var msg = agentMessages.remove(at: index)
-        msg.queued = false
-        msg.queueId = nil
-        if let firstQueued = agentMessages.firstIndex(where: \.queued) {
-            agentMessages.insert(msg, at: firstQueued)
-        } else {
-            agentMessages.append(msg)
-        }
-    }
-
-    private func promoteQueuedTurn(queueId: String, token: String) async {
-        guard let sid = agentSessionId, !sid.isEmpty else { return }
-        let previous = agentMessages
-        promoteQueuedLocally(queueId: queueId)
-        do {
-            let res: AgentMessageResponse = try await APIClient.shared.request(
-                api("agent/interrupt-queued"),
-                method: "POST",
-                body: AgentInterruptQueuedBody(sessionId: sid, queueId: queueId),
-                bearer: token
-            )
-            applyWireMessages(res.messages)
-            applyAgentRunState(status: res.status ?? "running", workingLabel: res.workingLabel)
-            startAgentPolling(token: token)
-        } catch {
-            if case let APIError.http(code, _) = error, code == 404 {
-                await refreshAgentState(token: token, sessionId: sid)
-                return
-            }
-            agentMessages = previous
-            agentMessages.append(
-                ChatMessage(
-                    role: "assistant",
-                    content: "Could not interrupt with that message."
-                )
-            )
-            persistAgentChatNow()
-        }
-    }
-
-    private static func displayWorkingLabel(_ raw: String?) -> String {
-        var s = (raw ?? "Working").trimmingCharacters(in: .whitespacesAndNewlines)
-        if s.isEmpty { s = "Working" }
-        if s.hasSuffix("...") { s.removeLast(3) }
-        if s.hasSuffix("…") { s.removeLast() }
-        s = s.trimmingCharacters(in: .whitespaces)
-        return s.isEmpty ? "Working" : s
-    }
-
-    private func applyAgentRunState(status: String?, workingLabel: String?) {
-        let running = status == "running"
-        if agentBusy != running {
-            agentBusy = running
-        }
-        let next = running ? Self.displayWorkingLabel(workingLabel) : "Working"
-        if agentWorkingLabel != next {
-            agentWorkingLabel = next
-        }
-        if let sid = agentSessionId,
-           let i = chatHistory.firstIndex(where: { $0.sessionId == sid }) {
-            if running {
-                if !chatHistory[i].working {
-                    chatHistory[i].working = true
-                }
-                if chatHistory[i].unread {
-                    chatHistory[i].unread = false
-                }
-            } else if chatHistory[i].working {
-                chatHistory[i].working = false
-                // Unread comes from the server list. iMessage/Teams @agent
-                // first turns stay read; in-app turns still show unread.
-                if let token = liveToken, !chatHistory.isEmpty {
-                    Task { await loadChatList(token: token) }
-                }
-            }
-        }
-        LiveActivityCoordinator.shared.scheduleSync()
-    }
-
-    var queuedMessageCount: Int {
-        agentMessages.filter(\.queued).count
-    }
-
-    var isQueueFull: Bool {
-        queuedMessageCount >= 8
+        await thread.interruptQueued(messageID: messageID, token: token)
     }
 
     /// Keep education data fresh while this view task is alive.
@@ -1061,6 +870,7 @@ final class EducationStore: ObservableObject {
 
     func startLiveUpdates(token: String) {
         liveToken = token
+        thread.noteLiveToken(token)
         sse.start(path: api("events"), bearer: token) { [weak self] data in
             self?.ingestSSEPayload(data)
             self?.scheduleReloadFromSSE()
@@ -1072,6 +882,7 @@ final class EducationStore: ObservableObject {
         sseReloadTask = nil
         sse.stop()
         liveToken = nil
+        thread.noteLiveToken(nil)
     }
 
     private func ingestSSEPayload(_ data: String) {
@@ -1096,13 +907,8 @@ final class EducationStore: ObservableObject {
             try? await Task.sleep(nanoseconds: 250_000_000)
             guard let self, !Task.isCancelled, let token = self.liveToken else { return }
             await self.load(token: token)
-            // Same SSE bump refreshes education agent chat (reply may land without a file write).
-            if let sid = self.agentSessionId {
-                await self.refreshAgentState(token: token, sessionId: sid)
-            }
-            if !self.chatHistory.isEmpty {
-                await self.loadChatList(token: token)
-            }
+            // Same SSE bump refreshes the open agent thread.
+            await self.thread.reloadAfterExternalSSE(token: token)
         }
     }
 
@@ -1167,7 +973,7 @@ final class EducationStore: ObservableObject {
                 treeEpoch += 1
             }
             if let email = res.email, !email.isEmpty {
-                persistEmail = email.lowercased()
+                thread.setAccountEmail(email)
             }
             LiveActivityCoordinator.shared.scheduleSync()
         } catch {
@@ -1585,96 +1391,13 @@ final class EducationStore: ObservableObject {
 
     /// Download one file attached to a sent chat message, for Quick Look.
     func downloadChatFile(sessionId: String, name: String, token: String) async throws -> URL {
-        let (data, http) = try await APIClient.shared.requestRaw(
-            api("agent/file"),
-            bearer: token,
-            query: [
-                URLQueryItem(name: "sessionId", value: sessionId),
-                URLQueryItem(name: "name", value: name),
-            ]
-        )
-        guard (200..<300).contains(http.statusCode) else {
-            let msg = String(data: data, encoding: .utf8) ?? ""
-            throw APIError.http(http.statusCode, String(msg.prefix(240)))
-        }
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("chat-files", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let folder = dir.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let destName = URL(fileURLWithPath: name).lastPathComponent
-        let dest = folder.appendingPathComponent(destName.isEmpty ? "file" : destName)
-        try data.write(to: dest, options: .atomic)
-        return dest
+        try await thread.downloadChatFile(sessionId: sessionId, name: name, token: token)
     }
 
     /// Refresh the chat already open in this process. Does not adopt the
     /// Mac's focused session, so a chat started on the website stays there.
     func resumeAgentChat(email: String?, token: String) async {
-        if startingNewChat { return }
-        if let email, !email.isEmpty {
-            persistEmail = email.lowercased()
-        }
-        guard let sid = agentSessionId, !sid.isEmpty else { return }
-        await refreshAgentState(token: token, sessionId: sid)
-    }
-
-    private func clearLocalAgentChat() {
-        stopAgentPolling()
-        agentSessionId = nil
-        agentMessages = []
-        agentBusy = false
-        agentWorkingLabel = "Working"
-        clearPersistedAgentChat()
-    }
-
-    private func refreshAgentState(token: String, sessionId sid: String) async {
-        do {
-            let state: AgentStateResponse = try await APIClient.shared.request(
-                api("agent/state"),
-                bearer: token,
-                query: [URLQueryItem(name: "sessionId", value: sid)]
-            )
-            // Ignore in-flight polls after the user switched threads.
-            guard agentSessionId == sid else { return }
-            let nextSid = state.sessionId ?? sid
-            if agentSessionId != nextSid {
-                agentSessionId = nextSid
-                persistAgentChatNow()
-            }
-            applyWireMessages(state.messages)
-            applyAgentRunState(status: state.status, workingLabel: state.workingLabel)
-            ingestAgentNavigate(state.navigate)
-            if agentBusy {
-                startAgentPolling(token: token)
-            } else {
-                stopAgentPolling()
-            }
-        } catch {
-            guard agentSessionId == sid else { return }
-            // Session expired / stopped on Mac — clear transcript everywhere.
-            if case let APIError.http(code, _) = error, code == 404 {
-                clearLocalAgentChat()
-            }
-        }
-    }
-
-    private func startAgentPolling(token: String) {
-        if agentPollTask != nil { return }
-        agentPollTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                guard let self, !Task.isCancelled else { return }
-                guard let sid = self.agentSessionId else { return }
-                await self.refreshAgentState(token: token, sessionId: sid)
-                if !self.agentBusy { return }
-            }
-        }
-    }
-
-    private func stopAgentPolling() {
-        agentPollTask?.cancel()
-        agentPollTask = nil
+        await thread.resumeAgentChat(email: email, token: token)
     }
 
     /// Optimistic half of a send: the user bubble (pending, or queued behind a
@@ -1685,317 +1408,53 @@ final class EducationStore: ObservableObject {
         interrupt: Bool = false,
         draftId: String? = nil
     ) -> AgentSendTicket? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !attachments.isEmpty else { return nil }
-        if !interrupt {
-            guard !isQueueFull else { return nil }
-        }
-        let willQueue = agentBusy && !interrupt
-        let files = attachments.map { item in
-            ChatMessageFile(
-                name: item.name,
-                mimeType: item.mimeType,
-                localData: item.data.isEmpty ? nil : item.data
-            )
-        }
-        let msg = ChatMessage(
-            role: "user",
-            content: trimmed,
-            queued: willQueue,
-            files: files,
-            pending: !willQueue
-        )
-        agentMessages.append(msg)
-        let title = ChatDraft.firstLine(trimmed)
-            ?? attachments.first?.displayName
-            ?? "New chat"
-        pendingSends.append(
-            AgentPendingSend(
-                id: msg.id,
-                draftId: draftId,
-                sessionId: agentSessionId,
-                title: title,
-                started: ChatDraft.nowISO()
-            )
-        )
-        persistAgentChatNow()
-        return AgentSendTicket(
-            messageID: msg.id,
-            text: trimmed,
-            attachments: attachments,
-            interrupt: interrupt,
-            draftId: draftId,
-            sessionId: agentSessionId,
-            viewGen: agentViewGen
-        )
+        thread.stageAgentSend(text, attachments: attachments, interrupt: interrupt, draftId: draftId)
     }
 
     /// Network half. Working (orb, beams) starts only once the server accepts
-    /// the turn. Returns false after restoring nothing but the error bubble;
-    /// the caller puts the text back into the composer.
+    /// the turn. Returns false after restoring nothing but the error bubble.
+    /// The caller puts the text back into the composer.
     func deliverAgentSend(
         _ ticket: AgentSendTicket,
         uiContext: AgentUiContext? = nil,
         token: String
     ) async -> Bool {
-        var sessionId = ticket.sessionId
-        if sessionId == nil {
-            sessionId = await startSessionForSend(ticket, token: token)
-        }
-        guard let sid = sessionId else {
-            failAgentSend(ticket, error: nil)
-            return false
-        }
-        if let i = pendingSends.firstIndex(where: { $0.id == ticket.messageID }) {
-            pendingSends[i].sessionId = sid
-        }
-
-        let files = await draftStore?.resolveUploads(ticket.attachments) ?? ticket.attachments
-        let inline = files.filter { $0.serverFileId == nil && !$0.data.isEmpty }
-        let payload: [AgentAttachmentPayload]? = inline.isEmpty
-            ? nil
-            : inline.map {
-                AgentAttachmentPayload(
-                    name: $0.name,
-                    mimeType: $0.mimeType,
-                    data: $0.data.base64EncodedString()
-                )
-            }
-        let draftId = ticket.draftId.flatMap { id -> String? in
-            let uploaded = files.contains { $0.serverFileId != nil }
-            return uploaded || (draftStore?.serverMayHave(id) ?? false) ? id : nil
-        }
-        let context = uiContext ?? AgentUiContext(client: "ios", view: "chat", title: "Personal Agent")
-
-        do {
-            let res: AgentMessageResponse = try await APIClient.shared.request(
-                api("agent/message"),
-                method: "POST",
-                body: AgentMessageBody(
-                    sessionId: sid,
-                    message: ticket.text,
-                    attachments: payload,
-                    uiContext: context,
-                    interrupt: ticket.interrupt ? true : nil,
-                    draftId: draftId
-                ),
-                bearer: token
-            )
-            let visible = ticket.viewGen == agentViewGen && agentSessionId == sid
-            if visible {
-                if let i = agentMessages.firstIndex(where: { $0.id == ticket.messageID }) {
-                    agentMessages[i].pending = false
-                }
-                applyWireMessages(res.messages)
-                if res.status == "running" || res.content == nil {
-                    applyAgentRunState(status: "running", workingLabel: res.workingLabel)
-                    startAgentPolling(token: token)
-                } else if let reply = res.text {
-                    // Sync path fallback (shouldn't happen with 202 async API).
-                    if agentMessages.last?.role != "assistant" {
-                        agentMessages.append(ChatMessage(role: "assistant", content: reply))
-                    }
-                    applyAgentRunState(status: "idle", workingLabel: nil)
-                }
-                persistAgentChatNow()
-            }
-            await loadChatList(token: token)
-            pendingSends.removeAll { $0.id == ticket.messageID }
-            return true
-        } catch {
-            failAgentSend(ticket, error: error)
-            return false
-        }
-    }
-
-    /// `agent/start` for a send from a blank thread. Only adopts the session
-    /// if the user is still looking at that blank thread.
-    private func startSessionForSend(_ ticket: AgentSendTicket, token: String) async -> String? {
-        do {
-            let res: AgentStartResponse = try await APIClient.shared.request(
-                api("agent/start"),
-                method: "POST",
-                body: EmptyBody(),
-                bearer: token
-            )
-            guard let sid = res.sessionId, !sid.isEmpty else {
-                errorText = res.error ?? "Could not start home agent."
-                return nil
-            }
-            if ticket.viewGen == agentViewGen, agentSessionId == nil {
-                agentSessionId = sid
-                persistAgentChatNow()
-            }
-            return sid
-        } catch {
-            errorText = error.localizedDescription
-            return nil
-        }
-    }
-
-    private func failAgentSend(_ ticket: AgentSendTicket, error: Error?) {
-        pendingSends.removeAll { $0.id == ticket.messageID }
-        guard ticket.viewGen == agentViewGen else { return }
-        agentMessages.removeAll { $0.id == ticket.messageID }
-        let message: String
-        if let error, case let APIError.http(code, _) = error, code == 429 {
-            message = "Queue full (max 8). Wait for a reply before sending more."
-        } else {
-            message = "Home agent unavailable (Mac / Cursor offline)."
-        }
-        agentMessages.append(ChatMessage(role: "assistant", content: message))
-        persistAgentChatNow()
+        await thread.deliverAgentSend(ticket, uiContext: uiContext, token: token)
     }
 
     /// Tear down the live Cursor agent for this thread. Prefer `startNewChat`
     /// so background work on the previous thread can finish.
     func stopAgent(token: String) async {
-        let sid = agentSessionId
-        clearLocalAgentChat()
-        guard let sid else { return }
-        _ = try? await APIClient.shared.requestRaw(
-            api("agent/stop"),
-            method: "POST",
-            body: AgentStopBody(sessionId: sid),
-            bearer: token
-        )
+        await thread.stopAgent(token: token)
     }
 
     /// Blank the visible thread without starting a server session.
     /// An empty `/agent/start` would replace the website's focused chat.
     func presentBlankChat() {
-        agentViewGen += 1
-        startingNewChat = false
-        stopAgentPolling()
-        agentBusy = false
-        agentWorkingLabel = "Working"
-        agentMessages = []
-        agentSessionId = nil
-        persistAgentChatNow()
+        thread.presentBlankChat()
     }
 
     /// Blank the visible thread immediately so a later resume cannot
-    /// flash the previous chat. Call before `startNewChat` from lock-screen.
+    /// flash the previous chat. Call before `startNewChat` from the lock screen.
     func prepareNewChat() {
-        agentViewGen += 1
-        startingNewChat = true
-        stopAgentPolling()
-        agentBusy = false
-        agentWorkingLabel = "Working"
-        agentMessages = []
-        agentSessionId = nil
-        persistAgentChatNow()
+        thread.prepareNewChat()
     }
 
     /// Switch the UI to a blank thread. The previous session keeps running
     /// (including its queue) and stays in past chats.
     func startNewChat(token: String, force: Bool = false) async {
-        if !startingNewChat {
-            if !force, agentMessages.isEmpty && !agentBusy { return }
-            prepareNewChat()
-        }
-        let gen = agentViewGen
-        defer {
-            if gen == agentViewGen {
-                startingNewChat = false
-            }
-        }
-        do {
-            let res: AgentStartResponse = try await APIClient.shared.request(
-                api("agent/start"),
-                method: "POST",
-                body: EmptyBody(),
-                bearer: token
-            )
-            guard gen == agentViewGen else { return }
-            if let sid = res.sessionId, !sid.isEmpty {
-                agentSessionId = sid
-            } else {
-                agentSessionId = nil
-            }
-            persistAgentChatNow()
-            await loadChatList(token: token)
-        } catch {
-            guard gen == agentViewGen else { return }
-            agentSessionId = nil
-            persistAgentChatNow()
-            errorText = error.localizedDescription
-        }
+        await thread.startNewChat(token: token, force: force)
     }
 
     func loadChatList(token: String) async {
-        if chatHistory.isEmpty {
-            chatHistoryLoading = true
-        }
-        defer { chatHistoryLoading = false }
-        do {
-            let res: AgentChatListResponse = try await APIClient.shared.request(
-                api("agent/chats"),
-                bearer: token
-            )
-            chatHistory = res.chats ?? []
-            if let drafts = res.drafts {
-                draftStore?.ingest(drafts)
-            }
-        } catch {
-            if chatHistory.isEmpty {
-                errorText = error.localizedDescription
-            }
-        }
+        await thread.loadChatList(token: token)
     }
 
     func markChatRead(sessionId: String, token: String) async {
-        let sid = sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !sid.isEmpty else { return }
-        if let i = chatHistory.firstIndex(where: { $0.sessionId == sid }),
-           chatHistory[i].unread {
-            chatHistory[i].unread = false
-        }
-        do {
-            let _: AgentReadResponse = try await APIClient.shared.request(
-                api("agent/read"),
-                method: "POST",
-                body: AgentReadBody(sessionId: sid),
-                bearer: token
-            )
-        } catch {
-            /* list refresh will catch up */
-        }
+        await thread.markChatRead(sessionId: sessionId, token: token)
     }
 
     func resumePersistedChat(sessionId: String, token: String) async {
-        let sid = sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !sid.isEmpty else { return }
-        if agentSessionId == sid { return }
-        startingNewChat = false
-        agentViewGen += 1
-        let gen = agentViewGen
-        stopAgentPolling()
-        // Loading a past transcript is not an agent run — keep Working hidden
-        // unless the resumed session is actually running.
-        agentBusy = false
-        do {
-            let res: AgentStateResponse = try await APIClient.shared.request(
-                api("agent/resume"),
-                method: "POST",
-                body: AgentResumeBody(sessionId: sid),
-                bearer: token
-            )
-            guard gen == agentViewGen else { return }
-            agentSessionId = res.sessionId ?? sid
-            agentMessages = []
-            applyWireMessages(res.messages)
-            applyAgentRunState(status: res.status, workingLabel: res.workingLabel)
-            if agentBusy {
-                startAgentPolling(token: token)
-            }
-            persistAgentChatNow()
-        } catch {
-            guard gen == agentViewGen else { return }
-            applyAgentRunState(status: "idle", workingLabel: nil)
-            errorText = error.localizedDescription
-        }
+        await thread.resumePersistedChat(sessionId: sessionId, token: token)
     }
 }
-
-private struct EmptyBody: Encodable {}

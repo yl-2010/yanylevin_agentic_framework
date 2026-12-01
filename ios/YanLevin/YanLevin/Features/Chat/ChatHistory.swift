@@ -260,6 +260,8 @@ struct ChatHistoryPanel: View {
     let sections: [ChatHistorySection]
     let isLoading: Bool
     let width: CGFloat
+    /// Nil draws nothing over an empty list (Write).
+    var emptyText: String? = "No past chats yet."
     var onSelect: (ChatHistoryEntry) -> Void
 
     var body: some View {
@@ -269,8 +271,8 @@ struct ChatHistoryPanel: View {
                     ProgressView()
                         .frame(maxWidth: .infinity)
                         .padding(.top, 28)
-                } else if sections.isEmpty {
-                    Text("No past chats yet.")
+                } else if sections.isEmpty, let emptyText {
+                    Text(emptyText)
                         .font(.subheadline)
                         .foregroundStyle(YLTheme.muted(colorScheme))
                         .padding(.top, 20)
