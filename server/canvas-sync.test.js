@@ -489,6 +489,26 @@ describe("filterCanvasSnapshotToDashboard", () => {
     assert.equal(skip.length, 3);
   });
 
+  it("keeps a mapped course when the Canvas title does not match the dashboard name", () => {
+    const { keep, skip } = selectDashboardCanvasCourses(
+      [
+        { id: 1, name: "American Literature (Fall) 2026-27:jsmith" },
+        {
+          id: 3639110,
+          name: "Advanced Programming: Emergent Topics (Winter)",
+        },
+        { id: 3, name: "Class of 2028" },
+      ],
+      classNames,
+      [3639110]
+    );
+    assert.deepEqual(
+      keep.map((c) => c.id),
+      [1, 3639110]
+    );
+    assert.equal(skip.length, 1);
+  });
+
   it("keeps a project-mapped course that is not a class", () => {
     const { keep, skip } = selectDashboardCanvasCourses(
       [
@@ -731,6 +751,19 @@ describe("inferTag", () => {
       }),
       "HW"
     );
+    assert.equal(
+      inferTag({ id: 40545459, title: "ET: Day 01", pointsPossible: 2, types: ["online_text_entry"] }),
+      "CW"
+    );
+    assert.equal(
+      inferTag({
+        id: 40523273,
+        title: "RA Before Winter Break",
+        pointsPossible: 25,
+        types: ["none"],
+      }),
+      "CW"
+    );
   });
 });
 
@@ -753,6 +786,15 @@ describe("computeDue", () => {
         null
       ),
       { dueDate: "2026-11-04", dueTime: "12:25" }
+    );
+    assert.deepEqual(
+      computeDue(
+        { id: 40523276, dueDate: "2026-02-09", dueTime: "23:59", title: "Study Guide" },
+        "advanced-programming-ai-ml",
+        null,
+        null
+      ),
+      { dueDate: "2027-02-09", dueTime: "23:59" }
     );
   });
 });

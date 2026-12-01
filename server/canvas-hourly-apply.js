@@ -111,6 +111,8 @@ export function inferTag(assignment) {
   if (Number(assignment?.id) === 40468349) return "HW";
   if (Number(assignment?.id) === 40476875) return "HW";
   if (Number(assignment?.id) === 40481133) return "HW";
+  if (Number(assignment?.id) === 40545459) return "CW";
+  if (Number(assignment?.id) === 40523273) return "CW";
   const fromTitle = parseTagFromTitle(assignment.title);
   if (fromTitle) return fromTitle;
   const types = Array.isArray(assignment.types) ? assignment.types : [];
@@ -232,6 +234,9 @@ export function computeDue(assignment, classId, cls, schedule) {
   }
   if (id === 40291677) {
     return { dueDate: "2026-11-20", dueTime: "10:30" };
+  }
+  if (id === 40523276) {
+    return { dueDate: "2027-02-09", dueTime: "23:59" };
   }
   const dueDate = String(assignment.dueDate || "").trim();
   const dueTime = String(assignment.dueTime || "").trim();
@@ -643,6 +648,8 @@ export async function applyCanvasHourlyTodos(opts = {}) {
   const createdIds = [];
   /** @type {string[]} */
   const skippedIds = [];
+  /** @type {string[]} */
+  const matchedIds = [];
 
   /** @type {Map<string, { todos: Awaited<ReturnType<typeof listTodoDirs>>, indexes: ReturnType<typeof buildTodoIndexes> }>} */
   const todosByClass = new Map();
@@ -777,6 +784,7 @@ export async function applyCanvasHourlyTodos(opts = {}) {
         log.push(`create ${parent} ${folderId} canvas ${assignment.id}`);
         continue;
       }
+      matchedIds.push(canvasId);
       const baseProps = await propsForTodo(existing);
       if (!baseProps || typeof baseProps !== "object") {
         errors.push(
@@ -901,6 +909,7 @@ export async function applyCanvasHourlyTodos(opts = {}) {
       }
     }
 
+    matchedIds.push(String(assignment.id));
     const baseProps = await propsForTodo(existing);
     if (!baseProps || typeof baseProps !== "object") {
       errors.push(
@@ -964,6 +973,7 @@ export async function applyCanvasHourlyTodos(opts = {}) {
     skipped,
     createdIds,
     skippedIds,
+    matchedIds,
     assignments: assignments.length,
     log,
     errors,

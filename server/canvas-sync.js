@@ -39,7 +39,6 @@ import {
   attachCanvasOverlay,
   canvasAssignmentIdFromLink,
   courseMapTarget,
-  projectCourseIds,
 } from "./canvas-grades.js";
 import {
   createLaterAuthRetry,
@@ -1713,7 +1712,7 @@ export async function fetchCanvasSnapshot(opts = {}) {
     const picked = selectDashboardCanvasCourses(
       visible,
       classNames,
-      projectCourseIds(courseMap)
+      mappedCourseIds(courseMap)
     );
     courses = picked.keep;
     skip = picked.skip;
@@ -2652,8 +2651,12 @@ async function runCanvasHourlySyncOnce({ force = false } = {}) {
     scheduleOnedriveSnapshotRefresh(YAN_EMAIL);
     const created = new Set((applied.createdIds || []).map((id) => String(id)));
     const skippedDeleted = new Set((applied.skippedIds || []).map((id) => String(id)));
+    const matched = new Set((applied.matchedIds || []).map((id) => String(id)));
     const failedFresh = fresh.filter(
-      (row) => !created.has(String(row.id)) && !skippedDeleted.has(String(row.id))
+      (row) =>
+        !created.has(String(row.id)) &&
+        !skippedDeleted.has(String(row.id)) &&
+        !matched.has(String(row.id))
     );
     const failedIds = new Set(failedFresh.map((row) => String(row.id)));
     await writeSeenAssignmentIds(
