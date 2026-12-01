@@ -297,14 +297,33 @@ export async function studyNotebook(opts = {}) {
  * @param {string} date
  */
 export function packetSection(ctx, date) {
-  const name = monthSectionName(date);
-  return (ctx.notebook.sections || []).find((s) => s.title === name) || null;
+  const names = new Set([writeMonthSectionName(date), monthSectionName(date)]);
+  return (ctx.notebook.sections || []).find((s) => names.has(s.title)) || null;
+}
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/**
+ * Write sections are plain month names. The notebook is one school year, so
+ * the year is not needed. packetSection still finds the old "Dec 2026" names.
+ * @param {string} dateKey YYYY-MM-DD
+ */
+export function writeMonthSectionName(dateKey) {
+  return MONTHS[Number(dateKey.split("-")[1]) - 1];
 }
 
 async function ensureSection(date, ctx) {
   const found = packetSection(ctx, date);
   if (found) return found;
-  return ctx.store.createSection({ notebookId: ctx.notebook.id, title: monthSectionName(date) });
+  const fresh = await ctx.store.listTree?.();
+  const live = (fresh || []).find((n) => n.id === ctx.notebook.id);
+  if (live) {
+    const again = packetSection({ notebook: live }, date);
+    if (again) return again;
+  }
+  const made = await ctx.store.createSection({ notebookId: ctx.notebook.id, title: writeMonthSectionName(date) });
+  if (Array.isArray(ctx.notebook.sections)) ctx.notebook.sections.push(made);
+  return made;
 }
 
 /**

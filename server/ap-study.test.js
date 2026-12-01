@@ -36,7 +36,7 @@ import {
   parseJsonLoose,
 } from "./ap-study-agents.js";
 import { SCHOOL_CLASSES, apStudyBriefingCapsule, buildStudyTodo, captureSyllabi, fallbackAlign, insertApStudyCapsule, looksLikeTest, mergeStudyTodo, runDay, shouldRecoverMissed, shortDate, statusPageUrl } from "./ap-study.js";
-import { mapWriteStrokes, packetSection, studyNotebook } from "./ap-study-write.js";
+import { mapWriteStrokes, packetSection, studyNotebook, writeMonthSectionName } from "./ap-study-write.js";
 import * as studyOnenote from "./ap-study-onenote.js";
 import { buildPrintoutPageHtml, stablePageId } from "./ap-study-onenote.js";
 import { CELL, inkEnd, noteSize, parseNote, placeMarks } from "./ap-study-marks.js";
@@ -527,6 +527,11 @@ describe("overrides", () => {
     assert.equal(ctx.nb, undefined);
     assert.equal(packetSection(ctx, "2026-12-01").id, "sec");
     assert.throws(() => packetSection({ nb: notebook }, "2026-12-01"), /sections/);
+    assert.equal(writeMonthSectionName("2026-12-01"), "December");
+    const plain = { notebook: { sections: [{ id: "n", title: "November" }, { id: "d", title: "December" }] } };
+    assert.equal(packetSection(plain, "2026-12-01").id, "d");
+    assert.equal(packetSection(plain, "2026-11-30").id, "n");
+    assert.equal(packetSection(plain, "2027-01-04"), null);
     const created = { id: "new", title: "AP Study 2026-27" };
     const fresh = await studyNotebook({
       store: {
