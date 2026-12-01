@@ -243,7 +243,7 @@ export function packetRules(path = PACKET_RULES_PATH) {
  */
 export function buildWritePrompt(o) {
   const rules = o.rules ?? packetRules();
-  return `You write Yan's daily AP study packet for ${o.date}. He prints nothing. He writes on the PDF pages in OneNote with a stylus, so every answer needs space on the page.
+  return `You write Yan's daily AP study packet for ${o.date}. He prints nothing. The PDF goes on a Write page and he writes on it with a stylus, so every answer needs blank space on the page. Do not plan ruled lines.
 
 Read ${o.planFile} first. It is the plan the code already picked: which exam gets the focus block, which topics to teach, which to review, and minutes per block. Do not change the topics or the minutes. Then read ${o.contextFile}. It has his mastery and past mistakes per topic, insights about how he learns each subject, recent feedback, what his school classes are doing, and his preferences.
 
@@ -262,7 +262,7 @@ How to build it:
 - Exam-practice blocks: AP free-response or a full-length MCQ set in real exam format and timing. When a block has released: true, adapt a released College Board FRQ only if you know it exactly. Otherwise write an original one in the same style. Put "original" in the rubric, not on the page.
 - Every item gets a full topic key from the plan, an answer, and a rubric for anything over 1 point. MCQ answers start with the letter.
 - Item ids are q1, q2, q3 in order across the whole packet.
-- Write space: workLines is lines of about 30px. Short answer 4 to 6, physics or calc parts 6 to 10, an SAQ part 4, a thesis 3, an LEQ or DBQ paragraph 14, a full Lit essay 40. Use grid: true for graphs and free-body diagrams.
+- Write space: workLines is lines of about 30px of blank space, not ruled lines. Short answer 4 to 6, physics or calc parts 6 to 10, an SAQ part 4, a thesis 3, an LEQ or DBQ paragraph 14, a full Lit essay 40. Use grid: true only for a graph. Not for a free-body diagram or a written answer.
 
 Subject notes:
 - Physics: AP science practices. Mix calculation, deriving symbolic answers, translating between graphs and equations, and paragraph-length reasoning. Use SI units. Physics C problems use calculus. Physics 2 is algebra-based.
@@ -367,7 +367,7 @@ export function checkPacketAgainstPlan(packet, plan) {
  * @param {{ date: string, packetFile: string, cropsFile: string, planFile: string }} o
  */
 export function buildGradePrompt(o) {
-  return `You grade Yan's AP study packet from ${o.date}. He wrote on the pages with a stylus in OneNote.
+  return `You grade Yan's AP study packet from ${o.date}. He wrote on the Write page with a stylus.
 
 Read ${o.packetFile}. It has every question with the answer and rubric. Read ${o.planFile} for planned minutes. Read ${o.cropsFile}. It lists one image per answer box with its box id and the stroke count drawn in it. Open each image with a nonzero stroke count and read his handwriting. ink/ has full pages with his ink drawn on them if a crop cuts something off. Boxes named _start and _finish hold the clock times he started and finished. _rating is a 1 to 5 strip where he circled how the day went. _notes is a free note to you.
 
@@ -402,7 +402,7 @@ Write grade.json in this folder and nothing else:
 
 Rules:
 - One entry per question. Grade multi-part questions as one entry with points and earned summed over parts.
-- notes are a teacher's red pen on his page. The code writes each one right next to his work in that box. Key is the crop's box (q3, or q3-b for a part). Value is "earned/points | comment | comment": the score for that box, then 1 to 3 comments of at most 8 words each, like margin marks. Name the slip, the missing step, or the right answer. Full credit is just the score. A stem box (q3 on a multi-part question) has no score and gets a comment only when his work there needs one. Plain text with Unicode math (−, ×, ², √, Δ, θ), no LaTeX, no full sentences.
+- notes are a teacher's red pen on his page. The code types each one in red on the Write page, beside his work in that box, never on top of the question or his writing. Key is the crop's box (q3, or q3-b for a part). Value is "earned/points | comment | comment": the score for that box, then 1 to 3 comments of at most 8 words each, like margin marks. Name the slip, the missing step, or the right answer. Full credit is just the score. A stem box (q3 on a multi-part question) has no score and gets a comment only when his work there needs one. Plain text with Unicode math (−, ×, ², √, Δ, θ), no LaTeX, no full sentences.
 - score = earned / points, from 0 to 1. Grade like an AP reader with the rubric. Partial credit counts.
 - skipped: true when the box has no ink or only stray marks. Do not grade skipped items and do not guess what he meant.
 - MCQ: he circles or writes a letter. Read which one.

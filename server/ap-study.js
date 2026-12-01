@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 /**
  * Daily AP study packets. One 30 minute packet per day across five AP exams,
- * written by a model from the learner model, printed to PDF pages, and put in
- * the "AP Study 2026-27" OneNote notebook. Yan writes on the pages with a
- * stylus. The next run reads his ink, grades it, updates the model, and writes
- * reposts that page with red marks beside each answer.
+ * written by a model from the learner model, printed to a PDF, and placed on
+ * a page in the "AP Study 2026-27" Write notebook. Yan writes on the page
+ * with a stylus. The next run reads that ink, grades it, updates the model,
+ * and types red notes beside each answer.
  *
  * node server/ap-study.js seed | calendar | syllabi | plan | write | render |
- *   publish | grade | mark | run | pace | status | ink-check   [--date YYYY-MM-DD] [--force]
+ *   publish | grade | mark | run | pace | adopt | status | ink-check
+ *   [--date YYYY-MM-DD] [--force]
  */
 
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile, copyFile, open } from "node:fs/promises";
@@ -33,16 +34,20 @@ import {
   weekday,
   aprilPriorityList,
 } from "./ap-study-model.js";
-import { normalizePacket, renderPacket, renderInk, esc } from "./ap-study-render.js";
+import { normalizePacket, renderPacket, renderInk } from "./ap-study-render.js";
+import { stablePageId } from "./ap-study-onenote.js";
+import { occupancyGrids, placeMarks } from "./ap-study-marks.js";
 import {
-  harvestInk,
-  publishPrintoutPage,
-  resolvePageId,
-  deletePublishedPage,
-  AP_NOTEBOOK_NAME,
-  monthSectionName,
-} from "./ap-study-onenote.js";
-import { layoutMarks } from "./ap-study-marks.js";
+  dropIpadInk,
+  harvestWriteInk,
+  importMapPath,
+  pageHasHisInk,
+  placeRedMarks,
+  publishNotePage,
+  publishPdfPage,
+} from "./ap-study-write.js";
+import { applyWriteSite, writeSite } from "./notebooks/page-links.js";
+import { getNotebookStore } from "./notebooks/store.js";
 import {
   buildAlignPrompt,
   buildGradePrompt,
@@ -548,24 +553,47 @@ export function studyTodoPath(date) {
 }
 
 /**
- * Todo written only after the OneNote page exists. The site tile is the
- * same OneNote file link class todos use.
+ * The Write page the packet was printed on.
+ * @param {any} page
+ */
+export function studyPageId(page) {
+  const id = String(page?.writePageId || "").trim();
+  if (id) return id;
+  const url = String(page?.writeUrl || page?.webUrl || "");
+  if (url.includes("/write/") && page?.id) return String(page.id);
+  return "";
+}
+
+/**
+ * Open URL for a published day. Write when the page lives there.
+ * @param {any} page
+ */
+export function studyPageUrl(page) {
+  return String(page?.writeUrl || page?.webUrl || "").trim();
+}
+
+/**
+ * Todo written only after the Write page exists. The tile is the Write page.
  * @param {{ date: string, plan?: any, page?: any, createdAt?: string }} opts
  */
 export function buildStudyTodo(opts) {
   const page = opts.page || {};
-  const url = String(page.webUrl || "").trim();
-  const pageId = String(page.id || "").trim();
-  if (!pageId || !/^https:\/\//i.test(url)) return null;
+  const pageId = studyPageId(page);
+  const url = studyPageUrl(page);
+  if (!pageId || !/^https:\/\/yanylevin\.com\/write\//i.test(url)) return null;
   const name = `${shortDate(opts.date)} AP study`;
   const detail = String(opts.plan?.summary || "")
     .replace(/^AP:\s*/, "")
     .replace(/,\s*\d+\s*min\s*$/, "")
     .trim();
-  /** @type {{ name: string, url: string, oneNote: string, pageId: string, main: boolean, clientUrl?: string }} */
-  const site = { name, url, oneNote: "personal", pageId, main: true };
-  const clientUrl = String(page.clientUrl || "").trim();
-  if (/^onenote:/i.test(clientUrl)) site.clientUrl = clientUrl;
+  const site = writeSite({
+    pageId,
+    title: name,
+    notebookId: page.writeNotebookId || page.notebookId,
+    sectionId: page.writeSectionId || page.sectionId,
+  });
+  if (!site) return null;
+  site.main = true;
   return {
     name,
     dueDate: opts.date,
@@ -585,7 +613,9 @@ export function buildStudyTodo(opts) {
  */
 export function mergeStudyTodo(prev, next) {
   if (!prev) return next;
-  return { ...prev, name: next.name, description: next.description, dueDate: next.dueDate, sites: next.sites };
+  const prevSites = Array.isArray(prev.sites) ? prev.sites : [];
+  const kept = prevSites.filter((row) => !row || row.write !== "page");
+  return { ...prev, name: next.name, description: next.description, dueDate: next.dueDate, sites: [...kept, ...(next.sites || [])] };
 }
 
 /**
@@ -606,75 +636,44 @@ export async function ensureStudyTodo(date, page, plan) {
 
 // ---------------------------------------------------------------- publish
 
-/** @param {Awaited<ReturnType<typeof loadState>>} S @param {any} plan @param {string} date */
-async function sideNote(S, plan, date) {
-  const rows = [`<p><b>${esc(plan.summary)}</b></p>`];
-  const pace = await readJson(S.P.pace);
-  const behind = pace ? EXAM_IDS.filter((e) => pace.exams[e]?.behindWeeks > 0) : [];
-  if (behind.length) {
-    rows.push(`<p>Behind: ${behind.map((e) => `${esc(S.curricula[e].short)} ${pace.exams[e].behindWeeks} wk`).join(", ")}</p>`);
-  }
-  const g = await readJson(join(S.P.days, addDays(date, -1), "grade.json"));
-  if (g?.status === "graded") {
-    const done = g.items.filter((i) => !i.skipped);
-    const pct = done.length ? Math.round((done.reduce((s, i) => s + i.earned, 0) / done.reduce((s, i) => s + i.points, 0)) * 100) : 0;
-    rows.push(`<p>Yesterday: ${done.length} of ${g.items.length} answered, ${pct}%.</p>`);
-  }
-  return rows.join("");
-}
-
-/**
- * The day's publish.json with the page's current Graph id, saved back when it
- * changed. Null when the page is no longer in OneNote.
- * @param {string} dayDir
- * @param {any} row
- * @param {string} [token]
- */
-async function currentPage(dayDir, row, token) {
-  if (!row?.id) return null;
-  const { onenoteToken } = await import("./school-onenote.js");
-  const id = await resolvePageId(token || (await onenoteToken()), row);
-  if (!id) return null;
-  if (id === row.id) return row;
-  const next = { ...row, id };
-  await writeJson(join(dayDir, "publish.json"), next);
-  return next;
-}
-
 /** @param {string} date */
 export async function publishDay(date, opts = {}) {
   const S = await loadState();
   const dayDir = join(S.P.days, date);
-  let existing = await readJson(join(dayDir, "publish.json"));
+  const existing = await readJson(join(dayDir, "publish.json"));
   const plan = await readJson(join(dayDir, "plan.json"));
-  if (existing?.id && opts.force) existing = await currentPage(dayDir, existing);
-  if (existing?.id && !opts.force) {
+  const writeId = studyPageId(existing);
+  if ((writeId || existing?.id) && !opts.force) {
     const todo = await ensureStudyTodo(date, existing, plan).catch((err) => {
       console.error(`[ap-study] todo failed for ${date}`, err);
       return null;
     });
     return { ok: true, skipped: true, reason: "published", page: existing, todo: todo?.path || "" };
   }
-  if (existing?.id) {
-    const ink = await harvestInk(existing.id);
-    if (ink.traces > 0) return { ok: false, reason: "the published page already has ink", page: existing };
+  if (opts.force && existing?.id && !writeId) {
+    return { ok: false, reason: "this day is still the OneNote page; run adopt", page: existing };
+  }
+  if (writeId && (await pageHasHisInk(writeId))) {
+    return { ok: false, reason: "the published page already has ink", page: existing };
   }
   const packet = normalizePacket(await readJson(join(dayDir, "packet.json")));
-  const boxes = await readJson(join(dayDir, "boxes.json"));
-  const pngs = Array.from({ length: boxes.pages }, (_, i) => join(dayDir, "pages", `page-${i + 1}.png`));
-  const page = await publishPrintoutPage({
-    dateKey: date,
-    title: `${shortDate(date)} AP packet: ${packet.title.replace(/^.*?·\s*/, "")}`,
-    pngPaths: pngs,
-    pdfPath: join(dayDir, "pages", "work.pdf"),
-    sideHtml: await sideNote(S, plan, date),
-  });
-  const row = { ...page, publishedAt: new Date().toISOString(), pages: pngs.length };
+  const title = `${shortDate(date)} AP packet: ${packet.title.replace(/^.*?·\s*/, "")}`;
+  const page = await publishPdfPage({ date, title, pdfPath: join(dayDir, "pages", "work.pdf") });
+  /** @type {any} */
+  const onenote = existing?.onenote || (existing?.clientUrl
+    ? {
+        id: existing.id,
+        webUrl: existing.webUrl,
+        clientUrl: existing.clientUrl,
+        notebookId: existing.notebookId,
+        sectionId: existing.sectionId,
+      }
+    : undefined);
+  const row = { ...page, publishedAt: new Date().toISOString(), ...(onenote ? { onenote } : {}) };
   await writeJson(join(dayDir, "publish.json"), row);
-  if (existing?.id) {
-    const { onenoteToken } = await import("./school-onenote.js");
-    await deletePublishedPage(await onenoteToken(), existing).catch((err) => {
-      console.error(`[ap-study] could not delete the old ${date} page`, err);
+  if (writeId && writeId !== page.writePageId) {
+    await getNotebookStore().deletePage(writeId).catch((err) => {
+      console.error(`[ap-study] could not delete the empty ${date} page`, err);
     });
   }
   const todo = await ensureStudyTodo(date, row, plan).catch((err) => {
@@ -694,25 +693,25 @@ export async function gradeDay(date, opts = {}) {
   const S = await loadState();
   const dayDir = join(S.P.days, date);
   const publish = await readJson(join(dayDir, "publish.json"));
-  if (!publish?.id) return { ok: false, date, reason: "not published" };
+  const pageId = studyPageId(publish);
+  if (!pageId) return { ok: false, date, reason: "not on a Write page" };
   const prior = await readJson(join(dayDir, "grade.json"));
   if (prior?.status === "graded" && !opts.force) return { ok: true, skipped: true, date, reason: "graded" };
 
   const packet = normalizePacket(await readJson(join(dayDir, "packet.json")));
   const plan = await readJson(join(dayDir, "plan.json"));
   const boxes = await readJson(join(dayDir, "boxes.json"));
-  // A marked page has his ink baked into the images, so regrade from the saved crops.
-  const saved = publish.marked ? await readJson(join(dayDir, "crops.json")) : null;
-  if (publish.marked && !saved) return { ok: false, date, reason: "marked page has no saved crops" };
+  const ink = await harvestWriteInk(pageId);
+  // A day marked in OneNote has his ink baked into the picture, so the strokes
+  // are gone and the saved crops are the record.
+  const saved = ink.traces === 0 && publish.marked ? await readJson(join(dayDir, "crops.json")) : null;
+  if (publish.marked && ink.traces === 0 && !saved) return { ok: false, date, reason: "marked page has no saved crops" };
   let crops = saved?.crops || [];
   let totalStrokes = saved?.strokes || 0;
   if (!saved) {
-    const live = await currentPage(dayDir, publish);
-    if (!live) return { ok: false, date, reason: "page not found in OneNote" };
-    const ink = await harvestInk(live.id);
     const pngs = Array.from({ length: boxes.pages }, (_, i) => join(dayDir, "pages", `page-${i + 1}.png`));
     const pages = pngs.map((png, i) => ({ png, strokes: ink.pages[i]?.strokes || [] }));
-    totalStrokes = pages.reduce((n, p) => n + p.strokes.length, 0);
+    totalStrokes = ink.traces;
     if (totalStrokes > 0) {
       const rendered = await renderInk(pages, boxes.boxes, join(dayDir, "ink"));
       crops = rendered.crops.map((c) => ({
@@ -775,9 +774,8 @@ function strokeBox(s) {
 }
 
 /**
- * Repost the day's page with his ink and red marks from grade.json (plus
- * `extra`, box id -> note) drawn into the page images. Deletes the page it
- * replaces and repoints the College Prep todo.
+ * Type the red notes from grade.json (plus `extra`, box id -> note) on the
+ * Write page, beside his work. His strokes stay. The OneNote page is not touched.
  * @param {string} date
  * @param {Record<string, string>} [extra]
  */
@@ -785,7 +783,8 @@ export async function markDay(date, extra = {}) {
   const S = await loadState();
   const dayDir = join(S.P.days, date);
   const publish = await readJson(join(dayDir, "publish.json"));
-  if (!publish?.id) return { ok: false, date, reason: "not published" };
+  const pageId = studyPageId(publish);
+  if (!pageId) return { ok: false, date, reason: "not on a Write page" };
   const grade = await readJson(join(dayDir, "grade.json"));
   const boxes = await readJson(join(dayDir, "boxes.json"));
   const bboxes = await readJson(join(dayDir, "ink", "strokes.json"));
@@ -799,33 +798,27 @@ export async function markDay(date, extra = {}) {
     head = `${earned}/${pts}${grade.summary ? ` · ${grade.summary}` : ""}`;
   }
   const inkPngs = Array.from({ length: boxes.pages }, (_, i) => join(dayDir, "ink", `ink-page-${i + 1}.png`));
-  const { marks, pngs } = await layoutMarks({ inkPngs, boxes: boxes.boxes, notes, bboxes, head, outDir: join(dayDir, "pages") });
-
-  const { onenoteToken, readOnenotePageInk } = await import("./school-onenote.js");
-  const token = await onenoteToken();
-  const live = await currentPage(dayDir, publish, token);
-  if (live && !publish.marked) {
-    const ink = await readOnenotePageInk(token, live.id);
-    await writeFile(join(dayDir, "ink", "original.inkml"), ink.inkml);
+  const { chromium } = await import("playwright-core");
+  const browser = await chromium.launch({ channel: "chrome", headless: true });
+  let marks;
+  try {
+    const tab = await browser.newPage({ viewport: { width: 816, height: 1056 }, deviceScaleFactor: 2 });
+    const grids = await occupancyGrids(tab, inkPngs);
+    marks = placeMarks({ boxes: boxes.boxes, notes, grids, bboxes, head });
+  } finally {
+    await browser.close();
   }
-  const page = await publishPrintoutPage({
-    dateKey: date,
-    title: publish.title,
-    pngPaths: pngs,
-    pdfPath: join(dayDir, "pages", "work.pdf"),
-    token,
-  });
-  const row = { ...page, publishedAt: new Date().toISOString(), pages: boxes.pages, marked: true };
+  const ink = await harvestWriteInk(pageId);
+  const placed = await placeRedMarks(pageId, ink.surfaces, marks);
+  if (!placed.ok) return { ok: false, date, reason: placed.error || "could not place marks" };
+  const row = { ...publish, marked: true, markedAt: new Date().toISOString() };
   await writeJson(join(dayDir, "publish.json"), row);
-  await writeJson(join(dayDir, "marks.json"), { at: row.publishedAt, marks });
-  if (live) {
-    await deletePublishedPage(token, live).catch((err) => console.error(`[ap-study] could not delete the old ${date} page`, err));
-  }
+  await writeJson(join(dayDir, "marks.json"), { at: row.markedAt, marks });
   const status = await readJson(S.P.status);
   if (status?.date === addDays(date, 1)) await writeStatus(S.P, status.date, status.error || "");
   const plan = await readJson(join(dayDir, "plan.json"));
   await ensureStudyTodo(date, row, plan).catch((err) => console.error(`[ap-study] todo failed for ${date}`, err));
-  return { ok: true, date, marks: marks.length, url: row.webUrl };
+  return { ok: true, date, marks: marks.length, url: studyPageUrl(row) };
 }
 
 // ---------------------------------------------------------------- pace page
@@ -835,23 +828,19 @@ export async function publishPace(date) {
   const S = await loadState();
   const pace = paceCheck(S.calendar, S.model, date);
   await writeJson(S.P.pace, pace);
-  const rows = EXAM_IDS.map((e) => {
+  const lines = ["Introduced means a learn page plus 2 graded items. Weak means introduced over 14 days ago and still under 0.6 mastery. Minutes are next week's plan.", ""];
+  lines.push("Exam | Introduced | Due by now | Status | Weak | Next week");
+  for (const e of EXAM_IDS) {
     const p = pace.exams[e];
     const status = p.behindWeeks > 0 ? `${p.behindWeeks} wk behind` : p.ahead ? `${p.ahead} topics ahead` : "on schedule";
-    return `<tr><td>${esc(S.curricula[e].name)}</td><td>${p.introduced} of ${p.topics}</td><td>${p.scheduled}</td><td>${esc(status)}</td><td>${p.onTrackMiss}</td><td>${p.minutes} min</td></tr>`;
-  }).join("");
+    lines.push(`${S.curricula[e].name} | ${p.introduced} of ${p.topics} | ${p.scheduled} | ${status} | ${p.onTrackMiss} | ${p.minutes} min`);
+  }
   const april = date >= "2027-03-25" ? aprilPriorityList(S.calendar, S.model).slice(0, 12) : [];
-  const html = `<p>Introduced means a learn page plus 2 graded items. Weak means introduced over 14 days ago and still under 0.6 mastery. Minutes are next week's plan.</p>
-<table border="1"><tr><td><b>Exam</b></td><td><b>Introduced</b></td><td><b>Due by now</b></td><td><b>Status</b></td><td><b>Weak</b></td><td><b>Next week</b></td></tr>${rows}</table>
-${april.length ? `<p><b>April priorities</b></p><ol>${april.map((k) => `<li>${esc(`${S.curricula[S.index[k].exam].short}: ${S.index[k].name}`)}</li>`).join("")}</ol>` : ""}`;
-  const { createOnenotePage, ensureOwnedNotebook, ensureSection, onenoteToken } = await import("./school-onenote.js");
-  const token = await onenoteToken();
-  const nb = await ensureOwnedNotebook(token, AP_NOTEBOOK_NAME);
-  const section = await ensureSection(token, nb.id, monthSectionName(date));
-  const page = await createOnenotePage(token, section.id, {
-    html: `<!DOCTYPE html><html><head><title>${esc(`${shortDate(date)} pace check`)}</title></head><body>${html}</body></html>`,
-    parts: [],
-  });
+  if (april.length) {
+    lines.push("", "April priorities");
+    for (const k of april) lines.push(`${S.curricula[S.index[k].exam].short}: ${S.index[k].name}`);
+  }
+  const page = await publishNotePage({ date, title: `${shortDate(date)} pace check`, text: lines.join("\n") });
   return { ok: true, pace, page: page.webUrl };
 }
 
@@ -907,11 +896,11 @@ export async function runDay(opts = {}) {
     const dayDir = join(P.days, date);
     const published = await readJson(join(dayDir, "publish.json"));
     if (published?.id && !opts.force) {
-      step("already published", { url: published.webUrl });
+      step("already published", { url: studyPageUrl(published) });
       const plan = await readJson(join(dayDir, "plan.json"));
       step("todo", await ensureStudyTodo(date, published, plan).catch((err) => ({ error: String(err?.message || err) })));
       await writeStatus(P, date);
-      return { ok: true, skipped: true, reason: "published", date, url: published.webUrl };
+      return { ok: true, skipped: true, reason: "published", date, url: studyPageUrl(published) };
     }
 
     const plan = await planFor(date);
@@ -923,9 +912,9 @@ export async function runDay(opts = {}) {
     step("write", await writePacket(date));
     step("render", await renderDay(date));
     const pub = await publishDay(date, { force: opts.force });
-    step("publish", { url: pub.page?.webUrl });
+    step("publish", { url: studyPageUrl(pub.page) });
     await writeStatus(P, date);
-    return { ok: true, date, mode: plan.mode, summary: plan.summary, url: pub.page?.webUrl };
+    return { ok: true, date, mode: plan.mode, summary: plan.summary, url: studyPageUrl(pub.page) };
   } catch (err) {
     step("failed", { error: err instanceof Error ? err.message : String(err) });
     await writeStatus(P, date, err instanceof Error ? err.message : String(err)).catch(() => {});
@@ -948,7 +937,7 @@ async function writeStatus(P, date, error = "") {
   if (prev?.status === "graded") {
     const done = prev.items.filter((i) => !i.skipped);
     const pts = done.reduce((s, i) => s + i.points, 0);
-    yesterday = { answered: done.length, items: prev.items.length, percent: pts ? Math.round((done.reduce((s, i) => s + i.earned, 0) / pts) * 100) : 0, marksUrl: prevPub?.marked ? prevPub.webUrl : "" };
+    yesterday = { answered: done.length, items: prev.items.length, percent: pts ? Math.round((done.reduce((s, i) => s + i.earned, 0) / pts) * 100) : 0, marksUrl: prevPub?.marked ? studyPageUrl(prevPub) : "" };
   } else if (prev?.status === "skipped") {
     yesterday = { skipped: true };
   }
@@ -958,7 +947,7 @@ async function writeStatus(P, date, error = "") {
     mode: plan?.mode || "",
     summary: plan?.summary || "",
     minutes: plan?.minutes || 0,
-    url: pub?.webUrl || "",
+    url: studyPageUrl(pub),
     clientUrl: pub?.clientUrl || "",
     yesterday,
     behind: pace ? EXAM_IDS.filter((e) => pace.exams[e]?.behindWeeks > 0).map((e) => ({ exam: e, weeks: pace.exams[e].behindWeeks })) : [],
@@ -1115,6 +1104,90 @@ export function startApStudyScheduler() {
   }, 45000);
 }
 
+// ---------------------------------------------------------------- adopt
+
+/**
+ * Point each finished study todo at the Write page imported from OneNote,
+ * and drop stylus ink that was only added inside the Write app.
+ * OneNote pages are left in place. Safe to run again. The ink drop happens once.
+ */
+export async function adoptStudyPages() {
+  const P = apPaths();
+  const flagPath = join(P.root, "write-adopt.json");
+  const flag = await readJson(flagPath);
+  /** @type {any} */
+  let drop = { dropped: 0, pages: [], skipped: true };
+  if (!flag?.inkDroppedAt) {
+    drop = await dropIpadInk();
+    if (!drop.ok) return drop;
+    drop.skipped = false;
+  }
+  const map = await readJson(importMapPath());
+  if (!map?.pages) return { ok: false, reason: "no import map", dropped: drop.dropped || 0 };
+  const days = (await readdir(P.days)).filter((name) => /^\d{4}-\d{2}-\d{2}$/.test(name)).sort();
+  const linked = [];
+  const missing = [];
+  for (const date of days) {
+    const pubPath = join(P.days, date, "publish.json");
+    const publish = await readJson(pubPath);
+    if (!publish) continue;
+    const todoPath = studyTodoPath(date);
+    const todo = await readJson(todoPath);
+    if (!todo) {
+      missing.push({ date, reason: "no todo" });
+      continue;
+    }
+    const guid = stablePageId(publish.onenote || publish);
+    const mapped = guid ? map.pages[guid] : null;
+    const pageId = String(publish.writePageId || mapped?.id || "").trim();
+    if (!pageId) {
+      missing.push({ date, reason: "no write page" });
+      continue;
+    }
+    const site = writeSite({
+      pageId,
+      title: mapped?.title || publish.title || todo.name,
+      notebookId: map.notebookId,
+      sectionId: mapped?.sectionId || publish.writeSectionId,
+    });
+    if (!site) {
+      missing.push({ date, reason: "bad page id" });
+      continue;
+    }
+    site.main = true;
+    const nextTodo = { ...todo };
+    applyWriteSite(nextTodo, { pageId, site });
+    if (JSON.stringify(nextTodo) !== JSON.stringify(todo)) await writeJson(todoPath, nextTodo);
+    const onenote = publish.onenote || (publish.clientUrl
+      ? {
+          id: publish.id,
+          webUrl: publish.webUrl,
+          clientUrl: publish.clientUrl,
+          notebookId: publish.notebookId,
+          sectionId: publish.sectionId,
+        }
+      : undefined);
+    const nextPub = {
+      ...publish,
+      writePageId: pageId,
+      writeUrl: site.url,
+      writeNotebookId: map.notebookId || "",
+      writeSectionId: mapped?.sectionId || publish.writeSectionId || "",
+      ...(onenote ? { onenote } : {}),
+    };
+    if (JSON.stringify(nextPub) !== JSON.stringify(publish)) await writeJson(pubPath, nextPub);
+    linked.push({ date, pageId, title: site.name, done: Boolean(todo.done) });
+  }
+  if (!flag?.inkDroppedAt) {
+    await writeJson(flagPath, {
+      inkDroppedAt: new Date().toISOString(),
+      dropped: drop.dropped || 0,
+      pages: (drop.pages || []).map((p) => ({ id: p.id, title: p.title, dropped: p.dropped })),
+    });
+  }
+  return { ok: true, dropped: drop.dropped || 0, dropSkipped: Boolean(drop.skipped), linked, missing };
+}
+
 // ---------------------------------------------------------------- cli
 
 /** @param {string[]} argv */
@@ -1143,11 +1216,12 @@ const USAGE = `node server/ap-study.js <command> [--date YYYY-MM-DD] [--force]
   plan        plan a day (--no-align skips the school alignment model)
   write       write packet.json from plan.json
   render      print packet pages, key, and answer boxes
-  publish     put the day's pages in OneNote
-  grade       read ink, grade, update model, repost the page with red marks (--no-marks skips them)
-  mark        repost the marks from grade.json; --note q3-b="1/2 | comment" adds or replaces one box
+  publish     print the day's PDF onto a Write page
+  grade       read Write ink, grade, update model, type red notes beside his work (--no-marks skips them)
+  mark        type the red notes from grade.json; --note q3-b="1/2 | comment" adds or replaces one box
   run         nightly job for a date (default today)
-  pace        Sunday pace check and OneNote page
+  pace        Sunday pace check on a Write page
+  adopt       link imported pages to the old todos and drop Write-app test ink
   status      summary JSON
   know        mark topics already known (--topic key, repeatable)
   ink-check   stroke counts on a page (--page ID)`;
@@ -1178,6 +1252,8 @@ export async function runCli(argv) {
       return runDay({ date, force: a.force });
     case "pace":
       return publishPace(date);
+    case "adopt":
+      return adoptStudyPages();
     case "status":
       return statusReport(date);
     case "know": {
@@ -1192,8 +1268,13 @@ export async function runCli(argv) {
     }
     case "ink-check": {
       if (!a.page) return { ok: false, error: "ink-check needs --page" };
-      const ink = await harvestInk(a.page);
-      return { ok: true, traces: ink.traces, pages: ink.pages.map((p) => ({ index: p.index, alt: p.image.alt, strokes: p.strokes.length })) };
+      const ink = await harvestWriteInk(a.page);
+      return {
+        ok: true,
+        traces: ink.traces,
+        stack: ink.stack,
+        pages: ink.pages.map((p, index) => ({ index, strokes: p.strokes.length })),
+      };
     }
     default:
       return { ok: true, usage: USAGE };

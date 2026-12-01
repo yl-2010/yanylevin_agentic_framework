@@ -412,7 +412,9 @@ describe("Personal Agent system prompt", () => {
       const prompt = systemPrompt(YAN, opts);
       assert.ok(prompt.includes(PERSONAL_SKILL_PATHS.write), JSON.stringify(opts));
       assert.match(prompt, /Always Read \.cursor\/skills\/write-notebooks\/SKILL\.md/);
-      assert.match(prompt, /The page is the output/);
+      assert.match(prompt, /The default answer is a normal chat message/);
+      assert.match(prompt, /correction, a label, or a worked step next to a problem/);
+      assert.match(prompt, /AP study revisions are the exception/);
       assert.match(prompt, /Do not ask Yan to confirm an edit/);
     }
     assert.doesNotMatch(systemPrompt(YAN), /write-notebooks/);
@@ -444,9 +446,11 @@ describe("Personal Agent system prompt", () => {
     assert.match(skill, /dryRun/);
     assert.match(skill, /expectRev/);
     assert.match(skill, /"large"/);
+    assert.match(skill, /The default answer is a normal chat message/);
+    assert.match(skill, /not on top of either/);
     assert.match(skill, /AP Study 2026-27/);
     assert.match(skill, /ap-study\/SKILL\.md/);
-    assert.match(skill, /test data/);
+    assert.match(skill, /red notes go on the page/);
   });
 });
 

@@ -22,7 +22,7 @@ import {
   weekday,
 } from "./ap-study-model.js";
 import { decodeTrace, parseInkml, strokesInBox, strokesOnImage, HIMETRIC_TO_PX, splitInkMultipart } from "./onenote-ink.js";
-import { normalizePacket, sanitizeSvg, richText } from "./ap-study-render.js";
+import { normalizePacket, renderWorkHtml, sanitizeSvg, richText } from "./ap-study-render.js";
 import {
   buildWritePrompt,
   checkPacketAgainstPlan,
@@ -33,6 +33,7 @@ import {
   parseJsonLoose,
 } from "./ap-study-agents.js";
 import { buildStudyTodo, fallbackAlign, insertApStudyCapsule, looksLikeTest, mergeStudyTodo, shortDate } from "./ap-study.js";
+import { mapWriteStrokes } from "./ap-study-write.js";
 import { buildPrintoutPageHtml, stablePageId } from "./ap-study-onenote.js";
 import { CELL, inkEnd, noteSize, parseNote, placeMarks } from "./ap-study-marks.js";
 
@@ -403,28 +404,77 @@ describe("overrides", () => {
     assert.equal(boosted.focusExam, "lit");
   });
 
-  it("builds a College Prep todo only after the OneNote page exists", () => {
+  it("builds a College Prep todo only after the Write page exists", () => {
     assert.equal(buildStudyTodo({ date: "2026-11-24", plan: { summary: "AP: Physics 2 diagnostic, 30 min" }, page: {} }), null);
+    assert.equal(buildStudyTodo({
+      date: "2026-11-24",
+      page: { id: "page-1", webUrl: "https://eastsidepreparatory-my.sharepoint.com/notebook" },
+    }), null);
     const todo = buildStudyTodo({
       date: "2026-11-24",
       plan: { summary: "AP: Physics 2 diagnostic, 30 min" },
       page: {
-        id: "page-1",
-        webUrl: "https://eastsidepreparatory-my.sharepoint.com/notebook",
-        clientUrl: "onenote:https://eastsidepreparatory-my.sharepoint.com/notebook",
+        id: "01PAGE",
+        writePageId: "01PAGE",
+        writeUrl: "https://yanylevin.com/write/?page=01PAGE",
+        webUrl: "https://yanylevin.com/write/?page=01PAGE",
+        writeNotebookId: "01NB",
+        writeSectionId: "01SEC",
       },
       createdAt: "2026-11-24T12:00:00.000Z",
     });
     assert.equal(todo.name, "Tue Nov 24 AP study");
     assert.equal(todo.dueDate, "2026-11-24");
     assert.equal(todo.description, "Physics 2 diagnostic. 30 minutes.");
-    assert.equal(todo.sites[0].oneNote, "personal");
+    assert.equal(todo.sites[0].write, "page");
     assert.equal(todo.sites[0].main, true);
-    assert.equal(todo.sites[0].pageId, "page-1");
-    assert.match(todo.sites[0].clientUrl, /^onenote:/);
-    const kept = mergeStudyTodo({ ...todo, done: true, completedAt: "2026-11-24T20:00:00.000Z" }, { ...todo, name: "Tue Nov 24 AP study" });
+    assert.equal(todo.sites[0].pageId, "01PAGE");
+    assert.equal(todo.sites[0].url, "https://yanylevin.com/write/?page=01PAGE");
+    assert.equal(todo.sites[0].notebookId, "01NB");
+    const kept = mergeStudyTodo(
+      { ...todo, done: true, completedAt: "2026-11-24T20:00:00.000Z", sites: [{ name: "old", url: "https://example.com/n", oneNote: "personal", pageId: "graph" }, todo.sites[0]] },
+      { ...todo, name: "Tue Nov 24 AP study" }
+    );
     assert.equal(kept.done, true);
     assert.equal(kept.completedAt, "2026-11-24T20:00:00.000Z");
+    assert.equal(kept.sites[0].oneNote, "personal");
+    assert.equal(kept.sites.filter((row) => row.write === "page").length, 1);
+  });
+
+  it("leaves answer space blank and grids only a graph", () => {
+    const packet = normalizePacket({
+      title: "T",
+      sections: [{
+        exam: "physics-2",
+        kind: "review",
+        items: [
+          { type: "short", prompt: "What is F?", answer: "ma", points: 1, workLines: 4 },
+          { type: "graph", prompt: "Sketch v of t.", answer: "a line", points: 2, workLines: 8 },
+        ],
+      }],
+    });
+    const html = renderWorkHtml(packet);
+    assert.doesNotMatch(html, /repeating-linear-gradient/);
+    assert.equal((html.match(/well grid/g) || []).length, 1);
+    assert.equal((html.match(/class="blk well/g) || []).length, 3);
+  });
+
+  it("maps his ink onto the question pictures, not the PDF copy or the red notes", () => {
+    const mapped = mapWriteStrokes([
+      { type: "image", x: 36, y: 72, w: 612, h: 792, by: "agent:import" },
+      { type: "image", x: 36, y: 900, w: 612, h: 792, by: "agent:import" },
+      { type: "pdf", x: 36, y: 5000, w: 612, h: 792, by: "agent:import" },
+      { type: "stroke", by: "agent:import", color: "#111", width: 1.5, pts: [[100, 200, 0.5]] },
+      { type: "stroke", by: "ipad", color: "#222", width: 2, pts: [[40, 80, 0.5]] },
+      { type: "stroke", by: "ap-study", color: "#D00000", width: 2, pts: [[100, 200, 0.5]] },
+      { type: "text", by: "ap-study", text: "0/2", x: 10, y: 10, w: 40, h: 20 },
+    ]);
+    assert.equal(mapped.stack, "image");
+    assert.equal(mapped.traces, 2);
+    assert.equal(mapped.pages[0].strokes.length, 2);
+    assert.equal(mapped.pages[1].strokes.length, 0);
+    const x = (100 - 36) * (816 / 612);
+    assert.ok(Math.abs(mapped.pages[0].strokes[0].points[0][0] - x) < 0.01);
   });
 
   it("splits a note into the score and short comments", () => {

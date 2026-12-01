@@ -3,6 +3,8 @@
  * answer box ("0/2 | work on gas is −PΔV | gas expands, so −400 J"). This
  * module splits it into a score beside the box's points label and short
  * comments placed in blank space right after his ink in that box.
+ * A comment is never dropped on top of print or ink. If no open spot
+ * exists, that note is skipped.
  *
  * All geometry is in page px (816 x 1056), the space boxes.json uses.
  */
@@ -164,7 +166,9 @@ export function placeMarks(input) {
   const put = (page, region, at, text, kind, maxW = MAX_W) => {
     const g = input.grids[page];
     const size = noteSize(text, maxW);
-    const spot = (g && findSpot(g, region, at, size)) || { left: Math.min(at.x, PAGE_W - size.width - 4), top: at.y };
+    const spot = (g && findSpot(g, region, at, size))
+      || (g && findSpot(g, { x0: region.x0, y0: Math.max(0, region.y0 - 8), x1: PAGE_W - 4, y1: Math.min(PAGE_H - 4, region.y1 + 48) }, at, size));
+    if (!spot) return null;
     const mark = { page, left: spot.left, top: spot.top, width: size.width, height: size.height, text, kind };
     if (g) claim(g, mark);
     marks.push(mark);
@@ -188,6 +192,7 @@ export function placeMarks(input) {
     const region = { x0: box.x, y0: box.y, x1: Math.min(PAGE_W - 4, right + 40), y1: box.y + box.height + 14 };
     for (const text of comments) {
       const m = put(box.page, region, at, text, "comment");
+      if (!m) continue;
       at = { x: m.left, y: m.top + m.height + 2 };
     }
   }

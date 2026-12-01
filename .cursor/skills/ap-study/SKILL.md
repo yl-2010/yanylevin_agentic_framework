@@ -9,11 +9,13 @@ description: >-
 
 # AP study
 
-Yan only. One 30-minute PDF a day, written on with a stylus in the school OneNote notebook **AP Study 2026-27**. The 04:00 job grades the last few days, plans the day, writes the packet, and puts it on a page. The next morning that same page comes back with red teacher marks on it. There is no separate key page.
+Yan only. One 30-minute PDF a day, printed onto a page in the Write notebook **AP Study 2026-27**. He writes on that page with a stylus. The 04:00 job grades the last few days, plans the day, writes the packet, and puts the PDF on a page. The next morning that same page has red typed notes beside his work. There is no separate key page.
 
 Do not generate a week of packets ahead. Tomorrow's packet is supposed to see today's ink.
 
-Once the page is in OneNote, the job writes a College Prep todo for that day (`College Prep/todos/ap-study-<date>/todo.json`). The file tile is the OneNote page. No todo before the page exists. Do not create that todo by hand.
+The job does not publish to OneNote. Older packets still sit in the school OneNote notebook. Leave those pages there.
+
+Once the Write page exists, the job writes a College Prep todo for that day (`College Prep/todos/ap-study-<date>/todo.json`). The file tile is the Write page, `{ write: "page", pageId, url: "https://yanylevin.com/write/?page=<id>" }`. No todo before the page exists. Do not create that todo by hand. A day that already has a todo gets the Write link on that todo.
 
 ## What a packet looks like
 
@@ -27,13 +29,11 @@ Every model step (align, write, revise, grade) runs on Opus 5.5 high (`AP_STUDY_
 
 Grading writes `notes` in `grade.json`, one per answer box: `"q1-a": "0/2 | W on gas = −PΔV | = −400 J"`. Score first, then up to 3 comments of 8 words or fewer. Full credit is just the score. Unicode math, no LaTeX. The model never gives coordinates.
 
-`markDay` in `server/ap-study.js` does the rest. The score goes beside the box's "pts" label. Comments go in the nearest blank spot after his last line of ink in that box, between ruled lines (`server/ap-study-marks.js`). It draws his ink and the red marks into `pages/marked-N.png`, reposts the page with those images, deletes the inked page, and repoints the todo and `status.json`. `ink/original.inkml` keeps the raw ink. `marked-N.png` is exactly what OneNote shows. Check it before telling Yan it looks right.
+`markDay` in `server/ap-study.js` types those notes in red on the Write page (`server/ap-study-write.js`). The score goes beside the box's "pts" label. Comments go in the nearest blank spot after his last line of ink in that box (`server/ap-study-marks.js`). Every note sits next to the question and his writing. Never on top of either. If there is no open spot, that note is skipped. His strokes stay. The question PDF stays. OneNote is not updated.
 
-Do not put marks on a page as text. The Graph PATCH API cannot place text on an existing page (appending to `body` lands in the first div). On a new page, OneNote draws the page images over any text box, and it stores a fractional px offset as 0. Both failed on 2026-11-25: one red block at the top, and no marks over the images.
+The original question PDF leaves blank space for his writing. It does not draw ruled lines or a scratch grid. A grid is only for a graph, and that graph still gets a blank area under it for other scratch work.
 
-Graph page ids change after OneNote syncs a page. The `page-id=` GUID in `clientUrl` does not. Read or delete a saved page through `resolvePageId` / `deletePublishedPage` in `server/ap-study-onenote.js`, never by the raw id in `publish.json`.
-
-To add or fix one mark: `node --env-file=server/.env server/ap-study.js mark --date <d> --note 'q3-b=1/2 | why: R goes 2→3 Ω'`. That reposts the page, so only run it after grading.
+To add or fix one mark: `node server/ap-study.js mark --date <d> --note 'q3-b=1/2 | why: R goes 2→3 Ω'`. That writes the red text again, so only run it after grading.
 
 ## Where things live
 
@@ -52,7 +52,7 @@ Exams: `physics-2`, `physics-c-mech`, `us-history`, `lit`, `calc-bc`. Topic keys
 
 ## Commands
 
-From the repo root. Add `--env-file=server/.env` when the command talks to OneNote (`syllabi`, `publish`, `grade`, `mark`, `run`, `pace`, `ink-check`).
+From the repo root. Add `--env-file=server/.env` for `syllabi`, which still reads the class notebooks. Publish, grade, mark, run, pace, and ink-check talk to the Write notebook and do not need OneNote.
 
 ```bash
 node server/ap-study.js status
@@ -61,11 +61,13 @@ node server/ap-study.js run --date 2026-11-25
 node --env-file=server/.env server/ap-study.js know --topic calc-bc:10.1 --topic calc-bc:10.2
 ```
 
-`grade` reads the ink, grades, and reposts the page with red marks. Say you graded it, and the score. A page with no ink is a missed day, not a zero. A marked page regrades from the saved `crops.json`, because its ink now lives in the images.
+`grade` reads the ink on the Write page, grades, and types red notes beside his work. Say you graded it, and the score. A page with no ink is a missed day, not a zero. A day whose OneNote ink was baked into the imported picture regrades from the saved `crops.json`. A Write page that still has his strokes regrades from those strokes.
 
-`run` is the nightly job. Use it when a morning packet never showed up. It will not rewrite a day that is already in OneNote.
+`run` is the nightly job. Use it when a morning packet never showed up. It will not rewrite a day that already has a Write page.
 
-**Redo a packet.** `plan`, `write`, `render` for that date, look at `days/<date>/pages/page-*.png`, then `publish --force`. Force publish refuses when the old page has ink. Otherwise it posts the new page, deletes the old one, and repoints the College Prep todo.
+**Redo a packet.** `plan`, `write`, `render` for that date, look at `days/<date>/pages/page-*.png`, then `publish --force`. Force publish refuses when the old page has his ink. Otherwise it places a new PDF, deletes the empty Write page, and repoints the College Prep todo. It does not delete the OneNote page.
+
+`adopt` links each imported Write page onto the College Prep todo that day already has, and deletes stylus ink he added in the Write app. That ink was a test. OneNote ink, including ink baked into the page picture, stays. OneNote itself is not deleted. Do not run `adopt` again expecting it to drop new iPad ink. The drop happens once.
 
 ## What he asks
 

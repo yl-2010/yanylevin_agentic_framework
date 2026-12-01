@@ -2,7 +2,9 @@
  * AP study packet rendering. packet.json -> fixed 8.5x11 pages laid out in
  * Chrome (so screen and print match), work.pdf + key.pdf, one PNG per page
  * at 816x1056 CSS px, and a box for every question so ink can be cropped
- * per answer. Also draws harvested ink back onto page PNGs for grading.
+ * per answer. Answer space is blank. A graph also gets a grid, then more
+ * blank space. Ruled lines are not drawn. Also draws harvested ink back
+ * onto page PNGs for grading.
  */
 
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -198,16 +200,24 @@ function passageHtml(passage, numbers) {
     .join("")}</div>`;
 }
 
+/** Extra blank lines under a graph grid, for scratch that is not the graph. */
+const GRID_SCRATCH_LINES = 6;
+
 /**
- * Wells are blocks of ruled (or grid) lines. The paginator splits them.
+ * Blank answer space. A grid is only the graph, and it is followed by more
+ * blank space. No ruled lines. The paginator splits a well that does not fit.
  * @param {string} itemId
  * @param {string} part
  * @param {number} lines
  * @param {boolean} grid
  */
 function wellHtml(itemId, part, lines, grid) {
-  if (lines <= 0) return "";
-  return `<div class="blk well${grid ? " grid" : ""}" data-item="${esc(itemId)}" data-part="${esc(part)}" data-lines="${lines}" style="height:${lines * LINE_PX}px"></div>`;
+  const one = (n, graph) => {
+    if (n <= 0) return "";
+    return `<div class="blk well${graph ? " grid" : ""}" data-item="${esc(itemId)}" data-part="${esc(part)}" data-lines="${n}" style="height:${n * LINE_PX}px"></div>`;
+  };
+  if (!grid) return one(lines, false);
+  return one(Math.max(lines, 4), true) + one(GRID_SCRATCH_LINES, false);
 }
 
 /**
@@ -359,8 +369,8 @@ function pageShell(title, flow, mode) {
   .choices li { margin: 3px 0; padding-left: 4px; }
   .choices li p { margin: 0; }
   .part { padding-left: 18px; padding-top: 2px; }
-  .well { margin: 0; background-image: repeating-linear-gradient(to bottom, transparent 0, transparent ${LINE_PX - 1}px, #c3ccd5 ${LINE_PX - 1}px, #c3ccd5 ${LINE_PX}px); padding-bottom: 0; margin-bottom: 12px; }
-  .well.grid { background-image: linear-gradient(#dfe5ea 1px, transparent 1px), linear-gradient(90deg, #dfe5ea 1px, transparent 1px); background-size: 20px 20px; border: 1px solid #c3ccd5; }
+  .well { margin: 0 0 12px; background: none; padding-bottom: 0; }
+  .well.grid { background-image: linear-gradient(#dfe5ea 1px, transparent 1px), linear-gradient(90deg, #dfe5ea 1px, transparent 1px); background-size: 20px 20px; border: 1px solid #c3ccd5; margin-bottom: 8px; }
   .fig { margin: 8px 0; text-align: center; }
   .fig svg { max-width: 100%; height: auto; max-height: 340px; }
   .pass { border: 1px solid #d5dbe1; padding: 10px 12px 10px 40px; margin-bottom: 8px; font-size: 13.5px; line-height: 1.5; }

@@ -18,7 +18,7 @@ The renderer already prints the title, the Start, Finish, and how-it-went boxes,
 
 - A prompt that asks for two or more things uses parts (a), (b), (c), each with its own points, answer, and writing space. Never stack three questions on one block of lines.
 - No numbered lists inside a prompt. The question numbers are 1, 2, 3, so "1." inside question 8 reads as question 1.
-- A sketch or graph part gets `grid: true`. Written parts get lines. A grid never has to hold sentences.
+- Writing space is blank. Do not ask for ruled lines or a scratch grid. `grid: true` only when the response is a graph. A free-body diagram or a written answer stays blank. The page still adds a blank area under a graph for other scratch work. A grid never has to hold sentences.
 - An item with parts carries no separate total. Its points are the sum of the parts, and only the parts show points.
 - Points match the rubric line for line.
 

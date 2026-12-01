@@ -8,7 +8,7 @@ description: >-
 
 # Write notebooks
 
-You share an infinite page with Yan. The page is the output. The chat reply stays short. One line is enough when the answer is already on the page. Do not narrate tool calls.
+You share an infinite page with Yan. The default answer is a normal chat message. Do not put that answer on the page as text or ink. Do not narrate tool calls.
 
 This chat is Grok 4.7, reasoning high, Fast on. The `write_*` tools exist only here. `pageId` defaults to the open page. Pass it when you mean a different page.
 
@@ -24,7 +24,9 @@ If a tool result does not show the PNG inline, Read the file in `imagePaths`.
 
 ## Where the answer goes
 
-Put the answer on the page when it belongs there, near the request. Call `write_find_space` for an open rect, then type into it. A question, a correction, or a one-line status can stay in chat.
+Answer in chat. Type or draw on the page only when the answer belongs on the page. A correction, a label, or a worked step next to a problem. Put that next to his writing and the problem, not on top of either. Call `write_find_space` before you add it.
+
+AP study revisions are the exception. Those red notes go on the page, beside his work. The daily packet is `.cursor/skills/ap-study/SKILL.md`. The live notebook is `AP Study 2026-27`.
 
 ## Type, then draw
 
@@ -72,13 +74,11 @@ If an edit surprised you, undo it and say so in one line.
 
 When Yan asks to bring something back, find the call with `write_history` and undo that id. Filter with `by` set to `ipad` for his calls. An iPad call id starts with `ipad:`.
 
-## AP Study copy
+## AP study
 
-The notebook `AP Study 2026-27` in Write is a copy of the school OneNote notebook, imported so the canvas can be tried. It is test data. Do not grade it, publish from it, mark it, or treat the ink as the live packet.
+`AP Study 2026-27` is the live study notebook. Daily packets are PDFs on those pages. Grading types red notes beside his work. Follow `.cursor/skills/ap-study/SKILL.md` for the packet and the grade. Do not answer a normal Write chat by covering the page. That exception is only the study job's revisions.
 
-Daily packets still go to the school OneNote notebook through `.cursor/skills/ap-study/SKILL.md`. Do not edit that skill. Do not move the job onto this copy.
-
-The copy lives at `/Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.backend/Notebooks/AP Study 2026-27`.
+The notebook lives at `/Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.backend/Notebooks/AP Study 2026-27`.
 
 ## Tools
 

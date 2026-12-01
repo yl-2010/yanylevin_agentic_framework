@@ -3319,7 +3319,7 @@ export function systemPrompt(email, opts = {}) {
     ...(isWrite
       ? [
           "",
-          `Write notebook turn. Always Read ${PERSONAL_SKILL_PATHS.write} before you look at the page or change it. That file is the rule for this chat. The page is the output. Keep the chat reply short. Do not ask Yan to confirm an edit.`,
+          `Write notebook turn. Always Read ${PERSONAL_SKILL_PATHS.write} before you look at the page or change it. That file is the rule for this chat. The default answer is a normal chat message. Type or draw on the page only when the answer belongs there, a correction, a label, or a worked step next to a problem. AP study revisions are the exception and go on the page. Do not ask Yan to confirm an edit.`,
         ]
       : []),
   ].join("\n");
