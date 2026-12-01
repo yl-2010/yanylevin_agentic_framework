@@ -62,13 +62,10 @@ extension WriteNavNotebook {
 }
 
 /// Notebooks, sections, and pages, sliding in from the canvas's left edge.
-/// Opaque Home page fill, like the agent panel, so the canvas never shows through.
+/// No backdrop of its own: the rows float over the page.
 struct WriteNavigatorView: View {
     @ObservedObject var model: WriteShellModel
     var topInset: CGFloat
-
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.ylPalette) private var palette
 
     @State private var renaming: WriteNavPage?
     @State private var renameTitle = ""
@@ -122,8 +119,6 @@ struct WriteNavigatorView: View {
         }
         .padding(.top, max(topInset - 8, 12))
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(YLTheme.pageFill(colorScheme, palette: palette), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .shadow(color: .black.opacity(0.12), radius: 16, x: 4, y: 0)
         .alert(naming?.title ?? "", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
             TextField("Name", text: $namingTitle)
             Button("Cancel", role: .cancel) {}

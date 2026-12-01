@@ -9,12 +9,15 @@ import UIKit
 ///   draw-on, an agent move of Yan's stroke (ghost and Undo chip), an agentic-pen batch, or grow the canvas.
 /// - `WRITE_SPIKE_STROKES=20000`: seed that many strokes and log load time and memory.
 /// - `WRITE_CANVAS_ANY_INPUT=1`: let a finger or the mouse draw.
+/// - `WRITE_CANVAS_PENCIL_ONLY=1`: only a Pencil draws and a finger scrolls, as on an iPad with
+///   "Only Draw with Apple Pencil" on. The simulator has no Pencil, so its default lets a finger draw.
 /// - `WRITE_CANVAS_FIXED=1`: the fixed 100,000 pt square instead of growing content.
 @MainActor
 final class WriteCanvasDemo: WriteSyncing, WriteAssetSource {
     private static let env = ProcessInfo.processInfo.environment
     static let isEnabled = env["WRITE_CANVAS_DEMO"] == "1" || spikeStrokes > 0
     static let anyInput = env["WRITE_CANVAS_ANY_INPUT"] == "1"
+    static let pencilOnly = env["WRITE_CANVAS_PENCIL_ONLY"] == "1"
     static let fixedExtent = env["WRITE_CANVAS_FIXED"] == "1"
     static let spikeStrokes = Int(env["WRITE_SPIKE_STROKES"] ?? "") ?? 0
     static let agentScript = env["WRITE_CANVAS_DEMO_AGENT"]

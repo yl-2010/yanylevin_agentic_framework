@@ -30,8 +30,6 @@ struct WriteCanvasSlot: View {
     }
 
     private func open() {
-        // The slot context is built inside the animatable split, which does not
-        // refresh when the notebook list arrives. The model does.
         let page = model.page ?? context.page
         controller.onAskAgent = askAgent
         controller.onInsertPDF = insertPDF

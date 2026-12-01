@@ -67,7 +67,6 @@ struct WritePanelSlot: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             transcript
-                .opacity(1 - min(1, max(0, context.historyProgress)))
                 .ylKeyboardAccessory {
                     YLHostedFocus(isFocused: $composerFocused) { focus in
                         composer(focus: focus)
@@ -414,7 +413,6 @@ struct WritePanelSlot: View {
         .frame(height: max(0, context.size.height - top - inset))
         .padding(.leading, inset)
         .padding(.top, top)
-        .background(WriteDrawerMark(name: "write-mark-history"))
         .offset(x: (1 - progress) * (context.size.width + inset * 2))
         .opacity(progress > 0.001 ? 1 : 0)
         .allowsHitTesting(context.isHistoryOpen)

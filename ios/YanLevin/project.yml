@@ -164,6 +164,28 @@ targets:
           - "@executable_path/Frameworks"
           - "@executable_path/../../Frameworks"
         SKIP_INSTALL: true
+  YanLevinTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: YanLevinTests
+    dependencies:
+      - target: YanLevin
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.personalagent.tests
+        GENERATE_INFOPLIST_FILE: YES
+  YanLevinUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: YanLevinUITests
+    dependencies:
+      - target: YanLevin
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.personalagent.uitests
+        GENERATE_INFOPLIST_FILE: YES
 packages:
   GoogleSignIn:
     url: https://github.com/google/GoogleSignIn-iOS
@@ -180,5 +202,10 @@ schemes:
         YanLevinWidgets: all
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - YanLevinTests
+        - YanLevinUITests
     archive:
       config: Release

@@ -53,7 +53,31 @@
          </BuildableReference>
       </MacroExpansion>
       <Testables>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "23EFE1376B9D3E84D0CAB007"
+               BuildableName = "YanLevinTests.xctest"
+               BlueprintName = "YanLevinTests"
+               ReferencedContainer = "container:YanLevin.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "96957087A10916D946CC6317"
+               BuildableName = "YanLevinUITests.xctest"
+               BlueprintName = "YanLevinUITests"
+               ReferencedContainer = "container:YanLevin.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
+      <CommandLineArguments>
+      </CommandLineArguments>
    </TestAction>
    <LaunchAction
       buildConfiguration = "Debug"

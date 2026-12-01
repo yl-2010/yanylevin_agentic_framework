@@ -123,7 +123,7 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
         canvas.delegate = self
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
-        canvas.drawingPolicy = WriteCanvasDemo.anyInput ? .anyInput : .default
+        canvas.drawingPolicy = WriteCanvasDemo.anyInput ? .anyInput : WriteCanvasDemo.pencilOnly ? .pencilOnly : .default
         canvas.minimumZoomScale = 0.25
         canvas.maximumZoomScale = 6
         canvas.showsVerticalScrollIndicator = false
@@ -131,6 +131,9 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
         canvas.contentInsetAdjustmentBehavior = .never
         canvas.bouncesZoom = true
         addSubview(canvas)
+        #if DEBUG
+        if WriteShellDebug.probe { addSubview(WriteCanvasProbe(canvas: canvas)) }
+        #endif
 
         for v in [objectLayer, effects] as [UIView] {
             v.layer.anchorPoint = .zero
@@ -959,3 +962,32 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
         canvas.drawing = PKDrawing(strokes: strokes)
     }
 }
+
+#if DEBUG
+/// `-YLWriteProbe YES`: the canvas zoom, scroll offset, and stroke count as an
+/// accessibility value, so UI tests can tell a pinch, a scroll, and ink apart.
+private final class WriteCanvasProbe: UIView {
+    private weak var canvas: PKCanvasView?
+
+    init(canvas: PKCanvasView) {
+        self.canvas = canvas
+        super.init(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        isUserInteractionEnabled = false
+        isAccessibilityElement = true
+        accessibilityIdentifier = "write-canvas-probe"
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var accessibilityValue: String? {
+        get {
+            guard let canvas else { return nil }
+            return String(
+                format: "zoom=%.3f x=%.0f y=%.0f strokes=%d",
+                canvas.zoomScale, canvas.contentOffset.x, canvas.contentOffset.y, canvas.drawing.strokes.count
+            )
+        }
+        set {}
+    }
+}
+#endif

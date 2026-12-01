@@ -42,6 +42,7 @@
 		3B957FF9EC905A753653E97F /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DEC95CF8756916C4C1611A6 /* KeychainStore.swift */; };
 		3BD6862825206AB0E66181FA /* KaTeX_SansSerif-Bold.woff2 in Resources */ = {isa = PBXBuildFile; fileRef = E5C4FE7A49E80950C7429564 /* KaTeX_SansSerif-Bold.woff2 */; };
 		3DA5590F09A92039E16CAB9F /* LiveActivityCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCB80DB0E58FCD6ADF01F139 /* LiveActivityCoordinator.swift */; };
+		3DD37E8786EA9DACA2B3E779 /* WritePanelsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 731F579F46B8DB7E93512776 /* WritePanelsUITests.swift */; };
 		41D381D336284CF9DD0491CE /* KaTeX_Size4-Regular.woff2 in Resources */ = {isa = PBXBuildFile; fileRef = 838DB13614005AD484E1EF7C /* KaTeX_Size4-Regular.woff2 */; };
 		43565CDE1698B306A010DEA4 /* WritePageActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40C4E9CF64D7A812110F57E9 /* WritePageActions.swift */; };
 		44B5C5AE56BDB5E125315FC4 /* VoiceCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF9F2F6BA7FD6916AFA961B7 /* VoiceCapture.swift */; };
@@ -63,6 +64,7 @@
 		62D79233F1C8E2BCF847FF14 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20592DA9B5602E124F949B98 /* Theme.swift */; };
 		64221A3AEDE4E019A8BC837F /* OpenChatIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82915689A31137AC9DA6206D /* OpenChatIntent.swift */; };
 		6530B1B04F6935154D6B0C6F /* MacSSEClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FABE02122636C2A1A016FBC /* MacSSEClient.swift */; };
+		66D958DD7099B691F375F046 /* WriteDrawerGesture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09CC2B5E27487D8D7C351671 /* WriteDrawerGesture.swift */; };
 		6979410754B0AFC1FEC0CE72 /* OpenChatIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82915689A31137AC9DA6206D /* OpenChatIntent.swift */; };
 		6B89D4F726F3E02F409A3328 /* YLKeyboardScrub.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEA3E5AC8DBB39B3548312C6 /* YLKeyboardScrub.swift */; };
 		6BCC4A07038D8DB78BAB9D30 /* WriteAgentEffects.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2AA9143A2B237BC48031B922 /* WriteAgentEffects.swift */; };
@@ -90,6 +92,7 @@
 		92B5F17CAFBFD2DE8AA97AEB /* YLMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A015C81FA07EC99A09C44AE /* YLMotion.swift */; };
 		93BADEA5A4C4F56FEFFFF5A4 /* APIClient+URL.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2723AF7679B0DE1C331A02F3 /* APIClient+URL.swift */; };
 		9449091BE5AF456E7D7EAAF6 /* TodoWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56E5089678AC6FD751ABBA54 /* TodoWidget.swift */; };
+		94E412C5ADF04BF7A9AEA5EE /* WriteDrawerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C31383E614BC5ADEF042F0B /* WriteDrawerTests.swift */; };
 		955BAB1431768E325C05A101 /* WriteUndoList.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3D5302439E94C9C8B86EB32 /* WriteUndoList.swift */; };
 		958BCCA3A8A3810849928DDB /* AppLoadingScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3F59C1B7CC61E1680271B65 /* AppLoadingScreen.swift */; };
 		9BEC1717E9F8F9A601A23781 /* ChatControlWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03B019B6E0B0488314D38BD9 /* ChatControlWidget.swift */; };
@@ -160,6 +163,20 @@
 			remoteGlobalIDString = 258E3907C6B36740B61E8D73;
 			remoteInfo = YanLevinWidgets;
 		};
+		343CBB8CAA9CB0EC7261C37D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 22701243CA336BA565088C91 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = EC58E0DD739B869051D8D28B;
+			remoteInfo = YanLevin;
+		};
+		76121B35B3EF2FFC070B1B8E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 22701243CA336BA565088C91 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = EC58E0DD739B869051D8D28B;
+			remoteInfo = YanLevin;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -183,11 +200,13 @@
 		04CDAACEDCB8632DFA206E04 /* KaTeX_Main-BoldItalic.woff2 */ = {isa = PBXFileReference; path = "KaTeX_Main-BoldItalic.woff2"; sourceTree = "<group>"; };
 		057315720E940707A886B356 /* YanLevinWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = YanLevinWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		080B5543DFC0877FE81D2D84 /* YLMark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YLMark.swift; sourceTree = "<group>"; };
+		09CC2B5E27487D8D7C351671 /* WriteDrawerGesture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteDrawerGesture.swift; sourceTree = "<group>"; };
 		0C2AAC92030253A56EE90A26 /* OpenClassIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenClassIntent.swift; sourceTree = "<group>"; };
 		0FABE02122636C2A1A016FBC /* MacSSEClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSSEClient.swift; sourceTree = "<group>"; };
 		13E6C6E576FBB4F67B006FB4 /* YLHostedFocus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YLHostedFocus.swift; sourceTree = "<group>"; };
 		14751A3F396368F556949BF2 /* WriteCanvasController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteCanvasController.swift; sourceTree = "<group>"; };
 		18F2C9EB8D1E4CEE8094EFFE /* WriteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteView.swift; sourceTree = "<group>"; };
+		1CE393575000D67CA4ECBD08 /* YanLevinTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = YanLevinTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		1D74026100E777A198580A59 /* WidgetEducationLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetEducationLoader.swift; sourceTree = "<group>"; };
 		1E4FD5BD956FB8EDDCEA9EFC /* KaTeX_Script-Regular.woff2 */ = {isa = PBXFileReference; path = "KaTeX_Script-Regular.woff2"; sourceTree = "<group>"; };
 		1E5ADCA9FF7CDD1B12C2081D /* YLBorderBeam.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YLBorderBeam.swift; sourceTree = "<group>"; };
@@ -204,10 +223,12 @@
 		2AA9143A2B237BC48031B922 /* WriteAgentEffects.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteAgentEffects.swift; sourceTree = "<group>"; };
 		2B1AE411FFEEF931F47A4C9E /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
 		2C0DC0034B12289190CFCF03 /* YanLevin.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = YanLevin.entitlements; sourceTree = "<group>"; };
+		2C31383E614BC5ADEF042F0B /* WriteDrawerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteDrawerTests.swift; sourceTree = "<group>"; };
 		2DEC95CF8756916C4C1611A6 /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStore.swift; sourceTree = "<group>"; };
 		311ADB15534A57F1748F1E96 /* YanLevin.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = YanLevin.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		3684BF0E5983154F456DA19C /* YLDisplayCorner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YLDisplayCorner.swift; sourceTree = "<group>"; };
 		3696B966768BE75F409A9700 /* APIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIClient.swift; sourceTree = "<group>"; };
+		37C9DE959E832FE95D435E76 /* YanLevinUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = YanLevinUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		38D22C729456850565C23AF9 /* AccountView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountView.swift; sourceTree = "<group>"; };
 		3BFC5D2A192A99E4F618F79B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		3E7DDEA1EF28086A8752029D /* AppGroupStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppGroupStore.swift; sourceTree = "<group>"; };
@@ -238,6 +259,7 @@
 		697A904D8BE3400C45BC3787 /* AgentActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentActivityAttributes.swift; sourceTree = "<group>"; };
 		6C079B6112B2296F43A5F907 /* markdown.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = markdown.js; sourceTree = "<group>"; };
 		6DDA4E123B9105D7DC4FA3ED /* KaTeX_Typewriter-Regular.woff2 */ = {isa = PBXFileReference; path = "KaTeX_Typewriter-Regular.woff2"; sourceTree = "<group>"; };
+		731F579F46B8DB7E93512776 /* WritePanelsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WritePanelsUITests.swift; sourceTree = "<group>"; };
 		767B01F59D680591C99C3B6F /* HomeAccountTitleGesture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeAccountTitleGesture.swift; sourceTree = "<group>"; };
 		79A3148F43AFD9F3B55F1A43 /* PadTabBarPin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PadTabBarPin.swift; sourceTree = "<group>"; };
 		79DF15BF6CA72ECBF8981CB0 /* WriteSyncClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteSyncClient.swift; sourceTree = "<group>"; };
@@ -389,6 +411,8 @@
 			isa = PBXGroup;
 			children = (
 				311ADB15534A57F1748F1E96 /* YanLevin.app */,
+				1CE393575000D67CA4ECBD08 /* YanLevinTests.xctest */,
+				37C9DE959E832FE95D435E76 /* YanLevinUITests.xctest */,
 				057315720E940707A886B356 /* YanLevinWidgets.appex */,
 			);
 			name = Products;
@@ -460,6 +484,14 @@
 			path = Canvas;
 			sourceTree = "<group>";
 		};
+		6C5C455662C57D2E82C5E589 /* YanLevinTests */ = {
+			isa = PBXGroup;
+			children = (
+				2C31383E614BC5ADEF042F0B /* WriteDrawerTests.swift */,
+			);
+			path = YanLevinTests;
+			sourceTree = "<group>";
+		};
 		6D6F1C173653D5A6EFDF06EE /* Chat */ = {
 			isa = PBXGroup;
 			children = (
@@ -492,6 +524,14 @@
 				767B01F59D680591C99C3B6F /* HomeAccountTitleGesture.swift */,
 			);
 			path = Education;
+			sourceTree = "<group>";
+		};
+		BB994E1100800C2FC5DA87AE /* YanLevinUITests */ = {
+			isa = PBXGroup;
+			children = (
+				731F579F46B8DB7E93512776 /* WritePanelsUITests.swift */,
+			);
+			path = YanLevinUITests;
 			sourceTree = "<group>";
 		};
 		C318C6F201DED83075BE025C /* Design */ = {
@@ -545,6 +585,7 @@
 				B14317C85B6DB4DE06E34FF0 /* WriteAgentPanelShape.swift */,
 				90312322519DA11A77541079 /* WriteAPI.swift */,
 				624A0CED52AFEF3435133CBE /* WriteCanvasSlot.swift */,
+				09CC2B5E27487D8D7C351671 /* WriteDrawerGesture.swift */,
 				58BA5A7BE6421B8B083C20F6 /* WriteNavigator.swift */,
 				40C4E9CF64D7A812110F57E9 /* WritePageActions.swift */,
 				4F5D88EDE5C385804A6D7169 /* WritePanelSlot.swift */,
@@ -568,6 +609,8 @@
 			isa = PBXGroup;
 			children = (
 				5CF4537A92D43EACE282A5D0 /* YanLevin */,
+				6C5C455662C57D2E82C5E589 /* YanLevinTests */,
+				BB994E1100800C2FC5DA87AE /* YanLevinUITests */,
 				CDCBB76352E8F1EDBA6E65B3 /* YanLevinWidgets */,
 				40A2D816426D38376D2A48CE /* Products */,
 			);
@@ -627,6 +670,24 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		23EFE1376B9D3E84D0CAB007 /* YanLevinTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 73DF814783D2D894BDB0E7CB /* Build configuration list for PBXNativeTarget "YanLevinTests" */;
+			buildPhases = (
+				D6BB10D977339EDC8C009764 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				010B9E7288ECE7DA6BBD36C9 /* PBXTargetDependency */,
+			);
+			name = YanLevinTests;
+			packageProductDependencies = (
+			);
+			productName = YanLevinTests;
+			productReference = 1CE393575000D67CA4ECBD08 /* YanLevinTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 		258E3907C6B36740B61E8D73 /* YanLevinWidgets */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = C6386F5C867997CF816A4657 /* Build configuration list for PBXNativeTarget "YanLevinWidgets" */;
@@ -644,6 +705,24 @@
 			productName = YanLevinWidgets;
 			productReference = 057315720E940707A886B356 /* YanLevinWidgets.appex */;
 			productType = "com.apple.product-type.app-extension";
+		};
+		96957087A10916D946CC6317 /* YanLevinUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A8D3078CCE3BA016DFED1F16 /* Build configuration list for PBXNativeTarget "YanLevinUITests" */;
+			buildPhases = (
+				E46F51BD02F5B7C7BE5F2233 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				54FAEB64CD84D5869F70765D /* PBXTargetDependency */,
+			);
+			name = YanLevinUITests;
+			packageProductDependencies = (
+			);
+			productName = YanLevinUITests;
+			productReference = 37C9DE959E832FE95D435E76 /* YanLevinUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
 		};
 		EC58E0DD739B869051D8D28B /* YanLevin */ = {
 			isa = PBXNativeTarget;
@@ -677,9 +756,18 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
+					23EFE1376B9D3E84D0CAB007 = {
+						DevelopmentTeam = YOUR_TEAM_ID;
+						ProvisioningStyle = Automatic;
+					};
 					258E3907C6B36740B61E8D73 = {
 						DevelopmentTeam = YOUR_TEAM_ID;
 						ProvisioningStyle = Automatic;
+					};
+					96957087A10916D946CC6317 = {
+						DevelopmentTeam = YOUR_TEAM_ID;
+						ProvisioningStyle = Automatic;
+						TestTargetID = EC58E0DD739B869051D8D28B;
 					};
 					EC58E0DD739B869051D8D28B = {
 						DevelopmentTeam = YOUR_TEAM_ID;
@@ -707,6 +795,8 @@
 			targets = (
 				EC58E0DD739B869051D8D28B /* YanLevin */,
 				258E3907C6B36740B61E8D73 /* YanLevinWidgets */,
+				23EFE1376B9D3E84D0CAB007 /* YanLevinTests */,
+				96957087A10916D946CC6317 /* YanLevinUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -820,6 +910,7 @@
 				4BD90380ADDE479FC257AB99 /* WriteCanvasHostView.swift in Sources */,
 				A0F5F4ABAE6289937217047E /* WriteCanvasLogic.swift in Sources */,
 				08F238320141B01FCD0417C7 /* WriteCanvasSlot.swift in Sources */,
+				66D958DD7099B691F375F046 /* WriteDrawerGesture.swift in Sources */,
 				A3F32940FA2652B467CF0BA3 /* WriteDrawingConverter.swift in Sources */,
 				3183E0A93BF072FE1D8AB34E /* WriteIDs.swift in Sources */,
 				ED3C319D298CE2C105801E4A /* WriteModels.swift in Sources */,
@@ -848,6 +939,22 @@
 				F45C99C5519725B12E0C2130 /* YLTintedOrb.swift in Sources */,
 				45C10542870F5305373A709F /* YLWebMarkdown.swift in Sources */,
 				B6F580E7F659994D82092817 /* YanLevinApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D6BB10D977339EDC8C009764 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				94E412C5ADF04BF7A9AEA5EE /* WriteDrawerTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E46F51BD02F5B7C7BE5F2233 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3DD37E8786EA9DACA2B3E779 /* WritePanelsUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -886,6 +993,16 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		010B9E7288ECE7DA6BBD36C9 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = EC58E0DD739B869051D8D28B /* YanLevin */;
+			targetProxy = 76121B35B3EF2FFC070B1B8E /* PBXContainerItemProxy */;
+		};
+		54FAEB64CD84D5869F70765D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = EC58E0DD739B869051D8D28B /* YanLevin */;
+			targetProxy = 343CBB8CAA9CB0EC7261C37D /* PBXContainerItemProxy */;
+		};
 		9FDCAB9E8CD85641004EE428 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 258E3907C6B36740B61E8D73 /* YanLevinWidgets */;
@@ -929,6 +1046,57 @@
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
+		};
+		4185C6AE9B35EA64B218B979 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.personalagent.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = YanLevin;
+			};
+			name = Release;
+		};
+		524E8E4BBED0582EF4C69562 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.personalagent.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/YanLevin.app/YanLevin";
+			};
+			name = Debug;
+		};
+		93E4AD6B84631CF4EF5A7B2B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.personalagent.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = YanLevin;
+			};
+			name = Debug;
 		};
 		9E027842E869EEC9CFCC98CA /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -997,6 +1165,23 @@
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
+		};
+		ACBF907E9FF8D9BFC3761918 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.personalagent.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/YanLevin.app/YanLevin";
+			};
+			name = Release;
 		};
 		B941A47F7A7CBC8CEF4078EF /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -1102,6 +1287,24 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		73DF814783D2D894BDB0E7CB /* Build configuration list for PBXNativeTarget "YanLevinTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				524E8E4BBED0582EF4C69562 /* Debug */,
+				ACBF907E9FF8D9BFC3761918 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		A8D3078CCE3BA016DFED1F16 /* Build configuration list for PBXNativeTarget "YanLevinUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				93E4AD6B84631CF4EF5A7B2B /* Debug */,
+				4185C6AE9B35EA64B218B979 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		AE28DED9DA20A342F9FF93AC /* Build configuration list for PBXProject "YanLevin" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
