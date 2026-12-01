@@ -45,6 +45,20 @@ enum WriteCanvasGeometry {
         return g
     }
 
+    /// While UIKit drives the zoom (pinch, zoom bounce, the recenter animation),
+    /// it sets the offset every frame from the anchor and content size it took
+    /// at the start. Growing any side under it moves the page a screen per
+    /// frame: left and top shift the content, right and bottom change the
+    /// content size. Growth waits for the zoom to end.
+    static func growth(visible: CGRect, extent: CGSize, margin: CGSize, zooming: Bool) -> WriteCanvasGrowth {
+        zooming ? WriteCanvasGrowth() : growth(visible: visible, extent: extent, margin: margin)
+    }
+
+    /// The offset that keeps the same page point on screen after growing left or top.
+    static func offset(_ offset: CGPoint, after g: WriteCanvasGrowth, zoom: CGFloat) -> CGPoint {
+        CGPoint(x: offset.x + g.left * zoom, y: offset.y + g.top * zoom)
+    }
+
     /// Growth step for a viewport at a zoom: one screen, rounded up to 256 pt.
     static func margin(viewport: CGSize, zoom: CGFloat) -> CGSize {
         func step(_ v: CGFloat) -> CGFloat { (max(v / max(zoom, 0.01), 256) / 256).rounded(.up) * 256 }
@@ -72,6 +86,80 @@ enum WriteCanvasGeometry {
 
     static func bbox(_ r: CGRect) -> [Double] {
         [Double(r.minX), Double(r.minY), Double(r.maxX), Double(r.maxY)]
+    }
+}
+
+// MARK: - Recenter
+
+enum WriteViewportContent {
+    /// Page rect an object covers: its bbox, else `x/y/w/h` (text, images, PDFs).
+    /// Nil for deleted objects and agentic ink that has faded off.
+    static func rect(of o: WriteObject) -> CGRect? {
+        guard !o.isDeleted, o.faded != true else { return nil }
+        if let r = WriteCanvasGeometry.rect(o.bbox), r.width >= 0, r.height >= 0 { return r }
+        guard let x = o.x, let y = o.y else { return nil }
+        return CGRect(x: x, y: y, width: max(o.w ?? 0, 0), height: max(o.h ?? 0, 0))
+    }
+
+    /// True when nothing in `content` reaches into `visible`. Both in page points.
+    /// A zero-width line still counts when it crosses the view.
+    static func isEmpty(visible: CGRect, content: [CGRect]) -> Bool {
+        guard !visible.isNull, !visible.isEmpty else { return true }
+        return !content.contains { r in
+            r.minX <= visible.maxX && r.maxX >= visible.minX && r.minY <= visible.maxY && r.maxY >= visible.minY
+        }
+    }
+
+    static func bounds(_ content: [CGRect]) -> CGRect? {
+        let u = content.reduce(CGRect.null) { $0.union($1) }
+        return u.isNull ? nil : u
+    }
+
+    /// Where the recenter button lands: the zoom, and the page point that goes
+    /// at the middle of `usable` (the view minus chrome, in view points).
+    /// All the content fits. The zoom never goes past the current one, except
+    /// that a far zoom-out comes back to 100% when the content fits there.
+    static func recenter(
+        content: CGRect, usable: CGRect, zoom: CGFloat, minZoom: CGFloat, maxZoom: CGFloat, padding: CGFloat = 32
+    ) -> (zoom: CGFloat, center: CGPoint) {
+        let w = max(usable.width - padding * 2, 1), h = max(usable.height - padding * 2, 1)
+        let fit = min(w / max(content.width, 1), h / max(content.height, 1))
+        let target = min(fit, max(zoom, 1))
+        return (min(max(target, minZoom), maxZoom), CGPoint(x: content.midX, y: content.midY))
+    }
+
+    /// Content offset that puts page point `center` at `at` (view points).
+    static func offset(showing center: CGPoint, at: CGPoint, origin: CGPoint, zoom: CGFloat) -> CGPoint {
+        let c = WriteCanvasGeometry.canvasPoint(page: center, origin: origin)
+        return CGPoint(x: c.x * zoom - at.x, y: c.y * zoom - at.y)
+    }
+
+    /// Center of the recenter button: the bottom trailing corner, level with a
+    /// tool picker docked at the bottom, or above the picker when it reaches the corner.
+    static func buttonCenter(bounds: CGRect, bottomInset: CGFloat, trailingInset: CGFloat, picker: CGRect?, side: CGFloat = 46, gap: CGFloat = 20) -> CGPoint {
+        let x = bounds.maxX - trailingInset - gap - side / 2
+        let y = bounds.maxY - max(bottomInset, gap) - gap - side / 2
+        guard let p = picker, !p.isNull, !p.isEmpty else { return CGPoint(x: x, y: y) }
+        let column = p.minX - gap / 2 < x + side / 2 && p.maxX + gap / 2 > x - side / 2
+        if column, p.maxY > y - side / 2 - gap {
+            return CGPoint(x: x, y: max(p.minY - gap - side / 2, bounds.minY + side))
+        }
+        if !column, p.minY > bounds.midY, p.maxY > bounds.maxY - 160 {
+            return CGPoint(x: x, y: p.midY)
+        }
+        return CGPoint(x: x, y: y)
+    }
+
+    /// One frame of the recenter animation: the zoom eases in log space and the
+    /// page point at the middle moves in a straight line, so nothing overshoots.
+    static func step(
+        from: (zoom: CGFloat, center: CGPoint), to: (zoom: CGFloat, center: CGPoint), t: CGFloat
+    ) -> (zoom: CGFloat, center: CGPoint) {
+        let p = min(max(t, 0), 1)
+        let e = p < 0.5 ? 4 * p * p * p : 1 - pow(-2 * p + 2, 3) / 2
+        let z = exp(log(max(from.zoom, 0.01)) + (log(max(to.zoom, 0.01)) - log(max(from.zoom, 0.01))) * e)
+        let c = CGPoint(x: from.center.x + (to.center.x - from.center.x) * e, y: from.center.y + (to.center.y - from.center.y) * e)
+        return (z, c)
     }
 }
 

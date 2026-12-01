@@ -7,6 +7,11 @@ struct WriteNavNotebook: Identifiable, Hashable {
     var sections: [WriteNavSection]
     /// `#RRGGBB` from the notebook, or nil when none is set.
     var colorHex: String? = nil
+
+    /// The notebook color, else its first section's.
+    var color: Color? {
+        (colorHex ?? sections.first?.colorHex).flatMap { Color(writeHex: $0) }
+    }
 }
 
 struct WriteNavSection: Identifiable, Hashable {

@@ -81,6 +81,14 @@ struct WriteCanvasSlot: View {
                 .accessibilityLabel("Go to the agent's last edit")
                 .position(edge.center)
             }
+            if let c = controller.recenterCenter {
+                recenterButton
+                    .fixedSize()
+                    .position(c)
+                    .transition(.scale(scale: 0.6, anchor: UnitPoint(
+                        x: c.x / max(context.size.width, 1), y: c.y / max(context.size.height, 1)
+                    )).combined(with: .opacity))
+            }
             if let toast = controller.toast {
                 Text(toast)
                     .font(.subheadline.weight(.medium))
@@ -95,6 +103,7 @@ struct WriteCanvasSlot: View {
             }
         }
         .animation(.easeOut(duration: 0.3), value: controller.showsAskAgent)
+        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: controller.recenterCenter == nil)
         .animation(.easeOut(duration: 0.2), value: controller.undoChips.count)
         .animation(.easeOut(duration: 0.2), value: controller.toast)
     }
@@ -113,6 +122,23 @@ struct WriteCanvasSlot: View {
         .buttonStyle(.plain)
         .ylGlassRounded(cornerRadius: 13, tint: agentAccent.opacity(0.85))
         .accessibilityLabel("Ask agent")
+    }
+
+    private var notebookColor: Color { (model.notebook ?? context.notebook)?.color ?? YLTheme.accent }
+
+    /// Same square glass as Ask agent, tinted with the notebook.
+    private var recenterButton: some View {
+        Button { controller.recenter() } label: {
+            Image(systemName: "scope")
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 46, height: 46)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .ylGlassRounded(cornerRadius: 13, tint: notebookColor.opacity(0.85))
+        .accessibilityLabel("Back to content")
+        .accessibilityIdentifier("write-recenter")
     }
 
     static func arrow(_ edge: WriteEdge) -> String {

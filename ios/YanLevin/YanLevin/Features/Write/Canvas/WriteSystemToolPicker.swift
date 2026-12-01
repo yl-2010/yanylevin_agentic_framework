@@ -20,6 +20,7 @@ final class WriteSystemToolPicker: NSObject, PKToolPickerObserver {
 
     var onChange: (() -> Void)?
     var onRulerChange: ((Bool) -> Void)?
+    var onFrameChange: (() -> Void)?
 
     /// Theme defaults, recomputed every launch so they follow the active brand theme.
     /// PencilKit saves an item's state per identifier once Yan changes it, and that saved pick wins.
@@ -75,6 +76,14 @@ final class WriteSystemToolPicker: NSObject, PKToolPickerObserver {
 
     func toolPickerIsRulerActiveDidChange(_ toolPicker: PKToolPicker) {
         onRulerChange?(toolPicker.isRulerActive)
+    }
+
+    func toolPickerFramesObscuredDidChange(_ toolPicker: PKToolPicker) {
+        onFrameChange?()
+    }
+
+    func toolPickerVisibilityDidChange(_ toolPicker: PKToolPicker) {
+        onFrameChange?()
     }
 
     private func refresh() {

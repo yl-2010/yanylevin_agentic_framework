@@ -6,6 +6,8 @@ final class WriteTileCache {
     private(set) var page: WritePage
     private(set) var tiles: [WriteTileKey: WriteTile] = [:]
     private var owner: [String: WriteTileKey] = [:]
+    /// Goes up on every object change, so callers can cache what they derive from `objects`.
+    private(set) var version = 0
 
     init(snapshot: WritePageSnapshot) {
         page = snapshot.page
@@ -40,6 +42,7 @@ final class WriteTileCache {
 
     /// Replaces the given tiles wholesale (fresh copies from the server).
     func replaceTiles(_ fresh: [WriteTile]) {
+        version += 1
         for tile in fresh {
             let key = tile.key
             if let old = tiles[key] {
@@ -51,6 +54,7 @@ final class WriteTileCache {
     }
 
     func removeTiles(_ keys: [WriteTileKey]) {
+        version += 1
         for key in keys {
             guard let old = tiles.removeValue(forKey: key) else { continue }
             for o in old.objects where owner[o.id] == key { owner[o.id] = nil }
@@ -95,6 +99,7 @@ final class WriteTileCache {
     }
 
     private func insert(_ o: WriteObject) {
+        version += 1
         let key = WriteTileKey(object: o, tileSize: tileSize) ?? WriteTileKey(tx: 0, ty: 0)
         var tile = tiles[key] ?? WriteTile(key: key, rev: page.rev)
         tile.objects.append(o)
@@ -103,6 +108,7 @@ final class WriteTileCache {
     }
 
     private func remove(_ id: String) {
+        version += 1
         guard let key = owner.removeValue(forKey: id), var tile = tiles[key] else { return }
         tile.objects.removeAll { $0.id == id }
         tiles[key] = tile

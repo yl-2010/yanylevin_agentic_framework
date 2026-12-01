@@ -52,6 +52,8 @@ final class WriteCanvasController: ObservableObject {
     @Published private(set) var askAgentAnchor: CGPoint?
     @Published private(set) var undoChips: [WriteUndoChip] = []
     @Published private(set) var edgeChip: (edge: WriteEdge, center: CGPoint)?
+    /// Where the recenter button sits. Nil while some content is on screen.
+    @Published private(set) var recenterCenter: CGPoint?
     @Published var toast: String?
     @Published private(set) var canRedo = false {
         didSet { host?.canvas.routedUndo.stateChanged() }
@@ -129,6 +131,7 @@ final class WriteCanvasController: ObservableObject {
         host?.objectLayer.assets = assets
         host?.setNeedsLayout()
         host?.reloadAll(scrollHome: true)
+        refreshRecenter()
         canRedo = session.canRedo
         WriteCanvasDemo.runScript(controller: self)
     }
@@ -141,6 +144,7 @@ final class WriteCanvasController: ObservableObject {
         undoChips = []
         edgeChip = nil
         lastAgentEdit = nil
+        recenterCenter = nil
     }
 
     private func sessionChanged(_ change: WriteChange) {
@@ -155,11 +159,13 @@ final class WriteCanvasController: ObservableObject {
             showToast(n == 1 ? "Skipped 1 item the agent changed" : "Skipped \(n) items the agent changed")
         }
         canRedo = session?.canRedo ?? false
+        refreshRecenter()
     }
 
     func didCommitLocal() {
         canRedo = session?.canRedo ?? false
         refreshOverlays()
+        refreshRecenter()
     }
 
     // MARK: Undo
@@ -269,6 +275,16 @@ final class WriteCanvasController: ObservableObject {
 
     func viewportChanged() {
         refreshOverlays()
+        refreshRecenter()
+    }
+
+    func recenter() {
+        host?.recenterOnContent()
+    }
+
+    private func refreshRecenter() {
+        let next = host.flatMap { $0.isLostInBlank ? $0.recenterButtonCenter : nil }
+        if next != recenterCenter { recenterCenter = next }
     }
 
     private func refreshOverlays() {

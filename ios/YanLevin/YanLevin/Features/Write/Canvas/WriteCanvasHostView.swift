@@ -125,7 +125,10 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
         canvas.bouncesZoom = true
         addSubview(canvas)
         #if DEBUG
-        if WriteShellDebug.probe { addSubview(WriteCanvasProbe(canvas: canvas)) }
+        if WriteShellDebug.probe {
+            addSubview(WriteCanvasProbe(canvas: canvas))
+            addSubview(WriteViewportProbe(host: self))
+        }
         #endif
 
         for v in [objectLayer, effects] as [UIView] {
@@ -153,6 +156,7 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
 
         tools.onChange = { [weak self] in self?.applyTool() }
         tools.onRulerChange = { [weak self] on in self?.canvas.isRulerActive = on }
+        tools.onFrameChange = { [weak self] in self?.controller?.viewportChanged() }
         applyTool()
 
         canvas.routedUndo.onUndo = { [weak self] in self?.controller?.undo() }
@@ -244,6 +248,99 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
         canvas.setContentOffset(offset, animated: animated)
     }
 
+    // MARK: Recenter
+
+    private var contentRectCache: (page: String, version: Int, rects: [CGRect])?
+    private var recenterLink: CADisplayLink?
+    private var recenterMove: (start: CFTimeInterval, at: CGPoint, from: (zoom: CGFloat, center: CGPoint), to: (zoom: CGFloat, center: CGPoint))?
+    private static let recenterDuration: CFTimeInterval = 0.5
+
+    /// Page rects of everything on the page, rebuilt only when the cache changes.
+    private var contentRects: [CGRect] {
+        guard let session = controller?.session else { return [] }
+        let version = session.cache.version
+        if let c = contentRectCache, c.page == session.pageId, c.version == version { return c.rects }
+        let rects = session.cache.tiles.values.flatMap(\.objects).compactMap(WriteViewportContent.rect(of:))
+        contentRectCache = (session.pageId, version, rects)
+        return rects
+    }
+
+    var visiblePageRect: CGRect {
+        let a = pagePoint(view: .zero)
+        let b = pagePoint(view: CGPoint(x: bounds.width, y: bounds.height))
+        return CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
+    }
+
+    /// The page has content and none of it is on screen.
+    var isLostInBlank: Bool {
+        guard laidOut, zoom > 0.01, bounds.width > 1, bounds.height > 1 else { return false }
+        let rects = contentRects
+        return !rects.isEmpty && WriteViewportContent.isEmpty(visible: visiblePageRect, content: rects)
+    }
+
+    private var pickerFrame: CGRect? {
+        guard tools.picker.isVisible else { return nil }
+        let f = tools.picker.frameObscured(in: self)
+        return f.isNull || f.isEmpty ? nil : f
+    }
+
+    var recenterButtonCenter: CGPoint {
+        WriteViewportContent.buttonCenter(bounds: bounds, bottomInset: safeAreaInsets.bottom, trailingInset: safeAreaInsets.right, picker: pickerFrame)
+    }
+
+    /// A floating tool picker reports no obscured frame. It floats at the bottom unless moved.
+    private static let floatingPickerHeight: CGFloat = 140
+
+    /// The view minus the status bar, the tab pill row, and a bottom tool picker.
+    private var usableRect: CGRect {
+        var r = bounds.inset(by: UIEdgeInsets(top: safeAreaInsets.top + 56, left: safeAreaInsets.left, bottom: safeAreaInsets.bottom, right: safeAreaInsets.right))
+        let pickerTop = pickerFrame.map(\.minY) ?? (tools.picker.isVisible ? bounds.maxY - Self.floatingPickerHeight : r.maxY)
+        if pickerTop > r.midY { r.size.height = min(r.height, pickerTop - r.minY) }
+        return r
+    }
+
+    /// Eases back to the page's content: all of it in view, centered in the free area.
+    func recenterOnContent() {
+        guard let content = WriteViewportContent.bounds(contentRects), zoom > 0.01 else { return }
+        let usable = usableRect
+        let at = CGPoint(x: usable.midX, y: usable.midY)
+        let to = WriteViewportContent.recenter(
+            content: content, usable: usable, zoom: zoom, minZoom: canvas.minimumZoomScale, maxZoom: canvas.maximumZoomScale
+        )
+        canvas.setContentOffset(canvas.contentOffset, animated: false)
+        recenterMove = (CACurrentMediaTime(), at, (zoom, pagePoint(view: at)), to)
+        recenterLink?.invalidate()
+        let link = CADisplayLink(target: self, selector: #selector(stepRecenter(_:)))
+        link.add(to: .main, forMode: .common)
+        recenterLink = link
+    }
+
+    @objc private func stepRecenter(_ link: CADisplayLink) {
+        guard let move = recenterMove else { return endRecenter() }
+        let t = CGFloat((CACurrentMediaTime() - move.start) / Self.recenterDuration)
+        let s = WriteViewportContent.step(from: move.from, to: move.to, t: t)
+        canvas.zoomScale = s.zoom
+        canvas.contentOffset = WriteViewportContent.offset(showing: s.center, at: move.at, origin: contentOrigin, zoom: zoom)
+        if t >= 1 { endRecenter() }
+    }
+
+    private func endRecenter() {
+        guard recenterLink != nil else { return }
+        recenterLink?.invalidate()
+        recenterLink = nil
+        recenterMove = nil
+        growIfNeeded()
+        controller?.viewportChanged()
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        endRecenter()
+    }
+
+    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
+        endRecenter()
+    }
+
     // MARK: Loading
 
     /// Rebuilds the drawing and object layer from the session's cache.
@@ -315,10 +412,28 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
         controller?.viewportChanged()
     }
 
+    func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+        growIfNeeded()
+        controller?.viewportChanged()
+    }
+
+    private var isZooming: Bool {
+        if recenterLink != nil || canvas.isZooming || canvas.isZoomBouncing { return true }
+        let pinch = canvas.pinchGestureRecognizer?.state
+        return pinch == .began || pinch == .changed
+    }
+
+    /// Setting the content size can clamp the offset, and UIKit then calls
+    /// `scrollViewDidScroll` while the content is shifted but the offset is
+    /// not yet fixed. Growing again there shifts the page twice and fixes it once.
+    private var growing = false
+
     private func growIfNeeded() {
-        guard !fixedExtent, extent != .zero, bounds.width > 0 else { return }
+        guard !growing, !fixedExtent, extent != .zero, bounds.width > 0 else { return }
+        growing = true
+        defer { growing = false }
         let margin = WriteCanvasGeometry.margin(viewport: bounds.size, zoom: zoom)
-        let g = WriteCanvasGeometry.growth(visible: visibleCanvasRect, extent: extent, margin: margin)
+        let g = WriteCanvasGeometry.growth(visible: visibleCanvasRect, extent: extent, margin: margin, zooming: isZooming)
         guard !g.isEmpty else { return }
         extent.width += g.left + g.right
         extent.height += g.top + g.bottom
@@ -335,7 +450,7 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
             trail.shift(dx: g.left, dy: g.top)
             let offset = canvas.contentOffset
             applyExtent()
-            canvas.contentOffset = CGPoint(x: offset.x + g.left * zoom, y: offset.y + g.top * zoom)
+            canvas.contentOffset = WriteCanvasGeometry.offset(offset, after: g, zoom: zoom)
         } else {
             applyExtent()
         }
@@ -806,6 +921,7 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
 
     // MARK: Simulator checks
 
+
     static func residentMB() -> Int {
         var info = mach_task_basic_info()
         var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<natural_t>.size)
@@ -884,6 +1000,31 @@ private final class WriteCanvasProbe: UIView {
                 format: "zoom=%.3f x=%.0f y=%.0f strokes=%d",
                 canvas.zoomScale, canvas.contentOffset.x, canvas.contentOffset.y, canvas.drawing.strokes.count
             )
+        }
+        set {}
+    }
+}
+
+/// `-YLWriteProbe YES`: the page point at the middle of the canvas, the zoom,
+/// and whether the view shows no content, so UI tests can catch a jump.
+private final class WriteViewportProbe: UIView {
+    private weak var host: WriteCanvasHostView?
+
+    init(host: WriteCanvasHostView) {
+        self.host = host
+        super.init(frame: CGRect(x: 1, y: 0, width: 1, height: 1))
+        isUserInteractionEnabled = false
+        isAccessibilityElement = true
+        accessibilityIdentifier = "write-viewport-probe"
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var accessibilityValue: String? {
+        get {
+            guard let host else { return nil }
+            let c = host.pagePoint(view: CGPoint(x: host.bounds.midX, y: host.bounds.midY))
+            return String(format: "x=%.0f y=%.0f zoom=%.3f lost=%d", c.x, c.y, host.zoom, host.isLostInBlank ? 1 : 0)
         }
         set {}
     }

@@ -130,6 +130,7 @@
 		D283F05FAC1FF2FF6D883046 /* YLHaptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB1CE3B3DB78550077E7BECD /* YLHaptics.swift */; };
 		D3C0243250F30205633A11A4 /* KaTeX_SansSerif-Regular.woff2 in Resources */ = {isa = PBXBuildFile; fileRef = 4ED96B7296D9616E7E2EF2AE /* KaTeX_SansSerif-Regular.woff2 */; };
 		D87E37BADE68F781859B1452 /* FitnessModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FFCFCEECE10E079F84FFF3A /* FitnessModels.swift */; };
+		D8C9716E163157D6C4F2E90E /* WriteZoomUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E7B69093C4C4AFF50CDAC0E /* WriteZoomUITests.swift */; };
 		DAB6E8C4B92035E7B01900F3 /* WritePanelSlot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F5D88EDE5C385804A6D7169 /* WritePanelSlot.swift */; };
 		DCA57DF810C80F4D3DE62D58 /* VoiceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 470D5BF76B75C97C4675CE41 /* VoiceStore.swift */; };
 		DD33ECE28C5C893EE9FB173F /* VoiceSpeaker.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0DC305A4F5AED5A5B48DB84 /* VoiceSpeaker.swift */; };
@@ -278,6 +279,7 @@
 		88D4BE7A6B3DEE51641D955E /* LICENSE */ = {isa = PBXFileReference; path = LICENSE; sourceTree = "<group>"; };
 		8B63568A4441B0FF78A31482 /* TodoWidgetConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodoWidgetConfiguration.swift; sourceTree = "<group>"; };
 		8DE2C7BEFB6AD6F71B79D701 /* WriteNavMemoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteNavMemoryTests.swift; sourceTree = "<group>"; };
+		8E7B69093C4C4AFF50CDAC0E /* WriteZoomUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteZoomUITests.swift; sourceTree = "<group>"; };
 		90312322519DA11A77541079 /* WriteAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteAPI.swift; sourceTree = "<group>"; };
 		922B61894A2A07D7CCD9C045 /* FitnessBrowseView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FitnessBrowseView.swift; sourceTree = "<group>"; };
 		9736796556D2DB3AAC2335CC /* katex.min.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = katex.min.js; sourceTree = "<group>"; };
@@ -538,6 +540,7 @@
 			isa = PBXGroup;
 			children = (
 				731F579F46B8DB7E93512776 /* WritePanelsUITests.swift */,
+				8E7B69093C4C4AFF50CDAC0E /* WriteZoomUITests.swift */,
 			);
 			path = YanLevinUITests;
 			sourceTree = "<group>";
@@ -967,6 +970,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				3DD37E8786EA9DACA2B3E779 /* WritePanelsUITests.swift in Sources */,
+				D8C9716E163157D6C4F2E90E /* WriteZoomUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
