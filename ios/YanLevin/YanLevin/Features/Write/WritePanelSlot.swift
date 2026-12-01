@@ -71,6 +71,7 @@ struct WritePanelSlot: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             transcript
+                .opacity(1 - min(1, max(0, context.historyProgress)))
                 .ylKeyboardAccessory {
                     YLHostedFocus(isFocused: $composerFocused) { focus in
                         composer(focus: focus)
@@ -93,6 +94,13 @@ struct WritePanelSlot: View {
             guard let token = auth.session?.token else { return }
             thread.setAccountEmail(auth.session?.email)
             await thread.resumeAgentChat(email: auth.session?.email, token: token)
+            #if DEBUG
+            // `-YLWriteChat <sessionId>` opens that chat at launch for screenshots.
+            if let sid = UserDefaults.standard.string(forKey: "YLWriteChat"), !sid.isEmpty,
+               sid != thread.sessionId {
+                await thread.resumePersistedChat(sessionId: sid, token: token)
+            }
+            #endif
             await thread.loadChatList(token: token)
             await thread.runLiveUpdates(token: token)
         }
@@ -297,6 +305,9 @@ struct WritePanelSlot: View {
         // The composer has its own hosting controller, and the Write tab's
         // controller is pinned to the canvas's status bar style.
         .environment(\.colorScheme, colorScheme)
+        // It also sits above the history drawer, so it fades out as the drawer comes in.
+        .opacity(1 - min(1, max(0, context.historyProgress)))
+        .allowsHitTesting(!context.isHistoryOpen)
     }
 
     private func addAttachment(_ attachment: PendingChatAttachment) {
