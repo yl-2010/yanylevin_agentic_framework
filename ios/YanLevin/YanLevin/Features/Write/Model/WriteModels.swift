@@ -357,7 +357,8 @@ struct WriteJournalOp: Codable, Equatable {
 
 /// Response of `GET /pages/:id/ops?since=rev`: either the ops, or `reload`
 /// with each tile's current rev so the client refetches only stale tiles.
-/// Page-level `{ op: "page", set }` entries go to `pageSets`, in order.
+/// Page-level `{ op: "page", set }` entries go to `pageSets`, in order. A reload
+/// carries no journal, so it may send the current `background` at the top level.
 struct WriteOpsSince: Codable, Equatable {
     var rev: Int
     var ops: [WriteJournalOp]?
@@ -373,7 +374,7 @@ struct WriteOpsSince: Codable, Equatable {
         self.pageSets = pageSets
     }
 
-    private enum CodingKeys: String, CodingKey { case rev, ops, reload, tiles }
+    private enum CodingKeys: String, CodingKey { case rev, ops, reload, tiles, background }
 
     private struct Entry: Codable {
         var object: WriteJournalOp?
@@ -416,6 +417,9 @@ struct WriteOpsSince: Codable, Equatable {
         if let entries = try c.decodeIfPresent([Entry].self, forKey: .ops) {
             ops = entries.compactMap(\.object)
             pageSets = entries.compactMap(\.page)
+        }
+        if let bg = try c.decodeIfPresent(WriteBackground.self, forKey: .background) {
+            pageSets.append(WritePageSet(background: bg))
         }
     }
 

@@ -22,23 +22,6 @@ final class WriteRoutedUndoManager: UndoManager {
     override func redo() { onRedo?() }
 }
 
-/// Cheap per-stroke check so a diff converts only strokes that really changed.
-private struct WriteStrokePrint: Equatable {
-    var transform: CGAffineTransform
-    var count: Int
-    var ink: PKInk.InkType
-    var color: UIColor
-    var first: CGPoint
-
-    init(_ s: PKStroke) {
-        transform = s.transform
-        count = s.path.count
-        ink = s.ink.inkType
-        color = s.ink.color
-        first = s.path.first?.location ?? .zero
-    }
-}
-
 /// The canvas: object layer, ink, and agent effects in one zoom transform.
 /// Page point = canvas point + `contentOrigin`.
 @MainActor
@@ -55,8 +38,6 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIPencilInteracti
     private var fixedExtent = WriteCanvasDemo.fixedExtent
 
     private var table = WriteStrokeTable()
-    private var keyFor: [String: WriteStrokeKey] = [:]
-    private var prints: [WriteStrokeKey: WriteStrokePrint] = [:]
     private var topZ: String?
     private var suppress = 0
     private var gestureCall = WriteCallID.newGesture()
@@ -192,9 +173,6 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIPencilInteracti
         }
         let (drawing, newTable) = WriteDrawingConverter.drawing(from: objects, contentOrigin: contentOrigin)
         table = newTable
-        keyFor = Dictionary(newTable.ids.map { ($0.value, $0.key) }, uniquingKeysWith: { a, _ in a })
-        prints = [:]
-        for s in drawing.strokes { prints[WriteStrokeKey(s)] = WriteStrokePrint(s) }
         topZ = objects.compactMap(\.z).max()
         pendingAgentStrokes = []
         setDrawing(drawing)
@@ -254,8 +232,7 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIPencilInteracti
             contentOrigin.y -= g.top
             let shift = CGAffineTransform(translationX: g.left, y: g.top)
             let moved = canvas.drawing.transformed(using: shift)
-            prints = [:]
-            for s in moved.strokes { prints[WriteStrokeKey(s)] = WriteStrokePrint(s) }
+            table.reprint(moved)
             setDrawing(moved)
             objectLayer.shift(origin: contentOrigin)
             effects.shift(dx: g.left, dy: g.top)
@@ -309,83 +286,55 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIPencilInteracti
 
     private func diffAndCommit() {
         guard let session = controller?.session else { return }
-        let strokes = canvas.drawing.strokes
+        let (drawing, rewrite) = normalized(canvas.drawing)
+        if rewrite { setDrawing(drawing) }
+        let isAgentic = gestureTool == .agentic
+        let diff = WriteDrawingConverter.diff(drawing, table: &table, contentOrigin: contentOrigin, topZ: topZ) { [weak controller] _ in
+            guard isAgentic, let controller else { return nil }
+            return controller.agentic.batchForNewStroke { WriteULID.make() }
+        }
+        canvas.routedUndo.removeAllActions()
+        guard !diff.isEmpty else { return }
+        if let z = diff.added.compactMap(\.z).max(), z > (topZ ?? "") { topZ = z }
+        for o in diff.added where o.agentic != nil {
+            if let r = WriteCanvasGeometry.rect(o.bbox) { controller?.agentic.add(strokeId: o.id, bbox: r) }
+        }
+        for id in diff.removed { controller?.agentic.remove(strokeId: id) }
+        session.commit(diff.ops, call: gestureCall)
+        controller?.didCommitLocal()
+        if isAgentic { effects.setBatchGlow(ids: controller?.agentic.strokeIds ?? [], objects: table.objects, origin: contentOrigin, color: controller?.agentUIColor ?? .orange) }
+    }
+
+    /// Splits partly erased strokes into their visible runs and gives pasted
+    /// copies (same seed and date as the original) a key of their own.
+    private func normalized(_ drawing: PKDrawing) -> (PKDrawing, Bool) {
         var out: [PKStroke] = []
-        out.reserveCapacity(strokes.count)
-        var rewrite = false
+        out.reserveCapacity(drawing.strokes.count)
         var seen = Set<WriteStrokeKey>()
-        var added: [WriteObject] = []
-        var changed: [WriteObject] = []
+        var rewrite = false
         let now = Date()
         var bump = 0
-
         func fresh(_ s: PKStroke) -> PKStroke {
             bump += 1
             let path = PKStrokePath(controlPoints: Array(s.path), creationDate: now.addingTimeInterval(Double(bump) / 1000))
             return PKStroke(ink: s.ink, path: path, transform: s.transform, mask: nil, randomSeed: UInt32.random(in: 1...UInt32.max))
         }
-
-        for original in strokes {
+        for original in drawing.strokes {
             var pieces = [original]
             if original.mask != nil {
                 pieces = split(original).map(fresh)
                 rewrite = true
             }
-            for var s in pieces {
-                var key = WriteStrokeKey(s)
-                if seen.contains(key) {
-                    // A lasso paste copies seed and date; a paste is a new stroke.
-                    s = fresh(s)
-                    key = WriteStrokeKey(s)
+            for var piece in pieces {
+                if seen.contains(WriteStrokeKey(piece)) {
+                    piece = fresh(piece)
                     rewrite = true
                 }
-                seen.insert(key)
-                out.append(s)
-                let print = WriteStrokePrint(s)
-                if let id = table.ids[key], let old = table.objects[id] {
-                    guard prints[key] != print else { continue }
-                    prints[key] = print
-                    var o = WriteDrawingConverter.object(from: s, base: old, contentOrigin: contentOrigin, now: now)
-                    guard o.pts != old.pts || o.color != old.color || o.ink != old.ink else { continue }
-                    o.by = WriteAuthor.iPad
-                    table.set(key, o)
-                    changed.append(o)
-                } else {
-                    prints[key] = print
-                    topZ = WriteZIndex.after(topZ)
-                    var base = WriteObject(id: WriteULID.make(date: now), type: .stroke)
-                    base.z = topZ
-                    if gestureTool == .agentic, let controller {
-                        base.agentic = controller.agentic.batchForNewStroke { WriteULID.make() }
-                    }
-                    let o = WriteDrawingConverter.object(from: s, base: base, contentOrigin: contentOrigin, now: now)
-                    table.set(key, o)
-                    keyFor[o.id] = key
-                    added.append(o)
-                    if o.agentic != nil, let r = WriteCanvasGeometry.rect(o.bbox) {
-                        controller?.agentic.add(strokeId: o.id, bbox: r)
-                    }
-                }
+                seen.insert(WriteStrokeKey(piece))
+                out.append(piece)
             }
         }
-        var removed: [String] = []
-        for (key, id) in table.ids where !seen.contains(key) {
-            removed.append(id)
-        }
-        for id in removed {
-            if let key = keyFor.removeValue(forKey: id) {
-                table.remove(key)
-                prints[key] = nil
-            }
-            controller?.agentic.remove(strokeId: id)
-        }
-        if rewrite { setDrawing(PKDrawing(strokes: out)) }
-        let ops: [WriteOp] = added.map { .put($0) } + changed.map { .put($0) } + removed.sorted().map { .del($0) }
-        canvas.routedUndo.removeAllActions()
-        guard !ops.isEmpty else { return }
-        session.commit(ops, call: gestureCall)
-        controller?.didCommitLocal()
-        if gestureTool == .agentic { effects.setBatchGlow(ids: controller?.agentic.strokeIds ?? [], objects: table.objects, origin: contentOrigin, color: controller?.agentUIColor ?? .orange) }
+        return rewrite ? (PKDrawing(strokes: out), true) : (drawing, false)
     }
 
     /// Point runs of a masked (partly erased) stroke that are still visible.
@@ -414,7 +363,8 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIPencilInteracti
         var lastAgentPoint: CGPoint?
 
         for o in change.upserted {
-            let by = o.by ?? author
+            let origin = change.origins[o.id]
+            let by = origin?.by ?? o.by ?? author
             let isAgent = WriteAgentEditCheck.isAgent(by)
             if o.type != .stroke {
                 objectLayer.upsert(o, origin: contentOrigin, animated: isAgent, glow: isAgent ? controller?.agentUIColor : nil)
@@ -423,13 +373,12 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIPencilInteracti
             }
             let old = table.objects[o.id]
             if WriteAgentEditCheck.needsGhost(old: old, new: o, author: by), let old {
-                showGhost(of: old, author: by)
+                showGhost(of: old, author: by, call: origin?.call)
             }
-            if let key = keyFor[o.id], let i = index[key] {
+            if let key = table.key(for: o.id), let i = index[key] {
                 guard let s = WriteDrawingConverter.stroke(from: o, contentOrigin: contentOrigin) else { continue }
                 strokes[i] = s
                 table.remove(key)
-                prints[key] = nil
                 let k = WriteStrokeKey(s)
                 index[k] = i
                 track(o, stroke: s)
@@ -444,16 +393,16 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIPencilInteracti
             if let z = o.z, z > (topZ ?? "") { topZ = z }
         }
         for id in change.removed {
-            if let key = keyFor[id] {
+            if let key = table.key(for: id) {
                 let old = table.objects[id]
-                if WriteAgentEditCheck.needsGhost(old: old, new: nil, author: author), let old {
-                    showGhost(of: old, author: author)
+                let origin = change.origins[id]
+                let by = origin?.by ?? author
+                if WriteAgentEditCheck.needsGhost(old: old, new: nil, author: by), let old {
+                    showGhost(of: old, author: by, call: origin?.call)
                     if let r = WriteCanvasGeometry.rect(old.bbox) { lastAgentPoint = CGPoint(x: r.midX, y: r.midY) }
                 }
                 if let i = index[key] { drop.insert(i) }
                 table.remove(key)
-                prints[key] = nil
-                keyFor[id] = nil
             } else {
                 objectLayer.remove(id)
             }
@@ -471,9 +420,7 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIPencilInteracti
 
     private func track(_ o: WriteObject, stroke s: PKStroke) {
         let key = WriteStrokeKey(s)
-        table.set(key, o)
-        keyFor[o.id] = key
-        prints[key] = WriteStrokePrint(s)
+        table.set(key, o, stroke: s)
     }
 
     /// Agent strokes draw on along their points over 300 ms with a glow, then join the drawing.
@@ -493,7 +440,7 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIPencilInteracti
         pendingAgentStrokes = []
         var strokes = canvas.drawing.strokes
         for o in landing {
-            guard let live = session.cache.object(o.id), !live.isDeleted, keyFor[live.id] == nil,
+            guard let live = session.cache.object(o.id), !live.isDeleted, table.key(for: live.id) == nil,
                   let s = WriteDrawingConverter.stroke(from: live, contentOrigin: contentOrigin) else { continue }
             strokes.append(s)
             track(live, stroke: s)
@@ -501,10 +448,10 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIPencilInteracti
         setDrawing(PKDrawing(strokes: strokes))
     }
 
-    private func showGhost(of old: WriteObject, author: String?) {
+    private func showGhost(of old: WriteObject, author: String?, call: String?) {
         effects.ghost(old, origin: contentOrigin, seconds: 3)
         guard let r = WriteCanvasGeometry.rect(old.bbox) else { return }
-        controller?.showUndoChip(at: CGPoint(x: r.midX, y: r.minY), author: author)
+        controller?.showUndoChip(at: CGPoint(x: r.midX, y: r.minY), author: author, call: call)
     }
 
     // MARK: Text

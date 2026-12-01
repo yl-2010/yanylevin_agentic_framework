@@ -37,6 +37,8 @@ struct WriteUndoChip: Identifiable, Equatable {
     let id = UUID()
     var page: CGPoint
     var author: String?
+    /// The agent call that made the edit, when the journal named it.
+    var call: String?
     var view: CGPoint = .zero
 }
 
@@ -50,7 +52,10 @@ struct WritePaletteRequest: Equatable {
 @MainActor
 final class WriteCanvasController: ObservableObject {
     @Published var tools = WriteToolState() {
-        didSet { host?.apply(tools: tools, agentColor: agentUIColor) }
+        didSet {
+            host?.apply(tools: tools, agentColor: agentUIColor)
+            if agentic.isOpen, WriteAskAgentVisibility.hides(from: oldValue.tool, to: tools.tool) { dismissAskAgent() }
+        }
     }
     @Published private(set) var pageId: String?
     @Published private(set) var backgroundHex: String?
@@ -72,6 +77,7 @@ final class WriteCanvasController: ObservableObject {
     private var lastAgentEdit: CGPoint?
     private var opening: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
+    private var colorPickerDelegate: WriteColorPickerDelegate?
     private let sync: WriteSyncing
     let assets: WriteAssetSource
 
@@ -138,7 +144,8 @@ final class WriteCanvasController: ObservableObject {
     private func sessionChanged(_ change: WriteChange) {
         if let bg = change.background { backgroundHex = bg }
         if change.reloaded { backgroundHex = session?.cache.page.background?.hex }
-        let author = change.upserted.first(where: { WriteAgentEditCheck.isAgent($0.by) })?.by
+        let author = change.origins.values.compactMap(\.by).first(where: WriteAgentEditCheck.isAgent)
+            ?? change.upserted.first(where: { WriteAgentEditCheck.isAgent($0.by) })?.by
             ?? session.flatMap { WriteLiveEvents.lastEvent[$0.pageId]?.by }
         host?.apply(change, author: author)
         if !change.skipped.isEmpty {
@@ -175,15 +182,20 @@ final class WriteCanvasController: ObservableObject {
         }
     }
 
-    /// The Undo chip on an agent edit of Yan's ink: undoes that author's last call.
+    /// The Undo chip on an agent edit of Yan's ink: undoes that exact call, or the
+    /// author's last call when the journal did not name one.
     func undoAgentEdit(_ chip: WriteUndoChip) {
         undoChips.removeAll { $0.id == chip.id }
         guard let session else { return }
-        let by = chip.author ?? WriteLiveEvents.lastEvent[session.pageId]?.by
         Task {
             do {
-                _ = try await sync.undo(session.pageId, WriteUndoRequest(call: nil, by: by, last: true))
-                await session.catchUp(forceReload: true)
+                if let call = chip.call {
+                    try await session.undoRemote(call: call)
+                } else {
+                    let by = chip.author ?? WriteLiveEvents.lastEvent[session.pageId]?.by
+                    _ = try await sync.undo(session.pageId, WriteUndoRequest(call: nil, by: by, last: true))
+                    await session.catchUp(forceReload: true)
+                }
                 lastAgentEdit = nil
                 edgeChip = nil
                 host?.effects.clearAgentEdit()
@@ -193,8 +205,8 @@ final class WriteCanvasController: ObservableObject {
         }
     }
 
-    func showUndoChip(at page: CGPoint, author: String?) {
-        var chip = WriteUndoChip(page: page, author: author)
+    func showUndoChip(at page: CGPoint, author: String?, call: String?) {
+        var chip = WriteUndoChip(page: page, author: author, call: call)
         chip.view = host?.viewPoint(page: page) ?? .zero
         undoChips.append(chip)
         let id = chip.id
@@ -260,6 +272,30 @@ final class WriteCanvasController: ObservableObject {
         palette = WritePaletteRequest(row: row, hover: hover ?? host?.lastPencilPoint)
     }
 
+    /// The system picker for colors the row has no dot for, anchored at `source` (window coordinates).
+    func showColorPicker(from source: CGRect?) {
+        let tool = tools.activePresetTool
+        guard tool != .agentic, let host, var presenter = host.window?.rootViewController else { return }
+        while let next = presenter.presentedViewController { presenter = next }
+        palette = nil
+        let picker = UIColorPickerViewController()
+        picker.supportsAlpha = false
+        picker.selectedColor = UIColor(Color(writeHex: tools.colorHex(for: tool)) ?? .black)
+        let delegate = WriteColorPickerDelegate { [weak self] color in
+            self?.tools.setColor(WriteDrawingConverter.hex(color), for: tool)
+        }
+        colorPickerDelegate = delegate
+        picker.delegate = delegate
+        picker.modalPresentationStyle = .popover
+        if let pop = picker.popoverPresentationController {
+            pop.sourceView = host
+            pop.sourceRect = source.map { host.convert($0, from: nil) }
+                ?? CGRect(x: host.bounds.midX, y: host.bounds.maxY - 80, width: 1, height: 1)
+            pop.permittedArrowDirections = [.down, .up]
+        }
+        presenter.present(picker, animated: true)
+    }
+
     // MARK: Overlays
 
     func viewportChanged() {
@@ -291,5 +327,19 @@ final class WriteCanvasController: ObservableObject {
             guard !Task.isCancelled else { return }
             toast = nil
         }
+    }
+}
+
+
+@MainActor
+final class WriteColorPickerDelegate: NSObject, UIColorPickerViewControllerDelegate {
+    private let onPick: (UIColor) -> Void
+
+    init(onPick: @escaping (UIColor) -> Void) {
+        self.onPick = onPick
+    }
+
+    func colorPickerViewController(_ viewController: UIColorPickerViewController, didSelect color: UIColor, continuously: Bool) {
+        onPick(color)
     }
 }

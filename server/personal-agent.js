@@ -3034,6 +3034,7 @@ export const PERSONAL_SKILL_PATHS = {
   webpage: ".cursor/skills/yanylevin-webpage-create/SKILL.md",
   funSite: ".cursor/skills/create-fun-site/SKILL.md",
   flightTrack: ".cursor/skills/personal-agent/flight-track.md",
+  write: ".cursor/skills/write-notebooks/SKILL.md",
 };
 
 function chatUploadDir(email, workspace, id) {
@@ -3196,6 +3197,9 @@ const HOME_VIEWS = new Set([
 export function systemPrompt(email, opts = {}) {
   const isOwner = isFullAccessEmail(email);
   const isJype = normalizeJypeWorkspace(opts.workspace) === "jype";
+  const isWrite =
+    sanitizeChatOrigin(opts.origin) === "write" ||
+    focusWorkspace(opts.workspace) === WRITE_WORKSPACE;
   if (isJype) {
     const given = jypeGivenName(email) || "JYPE";
     return [
@@ -3312,6 +3316,12 @@ export function systemPrompt(email, opts = {}) {
     "To show one home page on web/iOS, call open_home_page (home-dashboard skill). The jump happens once when this turn ends, not when you call the tool. Last call in the turn wins. Skip if already on that page. Not on Cursor Desktop.",
     "A one-field edit on an existing home object, and nothing else in this thread, call hide_chat_soon yourself at the end. Due date, due time, rename, check off, tag, or hide it from the home list. Skip it for a new object, a page, a file, research, mail, a multi-step job, a thread that already has a real back-and-forth, a future agent scheduled this turn, or an iMessage or Teams thread. Do not mention the hide. Pass sessionId only when asked to hide a different thread in 10 minutes.",
     "No period when the reply is one word, one phrase, or one sentence.",
+    ...(isWrite
+      ? [
+          "",
+          `Write notebook turn. Always Read ${PERSONAL_SKILL_PATHS.write} before you look at the page or change it. That file is the rule for this chat. The page is the output. Keep the chat reply short. Do not ask Yan to confirm an edit.`,
+        ]
+      : []),
   ].join("\n");
 }
 
@@ -5207,6 +5217,7 @@ export async function messageAgent(
     ? rolePrompt(session)
     : systemPrompt(normalized, {
         workspace: sessionWorkspace(session),
+        origin: isWriteSession(session) ? "write" : "",
       });
   if (!orchestrator && session.teamsOrigin) {
     promptSystem = teamsVoicePrompt(promptSystem);

@@ -1884,6 +1884,7 @@ async function loadChatListIndex(dir) {
       if (!row.row || typeof row.row !== "object") continue;
       if (!Object.prototype.hasOwnProperty.call(row.row, "role")) continue;
       if (!Object.prototype.hasOwnProperty.call(row.row, "parentSession")) continue;
+      if (!Object.prototype.hasOwnProperty.call(row.row, "origin")) continue;
       map.set(sessionId, {
         mtimeMs: Number(row.mtimeMs) || 0,
         size: Number(row.size) || 0,

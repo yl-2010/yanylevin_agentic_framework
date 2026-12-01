@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Glass tool capsule: tools, the active tool's three presets, undo, redo.
-/// Icons only. Tapping the selected preset opens the palette above the capsule.
+/// Glass tool capsule: tools, the color row, undo, redo. Icons only. Tapping the
+/// selected pen or highlighter again opens its widths above the capsule.
 struct WriteToolCapsule: View {
     @ObservedObject var controller: WriteCanvasController
     var insertPDF: (() -> Void)?
@@ -17,7 +17,7 @@ struct WriteToolCapsule: View {
                 iconButton("doc.badge.plus", label: "Insert PDF", action: insertPDF)
             }
             divider
-            presets
+            WriteColorDots(controller: controller)
             divider
             iconButton("arrow.uturn.backward", label: "Undo") { controller.undo() }
                 .keyboardShortcut(controller.isEditingText ? nil : KeyboardShortcut("z", modifiers: .command))
@@ -37,55 +37,14 @@ struct WriteToolCapsule: View {
             .padding(.horizontal, 4)
     }
 
-    @ViewBuilder
-    private var presets: some View {
-        let t = controller.tools
-        switch t.activePresetTool {
-        case .highlighter:
-            presetDots(t.highlighterPresets, selected: t.highlighterPreset, tool: .highlighter)
-        case .agentic:
-            Circle()
-                .fill(YLTheme.chatOrange)
-                .frame(width: 18, height: 18)
-                .frame(width: 34, height: 40)
-                .accessibilityLabel("Agentic pen color")
-        default:
-            presetDots(t.penPresets, selected: t.penPreset, tool: .pen)
-        }
-    }
-
-    private func presetDots(_ list: [WritePenPreset], selected: Int, tool: WriteTool) -> some View {
-        ForEach(Array(list.enumerated()), id: \.offset) { i, p in
-            let on = i == selected && controller.tools.activePresetTool == tool
-            Button {
-                if on {
-                    controller.showPalette(.all, at: nil)
-                } else {
-                    controller.tools.choosePreset(i, for: tool)
-                }
-            } label: {
-                Circle()
-                    .fill(Color(writeHex: p.colorHex) ?? .black)
-                    .frame(width: dotSize(p.width, tool: tool), height: dotSize(p.width, tool: tool))
-                    .padding(4)
-                    .overlay(Circle().strokeBorder(on ? YLTheme.fg.opacity(0.55) : .clear, lineWidth: 1.5))
-                    .frame(width: 34, height: 40)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Preset \(i + 1)")
-        }
-    }
-
-    private func dotSize(_ width: Double, tool: WriteTool) -> CGFloat {
-        let w = tool == .highlighter ? width / 3 : width * 2
-        return CGFloat(min(max(w, 8), 20))
-    }
-
     private func toolButton(_ tool: WriteTool) -> some View {
         let on = controller.tools.tool == tool
         return Button {
-            controller.tools.tap(tool)
+            if on, tool == .pen || tool == .highlighter {
+                controller.showPalette(.widths, at: nil)
+            } else {
+                controller.tools.tap(tool)
+            }
         } label: {
             Image(systemName: Self.symbol(tool, eraser: controller.tools.eraserMode))
                 .font(.system(size: 18, weight: on ? .semibold : .regular))
@@ -142,14 +101,11 @@ struct WriteToolPalette: View {
     @ObservedObject var controller: WriteCanvasController
     let row: WritePaletteRow
 
-    static let swatches = ["#1c1c1e", "#1f5fbf", "#0a84ff", "#30b0c7", "#34c759",
-                           "#ffd60a", "#ff9f0a", "#c62828", "#ff375f", "#af52de"]
-    static let highlighterSwatches = ["#ffd60a", "#34c759", "#ff6fb5", "#64d2ff", "#ff9f0a", "#bf5af2"]
     static let widths: [Double] = [1.5, 2.5, 4, 6, 9]
     static let highlighterWidths: [Double] = [10, 14, 18, 24, 32]
 
     static func size(_ row: WritePaletteRow) -> CGSize {
-        CGSize(width: 344, height: row == .all ? 164 : 60)
+        CGSize(width: 380, height: row == .all ? 164 : 60)
     }
 
     var body: some View {
@@ -165,10 +121,6 @@ struct WriteToolPalette: View {
     }
 
     private var presetTool: WriteTool { controller.tools.activePresetTool }
-
-    private var currentHex: String {
-        presetTool == .highlighter ? controller.tools.currentHighlighter.colorHex : controller.tools.currentPen.colorHex
-    }
 
     private var currentWidth: Double {
         switch presetTool {
@@ -197,29 +149,8 @@ struct WriteToolPalette: View {
     }
 
     private var colors: some View {
-        HStack(spacing: 4) {
-            if presetTool == .agentic {
-                Circle().fill(YLTheme.chatOrange).frame(width: 22, height: 22)
-                Spacer()
-            } else {
-                ForEach(presetTool == .highlighter ? Self.highlighterSwatches : Self.swatches, id: \.self) { hex in
-                    Button { controller.tools.setColor(hex, for: presetTool) } label: {
-                        Circle()
-                            .fill(Color(writeHex: hex) ?? .black)
-                            .frame(width: 20, height: 20)
-                            .padding(2)
-                            .overlay(Circle().strokeBorder(hex.lowercased() == currentHex.lowercased() ? YLTheme.fg.opacity(0.6) : .clear, lineWidth: 1.5))
-                    }
-                    .buttonStyle(.plain)
-                }
-                ColorPicker("", selection: Binding(
-                    get: { Color(writeHex: currentHex) ?? .black },
-                    set: { controller.tools.setColor(WriteDrawingConverter.hex(UIColor($0)), for: presetTool) }
-                ), supportsOpacity: false)
-                .labelsHidden()
-            }
-        }
-        .frame(height: 40)
+        WriteColorDots(controller: controller, dot: 20, cell: 28)
+            .frame(maxWidth: .infinity, minHeight: 40)
     }
 
     private var widths: some View {
@@ -236,5 +167,68 @@ struct WriteToolPalette: View {
                 .accessibilityLabel("Width \(w)")
             }
         }
+    }
+}
+
+/// Freeform-style color dots for the pen or highlighter: black, white, the spectrum,
+/// and one extra dot for a picked color. The selected dot is ringed; tapping it opens
+/// the system color picker. The agentic pen shows its one fixed color.
+struct WriteColorDots: View {
+    @ObservedObject var controller: WriteCanvasController
+    var dot: CGFloat = 22
+    var cell: CGFloat = 30
+
+    @State private var selectedFrame: CGRect?
+
+    var body: some View {
+        let tool = controller.tools.activePresetTool
+        HStack(spacing: 0) {
+            if tool == .agentic {
+                swatch(YLTheme.chatOrange, selected: true)
+                    .accessibilityLabel("Agentic pen color")
+            } else {
+                let current = controller.tools.colorHex(for: tool)
+                ForEach(WriteColorRow.colors, id: \.self) { hex in
+                    dotButton(hex, tool: tool, selected: WriteColorRow.same(hex, current))
+                }
+                if let custom = WriteColorRow.custom(current) {
+                    dotButton(custom, tool: tool, selected: true)
+                }
+            }
+        }
+    }
+
+    private func dotButton(_ hex: String, tool: WriteTool, selected: Bool) -> some View {
+        Button {
+            if selected {
+                controller.showColorPicker(from: selectedFrame)
+            } else {
+                controller.tools.setColor(hex, for: tool)
+            }
+        } label: {
+            swatch(Color(writeHex: String(hex.prefix(7))) ?? .black, selected: selected)
+        }
+        .buttonStyle(.plain)
+        .background {
+            if selected {
+                GeometryReader { geo in
+                    Color.clear
+                        .onAppear { selectedFrame = geo.frame(in: .global) }
+                        .onChange(of: geo.frame(in: .global)) { _, f in selectedFrame = f }
+                }
+            }
+        }
+        .accessibilityLabel(selected ? "Selected color, more colors" : "Color \(hex)")
+    }
+
+    private func swatch(_ color: Color, selected: Bool) -> some View {
+        Circle()
+            .fill(color)
+            .overlay(Circle().strokeBorder(Color.black.opacity(0.14), lineWidth: 0.5))
+            .frame(width: selected ? dot - 4 : dot, height: selected ? dot - 4 : dot)
+            .padding(3)
+            .overlay(Circle().strokeBorder(selected ? YLTheme.fg.opacity(0.85) : .clear, lineWidth: 2))
+            .frame(width: cell, height: 40)
+            .contentShape(Rectangle())
     }
 }

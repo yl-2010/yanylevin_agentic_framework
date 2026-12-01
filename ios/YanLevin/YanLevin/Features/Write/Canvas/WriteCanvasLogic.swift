@@ -66,7 +66,7 @@ struct WriteToolState: Equatable {
     var eraserMode: WriteEraserMode = .stroke
 
     var penPresets: [WritePenPreset] = [
-        .init(colorHex: "#1c1c1e", width: 2.5),
+        .init(colorHex: "#000000", width: 2.5),
         .init(colorHex: "#1f5fbf", width: 2.5),
         .init(colorHex: "#c62828", width: 4),
     ]
@@ -115,6 +115,10 @@ struct WriteToolState: Equatable {
             penPreset = max(0, min(index, penPresets.count - 1))
         }
         if tool != presetTool { select(presetTool) }
+    }
+
+    func colorHex(for presetTool: WriteTool) -> String {
+        presetTool == .highlighter ? currentHighlighter.colorHex : currentPen.colorHex
     }
 
     mutating func setColor(_ hex: String, for presetTool: WriteTool) {
@@ -361,4 +365,28 @@ enum WriteAgentEditCheck {
 
 enum WriteAuthor {
     static let iPad = "ipad"
+}
+
+
+/// The Freeform-style color row: black, white, then the spectrum.
+enum WriteColorRow {
+    static let colors = ["#000000", "#ffffff", "#ff3b30", "#ff9500", "#ffcc00", "#34c759",
+                         "#00c7be", "#32ade6", "#007aff", "#5856d6", "#af52de", "#ff2d55"]
+
+    /// Compares `#rrggbb`, ignoring case and any alpha suffix.
+    static func same(_ a: String, _ b: String) -> Bool {
+        a.lowercased().prefix(7) == b.lowercased().prefix(7)
+    }
+
+    /// A color the row has no dot for, shown as one extra selected dot.
+    static func custom(_ current: String) -> String? {
+        colors.contains { same($0, current) } ? nil : current
+    }
+}
+
+enum WriteAskAgentVisibility {
+    /// Picking the pen or highlighter after the agentic pen drops the open batch and its button.
+    static func hides(from old: WriteTool, to new: WriteTool) -> Bool {
+        old == .agentic && (new == .pen || new == .highlighter)
+    }
 }

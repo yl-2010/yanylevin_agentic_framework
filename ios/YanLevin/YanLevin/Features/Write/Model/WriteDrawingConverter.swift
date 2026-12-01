@@ -19,21 +19,73 @@ struct WriteStrokeKey: Hashable {
     }
 }
 
+/// What PencilKit can change on an existing stroke: a lasso move sets the
+/// transform, the partial eraser sets the mask. Equal prints mean the stored
+/// object is still right, so a diff skips converting the stroke's points.
+struct WriteStrokePrint: Equatable {
+    var transform: CGAffineTransform
+    var count: Int
+    var ink: PKInk.InkType
+    var color: UIColor
+    var first: CGPoint
+    var mask: CGRect?
+
+    init(_ s: PKStroke) {
+        transform = s.transform
+        count = s.path.count
+        ink = s.ink.inkType
+        color = s.ink.color
+        first = s.path.first?.location ?? .zero
+        mask = s.mask?.bounds
+    }
+}
+
 /// Side table from stroke key to object id, plus the last stored copy of each stroke.
 struct WriteStrokeTable {
     private(set) var ids: [WriteStrokeKey: String] = [:]
     private(set) var objects: [String: WriteObject] = [:]
+    private(set) var keys: [String: WriteStrokeKey] = [:]
+    private var prints: [WriteStrokeKey: WriteStrokePrint] = [:]
 
-    mutating func set(_ key: WriteStrokeKey, _ object: WriteObject) {
+    /// `stroke` records its print so later diffs can skip it while it is unchanged.
+    mutating func set(_ key: WriteStrokeKey, _ object: WriteObject, stroke: PKStroke? = nil) {
+        if let old = keys[object.id], old != key {
+            ids[old] = nil
+            prints[old] = nil
+        }
         ids[key] = object.id
         objects[object.id] = object
+        keys[object.id] = key
+        prints[key] = stroke.map(WriteStrokePrint.init)
     }
 
     mutating func remove(_ key: WriteStrokeKey) {
-        if let id = ids.removeValue(forKey: key) { objects[id] = nil }
+        if let id = ids.removeValue(forKey: key) {
+            objects[id] = nil
+            keys[id] = nil
+        }
+        prints[key] = nil
+    }
+
+    mutating func remove(id: String) {
+        if let key = keys[id] { remove(key) }
     }
 
     func id(for stroke: PKStroke) -> String? { ids[WriteStrokeKey(stroke)] }
+
+    func key(for id: String) -> WriteStrokeKey? { keys[id] }
+
+    func isUnchanged(_ stroke: PKStroke, key: WriteStrokeKey) -> Bool {
+        prints[key].map { $0 == WriteStrokePrint(stroke) } ?? false
+    }
+
+    /// Re-records prints after every stroke moved together (the canvas origin shifted).
+    mutating func reprint(_ drawing: PKDrawing) {
+        for s in drawing.strokes {
+            let key = WriteStrokeKey(s)
+            if ids[key] != nil { prints[key] = WriteStrokePrint(s) }
+        }
+    }
 }
 
 /// Strokes that changed between two drawings, as ops for one call.
@@ -162,7 +214,7 @@ enum WriteDrawingConverter {
         for o in objects.sorted(by: WriteTileCache.zOrder) {
             guard let s = stroke(from: o, contentOrigin: contentOrigin) else { continue }
             strokes.append(s)
-            table.set(WriteStrokeKey(s), o)
+            table.set(WriteStrokeKey(s), o, stroke: s)
         }
         return (PKDrawing(strokes: strokes), table)
     }
@@ -226,7 +278,8 @@ enum WriteDrawingConverter {
     /// Diffs the canvas drawing against the table, keyed by seed and creation date.
     /// New strokes get fresh ULIDs and `z` values above `topZ`. A stroke whose key
     /// survives but whose points or transform moved (a lasso move) is a change.
-    /// Updates `table` to match `drawing`.
+    /// Strokes whose print matches the table skip point conversion, so a pen-up on
+    /// a large page costs one cheap check per stroke. Updates `table` to match `drawing`.
     static func diff(
         _ drawing: PKDrawing,
         table: inout WriteStrokeTable,
@@ -242,12 +295,15 @@ enum WriteDrawingConverter {
             let key = WriteStrokeKey(s)
             seen.insert(key)
             if let id = table.ids[key], let old = table.objects[id] {
+                if table.isUnchanged(s, key: key) { continue }
                 let fresh = object(from: s, base: old, contentOrigin: contentOrigin, by: old.by ?? WritePageSession.iPadAuthor, now: now)
                 if fresh.pts != old.pts || fresh.color != old.color || fresh.ink != old.ink {
                     var edited = fresh
                     edited.by = WritePageSession.iPadAuthor
-                    table.set(key, edited)
+                    table.set(key, edited, stroke: s)
                     result.changed.append(edited)
+                } else {
+                    table.set(key, old, stroke: s)
                 }
             } else {
                 z = WriteZIndex.after(z)
@@ -255,7 +311,7 @@ enum WriteDrawingConverter {
                 base.z = z
                 base.agentic = agenticBatch(s)
                 let o = object(from: s, base: base, contentOrigin: contentOrigin, now: now)
-                table.set(key, o)
+                table.set(key, o, stroke: s)
                 result.added.append(o)
             }
         }

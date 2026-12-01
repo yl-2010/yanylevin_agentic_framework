@@ -11,8 +11,15 @@ struct WriteChange: Equatable {
     var skipped: [String] = []
     /// A page op set the background (`"#RRGGBB"`).
     var background: String?
+    /// Who made each remote edit, by object id, from the journal's `by` and `call`.
+    var origins: [String: WriteEditOrigin] = [:]
 
     var isEmpty: Bool { upserted.isEmpty && removed.isEmpty && !reloaded && skipped.isEmpty && background == nil }
+}
+
+struct WriteEditOrigin: Equatable {
+    var by: String?
+    var call: String?
 }
 
 /// One open page: the tile cache, the persisted op queue, the undo list, and the
@@ -207,8 +214,12 @@ final class WritePageSession: ObservableObject {
                     cache.replaceTiles(fresh)
                     change.reloaded = true
                 } else {
-                    let ops = (res.ops ?? []).map(\.op)
+                    let journal = res.ops ?? []
+                    let ops = journal.map(\.op)
                     cache.apply(ops)
+                    for j in journal {
+                        change.origins[j.op.objectId] = WriteEditOrigin(by: j.by, call: j.call)
+                    }
                     for op in ops {
                         switch op {
                         case .put(let o, _):
@@ -217,6 +228,7 @@ final class WritePageSession: ObservableObject {
                         }
                     }
                 }
+                // Page ops come with either branch; a reload refetches tiles, not the manifest.
                 if let bg = res.pageSets.compactMap(\.background).last {
                     var page = cache.page
                     page.background = bg
@@ -369,6 +381,16 @@ final class WritePageSession: ObservableObject {
     }
 
     var canRedo: Bool { !undoList.redoStack.isEmpty }
+
+    /// Undoes another author's call, such as the agent edit behind an Undo chip,
+    /// then pulls the result. It is not on the iPad's undo list, so there is no redo.
+    @discardableResult
+    func undoRemote(call: String) async throws -> WriteUndoResult {
+        await flush()
+        let result = try await sync.undo(pageId, WriteUndoRequest(call: call))
+        await catchUp()
+        return result
+    }
 
     private static func change(for ops: [WriteOp]) -> WriteChange {
         var c = WriteChange()

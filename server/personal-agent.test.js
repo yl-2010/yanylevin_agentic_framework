@@ -406,6 +406,47 @@ describe("Personal Agent system prompt", () => {
     assert.doesNotMatch(guest, /skills\/passwords\/SKILL\.md/);
     assert.match(guest, /Do not read Yan's passwords/);
   });
+
+  it("points a Write turn at the notebook skill", async () => {
+    for (const opts of [{ origin: "write" }, { workspace: "write" }]) {
+      const prompt = systemPrompt(YAN, opts);
+      assert.ok(prompt.includes(PERSONAL_SKILL_PATHS.write), JSON.stringify(opts));
+      assert.match(prompt, /Always Read \.cursor\/skills\/write-notebooks\/SKILL\.md/);
+      assert.match(prompt, /The page is the output/);
+      assert.match(prompt, /Do not ask Yan to confirm an edit/);
+    }
+    assert.doesNotMatch(systemPrompt(YAN), /write-notebooks/);
+    assert.doesNotMatch(systemPrompt(YAN, { workspace: "jype" }), /write-notebooks/);
+    const skill = await readFile(join(REPO_ROOT, PERSONAL_SKILL_PATHS.write), "utf8");
+    for (const name of [
+      "write_list_notebooks",
+      "write_page_info",
+      "write_view",
+      "write_read_objects",
+      "write_find_space",
+      "write_select",
+      "write_add_text",
+      "write_add_strokes",
+      "write_add_shape",
+      "write_highlight",
+      "write_place_pdf",
+      "write_place_image",
+      "write_update",
+      "write_delete",
+      "write_undo",
+      "write_history",
+      "write_read_pdf_text",
+      "write_set_background",
+    ]) {
+      assert.match(skill, new RegExp(name));
+    }
+    assert.match(skill, /dryRun/);
+    assert.match(skill, /expectRev/);
+    assert.match(skill, /"large"/);
+    assert.match(skill, /AP Study 2026-27/);
+    assert.match(skill, /ap-study\/SKILL\.md/);
+    assert.match(skill, /test data/);
+  });
 });
 
 describe("Personal Agent live context", () => {

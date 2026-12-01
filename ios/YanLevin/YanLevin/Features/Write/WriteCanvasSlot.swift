@@ -46,8 +46,8 @@ struct WriteCanvasSlot: View {
             if let a = controller.askAgentAnchor {
                 askAgentButton
                     .fixedSize()
-                    .position(x: a.x + 8, y: max(a.y - 26, context.safeArea.top + 24))
-                    .transition(.scale.combined(with: .opacity))
+                    .position(x: a.x + 30, y: max(a.y - 30, context.safeArea.top + 28))
+                    .transition(.opacity)
             }
             ForEach(controller.undoChips) { chip in
                 Button { controller.undoAgentEdit(chip) } label: {
@@ -87,33 +87,25 @@ struct WriteCanvasSlot: View {
                     .allowsHitTesting(false)
             }
         }
-        .animation(.easeOut(duration: 0.2), value: controller.askAgentAnchor == nil)
+        .animation(.easeOut(duration: 0.3), value: controller.askAgentAnchor == nil)
         .animation(.easeOut(duration: 0.2), value: controller.undoChips.count)
         .animation(.easeOut(duration: 0.2), value: controller.toast)
     }
 
+    /// The agent accent of the active brand theme, the same color as the agentic ink.
+    private var agentAccent: Color { BrandPalette.agentAccentLight }
+
     private var askAgentButton: some View {
-        HStack(spacing: 2) {
-            Button { controller.askAgent() } label: {
-                Label("Ask agent", systemImage: "sparkles")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.leading, 14)
-                    .padding(.trailing, 6)
-                    .frame(height: 38)
-            }
-            .buttonStyle(.plain)
-            Button { controller.dismissAskAgent() } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .frame(width: 30, height: 38)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Dismiss")
+        Button { controller.askAgent() } label: {
+            Image(systemName: "sparkles")
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 46, height: 46)
+                .contentShape(Rectangle())
         }
-        .padding(.trailing, 4)
-        .ylGlassCapsule(tint: YLTheme.chatOrange.opacity(0.85))
+        .buttonStyle(.plain)
+        .ylGlassRounded(cornerRadius: 13, tint: agentAccent.opacity(0.85))
+        .accessibilityLabel("Ask agent")
     }
 
     @ViewBuilder
