@@ -807,4 +807,18 @@ describe("notebook store", () => {
       await ctx.cleanup();
     }
   });
+
+  it("19 includes the page background when opsSince reloads", async () => {
+    const ctx = await tempPage();
+    try {
+      await ctx.store.updatePage(ctx.pageId, { background: "#112233" }, { by: "ipad" });
+      ctx.time.clock += 8 * DAY;
+      const stale = await ctx.store.opsSince(ctx.pageId, 0);
+      assert.equal(stale.reload, true);
+      assert.equal(stale.ops, undefined);
+      assert.equal(stale.background, "#112233");
+    } finally {
+      await ctx.cleanup();
+    }
+  });
 });

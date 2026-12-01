@@ -3,6 +3,7 @@ import SwiftUI
 /// Fills the Write canvas panel: the page background, the canvas, and its overlays.
 /// Tools are the system tool picker the canvas shows when it is first responder.
 struct WriteCanvasSlot: View {
+    @ObservedObject var model: WriteShellModel
     let context: WriteSlotContext
 
     @StateObject private var controller = WriteCanvasController()
@@ -18,15 +19,19 @@ struct WriteCanvasSlot: View {
             overlays
         }
         .onAppear { open() }
-        .onChange(of: context.page?.id) { _, _ in open() }
+        .onChange(of: model.selectedPageID) { _, _ in open() }
+        .task(id: model.selectedPageID) { open() }
         .onChange(of: askAgent == nil) { _, _ in controller.onAskAgent = askAgent }
         .onChange(of: insertPDF == nil) { _, _ in controller.onInsertPDF = insertPDF }
     }
 
     private func open() {
+        // The slot context is built inside the animatable split, which does not
+        // refresh when the notebook list arrives. The model does.
+        let page = model.page ?? context.page
         controller.onAskAgent = askAgent
         controller.onInsertPDF = insertPDF
-        controller.open(pageId: context.page?.id, title: context.page?.title ?? "")
+        controller.open(pageId: page?.id, title: page?.title ?? "")
     }
 
     private var pageColor: Color {

@@ -90,7 +90,10 @@ final class MacSSEClient: @unchecked Sendable {
                 let payload = dataLines.joined(separator: "\n")
                 eventName = "message"
                 dataLines = []
-                if name == "change" {
+                // `change` refreshes home data. `write` is a notebook stroke
+                // and must not be dropped; callers that only care about
+                // `change` ignore a payload WriteLiveEvents accepts.
+                if name == "change" || name == "write" {
                     await onChange(payload)
                 }
                 continue

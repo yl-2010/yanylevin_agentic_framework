@@ -89,10 +89,8 @@ final class WriteCanvasController: ObservableObject {
             sync = demo
             assets = demo
         } else {
-            // A signed-in session without full access takes the guest path, so it sends no token.
-            let token: () async -> String? = {
-                await MainActor.run { AuthStore.shared.hasFullAccess ? AuthStore.shared.session?.token : nil }
-            }
+            // Guest test mode and a signed-in session without full access send no token.
+            let token: () async -> String? = { await MainActor.run { WriteBearer.token() } }
             sync = WriteSyncClient(apiBase: APIConfig.apiBaseURL, token: token)
             assets = WriteRemoteAssets(apiBase: APIConfig.apiBaseURL, token: token)
         }
@@ -240,6 +238,7 @@ final class WriteCanvasController: ObservableObject {
         host?.effects.clearBatchGlow()
         let request = WriteAskAgentRequest(pageId: session.pageId, batch: closed.batch, strokeIds: closed.strokeIds,
                                            bbox: WriteCanvasGeometry.bbox(closed.bounds))
+        WriteAskViewport.remember(host, bbox: request.bbox)
         Task {
             await session.flush()
             onAskAgent?(request)

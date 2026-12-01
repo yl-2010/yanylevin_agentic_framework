@@ -164,6 +164,19 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
         return CGRect(x: a.x, y: a.y, width: r.width * zoom, height: r.height * zoom)
     }
 
+    /// Visible page rect as `[x, y, w, h]` for `POST /agent/start`.
+    func pageViewport() -> [Double]? {
+        guard zoom > 0.01, bounds.width > 1, bounds.height > 1 else { return nil }
+        let origin = pagePoint(view: .zero)
+        let far = pagePoint(view: CGPoint(x: bounds.width, y: bounds.height))
+        return [
+            Double(min(origin.x, far.x)),
+            Double(min(origin.y, far.y)),
+            Double(abs(far.x - origin.x)),
+            Double(abs(far.y - origin.y)),
+        ]
+    }
+
     /// Visible area in canvas points.
     private var visibleCanvasRect: CGRect {
         CGRect(x: canvas.contentOffset.x / zoom, y: canvas.contentOffset.y / zoom, width: bounds.width / zoom, height: bounds.height / zoom)

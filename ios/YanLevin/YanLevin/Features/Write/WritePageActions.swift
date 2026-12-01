@@ -1,40 +1,14 @@
 import Foundation
 
-/// Rename, duplicate, and delete for the navigator's page menu, on the Write
-/// store routes under `/api/home/write`. The store has no duplicate route, so
-/// a copy is a new page plus `put` ops, with each image and PDF uploaded
-/// again because assets live inside their page.
+/// Rename, duplicate, and delete for the navigator's page menu. The notebook
+/// list lives on `WriteAPI`. The store has no duplicate route, so a copy is a
+/// new page plus `put` ops, with each image and PDF uploaded again because
+/// assets live inside their page.
 struct WritePageActions {
     var apiBase: URL = APIConfig.apiBaseURL
     var session: URLSession = .shared
     var token: () async -> String? = {
-        await MainActor.run { AuthStore.shared.hasFullAccess ? AuthStore.shared.session?.token : nil }
-    }
-
-    /// `GET /notebooks`, mapped to the navigator's rows.
-    func notebooks() async throws -> [WriteNavNotebook] {
-        let tree: Tree = try await json("GET", "notebooks")
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return tree.notebooks.map { nb in
-            WriteNavNotebook(id: nb.id, title: nb.title, sections: nb.sections.map { sec in
-                WriteNavSection(id: sec.id, title: sec.title, colorHex: sec.color ?? nb.color ?? "#2BA8A0", pages: sec.pages.map { page in
-                    WriteNavPage(
-                        id: page.id,
-                        title: page.title,
-                        updated: page.updated.flatMap(iso.date(from:)) ?? Date(),
-                        thumbnailURL: page.thumb.flatMap { URL(string: $0, relativeTo: apiBase)?.absoluteURL }
-                    )
-                })
-            })
-        }
-    }
-
-    private struct Tree: Decodable {
-        struct Page: Decodable { var id: String; var title: String; var updated: String?; var thumb: String? }
-        struct Section: Decodable { var id: String; var title: String; var color: String?; var pages: [Page] }
-        struct Notebook: Decodable { var id: String; var title: String; var color: String?; var sections: [Section] }
-        var notebooks: [Notebook]
+        await MainActor.run { WriteBearer.token() }
     }
 
     func rename(_ pageId: String, to title: String) async throws {

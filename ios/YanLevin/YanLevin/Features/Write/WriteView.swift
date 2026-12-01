@@ -4,14 +4,33 @@ import SwiftUI
 /// The canvas engine fills `WriteCanvasSlot`, the agent chat fills
 /// `WritePanelSlot`. This file only arranges them.
 struct WriteTabView: View {
-    @StateObject private var model = WriteShellModel()
+    @StateObject private var model = WriteShellModel(notebooks: [], loadsFromAPI: true)
+    @ObservedObject private var pdfInbox = WritePDFInbox.shared
+    @EnvironmentObject private var auth: AuthStore
     @EnvironmentObject private var nav: AppNavigationStore
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var showPDFImporter = false
 
     var body: some View {
         WriteView(model: model, gap: WriteShellDebug.gap ?? 6) { context in
-            WriteCanvasSlot(context: context)
+            WriteCanvasSlot(model: model, context: context)
         } panel: { context in
             WritePanelSlot(context: context)
+        }
+        .environment(\.writeAskAgent) { req in
+            Task { await model.askAgent(req) }
+        }
+        .environment(\.writeInsertPDF) {
+            showPDFImporter = true
+        }
+        .fileImporter(
+            isPresented: $showPDFImporter,
+            allowedContentTypes: [.pdf],
+            allowsMultipleSelection: false
+        ) { result in
+            guard case .success(let urls) = result, let url = urls.first,
+                  let copy = WritePDFInbox.copyIn(url) else { return }
+            Task { await model.importPDF(from: copy) }
         }
         .task {
             await model.loadNotebooks()
@@ -21,6 +40,17 @@ struct WriteTabView: View {
         .onAppear { openLinkedPage(clear: notebooksLoaded) }
         .onChange(of: nav.writePageHandoff) { _, _ in
             openLinkedPage(clear: notebooksLoaded)
+        }
+        .task(id: auth.hasFullAccess ? (auth.session?.token ?? "full") : "guest") {
+            await model.liveLoop()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            Task { await model.loadNotebooks() }
+        }
+        .onChange(of: pdfInbox.generation) { _, _ in
+            guard let url = pdfInbox.take() else { return }
+            Task { await model.importPDF(from: url) }
         }
     }
 
@@ -74,10 +104,25 @@ struct WriteSlotContext {
     var closeHistory: () -> Void
     var togglePanel: () -> Void
     var toggleNavigator: () -> Void
+
+    /// The split that builds this context is animatable and does not re-run
+    /// when the shell publishes, so the page fields stay on the placeholder.
+    @MainActor
+    func withLivePage(from model: WriteShellModel) -> WriteSlotContext {
+        var copy = self
+        copy.notebook = model.notebook
+        copy.section = model.section
+        copy.page = model.page
+        copy.canvasBackground = WriteCanvasBackground.color(for: model.page)
+        copy.isPanelOpen = model.isPanelOpen
+        copy.historyProgress = model.historyReveal
+        copy.isHistoryOpen = model.isHistoryOpen
+        return copy
+    }
 }
 
 /// Shell state shared by the navigator and both slots. The navigator lists
-/// `notebooks`; until the API is wired it holds placeholder data.
+/// notebooks from `GET /api/home/write/notebooks` when `loadsFromAPI` is set.
 @MainActor
 final class WriteShellModel: ObservableObject {
     @Published var notebooks: [WriteNavNotebook]
@@ -91,6 +136,11 @@ final class WriteShellModel: ObservableObject {
     @Published var panelDrag: CGFloat?
     @Published var historyDrag: CGFloat?
     @Published var navigatorDrag: CGFloat?
+
+    let loadsFromAPI: Bool
+    private let sse = MacSSEClient()
+    private let pageActions = WritePageActions()
+    private var queuedPDF: URL?
 
     let panelHapticGate = YLHalfwayHapticGate()
     let historyHapticGate = YLHalfwayHapticGate()
@@ -132,8 +182,9 @@ final class WriteShellModel: ObservableObject {
         }
     }
 
-    init(notebooks: [WriteNavNotebook] = WriteNavNotebook.placeholders) {
+    init(notebooks: [WriteNavNotebook] = WriteNavNotebook.placeholders, loadsFromAPI: Bool = false) {
         self.notebooks = notebooks
+        self.loadsFromAPI = loadsFromAPI
         let screen = UIScreen.main.bounds.size
         isPanelOpen = WriteShellDebug.panelOpen ?? (screen.width > screen.height)
         isNavigatorOpen = WriteShellDebug.navigatorOpen ?? false
@@ -226,8 +277,12 @@ final class WriteShellModel: ObservableObject {
         selectedSectionID = notebooks[nbIndex].sections[secIndex].id
     }
 
-    /// Local stand-in until the API creates pages.
+    /// Local stand-in when this shell is not talking to the API.
     func addPage() {
+        if loadsFromAPI {
+            Task { await createPageOnServer() }
+            return
+        }
         guard let nb = notebooks.firstIndex(where: { $0.id == notebook?.id }),
               let sec = notebooks[nb].sections.firstIndex(where: { $0.id == section?.id })
         else { return }
@@ -237,20 +292,29 @@ final class WriteShellModel: ObservableObject {
         selectedPageID = page.id
     }
 
-    var pageActions = WritePageActions()
-
     /// Swaps the placeholders for the store's tree. Keeps the current
-    /// selection when it still exists.
+    /// selection when that page is still in the tree.
     func loadNotebooks() async {
-        guard let tree = try? await pageActions.notebooks(), !tree.isEmpty else { return }
-        let keep = (selectedNotebookID, selectedSectionID, selectedPageID)
-        notebooks = tree
-        if let id = keep.0, tree.contains(where: { $0.id == id }) {
-            selectedNotebookID = id
-            selectedSectionID = keep.1
-            selectedPageID = keep.2
-        } else {
-            selectNotebook(tree[0].id)
+        guard loadsFromAPI else { return }
+        let keepPage = selectedPageID
+        do {
+            let next = try await WriteAPI.notebooks()
+            notebooks = next
+            if let keepPage, page(keepPage) != nil {
+                alignSelection(toPage: keepPage)
+            } else if let first = notebooks.first {
+                selectNotebook(first.id)
+            } else {
+                selectedNotebookID = nil
+                selectedSectionID = nil
+                selectedPageID = nil
+            }
+            if let url = queuedPDF, selectedPageID != nil {
+                queuedPDF = nil
+                await importPDF(from: url)
+            }
+        } catch {
+            // A failed refresh leaves the open page alone.
         }
     }
 
@@ -314,6 +378,95 @@ final class WriteShellModel: ObservableObject {
     private func updatePage(_ id: String, _ change: (inout WriteNavPage) -> Void) {
         guard let (nb, sec, index, _) = locatePage(id) else { return }
         change(&notebooks[nb].sections[sec].pages[index])
+    }
+
+    /// Signed-in sessions follow SSE `write` events. Guest test mode has no
+    /// token, and guest writes are not on Yan's event stream, so the open
+    /// page polls `ops?since` instead.
+    func liveLoop() async {
+        guard loadsFromAPI else { return }
+        if let token = WriteBearer.token() {
+            sse.start(path: "api/home/events", bearer: token) { data in
+                _ = WriteLiveEvents.ingest(data)
+            }
+            defer { sse.stop() }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+            }
+            return
+        }
+        while !Task.isCancelled {
+            if let id = selectedPageID, let session = WriteLiveEvents.session(for: id) {
+                await session.catchUp()
+            }
+            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+        }
+    }
+
+    func askAgent(_ req: WriteAskAgentRequest) async {
+        do {
+            guard let sid = try await WriteAPI.startAgent(
+                pageId: req.pageId,
+                batchId: req.batch,
+                viewport: WriteAskViewport.latest
+            ) else { return }
+            WriteAgentHandoff.shared.open(sessionId: sid)
+            settlePanel(open: true)
+        } catch {
+            return
+        }
+    }
+
+    func importPDF(from url: URL) async {
+        guard loadsFromAPI else { return }
+        guard let pageId = selectedPageID else {
+            queuedPDF = url
+            return
+        }
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return }
+        let name = url.lastPathComponent.isEmpty ? "import.pdf" : url.lastPathComponent
+        do {
+            let assetId = try await WriteAPI.uploadPDF(pageId: pageId, data: data, filename: name)
+            try await WriteAPI.printPDF(pageId: pageId, assetId: assetId)
+            await WriteLiveEvents.session(for: pageId)?.catchUp(forceReload: true)
+        } catch {
+            return
+        }
+    }
+
+    private func createPageOnServer() async {
+        guard let sectionId = section?.id else { return }
+        let count = section?.pages.count ?? 0
+        do {
+            let id = try await WriteAPI.createPage(sectionId: sectionId, title: "Page \(count + 1)")
+            await loadNotebooks()
+            if page(id) != nil {
+                alignSelection(toPage: id)
+                selectPage(id)
+            }
+        } catch {
+            return
+        }
+    }
+
+    private func page(_ id: String) -> WriteNavPage? {
+        for notebook in notebooks {
+            for section in notebook.sections {
+                if let page = section.pages.first(where: { $0.id == id }) { return page }
+            }
+        }
+        return nil
+    }
+
+    private func alignSelection(toPage id: String) {
+        for notebook in notebooks {
+            for section in notebook.sections where section.pages.contains(where: { $0.id == id }) {
+                selectedNotebookID = notebook.id
+                selectedSectionID = section.id
+                selectedPageID = id
+                return
+            }
+        }
     }
 }
 
@@ -695,7 +848,6 @@ private struct WriteSplit<Canvas: View, Panel: View>: View, Animatable {
                     shape: shape
                 ),
                 radius: R,
-                paper: WriteCanvasBackground.color(for: model.page),
                 canvas: canvas
             )
             .frame(width: canvasWidth, height: H)
@@ -787,16 +939,16 @@ private struct WriteCanvasPanel<Canvas: View>: View {
     @ObservedObject var model: WriteShellModel
     let context: WriteSlotContext
     let radius: CGFloat
-    let paper: Color
     let canvas: (WriteSlotContext) -> Canvas
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .circular)
         let navWidth = WriteLayout.navigatorWidth(canvasWidth: context.size.width)
 
+        let live = context.withLivePage(from: model)
         ZStack(alignment: .topLeading) {
-            shape.fill(paper)
-            canvas(context)
+            shape.fill(WriteCanvasBackground.color(for: model.page))
+            canvas(live)
                 .frame(width: context.size.width, height: context.size.height)
 
             let reveal = YLEdgeDrawer.clamp(model.navigatorReveal)

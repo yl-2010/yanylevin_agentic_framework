@@ -10,7 +10,19 @@ enum APIConfig {
     }
 
     /// Mac Express via Cloudflare Tunnel (home/fitness data + SSE + agent).
+    /// DEBUG builds honor `-YLApiBaseURL http://127.0.0.1:3014` so a simulator
+    /// can talk to a second API without changing the shipping plist.
     static var apiBaseURL: URL {
+        #if DEBUG
+        if let raw = UserDefaults.standard.string(forKey: "YLApiBaseURL")?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           let url = URL(string: raw),
+           let scheme = url.scheme?.lowercased(),
+           scheme == "http" || scheme == "https",
+           url.host != nil {
+            return url
+        }
+        #endif
         if let raw = Bundle.main.object(forInfoDictionaryKey: "YanApiBaseURL") as? String,
            let url = URL(string: raw) {
             return url

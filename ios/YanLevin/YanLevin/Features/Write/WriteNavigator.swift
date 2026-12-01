@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct WriteNavNotebook: Identifiable, Hashable {
     var id: String
@@ -248,12 +249,8 @@ private struct WriteNavPageRow: View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         return ZStack {
             shape.fill(Color.white)
-            if let url = page.thumbnailURL {
-                AsyncImage(url: url) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    WriteThumbLines()
-                }
+            if page.thumbnailURL != nil {
+                WriteNavThumb(url: page.thumbnailURL)
             } else {
                 WriteThumbLines()
             }
@@ -261,6 +258,35 @@ private struct WriteNavPageRow: View {
         .frame(width: 52, height: 68)
         .clipShape(shape)
         .overlay { shape.strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5) }
+    }
+}
+
+/// Page thumbnail from `GET /pages/:id/thumb`. Sends the bearer when there is one.
+private struct WriteNavThumb: View {
+    let url: URL?
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                WriteThumbLines()
+            }
+        }
+        .task(id: url) { await load() }
+    }
+
+    private func load() async {
+        guard let url else { return }
+        var req = URLRequest(url: url)
+        if let token = WriteBearer.token() {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let image = UIImage(data: data) else { return }
+        self.image = image
     }
 }
 

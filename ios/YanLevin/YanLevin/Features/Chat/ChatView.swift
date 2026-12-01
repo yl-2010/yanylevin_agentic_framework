@@ -110,12 +110,21 @@ struct ChatView: View {
     }
 
     private var openChatListTitle: String? {
-        guard let sid = educationStore.agentSessionId, !sid.isEmpty else { return nil }
-        guard let row = educationStore.chatHistory.first(where: { $0.sessionId == sid }) else {
-            return nil
-        }
+        guard let row = openChatRow else { return nil }
         let title = (row.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return title.isEmpty ? nil : title
+    }
+
+    private var openChatRow: AgentChatListItem? {
+        guard let sid = educationStore.agentSessionId, !sid.isEmpty else { return nil }
+        return educationStore.chatHistory.first { $0.sessionId == sid }
+    }
+
+    /// iPad only. The open thread is a Write chat, so the chip can jump back
+    /// to that page and select the same chat in the Write panel.
+    private var openWritePageId: String? {
+        guard AdaptiveLayout.isPad, usesEducation else { return nil }
+        return openChatRow?.writePage
     }
 
     /// JYPE tints chat. Debate stays on the personal agent (standard orange).
@@ -275,6 +284,16 @@ struct ChatView: View {
             .navigationTitle(chatNavigationTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if let pageId = openWritePageId {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Open in Write") {
+                            if let sid = educationStore.agentSessionId, !sid.isEmpty {
+                                WriteAgentHandoff.shared.open(sessionId: sid)
+                            }
+                            nav.openWritePage(pageId: pageId)
+                        }
+                    }
+                }
                 if auth.hasFullAccess {
                     ToolbarItem(placement: .topBarTrailing) {
                         backendToggle

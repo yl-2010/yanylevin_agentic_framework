@@ -16,6 +16,7 @@ struct WritePanelSlot: View {
         workspace: "write",
         origin: "write"
     )
+    @ObservedObject private var agentHandoff = WriteAgentHandoff.shared
     @State private var draft = ""
     @State private var pendingAttachments: [PendingChatAttachment] = []
     @State private var composerFocused = false
@@ -89,6 +90,9 @@ struct WritePanelSlot: View {
             guard let token = auth.session?.token else { return }
             thread.setAccountEmail(auth.session?.email)
             await thread.resumeAgentChat(email: auth.session?.email, token: token)
+            if let sid = agentHandoff.ticket?.sessionId, sid != thread.sessionId {
+                await thread.resumePersistedChat(sessionId: sid, token: token)
+            }
             #if DEBUG
             // `-YLWriteChat <sessionId>` opens that chat at launch for screenshots.
             if let sid = UserDefaults.standard.string(forKey: "YLWriteChat"), !sid.isEmpty,
@@ -113,6 +117,10 @@ struct WritePanelSlot: View {
         }
         .onChange(of: context.isPanelOpen) { _, open in
             if !open { composerFocused = false }
+        }
+        .onChange(of: agentHandoff.ticket) { _, ticket in
+            guard let ticket, let token = auth.session?.token else { return }
+            Task { await thread.resumePersistedChat(sessionId: ticket.sessionId, token: token) }
         }
         .sheet(item: $chatFilePreview) { item in
             EducationQuickLookPreview(url: item.url)

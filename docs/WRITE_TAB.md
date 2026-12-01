@@ -201,4 +201,4 @@ A free provisioning profile dies 7 days after install. The app will not launch u
 
 G8 writes the install date on the next line after the first install from Xcode, and a reminder for 7 days later.
 
-Install date:
+Install date: 2026-11-30, from Xcode onto the iPad simulator. The free profile dies 2026-12-07. Reinstall from Xcode that day. The notebooks stay on the Mac.

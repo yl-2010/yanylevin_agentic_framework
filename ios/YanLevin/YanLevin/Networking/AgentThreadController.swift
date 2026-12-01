@@ -373,7 +373,7 @@ final class AgentThreadController: ObservableObject {
     func startLiveUpdates(token: String) {
         noteLiveToken(token)
         sse.start(path: api("events"), bearer: token) { [weak self] data in
-            self?.ingestSSEPayload(data)
+            guard self?.ingestSSEPayload(data) != true else { return }
             self?.scheduleReloadFromSSE()
         }
     }
@@ -385,12 +385,16 @@ final class AgentThreadController: ObservableObject {
         noteLiveToken(nil)
     }
 
-    private func ingestSSEPayload(_ data: String) {
-        guard !data.isEmpty, let raw = data.data(using: .utf8) else { return }
+    /// True when `data` was a Write `write` event. A stroke must not reload the chat.
+    @discardableResult
+    private func ingestSSEPayload(_ data: String) -> Bool {
+        if WriteLiveEvents.ingest(data) { return true }
+        guard !data.isEmpty, let raw = data.data(using: .utf8) else { return false }
         guard let payload = try? JSONDecoder().decode(ThreadSSEPayload.self, from: raw) else {
-            return
+            return false
         }
         applyNavigate(payload.navigate)
+        return false
     }
 
     private func applyNavigate(_ nav: AgentEducationNavigate?) {

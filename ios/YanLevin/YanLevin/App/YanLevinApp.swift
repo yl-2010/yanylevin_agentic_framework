@@ -58,6 +58,7 @@ struct YanLevinApp: App {
                 nav.consumePendingOpenTodoIfNeeded()
                 nav.consumePendingOpenClassIfNeeded()
                 nav.consumePendingOpenChatIfNeeded()
+                Task { await WriteLaunchSync.flushQueued() }
                 DispatchQueue.main.async {
                     withAnimation(.easeOut(duration: 0.32)) {
                         showLaunchCover = false
@@ -65,12 +66,17 @@ struct YanLevinApp: App {
                 }
             }
             .onOpenURL { url in
+                if AdaptiveLayout.isPad, WritePDFInbox.shared.offer(url) {
+                    nav.selectedTab = .write
+                    return
+                }
                 auth.handleOpenURL(url)
                 nav.handleOpenURL(url)
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
                     YLHaptics.prepareSession()
+                    Task { await WriteLaunchSync.flushQueued() }
                     nav.consumePendingNewChatIfNeeded()
                     nav.consumePendingOpenTodoIfNeeded()
                     nav.consumePendingOpenClassIfNeeded()

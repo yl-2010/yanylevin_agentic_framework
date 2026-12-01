@@ -595,6 +595,8 @@ struct AgentChatListItem: Decodable, Identifiable, Equatable {
     let started: String?
     var working: Bool
     var unread: Bool
+    /// Set on a Write chat. The Chat tab uses it for the Open in Write chip.
+    let writePage: String?
 
     var id: String { sessionId }
 
@@ -609,7 +611,7 @@ struct AgentChatListItem: Decodable, Identifiable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case sessionId, title, updated, preview, started, working, unread
+        case sessionId, title, updated, preview, started, working, unread, writePage
     }
 
     init(from decoder: Decoder) throws {
@@ -621,6 +623,9 @@ struct AgentChatListItem: Decodable, Identifiable, Equatable {
         started = try c.decodeIfPresent(String.self, forKey: .started)
         working = try c.decodeIfPresent(Bool.self, forKey: .working) ?? false
         unread = try c.decodeIfPresent(Bool.self, forKey: .unread) ?? false
+        let page = try c.decodeIfPresent(String.self, forKey: .writePage)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        writePage = (page?.isEmpty == false) ? page : nil
     }
 }
 
@@ -872,7 +877,7 @@ final class EducationStore: ObservableObject {
         liveToken = token
         thread.noteLiveToken(token)
         sse.start(path: api("events"), bearer: token) { [weak self] data in
-            self?.ingestSSEPayload(data)
+            guard self?.ingestSSEPayload(data) != true else { return }
             self?.scheduleReloadFromSSE()
         }
     }
@@ -885,12 +890,16 @@ final class EducationStore: ObservableObject {
         thread.noteLiveToken(nil)
     }
 
-    private func ingestSSEPayload(_ data: String) {
-        guard !data.isEmpty, let raw = data.data(using: .utf8) else { return }
+    /// True when `data` was a Write `write` event. Those skip the education refetch.
+    @discardableResult
+    private func ingestSSEPayload(_ data: String) -> Bool {
+        if WriteLiveEvents.ingest(data) { return true }
+        guard !data.isEmpty, let raw = data.data(using: .utf8) else { return false }
         guard let payload = try? JSONDecoder().decode(EducationSSEPayload.self, from: raw) else {
-            return
+            return false
         }
         ingestAgentNavigate(payload.navigate)
+        return false
     }
 
     private func ingestAgentNavigate(_ nav: AgentEducationNavigate?) {
