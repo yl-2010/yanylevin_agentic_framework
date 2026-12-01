@@ -251,6 +251,10 @@ final class WriteCanvasController: ObservableObject {
         host?.effects.clearBatchGlow()
     }
 
+    func fadeAgenticInk(pageId: String, strokeIds: [String]) {
+        host?.fadeAgenticInk(pageId: pageId, strokeIds: strokeIds)
+    }
+
     // MARK: Tools
 
     func toolChanged(_ next: WriteTool) {

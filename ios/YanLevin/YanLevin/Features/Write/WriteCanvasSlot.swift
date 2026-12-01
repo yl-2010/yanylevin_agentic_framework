@@ -23,6 +23,10 @@ struct WriteCanvasSlot: View {
         .task(id: model.selectedPageID) { open() }
         .onChange(of: askAgent == nil) { _, _ in controller.onAskAgent = askAgent }
         .onChange(of: insertPDF == nil) { _, _ in controller.onInsertPDF = insertPDF }
+        .onChange(of: model.inkFade?.token) { _, _ in
+            guard let fade = model.inkFade else { return }
+            controller.fadeAgenticInk(pageId: fade.pageId, strokeIds: fade.strokeIds)
+        }
     }
 
     private func open() {

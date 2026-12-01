@@ -36,7 +36,7 @@ import {
   parseJsonLoose,
 } from "./ap-study-agents.js";
 import { SCHOOL_CLASSES, apStudyBriefingCapsule, buildStudyTodo, captureSyllabi, fallbackAlign, insertApStudyCapsule, looksLikeTest, mergeStudyTodo, runDay, shortDate } from "./ap-study.js";
-import { mapWriteStrokes } from "./ap-study-write.js";
+import { mapWriteStrokes, studyNotebook } from "./ap-study-write.js";
 import * as studyOnenote from "./ap-study-onenote.js";
 import { buildPrintoutPageHtml, stablePageId } from "./ap-study-onenote.js";
 import { CELL, inkEnd, noteSize, parseNote, placeMarks } from "./ap-study-marks.js";
@@ -519,6 +519,21 @@ describe("overrides", () => {
     assert.equal(stablePageId({ clientUrl: `onenote:https://x/Nov%202026.one#T&section-id=a745&page-id=${guid}&end` }), guid);
     assert.equal(stablePageId({ webUrl: `https://x?wd=target%28Nov%202026.one%7Ca745%2FTue%7C${guid}%2F%29` }), guid);
     assert.equal(stablePageId({}), "");
+  });
+
+  it("returns the study notebook under notebook, which is what the placer reads", async () => {
+    const notebook = { id: "nb", title: "AP Study 2026-27", sections: [{ id: "sec", title: "Dec 2026" }] };
+    const ctx = await studyNotebook({ store: { async listTree() { return [notebook]; } } });
+    assert.equal(ctx.notebook, notebook);
+    assert.equal(ctx.notebook.sections[0].id, "sec");
+    const created = { id: "new", title: "AP Study 2026-27" };
+    const fresh = await studyNotebook({
+      store: {
+        async listTree() { return []; },
+        async createNotebook() { return created; },
+      },
+    });
+    assert.equal(fresh.notebook, created);
   });
 
   it("keeps the morning job off the AP Study OneNote notebook", async () => {

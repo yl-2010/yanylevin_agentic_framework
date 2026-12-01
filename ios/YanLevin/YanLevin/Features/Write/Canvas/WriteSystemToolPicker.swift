@@ -3,21 +3,20 @@ import SwiftUI
 import UIKit
 
 /// The system tool picker from Notes and Freeform, cut to pen, highlighter, agentic pen,
-/// text, eraser, lasso, and ruler. The canvas is not an observer; this turns the picker's
-/// selection into a `PKTool` so the custom items can drive the canvas too.
+/// eraser, lasso, and ruler. Yan does not get a text tool. Agents still insert text
+/// objects. The canvas is not an observer; this turns the picker's selection into a
+/// `PKTool` so the custom items can drive the canvas too.
 @MainActor
 final class WriteSystemToolPicker: NSObject, PKToolPickerObserver {
     static let penID = "com.yanylevin.write.pen"
     static let highlighterID = "com.yanylevin.write.highlighter"
     static let agenticID = "com.yanylevin.write.agentic"
-    static let textID = "com.yanylevin.write.text"
 
     let picker: PKToolPicker
     private(set) var tool: WriteTool = .pen
-    /// The tool to hand the canvas; nil while the text item is selected.
+    /// The tool to hand the canvas.
     private(set) var inkTool: PKTool?
     private(set) var agenticWidth: CGFloat = 2.5
-    private(set) var textColor: UIColor = .black
 
     var onChange: (() -> Void)?
     var onRulerChange: ((Bool) -> Void)?
@@ -37,11 +36,6 @@ final class WriteSystemToolPicker: NSObject, PKToolPickerObserver {
         let etchDark = UIColor(BrandPalette.agentAccentDark)
         agentic.imageProvider = { item in WriteToolArt.agenticPen(ink: item.color, accentLight: agent, accentDark: etchDark) }
 
-        var text = PKToolPickerCustomItem.Configuration(identifier: Self.textID, name: "Text")
-        text.defaultColor = .black
-        text.allowsColorSelection = true
-        text.imageProvider = { item in WriteToolArt.textTool(ink: item.color) }
-
         let system: [PKToolPickerItem]
         if #available(iOS 26, *) {
             system = PKToolPicker.defaultToolItems
@@ -52,7 +46,6 @@ final class WriteSystemToolPicker: NSObject, PKToolPickerObserver {
             PKToolPickerInkingItem(type: .pen, color: pen, identifier: Self.penID),
             PKToolPickerInkingItem(type: .marker, color: highlighter, identifier: Self.highlighterID),
             PKToolPickerCustomItem(configuration: agentic),
-            PKToolPickerCustomItem(configuration: text),
         ]
         items += system.filter { $0 is PKToolPickerEraserItem || $0 is PKToolPickerLassoItem || $0 is PKToolPickerRulerItem }
         picker = PKToolPicker(toolItems: items)
@@ -86,10 +79,6 @@ final class WriteSystemToolPicker: NSObject, PKToolPickerObserver {
             tool = .agentic
             agenticWidth = item.width
             inkTool = PKInkingTool(.pen, color: item.color, width: item.width)
-        case let item as PKToolPickerCustomItem where item.identifier == Self.textID:
-            tool = .text
-            textColor = item.color
-            inkTool = nil
         case let item as PKToolPickerInkingItem:
             tool = item.inkingTool.inkType == .marker ? .highlighter : .pen
             inkTool = item.inkingTool
@@ -100,6 +89,9 @@ final class WriteSystemToolPicker: NSObject, PKToolPickerObserver {
             tool = .lasso
             inkTool = item.lassoTool
         default:
+            if inkTool == nil {
+                picker.selectedToolItemIdentifier = Self.penID
+            }
             return
         }
         onChange?()

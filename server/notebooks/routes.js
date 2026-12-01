@@ -1057,6 +1057,7 @@ export function attachWriteRoutes(app, deps = {}) {
       objects,
       rect: batchRect,
       scale: 2,
+      highlightIds: batch.strokes || [],
     });
     const viewPng = await renderRegion({
       pageDir,

@@ -681,6 +681,7 @@ export async function publishDay(date, opts = {}) {
     console.error(`[ap-study] todo failed for ${date}`, err);
     return null;
   });
+  await writeStatus(S.P, date);
   return { ok: true, page: row, todo: todo?.path || "" };
 }
 

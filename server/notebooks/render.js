@@ -293,7 +293,7 @@ function inkColor(object) {
 }
 
 function drawable(object) {
-  if (!object || object.deleted || object.anchor) return false;
+  if (!object || object.deleted || object.anchor || object.faded) return false;
   return (
     object.type === "stroke" ||
     object.type === "text" ||
@@ -362,6 +362,7 @@ export function pdfRasterPath(pageDir, assetId, pageIndex) {
  * @param {number[] | object} opts.rect [x, y, w, h] in page points
  * @param {number} [opts.scale] pixels per point
  * @param {number | null} [opts.maxEdge] longest pixel edge. Default 2048. Null skips the clamp, still capped at 8192.
+ * @param {string[]} [opts.highlightIds] stroke ids that get the agentic-pen halo. Other agentic ink is left alone.
  * @param {(ctx: CanvasRenderingContext2D) => void} [opts.decorate]
  * @returns {Promise<{ png: Buffer, width: number, height: number, scale: number, rect: { x: number, y: number, w: number, h: number } }>}
  */
@@ -372,6 +373,7 @@ export async function renderRegion({
   rect,
   scale = 1,
   maxEdge = 2048,
+  highlightIds = null,
   decorate,
 } = {}) {
   const frame = normalizeRect(rect);
@@ -398,6 +400,12 @@ export async function renderRegion({
   for (const object of list) {
     await drawObject(ctx, object, { pageDir, page });
   }
+  if (Array.isArray(highlightIds) && highlightIds.length) {
+    const want = new Set(highlightIds);
+    for (const object of list) {
+      if (object.type === "stroke" && want.has(object.id)) drawAgenticHighlight(ctx, object);
+    }
+  }
   if (decorate) {
     ctx.save();
     try {
@@ -422,6 +430,31 @@ async function drawObject(ctx, object, { pageDir, page }) {
   } finally {
     ctx.restore();
   }
+}
+
+/** Wide translucent stroke in the ink color, the same halo the agentic pen draws on the iPad. */
+function drawAgenticHighlight(ctx, object) {
+  const raw = Array.isArray(object.pts) ? object.pts : [];
+  const pts = [];
+  for (const p of raw) {
+    if (!Array.isArray(p) || p.length < 2) continue;
+    const x = Number(p[0]);
+    const y = Number(p[1]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    pts.push([x, y]);
+  }
+  if (!pts.length) return;
+  const parsed = parseColor(object.color) || { r: 0x32, g: 0x24, b: 0x5c, a: 1 };
+  parsed.a = 0.35;
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  if (pts.length === 1) ctx.lineTo(pts[0][0] + 0.1, pts[0][1]);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = strokeSize(object) + 6;
+  ctx.strokeStyle = cssColor(parsed);
+  ctx.stroke();
 }
 
 function drawStroke(ctx, object) {

@@ -63,7 +63,7 @@ function clamp(n, lo, hi) {
 }
 
 function drawable(object) {
-  if (!object || object.deleted || object.anchor || !object.type) return false;
+  if (!object || object.deleted || object.anchor || object.faded || !object.type) return false;
   return (
     object.type === "stroke" ||
     object.type === "text" ||

@@ -52,10 +52,14 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     private var gestureCall = WriteCallID.newGesture()
     private var gestureTool: WriteTool = .pen
     private var pendingAgentStrokes: [WriteObject] = []
+    private var toolInUse = false
+    /// Canvas points of the stroke under the pen. Kept until the next stroke
+    /// starts, so a late PencilKit update can still grow the tail.
+    private var livePoints: [CGPoint] = []
 
+    private let inkTrail = CAShapeLayer()
     private let glowTrail = CAShapeLayer()
     private let glowPath = UIBezierPath()
-    private lazy var textTap = UITapGestureRecognizer(target: self, action: #selector(handleTextTap(_:)))
     private lazy var objectPress = UILongPressGestureRecognizer(target: self, action: #selector(handleObjectPress(_:)))
     private lazy var objectMenu = UIEditMenuInteraction(delegate: self)
     private var menuObject: (object: WriteObject, frame: CGRect)?
@@ -86,19 +90,16 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
         canvas.insertSubview(objectLayer, at: 0)
         canvas.addSubview(effects)
 
-        glowTrail.fillColor = nil
-        glowTrail.lineCap = .round
-        glowTrail.lineJoin = .round
-        glowTrail.shadowOpacity = 0.9
-        glowTrail.shadowRadius = 6
-        glowTrail.shadowOffset = .zero
+        for trail in [inkTrail, glowTrail] {
+            trail.fillColor = nil
+            trail.lineCap = .round
+            trail.lineJoin = .round
+        }
+        effects.layer.addSublayer(inkTrail)
         effects.layer.addSublayer(glowTrail)
+        hideScrollEdgeEffects()
 
         canvas.drawingGestureRecognizer.addTarget(self, action: #selector(trackDrawing(_:)))
-
-        textTap.isEnabled = false
-        textTap.delegate = self
-        addGestureRecognizer(textTap)
 
         // Fingers only, so a resting Pencil keeps drawing.
         objectPress.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
@@ -133,8 +134,19 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard window != nil else { return }
+        hideScrollEdgeEffects()
         tools.picker.setVisible(true, forFirstResponder: canvas)
         canvas.becomeFirstResponder()
+    }
+
+    /// iOS 26 draws a soft edge shadow on the scroll view. With the chat panel
+    /// open it shows at the canvas's top-right. The tool picker covers the bottom.
+    private func hideScrollEdgeEffects() {
+        guard #available(iOS 26.0, *) else { return }
+        canvas.topEdgeEffect.isHidden = true
+        canvas.leftEdgeEffect.isHidden = true
+        canvas.bottomEdgeEffect.isHidden = true
+        canvas.rightEdgeEffect.isHidden = true
     }
 
     /// The page, not the system appearance, sets how ink renders. Left to dark mode,
@@ -275,6 +287,8 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
             setDrawing(moved)
             objectLayer.shift(origin: contentOrigin)
             effects.shift(dx: g.left, dy: g.top)
+            glowPath.apply(shift)
+            livePoints = livePoints.map { $0.applying(shift) }
             let offset = canvas.contentOffset
             applyExtent()
             canvas.contentOffset = CGPoint(x: offset.x + g.left * zoom, y: offset.y + g.top * zoom)
@@ -287,24 +301,34 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
 
     private func applyTool() {
         if let ink = tools.inkTool { canvas.tool = ink }
-        let texting = tools.tool == .text
-        canvas.drawingGestureRecognizer.isEnabled = !texting
-        textTap.isEnabled = texting
+        canvas.drawingGestureRecognizer.isEnabled = true
         let agent = controller?.agentUIColor ?? UIColor(YLTheme.chatOrange)
+        inkTrail.strokeColor = agent.cgColor
         glowTrail.strokeColor = agent.withAlphaComponent(0.35).cgColor
-        glowTrail.shadowColor = agent.cgColor
         controller?.toolChanged(tools.tool)
     }
 
     // MARK: Drawing changes
 
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
+        toolInUse = true
+        livePoints.removeAll()
         gestureCall = WriteCallID.newGesture()
         gestureTool = tools.tool
     }
 
+    func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
+        toolInUse = false
+        finishLiveStroke()
+        diffAndCommit()
+        clearLiveLayers()
+    }
+
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
         guard suppress == 0 else { return }
+        // Diffing and replacing the drawing mid-stroke drops the tail of a fast pen.
+        if toolInUse { return }
+        finishLiveStroke()
         diffAndCommit()
     }
 
@@ -400,7 +424,13 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
                 showGhost(of: old, author: by, call: origin?.call)
             }
             if let key = table.key(for: o.id), let i = index[key] {
-                guard let s = WriteDrawingConverter.stroke(from: o, contentOrigin: contentOrigin) else { continue }
+                guard let s = WriteDrawingConverter.stroke(from: o, contentOrigin: contentOrigin) else {
+                    if o.faded == true {
+                        drop.insert(i)
+                        table.remove(key)
+                    }
+                    continue
+                }
                 strokes[i] = s
                 table.remove(key)
                 let k = WriteStrokeKey(s)
@@ -479,27 +509,6 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     }
 
     // MARK: Text
-
-    @objc private func handleTextTap(_ g: UITapGestureRecognizer) {
-        let page = pagePoint(view: g.location(in: self))
-        if let hit = objectLayer.textObject(atPage: page) {
-            objectLayer.beginEditing(hit, origin: contentOrigin)
-            return
-        }
-        var o = WriteObject(id: WriteULID.make(), type: .text)
-        o.x = Double(page.x)
-        o.y = Double(page.y - 12)
-        o.w = 320
-        o.h = 28
-        o.text = ""
-        o.font = "SF Pro"
-        o.size = 18
-        o.color = WriteDrawingConverter.hex(tools.textColor)
-        o.by = WriteAuthor.iPad
-        topZ = WriteZIndex.after(topZ)
-        o.z = topZ
-        objectLayer.beginEditing(o, origin: contentOrigin, isNew: true)
-    }
 
     private func commitText(_ object: WriteObject?) {
         guard let object, let session = controller?.session else { return }
@@ -605,23 +614,111 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
 
     // MARK: Agentic glow
 
+    /// PencilKit often drops the tail of a fast stroke. The gesture path has
+    /// the whole stroke, so the missing tail is appended before the diff.
+    private func finishLiveStroke() {
+        guard gestureTool == .agentic, livePoints.count >= 2, let end = livePoints.last, let start = livePoints.first else { return }
+        var strokes = Array(canvas.drawing.strokes)
+        guard let index = strokes.indices.last else { return }
+        let stroke = strokes[index]
+        let existing = Array(stroke.path)
+        guard let pkStart = existing.first?.location, let pkEnd = existing.last?.location else { return }
+        guard hypot(pkStart.x - start.x, pkStart.y - start.y) < 48 else { return }
+        guard hypot(pkEnd.x - end.x, pkEnd.y - end.y) > 12 else { return }
+        var best = 0
+        var bestD = CGFloat.greatestFiniteMagnitude
+        for (i, p) in livePoints.enumerated() {
+            let d = hypot(p.x - pkEnd.x, p.y - pkEnd.y)
+            if d < bestD {
+                bestD = d
+                best = i
+            }
+        }
+        guard bestD < 48 else { return }
+        let extra = livePoints.suffix(from: min(best + 1, livePoints.count))
+        guard let seed = existing.last, !extra.isEmpty else { return }
+        var built = existing
+        let step = max(seed.timeOffset / Double(max(existing.count - 1, 1)), 0.008)
+        var t = seed.timeOffset
+        for p in extra {
+            t += step
+            built.append(PKStrokePoint(
+                location: p,
+                timeOffset: t,
+                size: seed.size,
+                opacity: seed.opacity,
+                force: seed.force,
+                azimuth: seed.azimuth,
+                altitude: seed.altitude,
+                secondaryScale: seed.secondaryScale
+            ))
+        }
+        let path = PKStrokePath(controlPoints: built, creationDate: stroke.path.creationDate)
+        strokes[index] = PKStroke(ink: stroke.ink, path: path, transform: stroke.transform, mask: stroke.mask, randomSeed: stroke.randomSeed)
+        setDrawing(PKDrawing(strokes: strokes))
+    }
+
+    private func clearLiveLayers() {
+        inkTrail.path = nil
+        glowTrail.path = nil
+    }
+
+    /// The strokes stay on the page. A snapshot of the ink fades out, then the
+    /// drawing drops it and the object is saved with `faded`.
+    func fadeAgenticInk(pageId: String, strokeIds: [String]) {
+        guard let session = controller?.session, session.pageId == pageId else { return }
+        let wanted = Set(strokeIds)
+        var strokes = Array(canvas.drawing.strokes)
+        var drop = Set<Int>()
+        var ghosts: [UIImageView] = []
+        var puts: [WriteObject] = []
+        for (i, stroke) in strokes.enumerated() {
+            guard let id = table.id(for: stroke), wanted.contains(id), var object = table.objects[id] else { continue }
+            let bounds = stroke.renderBounds.insetBy(dx: -1, dy: -1)
+            if bounds.width > 0.5, bounds.height > 0.5 {
+                let image = PKDrawing(strokes: [stroke]).image(from: bounds, scale: max(zoom, 1) * traitCollection.displayScale)
+                let view = UIImageView(image: image)
+                view.frame = bounds
+                view.isUserInteractionEnabled = false
+                effects.addSubview(view)
+                ghosts.append(view)
+            }
+            object.faded = true
+            object.updated = WriteDrawingConverter.isoString(Date())
+            puts.append(object)
+            table.remove(id: id)
+            drop.insert(i)
+        }
+        guard !puts.isEmpty else { return }
+        strokes = strokes.enumerated().filter { !drop.contains($0.offset) }.map(\.element)
+        setDrawing(PKDrawing(strokes: strokes))
+        session.commit(puts.map { .put($0) })
+        controller?.didCommitLocal()
+        UIView.animate(withDuration: 0.48, delay: 0, options: .curveEaseOut) {
+            ghosts.forEach { $0.alpha = 0 }
+        } completion: { _ in
+            ghosts.forEach { $0.removeFromSuperview() }
+        }
+    }
+
     @objc private func trackDrawing(_ g: UIGestureRecognizer) {
         guard gestureTool == .agentic || tools.tool == .agentic else { return }
         let c = g.location(in: effects)
         switch g.state {
         case .began:
+            livePoints = [c]
             glowPath.removeAllPoints()
             glowPath.move(to: c)
         case .changed:
+            livePoints.append(c)
             glowPath.addLine(to: c)
-            glowTrail.lineWidth = tools.agenticWidth + 4
+            let width = tools.agenticWidth
+            inkTrail.lineWidth = width
+            glowTrail.lineWidth = width + 6
+            inkTrail.path = glowPath.cgPath
             glowTrail.path = glowPath.cgPath
         default:
-            glowPath.removeAllPoints()
-            CATransaction.begin()
-            CATransaction.setAnimationDuration(0.4)
-            glowTrail.path = nil
-            CATransaction.commit()
+            break
         }
     }
 

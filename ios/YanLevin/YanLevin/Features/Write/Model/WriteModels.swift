@@ -68,6 +68,9 @@ struct WriteObject: Codable, Equatable, Identifiable {
     var op: [Double]?
     var ss: [Double]?
     var agentic: String?
+    /// The stroke is still on the page. The ink has been faded off after the
+    /// agentic-pen turn it belonged to finished.
+    var faded: Bool?
 
     // text, image, pdf, rect/ellipse shapes
     var x: Double?

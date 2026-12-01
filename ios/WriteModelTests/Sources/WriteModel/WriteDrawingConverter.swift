@@ -183,7 +183,7 @@ enum WriteDrawingConverter {
     // MARK: JSON -> PencilKit
 
     static func stroke(from o: WriteObject, contentOrigin: CGPoint = .zero) -> PKStroke? {
-        guard o.type == .stroke, !o.isDeleted, let pts = o.pts, !pts.isEmpty else { return nil }
+        guard o.type == .stroke, !o.isDeleted, o.faded != true, let pts = o.pts, !pts.isEmpty else { return nil }
         let width = o.width ?? 2
         let created = date(o.t0) ?? date(o.updated) ?? Date()
         let points: [PKStrokePoint] = pts.enumerated().map { i, p in

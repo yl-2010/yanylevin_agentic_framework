@@ -277,12 +277,12 @@ export async function dropIpadInk(opts = {}) {
 /**
  * @param {{ store?: import("./notebooks/store.js").NotebookStore }} [opts]
  */
-async function studyNotebook(opts = {}) {
+export async function studyNotebook(opts = {}) {
   const store = opts.store || getNotebookStore();
   const tree = await store.listTree();
-  let nb = (tree || []).find((n) => n.title === AP_NOTEBOOK_NAME);
-  if (!nb) nb = await store.createNotebook({ title: AP_NOTEBOOK_NAME });
-  return { store, nb };
+  let notebook = (tree || []).find((n) => n.title === AP_NOTEBOOK_NAME);
+  if (!notebook) notebook = await store.createNotebook({ title: AP_NOTEBOOK_NAME });
+  return { store, notebook };
 }
 
 /**

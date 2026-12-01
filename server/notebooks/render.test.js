@@ -169,6 +169,69 @@ describe("notebook render", () => {
     }
   });
 
+  it("highlights only the asked agentic strokes and leaves faded ink off the page", async () => {
+    const oldStroke = {
+      id: "old",
+      type: "stroke",
+      ink: "pen",
+      color: "#32245C",
+      width: 4,
+      agentic: "batch-old",
+      pts: [
+        [12, 24],
+        [100, 24],
+      ],
+    };
+    const nextStroke = {
+      id: "next",
+      type: "stroke",
+      ink: "pen",
+      color: "#32245C",
+      width: 4,
+      agentic: "batch-next",
+      pts: [
+        [12, 70],
+        [100, 70],
+      ],
+    };
+    const faded = {
+      id: "gone",
+      type: "stroke",
+      ink: "pen",
+      color: "#111111",
+      width: 10,
+      faded: true,
+      agentic: "batch-old",
+      pts: [
+        [12, 48],
+        [100, 48],
+      ],
+    };
+    const rect = [0, 0, 120, 96];
+    const plain = await renderRegion({
+      page: { background: "#ffffff" },
+      objects: [oldStroke, nextStroke, faded],
+      rect,
+      scale: 2,
+    });
+    const marked = await renderRegion({
+      page: { background: "#ffffff" },
+      objects: [oldStroke, nextStroke, faded],
+      rect,
+      scale: 2,
+      highlightIds: ["next", "gone"],
+    });
+    const tint = (r, g, b) => b > r + 4 && r < 246 && b < 252 && g < 246;
+    const dark = (r, g, b) => r < 80 && g < 80 && b < 80;
+    // 4pt off the centerline: inside a width+6 halo, outside the solid pen.
+    assert.equal(await countBand(plain.png, 40, 44, tint), 0);
+    assert.equal(await countBand(marked.png, 40, 44, tint), 0);
+    assert.equal(await countBand(plain.png, 132, 136, tint), 0);
+    assert.ok((await countBand(marked.png, 132, 136, tint)) > 20);
+    assert.equal(await countBand(plain.png, 90, 102, dark), 0);
+    assert.equal(await countBand(marked.png, 90, 102, dark), 0);
+  });
+
   it("writes a content-bounds thumbnail", async () => {
     const dir = await mkdtemp(join(tmpdir(), "yl-thumb-"));
     try {
@@ -218,6 +281,21 @@ async function assertFill(png, rgba) {
 
 async function countDark(png) {
   return countWhere(png, (r, g, b) => r < 40 && g < 40 && b < 40);
+}
+
+async function countBand(png, y0, y1, pred) {
+  const { ctx, width, height } = await raster(png);
+  const data = ctx.getImageData(0, 0, width, height).data;
+  const top = Math.max(0, y0);
+  const bottom = Math.min(height, y1);
+  let n = 0;
+  for (let y = top; y < bottom; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      if (pred(data[i], data[i + 1], data[i + 2], data[i + 3])) n += 1;
+    }
+  }
+  return n;
 }
 
 async function countWhere(png, pred) {

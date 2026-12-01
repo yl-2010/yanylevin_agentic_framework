@@ -192,6 +192,9 @@ struct WritePanelSlot: View {
             }
             .onChange(of: thread.busy) { wasBusy, busy in
                 scrollToEnd(proxy)
+                if wasBusy, !busy, let sid = thread.sessionId {
+                    context.agentTurnEnded(sid)
+                }
                 guard wasBusy, !busy, !context.isHistoryOpen,
                       let sid = thread.sessionId, let token = auth.session?.token else { return }
                 Task { await thread.markChatRead(sessionId: sid, token: token) }
