@@ -118,8 +118,7 @@ struct WriteNavigatorView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
-            sectionPicker
-            pageList
+            list
         }
         .padding(.top, max(topInset - 8, 12))
         .frame(maxHeight: .infinity, alignment: .top)
@@ -233,112 +232,61 @@ struct WriteNavigatorView: View {
             .accessibilityLabel("Notebook")
 
             Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 12)
-    }
 
-    /// Segmented like Freeform's filters while the sections fit; a menu
-    /// picker after that.
-    @ViewBuilder
-    private var sectionPicker: some View {
-        let sections = model.notebook?.sections ?? []
-        if model.notebook != nil {
-            let selection = Binding<String>(
-                get: { model.section?.id ?? "" },
-                set: { id in
-                    YLHaptics.tap()
-                    model.selectSection(id)
-                }
-            )
-            HStack(spacing: 8) {
-                Group {
-                    if sections.isEmpty {
-                        Spacer(minLength: 0)
-                    } else if sections.count <= Self.segmentedLimit {
-                        Picker("Section", selection: selection) {
-                            ForEach(sections) { Text($0.title).tag($0.id) }
-                        }
-                        .pickerStyle(.segmented)
-                    } else {
-                        Picker("Section", selection: selection) {
-                            ForEach(sections) { Text($0.title).tag($0.id) }
-                        }
-                        .pickerStyle(.menu)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-                .contextMenu {
-                    if let section = model.section {
-                        Button("Rename Section", systemImage: "pencil") {
-                            name(.section(section.id), current: section.title)
-                        }
-                        Button("Delete Section", systemImage: "trash", role: .destructive) {
-                            trashing = .section(section.id, title: section.title)
-                        }
-                    }
-                }
-
+            if model.notebook != nil {
                 Button {
                     name(.newSection)
                 } label: {
                     Image(systemName: "plus")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(YLTheme.fg)
-                        .ylSizedGlassCircle(side: 32)
+                        .ylSizedGlassCircle(side: 40)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("New Section")
             }
-            .padding(.horizontal, 12)
         }
+        .padding(.horizontal, 12)
     }
 
-    private static let segmentedLimit = 4
-
-    private var pageList: some View {
-        ScrollView {
-            LazyVStack(spacing: 8) {
-                ForEach(model.section?.pages ?? []) { page in
-                    WriteNavPageRow(
-                        page: page,
-                        selected: page.id == model.selectedPageID,
-                        tint: sectionColor(model.section)
-                    ) {
-                        YLHaptics.tap()
-                        model.selectPage(page.id)
-                        model.settleNavigator(open: false)
-                    }
-                    .contextMenu {
-                        Button("Rename", systemImage: "pencil") {
-                            renameTitle = page.title
-                            renaming = page
+    private var list: some View {
+        ScrollViewReader { proxy in
+            List {
+                ForEach(model.notebook?.sections ?? []) { section in
+                    let selected = section.id == model.section?.id
+                    sectionRow(section, selected: selected)
+                        .id(section.id)
+                    if selected {
+                        ForEach(section.pages) { page in
+                            pageRow(page, tint: sectionColor(section))
                         }
-                        Button("Duplicate", systemImage: "plus.square.on.square") {
-                            model.duplicatePage(page.id)
+                        Button {
+                            YLHaptics.tap()
+                            model.addPage()
+                        } label: {
+                            Label("New page", systemImage: "plus")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(YLTheme.fg)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 44)
                         }
-                        Divider()
-                        Button("Delete", systemImage: "trash", role: .destructive) {
-                            withAnimation { model.deletePage(page.id) }
-                        }
+                        .buttonStyle(.plain)
+                        .ylGlassRounded(cornerRadius: 14)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 24, bottom: 4, trailing: 12))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                     }
                 }
-                Button {
-                    YLHaptics.tap()
-                    model.addPage()
-                } label: {
-                    Label("New page", systemImage: "plus")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(YLTheme.fg)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 44)
-                }
-                .buttonStyle(.plain)
-                .ylGlassRounded(cornerRadius: 14)
             }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 12)
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .scrollIndicators(.hidden)
+            .contentMargins(.bottom, 80, for: .scrollContent)
+            .onChange(of: model.section?.id) { _, id in
+                guard let id else { return }
+                withAnimation { proxy.scrollTo(id, anchor: .top) }
+            }
         }
-        .scrollIndicators(.hidden)
         .alert("Rename Page", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Title", text: $renameTitle)
             Button("Cancel", role: .cancel) {}
@@ -346,6 +294,70 @@ struct WriteNavigatorView: View {
                 if let page = renaming { model.renamePage(page.id, to: renameTitle) }
             }
         }
+    }
+
+    private func sectionRow(_ section: WriteNavSection, selected: Bool) -> some View {
+        let color = sectionColor(section)
+        return Button {
+            YLHaptics.tap()
+            withAnimation(.snappy) { model.selectSection(section.id) }
+        } label: {
+            HStack(spacing: 12) {
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .fill(color)
+                    .frame(width: 6, height: 22)
+                Text(section.title)
+                    .font(.body.weight(selected ? .semibold : .regular))
+                    .foregroundStyle(YLTheme.fg)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(selected ? color.opacity(0.22) : Color.clear)
+        )
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .contextMenu {
+            Button("Rename Section", systemImage: "pencil") {
+                name(.section(section.id), current: section.title)
+            }
+            Button("Delete Section", systemImage: "trash", role: .destructive) {
+                trashing = .section(section.id, title: section.title)
+            }
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .listRowInsets(EdgeInsets(top: 2, leading: 12, bottom: 2, trailing: 12))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+    }
+
+    private func pageRow(_ page: WriteNavPage, tint: Color) -> some View {
+        WriteNavPageRow(page: page, selected: page.id == model.selectedPageID, tint: tint) {
+            YLHaptics.tap()
+            model.selectPage(page.id)
+            model.settleNavigator(open: false)
+        }
+        .contextMenu {
+            Button("Rename", systemImage: "pencil") {
+                renameTitle = page.title
+                renaming = page
+            }
+            Button("Duplicate", systemImage: "plus.square.on.square") {
+                model.duplicatePage(page.id)
+            }
+            Divider()
+            Button("Delete", systemImage: "trash", role: .destructive) {
+                withAnimation { model.deletePage(page.id) }
+            }
+        }
+        .listRowInsets(EdgeInsets(top: 4, leading: 24, bottom: 4, trailing: 12))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
     }
 
     private func sectionColor(_ section: WriteNavSection?) -> Color {
