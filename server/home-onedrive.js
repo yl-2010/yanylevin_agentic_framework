@@ -527,10 +527,8 @@ export function hiddenOnedriveFolderName(cls, classId) {
       .slice(0, 1);
     return letter ? `.Free Period ${letter}` : `.Free Period`;
   }
-  if (id === "advanced-programming-ai-ml") return ".Advanced Programming AI-ML";
-  if (id === "advanced-programming-emergent-topics") {
-    return ".Advanced Programming Emergent Topics";
-  }
+  if (id === "advanced-programming-ai-ml") return ".G. Adv Prog AI-ML";
+  if (id === "advanced-programming-emergent-topics") return ".B. Adv Prog Topics";
   const name = String(cls?.name || id).trim() || id;
   return `.${name}`;
 }

@@ -18,14 +18,16 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const EMAIL = "you@example.com";
 const EXISTING_FOLDERS = {
   physics: "H. Physics",
-  "data-science-1": "A. Data Sci 1",
+  "data-science-1": ".A. Data Sci 1",
   "advanced-calculus": "C. Advanced Calc",
   "spanish-4": "D. Spanish 4",
   "us-history": "E. US History",
   "us-history-ws": "E. US History",
   "american-literature": "F. American Lit",
   "american-literature-ws": "F. American Lit",
-  "pe-yoga": "G. PE Yoga",
+  "pe-yoga": ".G. PE Yoga",
+  "advanced-programming-ai-ml": "G. Adv Prog AI-ML",
+  "advanced-programming-emergent-topics": "B. Adv Prog Topics",
 };
 
 async function movePath(src, dest) {

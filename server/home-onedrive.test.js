@@ -158,7 +158,11 @@ describe("hiddenOnedriveFolderName", () => {
     );
     assert.equal(
       hiddenOnedriveFolderName({}, "advanced-programming-ai-ml"),
-      ".Advanced Programming AI-ML"
+      ".G. Adv Prog AI-ML"
+    );
+    assert.equal(
+      hiddenOnedriveFolderName({}, "advanced-programming-emergent-topics"),
+      ".B. Adv Prog Topics"
     );
   });
 });
