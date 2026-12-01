@@ -55,7 +55,10 @@ final class WriteDrawerRouteTests: XCTestCase {
         XCTAssertTrue(r.receives(x: 250), "a swipe over the list can close it")
         XCTAssertEqual(r.target(startX: 250, dx: -20, dy: 0), .navigator)
         XCTAssertNil(r.target(startX: 250, dx: 20, dy: 0))
-        XCTAssertNil(r.target(startX: 1340, dx: -20, dy: 0), "the panel waits for the navigator to close")
+        XCTAssertEqual(
+            r.target(startX: 1340, dx: -20, dy: 0), .navigator,
+            "like Chat's open history, a leftward swipe anywhere closes it before the panel can open"
+        )
     }
 }
 
