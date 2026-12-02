@@ -1104,16 +1104,16 @@ a.home-comment-body {
   mask: var(--home-file-icon) center / contain no-repeat;
 }
 
-.home-file-icon[data-icon="write"] { --home-file-icon: url("/home/file-icons/write.svg?v=3"); }
-.home-file-icon[data-icon="link"] { --home-file-icon: url("/home/file-icons/link.svg?v=3"); }
-.home-file-icon[data-icon="onenote"] { --home-file-icon: url("/home/file-icons/onenote.svg?v=3"); }
-.home-file-icon[data-icon="word"] { --home-file-icon: url("/home/file-icons/word.svg?v=3"); }
-.home-file-icon[data-icon="excel"] { --home-file-icon: url("/home/file-icons/excel.svg?v=3"); }
-.home-file-icon[data-icon="powerpoint"] { --home-file-icon: url("/home/file-icons/powerpoint.svg?v=3"); }
-.home-file-icon[data-icon="pdf"] { --home-file-icon: url("/home/file-icons/pdf.svg?v=3"); }
-.home-file-icon[data-icon="html"] { --home-file-icon: url("/home/file-icons/globe.svg?v=3"); }
-.home-file-icon[data-icon="image"] { --home-file-icon: url("/home/file-icons/photo.svg?v=3"); }
-.home-file-icon[data-icon="file"] { --home-file-icon: url("/home/file-icons/doc.svg?v=3"); }
+.home-file-icon[data-icon="write"] { --home-file-icon: url("/home/file-icons/write.svg?v=4"); }
+.home-file-icon[data-icon="link"] { --home-file-icon: url("/home/file-icons/link.svg?v=4"); }
+.home-file-icon[data-icon="onenote"] { --home-file-icon: url("/home/file-icons/onenote.svg?v=4"); }
+.home-file-icon[data-icon="word"] { --home-file-icon: url("/home/file-icons/word.svg?v=4"); }
+.home-file-icon[data-icon="excel"] { --home-file-icon: url("/home/file-icons/excel.svg?v=4"); }
+.home-file-icon[data-icon="powerpoint"] { --home-file-icon: url("/home/file-icons/powerpoint.svg?v=4"); }
+.home-file-icon[data-icon="pdf"] { --home-file-icon: url("/home/file-icons/pdf.svg?v=4"); }
+.home-file-icon[data-icon="html"] { --home-file-icon: url("/home/file-icons/globe.svg?v=4"); }
+.home-file-icon[data-icon="image"] { --home-file-icon: url("/home/file-icons/photo.svg?v=4"); }
+.home-file-icon[data-icon="file"] { --home-file-icon: url("/home/file-icons/doc.svg?v=4"); }
 
 .home-file-name {
   display: block;
