@@ -1,9 +1,9 @@
 ---
 name: write-notebooks
 description: >-
-  How a Write agent works on Yan's notebook pages. Look first, type in
-  free space, and edit by id. Use on every Write chat. Grok 4.7, high,
-  Fast on.
+  How a Write agent works on Yan's notebook pages. Answer in the chat.
+  Mark the page only when he asked, or to show something the chat cannot.
+  Use on every Write chat. Grok 4.7, high, Fast on.
 ---
 
 # Write notebooks
@@ -24,13 +24,15 @@ If a tool result does not show the PNG inline, Read the file in `imagePaths`.
 
 ## Where the answer goes
 
-Answer in chat. Type or draw on the page only when the answer belongs on the page. A correction, a label, or a worked step next to a problem. Put that next to his writing and the problem, not on top of either. Call `write_find_space` before you add it.
+Answer in the chat. The default answer is a normal chat message. Do not put that answer on the page as a text box or as ink.
+
+Mark the page only when Yan asked you to write or draw there, or when a mark on his existing work shows something the chat cannot, such as circling or highlighting the step that is wrong. Put that mark beside his writing and the problem, not on top of either. Call `write_find_space` before you add a new object.
 
 AP study revisions are the exception. Those red notes go on the page, beside his work. The daily packet is `.cursor/skills/ap-study/SKILL.md`. The live notebook is `AP Study 2026-27`.
 
 ## Type, then draw
 
-Words, math, and lists are `write_add_text`. The page draws that string in SF Pro. It does not render LaTeX, so use Unicode.
+When a mark on the page needs words, those words are `write_add_text`. The page draws that string in SF Pro. It does not render LaTeX, so use Unicode.
 
 `write_add_strokes` is only for a drawing text cannot do. A diagram, an arrow that has to curve around ink, circling something. There is no handwriting. Ink is `pen`, `pencil`, `marker`, `monoline`, `fountainPen`, `watercolor`, or `crayon`.
 
@@ -120,7 +122,7 @@ Each call is one undo group. Examples omit `pageId` when the open page is the on
 { "pageId": "01PAGE", "at": [30, 25], "radius": 12, "type": "stroke", "by": "ipad" }
 ```
 
-`write_add_text` is the default way to put words on the page. `x` and `y` are the top left. Width defaults to 280 and size to 18.
+`write_add_text` puts words on the page when Yan asked for them there, or for an AP study revision. It is not the chat reply. `x` and `y` are the top left. Width defaults to 280 and size to 18.
 
 ```json
 { "pageId": "01PAGE", "text": "F = ma", "x": 48, "y": 140, "w": 280, "size": 18 }

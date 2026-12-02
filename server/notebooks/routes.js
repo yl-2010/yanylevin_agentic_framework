@@ -1085,7 +1085,7 @@ export function attachWriteRoutes(app, deps = {}) {
       `Batch bbox: [${batch.bbox.join(", ")}]`,
       `Viewport: [${viewport.map(Number).join(", ")}]`,
       note ? `Note: ${note}` : "",
-      "You can read the whole page with your write tools. The strokes are the request. Type on the canvas when the answer belongs there.",
+      "You can read the whole page with your write tools. The strokes are what he is asking. Answer that in the chat. Do not type that answer on the canvas. Mark the page only when he asked you to write or draw there, or when a mark on his work shows something the chat cannot, such as circling or highlighting the step that is wrong.",
     ]
       .filter(Boolean)
       .join("\n");

@@ -24,6 +24,7 @@ import {
   voiceHardAgents,
   EMPTY_TURN_REPLY,
   guestTurnModelSpec,
+  mentionRunUsesGrok,
   normalizeAttachments,
   formatLiveContextBlock,
   normalizeUiContext,
@@ -218,6 +219,27 @@ describe("Personal Agent models", () => {
       grokOverride.params.find((p) => p.id === "fast")?.value,
       "false"
     );
+  });
+
+  it("uses Grok for Yan's own iMessage @agent and @agentg, and leaves everyone else", () => {
+    const guest = { displayName: "Alex", slug: "alex-rivera" };
+    assert.equal(mentionRunUsesGrok("imessage", null, "@agent what time is it"), true);
+    assert.equal(mentionRunUsesGrok("imessage", null, "@agentg what time is it"), true);
+    assert.equal(mentionRunUsesGrok("imessage", guest, "@agent what time is it"), false);
+    assert.equal(mentionRunUsesGrok("imessage", guest, "@agentg what time is it"), true);
+    assert.equal(mentionRunUsesGrok("teams", null, "@agent what time is it"), false);
+    assert.equal(mentionRunUsesGrok("teams", null, "@agentg what time is it"), true);
+    assert.equal(mentionRunUsesGrok("teams", guest, "@agent what time is it"), false);
+    const yan = guestTurnModelSpec(
+      { modelLock: "grok", imessageOrigin: { to: "family" }, guestCaller: null },
+      false
+    );
+    assert.equal(yan.id, "grok-4.7");
+    assert.equal(
+      yan.params.find((p) => p.id === "reasoning_effort")?.value,
+      "high"
+    );
+    assert.equal(yan.params.find((p) => p.id === "fast")?.value, "false");
   });
 
   it("lets modelLock beat the mention ladder", () => {
@@ -419,7 +441,10 @@ describe("Personal Agent system prompt", () => {
       assert.ok(prompt.includes(PERSONAL_SKILL_PATHS.write), JSON.stringify(opts));
       assert.match(prompt, /Always Read \.cursor\/skills\/write-notebooks\/SKILL\.md/);
       assert.match(prompt, /The default answer is a normal chat message/);
-      assert.match(prompt, /correction, a label, or a worked step next to a problem/);
+      assert.match(prompt, /Do not put that answer on the page/);
+      assert.match(prompt, /Mark the page only when Yan asked you to write or draw there/);
+      assert.match(prompt, /circling or highlighting the step that is wrong/);
+      assert.doesNotMatch(prompt, /correction, a label, or a worked step/);
       assert.match(prompt, /AP study revisions are the exception/);
       assert.match(prompt, /Do not ask Yan to confirm an edit/);
       assert.match(prompt, /call hide_chat/);
@@ -463,7 +488,11 @@ describe("Personal Agent system prompt", () => {
     assert.match(skill, /expectRev/);
     assert.match(skill, /"large"/);
     assert.match(skill, /The default answer is a normal chat message/);
+    assert.match(skill, /Do not put that answer on the page as a text box or as ink/);
+    assert.match(skill, /Mark the page only when Yan asked you to write or draw there/);
     assert.match(skill, /not on top of either/);
+    assert.doesNotMatch(skill, /a correction, a label, or a worked step/);
+    assert.doesNotMatch(skill, /default way to put words on the page/);
     assert.match(skill, /AP Study 2026-27/);
     assert.match(skill, /ap-study\/SKILL\.md/);
     assert.match(skill, /red notes go on the page/);
@@ -955,6 +984,7 @@ describe("Personal Agent skill files", () => {
     assert.match(agent, /who will \*\*see\*\* the reply|who will see the reply/);
     assert.match(agent, /From Alex on iMessage/);
     assert.match(agent, /Composer 2\.5/);
+    assert.match(agent, /Yan's own iMessage `@agent` and `@agentg` are Grok 4\.7 high/);
     assert.match(agent, /no `\/\/ Sent by Yan's Personal Agent`/);
     assert.match(agent, /Never put `Sent by Yan's Personal Agent` in app or website bubbles/);
     assert.match(agent, /cannot send into a different group chat/);

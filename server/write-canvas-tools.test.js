@@ -102,6 +102,11 @@ describe("write canvas tools", () => {
     const plain = sessionToolNames({ email: YAN_EMAIL, role: "" });
     assert.equal(plain.includes("write_add_text"), false);
     assert.equal(plain.includes("write_set_background"), false);
+    const writeTools = writeCanvasTools("sid", { origin: "write", writePage: "page" });
+    assert.match(writeTools.write_add_text.description, /A chat answer, a status, and a time stay in the chat/);
+    assert.doesNotMatch(writeTools.write_add_text.description, /default way to write words/);
+    assert.match(writeTools.write_add_strokes.description, /not for the chat answer/);
+    assert.match(writeTools.write_highlight.description, /Not the chat answer/);
     const names = sessionToolNames({ email: YAN_EMAIL, origin: "write", writePage: "page" });
     for (const name of WRITE_TOOL_NAMES) assert.equal(names.includes(name), true, name);
     assert.equal(WRITE_TOOL_NAMES.includes("write_place_image"), true);

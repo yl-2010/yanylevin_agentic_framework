@@ -284,7 +284,7 @@ private struct EducationContextFileCell: View {
         Button {
             onOpen(file)
         } label: {
-            HStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
                 if let icon = file.tileIcon {
                     tileIconView(icon)
                 }

@@ -290,7 +290,10 @@ describe("write routes", { concurrency: 1 }, () => {
       assert.equal(startedOpts.origin, "write");
       assert.match(startedMessage, /Ask/);
       assert.match(startedMessage, /torque/);
-      assert.match(startedMessage, /Type on the canvas/);
+      assert.match(startedMessage, /Answer that in the chat/);
+      assert.match(startedMessage, /Do not type that answer on the canvas/);
+      assert.match(startedMessage, /circling or highlighting the step that is wrong/);
+      assert.doesNotMatch(startedMessage, /Type on the canvas when the answer belongs there/);
       const tagged = await call(server.base, "GET", `/api/home/write/pages/${agentPage.json.id}`, { token: yan });
       assert.equal(tagged.json.page.agentic[0].session, "session-abc-1234");
 

@@ -3380,7 +3380,7 @@ export function systemPrompt(email, opts = {}) {
     ...(isWrite
       ? [
           "",
-          `Write notebook turn. Always Read ${PERSONAL_SKILL_PATHS.write} before you look at the page or change it. That file is the rule for this chat. The default answer is a normal chat message. Type or draw on the page only when the answer belongs there, a correction, a label, or a worked step next to a problem. AP study revisions are the exception and go on the page. Do not ask Yan to confirm an edit. When he asks to hide this chat, or another chat, call hide_chat. That sets the same hidden flag the Chat tab uses. Do not call hide_chat_soon for that.`,
+          `Write notebook turn. Always Read ${PERSONAL_SKILL_PATHS.write} before you look at the page or change it. That file is the rule for this chat. The default answer is a normal chat message. Do not put that answer on the page. Mark the page only when Yan asked you to write or draw there, or when a mark on his existing work shows something the chat cannot, such as circling or highlighting the step that is wrong. AP study revisions are the exception and go on the page. Do not ask Yan to confirm an edit. When he asks to hide this chat, or another chat, call hide_chat. That sets the same hidden flag the Chat tab uses. Do not call hide_chat_soon for that.`,
         ]
       : []),
   ].join("\n");
@@ -3967,9 +3967,21 @@ async function stageAttachments(session, sessionId, attachments) {
   return files;
 }
 
-/** @agent is Composer. @agentg is Grok. The guest ladder is not used. */
-function mentionAgentCreateOpts(_guest, _workspace, _platform, forceGrok) {
-  if (forceGrok) {
+/**
+ * @agentg is Grok. Yan's own iMessage @agent is Grok too.
+ * Teams, and anyone else's iMessage @agent, stay Composer.
+ * @param {'imessage'|'teams'|'whatsapp'} platform
+ * @param {object|null|undefined} guest
+ * @param {string} raw
+ */
+export function mentionRunUsesGrok(platform, guest, raw) {
+  if (messageForcesGrok(raw)) return true;
+  return platform === "imessage" && !guest;
+}
+
+/** @agent is Composer. @agentg is Grok. Yan's own iMessage @agent is Grok. */
+function mentionAgentCreateOpts(_guest, _workspace, _platform, useGrok) {
+  if (useGrok) {
     return {
       model: copyModelSpec(GUEST_GROK_SPEC),
       fallbackModel: copyModelSpec(GUEST_COMPOSER_SPEC),
@@ -4252,11 +4264,12 @@ async function routeChannelMention(platform, message) {
   }
   if (teams) await attachTeamsThreadPreview(origin);
   const workspace = originIsJypeThread(origin) ? "jype" : "";
-  const forceGrok = messageForcesGrok(raw);
+  const tokenGrok = messageForcesGrok(raw);
+  const useGrok = mentionRunUsesGrok(platform, guest, raw);
   const startEmail =
     workspace === "jype" ? jypeEmailForSlug(guest?.slug) || YAN_EMAIL : YAN_EMAIL;
   const chatId = origin.chatId || origin.to;
-  const kind = forceGrok ? "agentg" : "agent";
+  const kind = tokenGrok ? "agentg" : "agent";
   const key = orchestratorKey(platform, chatId, kind);
 
   let session = null;
@@ -4269,7 +4282,7 @@ async function routeChannelMention(platform, message) {
     }
   }
   if (!session) {
-    const createOpts = mentionAgentCreateOpts(guest, workspace, platform, forceGrok);
+    const createOpts = mentionAgentCreateOpts(guest, workspace, platform, useGrok);
     const started = await startAgent(startEmail, {
       ...createOpts,
       workspace,
@@ -4283,7 +4296,7 @@ async function routeChannelMention(platform, message) {
       throw err;
     }
     session.role = "orchestrator";
-    session.modelLock = forceGrok ? "grok" : "composer";
+    session.modelLock = useGrok ? "grok" : "composer";
     session.mailScope = guest ? "family" : "open";
     session.orchestratorKey = key;
     session.ephemeralPinned = false;
@@ -4292,7 +4305,7 @@ async function routeChannelMention(platform, message) {
   } else {
     unpinOrchestratorForMention(session);
     if (session.role !== "orchestrator") session.role = "orchestrator";
-    session.modelLock = forceGrok ? "grok" : "composer";
+    session.modelLock = useGrok ? "grok" : "composer";
     session.mailScope = guest ? "family" : "open";
     if (key) session.orchestratorKey = key;
     await ensureCursorAgent(session, guestTurnModelSpec(session, false));
@@ -4318,7 +4331,7 @@ async function routeChannelMention(platform, message) {
     });
   }
   session.guestCaller = guest;
-  session.forceGrok = forceGrok;
+  session.forceGrok = useGrok;
   const interrupt = session.status === "running";
   const speaker = guest?.displayName || "Yan";
   return messageAgent(

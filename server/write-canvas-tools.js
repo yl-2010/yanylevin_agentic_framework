@@ -459,7 +459,7 @@ export function writeCanvasTools(sid, session, opts = {}) {
     },
     write_add_text: {
       description:
-        "Put a typed text box on the page. This is the default way to write words, math, and lists. Do not draw those as strokes.",
+        "Text box for words that belong on the page. Use it when Yan asked you to write there, or for an AP study revision. A chat answer, a status, and a time stay in the chat. Do not draw those words as strokes.",
       inputSchema: {
         type: "object",
         properties: {
@@ -503,7 +503,7 @@ export function writeCanvasTools(sid, session, opts = {}) {
     },
     write_add_strokes: {
       description:
-        "Draw raw strokes. Use this only for a diagram, a curved arrow, or circling something. Not for words. Each stroke is pts as [x, y, force], plus ink, color, and width.",
+        "Draw raw strokes. Use this only for a diagram, a curved arrow, or circling something on his work. Not for words, and not for the chat answer. Each stroke is pts as [x, y, force], plus ink, color, and width.",
       inputSchema: {
         type: "object",
         properties: {
@@ -528,7 +528,8 @@ export function writeCanvasTools(sid, session, opts = {}) {
       },
     },
     write_add_shape: {
-      description: "Add a rect, ellipse, line, arrow, or polyline. Rect and ellipse use x, y, w, h. Line, arrow, and polyline use points.",
+      description:
+        "Add a rect, ellipse, line, arrow, or polyline when that shape shows something the chat cannot. Not the chat answer. Rect and ellipse use x, y, w, h. Line, arrow, and polyline use points.",
       inputSchema: {
         type: "object",
         properties: {
@@ -575,7 +576,8 @@ export function writeCanvasTools(sid, session, opts = {}) {
       },
     },
     write_highlight: {
-      description: "Marker stroke over a rect [x, y, w, h] or over the bboxes of ids. Default color is a yellow marker.",
+      description:
+        "Marker over a rect [x, y, w, h] or over the bboxes of ids, to point at a step on his work. Not the chat answer. Default color is a yellow marker.",
       inputSchema: {
         type: "object",
         properties: {
