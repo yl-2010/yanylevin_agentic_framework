@@ -41,6 +41,7 @@ import {
   markChatHistoryRead,
   patchChatHistoryDeferHide,
   patchChatHistoryEphemeral,
+  patchChatHistoryVisibility,
   persistChatHistory,
   resolveChatStarter,
   sanitizeChatOrigin,
@@ -1310,6 +1311,66 @@ function hideChatSoonTool(sid, session) {
   };
 }
 
+/**
+ * Immediate hide. Same visibility flag the Chat and Write lists already filter.
+ * @param {Session} session
+ * @param {string} sid
+ * @param {unknown} [targetId]
+ */
+export async function hideChatNow(session, sid, targetId) {
+  if (sessionWorkspace(session) === "jype") return "jype chats stay listed";
+  const target = sanitizeSessionId(targetId || "") || sanitizeSessionId(sid);
+  if (!target) return "thread not found";
+  const workspace = chatFileWorkspace(session.workspace);
+  const loaded = await loadChatHistory({
+    email: session.email,
+    sessionId: target,
+    workspace,
+    root: session.historyRoot,
+  });
+  if (!loaded) return "thread not found";
+  const patched = await patchChatHistoryVisibility({
+    email: session.email,
+    sessionId: target,
+    workspace,
+    root: session.historyRoot,
+    visibility: "hidden",
+  });
+  if (!patched) return "thread not found";
+  notifyHomeClients(session.email, "change", {
+    source: "agent",
+    sessionId: target,
+    status: "idle",
+  });
+  return "hidden";
+}
+
+/**
+ * @param {string} sid
+ * @param {Session} session
+ */
+function hideChatTool(sid, session) {
+  return {
+    hide_chat: {
+      description:
+        "Hide a thread from the Chat tab history and the Write history right now. Omit sessionId for this thread. Sets visibility: hidden, the same flag both lists use. Use this when asked to hide a chat. Not the 10-minute hide.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          sessionId: {
+            type: "string",
+            description: "Another thread in this history. Omit to hide this thread.",
+          },
+        },
+      },
+      async execute({ sessionId } = {}) {
+        if (!sessions.has(sid) || sessions.get(sid) !== session) return "session gone";
+        return hideChatNow(session, sid, sessionId);
+      },
+    },
+  };
+}
+
 function relayOriginFromSession(session) {
   const relay = session?.relayOrigin;
   if (!relay || typeof relay !== "object") return { kind: "" };
@@ -2200,6 +2261,7 @@ function sessionCustomTools(sid, session) {
     ...hideChatSoonTool(sid, session),
     ...(sessionMayUseBrowser(session) ? browserCustomTools(session) : {}),
     ...(session.origin === "write" ? writeCanvasTools(sid, session) : {}),
+    ...(session.origin === "write" ? hideChatTool(sid, session) : {}),
   };
 }
 
@@ -3318,7 +3380,7 @@ export function systemPrompt(email, opts = {}) {
     ...(isWrite
       ? [
           "",
-          `Write notebook turn. Always Read ${PERSONAL_SKILL_PATHS.write} before you look at the page or change it. That file is the rule for this chat. The default answer is a normal chat message. Type or draw on the page only when the answer belongs there, a correction, a label, or a worked step next to a problem. AP study revisions are the exception and go on the page. Do not ask Yan to confirm an edit.`,
+          `Write notebook turn. Always Read ${PERSONAL_SKILL_PATHS.write} before you look at the page or change it. That file is the rule for this chat. The default answer is a normal chat message. Type or draw on the page only when the answer belongs there, a correction, a label, or a worked step next to a problem. AP study revisions are the exception and go on the page. Do not ask Yan to confirm an edit. When he asks to hide this chat, or another chat, call hide_chat. That sets the same hidden flag the Chat tab uses. Do not call hide_chat_soon for that.`,
         ]
       : []),
   ].join("\n");
