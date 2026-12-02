@@ -17,17 +17,19 @@ extension EnvironmentValues {
     }
 }
 
-/// Brand colors come from `BrandPalette` (brand/palette.mjs, `npm run brand`). Neutrals stay here.
+/// Brand colors come from `BrandPalette` (brand/palette.mjs, `npm run brand`).
+/// The page wash fades that accent. Text neutrals stay here.
 enum YLTheme {
-    /// Keep `LaunchBackground` in Assets.xcassets in sync with bg0.
-    static let lightBg0 = Color(red: 0xE8 / 255, green: 0xED / 255, blue: 0xF2 / 255)
-    static let lightBg1 = Color(red: 0xDD / 255, green: 0xE5 / 255, blue: 0xEC / 255)
+    /// Same mix as the site. `--bg-0` is 6% accent, `--bg-1` is 11%.
+    /// `LaunchBackground` is a snapshot of bg0 and has to be updated with it.
+    static let lightBg0 = fade(BrandPalette.personalAccentLight, towardWhite: true, amount: 0.94)
+    static let lightBg1 = fade(BrandPalette.personalAccentLight, towardWhite: true, amount: 0.89)
     static let lightFg = Color(red: 0x14 / 255, green: 0x18 / 255, blue: 0x1D / 255)
     static let lightMuted = Color(red: 0x5A / 255, green: 0x64 / 255, blue: 0x70 / 255)
     static let lightAccent = BrandPalette.personalAccentLight
 
-    static let darkBg0 = Color(red: 0x0B / 255, green: 0x0E / 255, blue: 0x11 / 255)
-    static let darkBg1 = Color(red: 0x0F / 255, green: 0x14 / 255, blue: 0x1A / 255)
+    static let darkBg0 = fade(BrandPalette.personalAccentDark, towardWhite: false, amount: 0.95)
+    static let darkBg1 = fade(BrandPalette.personalAccentDark, towardWhite: false, amount: 0.91)
     static let darkFg = Color(red: 0xE9 / 255, green: 0xEE / 255, blue: 0xF2 / 255)
     static let darkMuted = Color(red: 0x98 / 255, green: 0xA2 / 255, blue: 0xAD / 255)
     static let darkAccent = BrandPalette.personalAccentDark
@@ -155,6 +157,19 @@ enum YLTheme {
             ? UIColor(YLTheme.debateDarkAccent)
             : UIColor(YLTheme.debateLightAccent)
     }) }
+
+    /// `amount` is how far to pull the accent toward white or black, in sRGB.
+    /// 0.94 toward white is the site's 6% accent wash.
+    private static func fade(_ color: Color, towardWhite: Bool, amount: CGFloat) -> Color {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a) else { return color }
+        let t: CGFloat = towardWhite ? 1 : 0
+        return Color(
+            red: r + (t - r) * amount,
+            green: g + (t - g) * amount,
+            blue: b + (t - b) * amount
+        )
+    }
 }
 
 enum ThemePreference: String, CaseIterable, Identifiable {

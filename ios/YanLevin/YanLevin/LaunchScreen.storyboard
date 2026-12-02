@@ -42,7 +42,7 @@
     <resources>
         <image name="LaunchLogo" width="252" height="252"/>
         <namedColor name="LaunchBackground">
-            <color red="0.90980392156862744" green="0.92941176470588238" blue="0.94901960784313721" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+            <color red="0.992156862745098" green="0.964705882352941" blue="0.941176470588235" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
         </namedColor>
     </resources>
 </document>
