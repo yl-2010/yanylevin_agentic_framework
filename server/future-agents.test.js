@@ -10,6 +10,7 @@ import {
   cleanRepeatMinutes,
   formatScheduledSystemBlock,
   formatScheduledUserBubble,
+  isQuietScheduledReply,
   futureAgentWait,
   listUpcomingFutureAgents,
   parseRunAt,
@@ -24,6 +25,26 @@ const YAN = "you@example.com";
 const JEFFERY = "friend@example.com";
 const RUN_AT = "2026-10-13T16:35:00.000Z";
 const NOW = Date.parse("2026-10-11T08:00:00.000Z");
+
+describe("isQuietScheduledReply", () => {
+  it("accepts the silence lines polls already use", () => {
+    assert.equal(isQuietScheduledReply("(no update)"), true);
+    assert.equal(isQuietScheduledReply("(no response)"), true);
+    assert.equal(isQuietScheduledReply("(no reply)."), true);
+    assert.equal(isQuietScheduledReply("  No Update  "), true);
+    assert.equal(
+      isQuietScheduledReply("(no update)\n\n// Sent by Yan's Personal Agent"),
+      true
+    );
+  });
+
+  it("still sends a real update", () => {
+    assert.equal(isQuietScheduledReply("Higgins is off the injury report"), false);
+    assert.equal(isQuietScheduledReply("(no update)\nHe practiced today"), false);
+    assert.equal(isQuietScheduledReply(""), false);
+    assert.equal(isQuietScheduledReply("Done"), false);
+  });
+});
 
 describe("parseRunAt", () => {
   it("keeps the Pacific wall time when the offset is the other one", () => {
@@ -158,6 +179,12 @@ describe("future agent schedule", () => {
       assert.match(wake, /Alex asked in a private Teams DM/);
       assert.match(wake, /repeats every 30 minutes/);
       assert.match(wake, /cancel_future_agent/);
+      assert.match(wake, /exactly \(no update\) or \(no response\)/);
+      assert.match(wake, /does not post those lines/);
+      assert.doesNotMatch(
+        formatScheduledSystemBlock(stored, { kickoff: false }),
+        /does not post those lines/
+      );
 
       const canceled = await cancelFutureAgent(jype.sessionId, { root });
       assert.equal(canceled.status, "canceled");

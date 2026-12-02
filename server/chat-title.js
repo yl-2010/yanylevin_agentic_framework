@@ -3,6 +3,7 @@
  * Local gpt-oss. Never injected into the live chat thread.
  */
 
+import { isQuietScheduledReply } from "./future-agents.js";
 import { chatCompletions } from "./lmstudio.js";
 import { stripHarmonyTokens } from "./chat-theme.js";
 import {
@@ -43,6 +44,7 @@ Do not prefix the title with Scheduled:. The server adds that on a future agent 
 Do not prefix the title with Orchestrator: or Subagent:. The server adds those.
 If this is a Teams or iMessage @agent ping, title the request, not the From Name on Teams/iMessage wrapper or the @agent mention.
 If the message starts with "Agent scheduled for", title the task under that line, not the date.
+If the task says to reply (no update) when nothing changed, title the thing being checked. Never use (no update) or (no response) as the title.
 
 Message:
 `;
@@ -101,6 +103,7 @@ export function isStubChatTitle(title, firstUserMessage) {
     return true;
   }
   if (/^(?:final|analysis|commentary)$/i.test(t)) return true;
+  if (isQuietScheduledReply(t.replace(/^Scheduled:\s*/i, ""))) return true;
   const collapsed = String(firstUserMessage || "").replace(/\s+/g, " ").trim();
   if (!collapsed) return false;
   if (t === fallbackChatTitle(collapsed)) return true;
@@ -123,6 +126,7 @@ export function titleFromAgentReply(raw) {
   const stripped = stripHarmonyTokens(raw);
   if (!stripped || PLATFORM_ECHO_RE.test(stripped)) return "";
   if (/<\|/.test(stripped)) return "";
+  if (isQuietScheduledReply(stripped.replace(/^Scheduled:\s*/i, ""))) return "";
   return sanitizeChatTitle(stripped);
 }
 

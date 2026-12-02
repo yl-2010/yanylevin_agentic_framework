@@ -37,6 +37,8 @@ describe("titleFromAgentReply", () => {
 
   it("drops a Teams wrapper echo", () => {
     assert.equal(titleFromAgentReply("(Teams): what's southasianesh"), "");
+    assert.equal(titleFromAgentReply("(no update)"), "");
+    assert.equal(titleFromAgentReply("(no response)"), "");
   });
 
   it("leaves enough tokens for the reasoning channel", () => {
@@ -115,6 +117,11 @@ describe("isStubChatTitle", () => {
       isStubChatTitle("Alex (Teams): can you do my history", teams),
       true
     );
+  });
+
+  it("flags a silence token used as a scheduled title", () => {
+    assert.equal(isStubChatTitle("Scheduled: (no update)", "check Higgins"), true);
+    assert.equal(isStubChatTitle("(no response)", "check Watson"), true);
   });
 
   it("flags harmony leftovers and platform echoes", () => {

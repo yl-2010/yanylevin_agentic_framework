@@ -82,6 +82,8 @@ You do not write that bubble. The server does. Your `prompt` is the second parag
 
 The future agent replies in the chat that scheduled it. A private Teams DM replies in that DM. The JYPE group replies in the group only when the mention was in the group. Intermediate `send_chat_message` lines post there too. Same for iMessage. A web or iOS schedule stays in the app unless the task says to send somewhere.
 
+A repeating check can stay silent. Say that in the prompt: reply only when something changed, and when nothing changed reply with exactly `(no update)`. `(no response)` is the same signal. The server does not post either line to Teams, iMessage, or WhatsApp, and it does not post a `send_chat_message` that is only that line. A reminder or any task that asks for a message still posts the final reply. Alex's polls that already say `(no update)` use this on the next wake. Do not rewrite those records.
+
 It can schedule another future agent if the task needs a later step.
 
 ## A site they want held

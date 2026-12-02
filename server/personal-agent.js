@@ -74,6 +74,7 @@ import {
   cleanAskedBy,
   cleanRepeatMinutes,
   formatScheduledSystemBlock,
+  isQuietScheduledReply,
   listFutureAgentRecords,
   markFutureAgentEphemeral,
   markFutureAgentStatus,
@@ -1630,7 +1631,7 @@ function futureAgentTools(sid, session) {
   return {
     schedule_future_agent: {
       description:
-        "Schedule a one-time future agent in this same chat history. Use it whenever the user wants a reminder, a message after something finishes, or anything that has to wait (end of a period, once we're done, send it later). A hint is enough. Pass an ISO time with a timezone offset, the task the future agent should do, and context it cannot re-derive (URLs, who asked, what you already did). For a repeat, pass repeatMinutes, such as 30 for every half hour. After a successful run the server schedules the next one. The wake calls cancel_future_agent when the updates should stop. The tool copies the Teams or iMessage chat that mentioned you, including a private DM. The JYPE group is only when the mention was in that group. Do not run future-agents.js. Do not schedule a second copy into a different chat. The thread shows up immediately. Do the work that can happen now yourself. Schedule only the part that has to wait.",
+        "Schedule a one-time future agent in this same chat history. Use it whenever the user wants a reminder, a message after something finishes, or anything that has to wait (end of a period, once we're done, send it later). A hint is enough. Pass an ISO time with a timezone offset, the task the future agent should do, and context it cannot re-derive (URLs, who asked, what you already did). For a repeat, pass repeatMinutes, such as 30 for every half hour. After a successful run the server schedules the next one. The wake calls cancel_future_agent when the updates should stop. A poll that should message only when something changed must say so in the prompt, and tell the wake to reply with exactly (no update) when nothing changed. The server does not post that line. The tool copies the Teams or iMessage chat that mentioned you, including a private DM. The JYPE group is only when the mention was in that group. Do not run future-agents.js. Do not schedule a second copy into a different chat. The thread shows up immediately. Do the work that can happen now yourself. Schedule only the part that has to wait.",
       inputSchema: {
         type: "object",
         properties: {
@@ -2503,6 +2504,7 @@ export function shouldSkipDuplicateChannelSend(last, finalText) {
  * @param {string} content
  */
 export async function deliverIMessageProgressReply(origin, content) {
+  if (isQuietScheduledReply(content)) return { ok: true, skipped: "quiet" };
   const body = applyAgentSentFooter(content, origin);
   if (!body) return { ok: false, skipped: "empty" };
   if (body.includes(PA_ERROR_REPLY)) return { ok: false, skipped: "error" };
@@ -2552,6 +2554,10 @@ async function deliverChannelProgress(session, content) {
  * @param {string} content
  */
 export async function deliverIMessageFinalReply(origin, content) {
+  if (isQuietScheduledReply(content)) {
+    takeIMessageReplyFiles(origin);
+    return { ok: true, skipped: "quiet" };
+  }
   const body = applyAgentSentFooter(content, origin);
   if (!body) {
     takeIMessageReplyFiles(origin);
@@ -2589,6 +2595,7 @@ export async function deliverIMessageFinalReply(origin, content) {
  */
 export async function deliverWhatsAppProgressReply(origin, content) {
   if (!WHATSAPP_AGENT_ENABLED) return { ok: false, skipped: "disabled" };
+  if (isQuietScheduledReply(content)) return { ok: true, skipped: "quiet" };
   const body = applyAgentSentFooter(content, { ...origin, platform: "whatsapp" });
   if (!body) return { ok: false, skipped: "empty" };
   if (body.includes(PA_ERROR_REPLY)) return { ok: false, skipped: "error" };
@@ -2609,7 +2616,8 @@ export async function deliverWhatsAppFinalReply(origin, content) {
 
 export async function deliverTeamsFinalReply(origin, content) {
   const body = String(content || "").trim();
-  if (!body) return { ok: false, skipped: "empty" };
+  if (!body) return { ok: true, skipped: "empty" };
+  if (isQuietScheduledReply(body)) return { ok: true, skipped: "quiet" };
   if (body.includes(PA_ERROR_REPLY)) return { ok: false, skipped: "error" };
   const chat = String(origin?.chatId || origin?.to || origin?.chat || "").trim();
   if (!chat) return { ok: false, skipped: "no-target" };
@@ -2699,6 +2707,9 @@ export function outboundResumePrompt(channel, error, text) {
  * @param {{ ok?: boolean, skipped?: string, error?: string }|null|undefined} sent
  */
 export function channelSendToolResult(sent) {
+  if (sent?.skipped === "quiet") {
+    return "not posted. Nothing went to the chat. That is correct when the check found nothing new. Do not send another message.";
+  }
   if (sent?.ok) return "delivered to the chat";
   if (sent?.skipped) return "delivered";
   const error = sent?.error ? String(sent.error) : "send failed";

@@ -2030,6 +2030,15 @@ describe("iMessage final reply delivery", () => {
     const empty = await deliverIMessageFinalReply({ to: "+14255550100" }, "   ");
     assert.equal(empty.skipped, "empty");
     assert.deepEqual(takeIMessageReplyFiles({ to: "+14255550100" }), []);
+    queueIMessageReplyFiles({ to: "+14255550100" }, ["/tmp/a.jpg"]);
+    const quiet = await deliverIMessageFinalReply({ to: "+14255550100" }, "(no update)");
+    assert.equal(quiet.skipped, "quiet");
+    assert.deepEqual(takeIMessageReplyFiles({ to: "+14255550100" }), []);
+    const progress = await deliverIMessageProgressReply(
+      { to: "+14255550100" },
+      "(no response)"
+    );
+    assert.equal(progress.skipped, "quiet");
   });
 });
 
@@ -2045,6 +2054,11 @@ describe("Teams final reply delivery", () => {
     assert.equal(empty.skipped, "empty");
     const missing = await deliverTeamsFinalReply({}, "On it");
     assert.equal(missing.skipped, "no-target");
+    const quiet = await deliverTeamsFinalReply(origin, "(no update)");
+    assert.equal(quiet.skipped, "quiet");
+    const response = await deliverTeamsFinalReply(origin, "(no response)");
+    assert.equal(response.skipped, "quiet");
+    assert.match(channelSendToolResult(quiet), /not posted/);
   });
 });
 

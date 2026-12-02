@@ -39,6 +39,24 @@ const PAST_SLACK_MS = 2 * 60 * 1000;
 const MAX_TIMEOUT_MS = 2_147_000_000;
 const STATUSES = new Set(["pending", "running", "done", "failed", "canceled"]);
 
+/**
+ * Whole reply that means "check finished, send nothing."
+ * Alex's polls already say (no update). (no response) is the same signal.
+ * @param {unknown} text
+ */
+export function isQuietScheduledReply(text) {
+  const lines = String(text || "")
+    .replace(/\s*\/\/?\s*Sent by Yan's Personal Agent\s*$/i, "")
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length !== 1) return false;
+  return /^\(?no (?:update|response|reply)\)?[.!?]?$/i.test(lines[0]);
+}
+
+const QUIET_CHECK_LINE =
+  "If the task says to stay quiet unless something changed, end with exactly (no update) or (no response) and nothing else. Do not call send_chat_message. The server does not post those lines to Teams, iMessage, or WhatsApp. That is the exception to the rule that everything you write is posted. A task that asks you to send a message still posts your final reply.";
+
 function httpError(message, status) {
   const err = new Error(message);
   err.status = status;
@@ -186,12 +204,21 @@ export function formatScheduledSystemBlock(record, opts = {}) {
     const where =
       kind === "teams" ? "Teams" : kind === "imessage" ? "iMessage" : "chat";
     if (asked.kind === "dm") {
-      lines.push("", `${asked.name} asked in a private ${where} DM. Post this update there.`);
+      lines.push(
+        "",
+        `${asked.name} asked in a private ${where} DM. A real update goes there. Stay quiet when the task says to reply only if something changed.`
+      );
     } else if (asked.kind === "group") {
       const room = asked.chat || "that group";
-      lines.push("", `${asked.name} asked in the ${where} group ${room}. Post this update in that group.`);
+      lines.push(
+        "",
+        `${asked.name} asked in the ${where} group ${room}. A real update goes in that group. Stay quiet when the task says to reply only if something changed.`
+      );
     } else {
-      lines.push("", `${asked.name} asked on ${where}. Post this update in that same chat.`);
+      lines.push(
+        "",
+        `${asked.name} asked on ${where}. A real update goes in that same chat. Stay quiet when the task says to reply only if something changed.`
+      );
     }
   }
   const repeatMinutes = cleanRepeatMinutes(record?.repeatMinutes);
@@ -201,11 +228,12 @@ export function formatScheduledSystemBlock(record, opts = {}) {
       `This check repeats every ${repeatMinutes} minutes. When you finish, the server schedules the next one. If this is the last update, call cancel_future_agent with session ${String(record?.sessionId || "").trim()} before you finish.`
     );
   }
+  if (kickoff) lines.push("", QUIET_CHECK_LINE);
   if (kind === "teams" && origin.chatId) {
     lines.push(
       "",
       kickoff
-        ? `This run answers in Teams chat ${origin.chatId}. The server posts your final reply there. send_chat_message posts there too while you work. Do not send that same final text yourself.`
+        ? `This run answers in Teams chat ${origin.chatId}. The server posts your final reply there, except a reply that is only (no update) or (no response). send_chat_message posts there too while you work. Do not call it on a quiet check. Do not send that same final text yourself.`
         : `The scheduled run was tied to Teams chat ${origin.chatId}. A later message typed in the app stays in the app unless this message asks you to post there.`
     );
   } else if (kind === "whatsapp" && (origin.to || origin.chatJid || origin.chatId)) {
@@ -214,7 +242,7 @@ export function formatScheduledSystemBlock(record, opts = {}) {
       "",
       WHATSAPP_AGENT_ENABLED
         ? kickoff
-          ? `This run answers in the WhatsApp chat ${target}. The server posts your final reply there. send_chat_message posts there too while you work. Do not send that same final text yourself.`
+          ? `This run answers in the WhatsApp chat ${target}. The server posts your final reply there, except a reply that is only (no update) or (no response). send_chat_message posts there too while you work. Do not call it on a quiet check. Do not send that same final text yourself.`
           : `The scheduled run was tied to WhatsApp chat ${target}. A later message typed in the app stays in the app unless this message asks you to send there.`
         : "This run stays in the app and website chat. Do not send it out."
     );
@@ -223,7 +251,7 @@ export function formatScheduledSystemBlock(record, opts = {}) {
     lines.push(
       "",
       kickoff
-        ? `This run answers in the iMessage chat ${target}. The server posts your final reply there. send_chat_message posts there too while you work. Do not send that same final text yourself.`
+        ? `This run answers in the iMessage chat ${target}. The server posts your final reply there, except a reply that is only (no update) or (no response). send_chat_message posts there too while you work. Do not call it on a quiet check. Do not send that same final text yourself.`
         : `The scheduled run was tied to iMessage chat ${target}. A later message typed in the app stays in the app unless this message asks you to text that chat.`
     );
   } else if (kickoff) {
