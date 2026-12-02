@@ -97,6 +97,9 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     /// Session changes that came in mid-stroke. Setting the drawing then cancels
     /// the stroke PencilKit is inking, so they wait for pen-up.
     private var changesAfterStroke: [(WriteChange, String?)] = []
+    private var drewInUse = false
+    private var strokeLanding = false
+    private var landingGeneration = 0
     /// The agentic stroke under the pen, for its glow only. PencilKit draws and
     /// keeps the ink itself.
     private var trail = WriteLiveTrail()
@@ -475,6 +478,7 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
 
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
         toolInUse = true
+        drewInUse = false
         gestureCall = WriteCallID.newGesture()
         gestureTool = tools.tool
     }
@@ -482,12 +486,23 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
         toolInUse = false
         diffAndCommit()
-        // PencilKit can hand over the finished stroke after this call; apply once it has.
-        DispatchQueue.main.async { [weak self] in self?.applyChangesAfterStroke() }
+        // PencilKit usually adds the finished stroke a few ms after this call, and
+        // setting the drawing before then drops it. Wait for it, or give up after a
+        // beat for a touch that never inked.
+        strokeLanding = !drewInUse
+        landingGeneration += 1
+        let generation = landingGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + (strokeLanding ? 0.5 : 0)) { [weak self] in
+            guard let self, self.landingGeneration == generation else { return }
+            self.strokeLanding = false
+            self.applyChangesAfterStroke()
+        }
     }
 
+    private var inking: Bool { toolInUse || strokeLanding }
+
     private func applyChangesAfterStroke() {
-        guard !toolInUse else { return }
+        guard !inking else { return }
         let changes = changesAfterStroke
         changesAfterStroke = []
         for (change, author) in changes { apply(change, author: author) }
@@ -497,8 +512,15 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
         guard suppress == 0 else { return }
         // Replacing the drawing mid-stroke would cut the stroke PencilKit is still inking.
-        if toolInUse { return }
+        if toolInUse {
+            drewInUse = true
+            return
+        }
         diffAndCommit()
+        if strokeLanding {
+            strokeLanding = false
+            applyChangesAfterStroke()
+        }
     }
 
     private func diffAndCommit() {
@@ -584,7 +606,7 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
 
     /// Applies edits that came from the session: agent tools, other clients, undo, redo.
     func apply(_ change: WriteChange, author: String?) {
-        if toolInUse {
+        if inking {
             changesAfterStroke.append((change, author))
             return
         }
@@ -679,7 +701,7 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     }
 
     private func landPendingAgentStrokes() {
-        guard !toolInUse, !pendingAgentStrokes.isEmpty, let session = controller?.session else { return }
+        guard !inking, !pendingAgentStrokes.isEmpty, let session = controller?.session else { return }
         let landing = pendingAgentStrokes
         pendingAgentStrokes = []
         var strokes = canvas.drawing.strokes
