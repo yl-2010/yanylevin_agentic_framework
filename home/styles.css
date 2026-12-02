@@ -1089,24 +1089,32 @@ a.home-comment-body {
   -webkit-backdrop-filter: blur(12px) saturate(1.5);
 }
 
-.home-file-tile[data-home-write] .home-file-name {
+.home-file-name:has(.home-file-icon) {
   display: flex;
   align-items: flex-start;
   gap: 0.55rem;
 }
 
-.home-file-write-icon {
+.home-file-icon {
   flex: 0 0 auto;
   width: 1.15em;
   height: 1.15em;
   margin-top: 0.16em;
+  background: currentColor;
+  -webkit-mask: var(--home-file-icon) center / contain no-repeat;
+  mask: var(--home-file-icon) center / contain no-repeat;
 }
 
-.home-file-write-icon svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
+.home-file-icon[data-icon="write"] { --home-file-icon: url("/home/file-icons/write.svg"); }
+.home-file-icon[data-icon="link"] { --home-file-icon: url("/home/file-icons/link.svg"); }
+.home-file-icon[data-icon="onenote"] { --home-file-icon: url("/home/file-icons/onenote.svg"); }
+.home-file-icon[data-icon="word"] { --home-file-icon: url("/home/file-icons/word.svg"); }
+.home-file-icon[data-icon="excel"] { --home-file-icon: url("/home/file-icons/excel.svg"); }
+.home-file-icon[data-icon="powerpoint"] { --home-file-icon: url("/home/file-icons/powerpoint.svg"); }
+.home-file-icon[data-icon="pdf"] { --home-file-icon: url("/home/file-icons/pdf.svg"); }
+.home-file-icon[data-icon="html"] { --home-file-icon: url("/home/file-icons/globe.svg"); }
+.home-file-icon[data-icon="image"] { --home-file-icon: url("/home/file-icons/photo.svg"); }
+.home-file-icon[data-icon="file"] { --home-file-icon: url("/home/file-icons/doc.svg"); }
 
 .home-file-name {
   display: block;

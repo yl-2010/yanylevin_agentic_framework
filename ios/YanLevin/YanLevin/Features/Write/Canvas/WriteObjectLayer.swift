@@ -227,7 +227,7 @@ final class WriteObjectLayerView: UIView, UITextViewDelegate {
         case .pdf:
             let v = WritePDFPageView()
             load(o) { data in
-                v.page = PDFDocument(data: data)?.page(at: max(0, (o.page ?? 1) - 1))
+                v.page = PDFDocument(data: data)?.page(at: max(0, o.page ?? 0))
             }
             return v
         case .stroke, .unknown:

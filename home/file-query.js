@@ -80,11 +80,54 @@
     return contextFileShouldDownload(name) ? "attachment" : "inline";
   }
 
+  const WORD_EXT = { doc: 1, docx: 1, docm: 1, dot: 1, dotx: 1, dotm: 1 };
+  const EXCEL_EXT = { xls: 1, xlsx: 1, xlsm: 1, xlsb: 1, xlt: 1, xltx: 1, xltm: 1, xlam: 1 };
+  const PPT_EXT = {
+    ppt: 1,
+    pptx: 1,
+    pptm: 1,
+    pot: 1,
+    potx: 1,
+    potm: 1,
+    pps: 1,
+    ppsx: 1,
+    ppsm: 1,
+  };
+  const IMAGE_EXT = { png: 1, jpg: 1, jpeg: 1, gif: 1, webp: 1, heic: 1, avif: 1 };
+
+  /**
+   * Icon id for a file tile. Empty string for a folder.
+   * Write, then OneNote, then any other link, then extension or Office scheme.
+   * @param {object|null|undefined} file
+   * @returns {""|"write"|"onenote"|"link"|"word"|"excel"|"powerpoint"|"pdf"|"html"|"image"|"file"}
+   */
+  function fileTileIcon(file) {
+    if (!file || typeof file !== "object") return "";
+    const kind = String(file.kind || "").trim().toLowerCase();
+    if (kind === "folder") return "";
+    if (String(file.write || "").trim() === "page") return "write";
+    const office = String(file.officeUri || "").trim().toLowerCase();
+    if (office.startsWith("onenote:")) return "onenote";
+    if (kind === "url") return "link";
+    if (office.startsWith("ms-word:")) return "word";
+    if (office.startsWith("ms-excel:")) return "excel";
+    if (office.startsWith("ms-powerpoint:")) return "powerpoint";
+    const ext = fileExt(file.name);
+    if (WORD_EXT[ext]) return "word";
+    if (EXCEL_EXT[ext]) return "excel";
+    if (PPT_EXT[ext]) return "powerpoint";
+    if (ext === "pdf") return "pdf";
+    if (ext === "html" || ext === "htm") return "html";
+    if (IMAGE_EXT[ext]) return "image";
+    return "file";
+  }
+
   return {
     encodeHomeFileQueryValue,
     decodeHomeFileQueryValue,
     contextFileOpensInline,
     contextFileShouldDownload,
     contentDispositionForFile,
+    fileTileIcon,
   };
 });

@@ -175,7 +175,7 @@ final class WriteCanvasDemo: WriteSyncing, WriteAssetSource {
     private static func sample() -> [WriteObject] {
         var list: [WriteObject] = []
         var pdf = WriteObject(id: "01DEMO00PDF00000000000000", type: .pdf)
-        pdf.asset = "demo-pdf"; pdf.page = 1; pdf.x = 0; pdf.y = 0; pdf.w = 560; pdf.h = 300; pdf.locked = true; pdf.z = "0"
+        pdf.asset = "demo-pdf"; pdf.page = 0; pdf.x = 0; pdf.y = 0; pdf.w = 560; pdf.h = 300; pdf.locked = true; pdf.z = "0"
         pdf.bbox = [0, 0, 560, 300]
         list.append(pdf)
 

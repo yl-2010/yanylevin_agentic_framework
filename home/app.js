@@ -2507,6 +2507,12 @@
     return /\.(png|jpe?g|gif|webp|heic|avif)$/i.test(String(name || ""));
   }
 
+  function fileTileIconHtml(file) {
+    const icon = window.YLFileQuery?.fileTileIcon?.(file) || "";
+    if (!icon) return "";
+    return `<span class="home-file-icon" data-icon="${escapeHtml(icon)}" aria-hidden="true"></span>`;
+  }
+
   function contextFileQuery(opts) {
     const q = new URLSearchParams();
     const set = (key, value) => {
@@ -2599,6 +2605,7 @@
           (webUrl
             ? `${webUrl}${webUrl.includes("?") ? "&" : "?"}web=1`
             : "");
+        const icon = fileTileIconHtml(f);
         if (String(f?.kind || "") === "url" && (f.url || webUrl)) {
           const href = String(f.url || webUrl).trim();
           const writePage =
@@ -2610,14 +2617,11 @@
           const writeAttr = writePage
             ? ` data-home-write="${escapeHtml(writePage)}"`
             : "";
-          const writeIcon = writePage
-            ? `<span class="home-file-write-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zm17.71-10.04a1 1 0 0 0 0-1.41l-2.5-2.5a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.99-1.67z"/></svg></span>`
-            : "";
           return `<a class="home-file-tile" href="${escapeHtml(
             href
           )}" target="_blank" rel="noopener noreferrer"${officeAttr}${writeAttr} data-liquid-glass="rounded" data-filter-id="${escapeHtml(
             filterId
-          )}" title="${escapeHtml(name)}"><span class="home-file-name">${writeIcon}${escapeHtml(
+          )}" title="${escapeHtml(name)}"><span class="home-file-name">${icon}${escapeHtml(
             name
           )}</span></a>`;
         }
@@ -2628,7 +2632,7 @@
             filterId
           )}" data-home-office="${escapeHtml(officeUri)}" title="${escapeHtml(
             name
-          )}"><span class="home-file-name">${escapeHtml(
+          )}"><span class="home-file-name">${icon}${escapeHtml(
             name
           )}</span></a>`;
         }
@@ -2636,7 +2640,7 @@
           qs
         )}" target="_blank" rel="noopener noreferrer" data-liquid-glass="rounded" data-filter-id="${escapeHtml(
           filterId
-        )}" data-home-file="${escapeHtml(qs)}" title="${escapeHtml(name)}"><span class="home-file-name">${escapeHtml(
+        )}" data-home-file="${escapeHtml(qs)}" title="${escapeHtml(name)}"><span class="home-file-name">${icon}${escapeHtml(
           name
         )}</span></a>`;
       })

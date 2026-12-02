@@ -42,6 +42,7 @@ const {
   contextFileOpensInline,
   contextFileShouldDownload,
   contentDispositionForFile,
+  fileTileIcon,
 } = require("../home/file-query.js");
 
 describe("publishClassRows", () => {
@@ -186,6 +187,41 @@ describe("context file open mode", () => {
       contentDispositionForFile("CW - ML fundamental classification.ipynb"),
       "attachment"
     );
+  });
+});
+
+describe("fileTileIcon", () => {
+  it("picks the tile icon and leaves folders blank", () => {
+    assert.equal(fileTileIcon({ kind: "folder", name: "Extra OneNote Pages" }), "");
+    assert.equal(fileTileIcon({ kind: "url", write: "page", pageId: "p", name: "Day 1" }), "write");
+    assert.equal(
+      fileTileIcon({ kind: "url", name: "Notes", officeUri: "onenote:https://example.com/p" }),
+      "onenote"
+    );
+    assert.equal(
+      fileTileIcon({ kind: "url", name: "Study guide", url: "https://yanylevin.com/spanish4/" }),
+      "link"
+    );
+    assert.equal(fileTileIcon({ kind: "file", name: "essay.docx" }), "word");
+    assert.equal(fileTileIcon({ kind: "file", name: "template.dotx" }), "word");
+    assert.equal(
+      fileTileIcon({ kind: "file", name: "notes.bin", officeUri: "ms-word:ofe|u|https://x/n" }),
+      "word"
+    );
+    assert.equal(fileTileIcon({ kind: "file", name: "sheet.xlsx" }), "excel");
+    assert.equal(fileTileIcon({ kind: "file", name: "addin.xlam" }), "excel");
+    assert.equal(fileTileIcon({ kind: "file", name: "slides.pptx" }), "powerpoint");
+    assert.equal(fileTileIcon({ kind: "file", name: "show.ppsx" }), "powerpoint");
+    assert.equal(fileTileIcon({ kind: "file", name: "hw.pdf" }), "pdf");
+    assert.equal(fileTileIcon({ kind: "file", name: "page.html" }), "html");
+    assert.equal(fileTileIcon({ kind: "file", name: "page.htm" }), "html");
+    assert.equal(fileTileIcon({ kind: "file", name: "scan.HEIC" }), "image");
+    assert.equal(fileTileIcon({ kind: "file", name: "photo.jpg" }), "image");
+    assert.equal(fileTileIcon({ kind: "file", name: "notes.txt" }), "file");
+    assert.equal(fileTileIcon({ kind: "file", name: "notes.md" }), "file");
+    assert.equal(fileTileIcon({ kind: "file", name: "lab.ipynb" }), "file");
+    assert.equal(fileTileIcon({ kind: "file", name: "archive.zip" }), "file");
+    assert.equal(fileTileIcon(null), "");
   });
 });
 

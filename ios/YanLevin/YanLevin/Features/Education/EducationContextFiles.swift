@@ -171,6 +171,50 @@ struct EducationContextFilesView: View {
     }
 }
 
+enum EducationFileTileIcon {
+    case write
+    case onenote
+    case link
+    case word
+    case excel
+    case powerpoint
+    case pdf
+    case html
+    case image
+    case file
+}
+
+extension EducationContextFile {
+    /// Same order as `fileTileIcon` in home/file-query.js. Folders stay nil.
+    var tileIcon: EducationFileTileIcon? {
+        let kindName = (kind ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if kindName == "folder" { return nil }
+        if (write ?? "") == "page" { return .write }
+        let office = (officeUri ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if office.hasPrefix("onenote:") { return .onenote }
+        if kindName == "url" { return .link }
+        if office.hasPrefix("ms-word:") { return .word }
+        if office.hasPrefix("ms-excel:") { return .excel }
+        if office.hasPrefix("ms-powerpoint:") { return .powerpoint }
+        switch (name as NSString).pathExtension.lowercased() {
+        case "doc", "docx", "docm", "dot", "dotx", "dotm":
+            return .word
+        case "xls", "xlsx", "xlsm", "xlsb", "xlt", "xltx", "xltm", "xlam":
+            return .excel
+        case "ppt", "pptx", "pptm", "pot", "potx", "potm", "pps", "ppsx", "ppsm":
+            return .powerpoint
+        case "pdf":
+            return .pdf
+        case "html", "htm":
+            return .html
+        case "png", "jpg", "jpeg", "gif", "webp", "heic", "avif":
+            return .image
+        default:
+            return .file
+        }
+    }
+}
+
 private struct EducationContextFileCell: View {
     let file: EducationContextFile
     @Binding var expandedIds: Set<String>
@@ -241,12 +285,8 @@ private struct EducationContextFileCell: View {
             onOpen(file)
         } label: {
             HStack(alignment: .top, spacing: 8) {
-                if file.isWritePage {
-                    Image(systemName: "pencil.and.scribble")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(YLTheme.fg(colorScheme))
-                        .frame(width: 22, height: 22)
-                        .accessibilityHidden(true)
+                if let icon = file.tileIcon {
+                    tileIconView(icon)
                 }
                 Text(file.displayName)
                     .font(.body.weight(.semibold))
@@ -263,6 +303,50 @@ private struct EducationContextFileCell: View {
         .ylHapticOnTap()
         .disabled(openingName != nil)
         .accessibilityLabel(file.isWritePage ? "Open Write page \(file.displayName)" : "Open \(file.displayName)")
+    }
+
+    @ViewBuilder
+    private func tileIconView(_ icon: EducationFileTileIcon) -> some View {
+        switch icon {
+        case .write:
+            symbolIcon("pencil.and.scribble")
+        case .link:
+            symbolIcon("link")
+        case .html:
+            symbolIcon("globe")
+        case .image:
+            symbolIcon("photo")
+        case .file:
+            symbolIcon("doc")
+        case .word:
+            markIcon("FileWord")
+        case .excel:
+            markIcon("FileExcel")
+        case .powerpoint:
+            markIcon("FilePowerPoint")
+        case .onenote:
+            markIcon("FileOneNote")
+        case .pdf:
+            markIcon("FilePdf")
+        }
+    }
+
+    private func symbolIcon(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.body.weight(.semibold))
+            .foregroundStyle(YLTheme.fg(colorScheme))
+            .frame(width: 22, height: 22)
+            .accessibilityHidden(true)
+    }
+
+    private func markIcon(_ name: String) -> some View {
+        Image(name)
+            .renderingMode(.template)
+            .resizable()
+            .scaledToFit()
+            .foregroundStyle(YLTheme.fg(colorScheme))
+            .frame(width: 22, height: 22)
+            .accessibilityHidden(true)
     }
 }
 
