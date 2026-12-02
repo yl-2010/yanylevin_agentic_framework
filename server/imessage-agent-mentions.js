@@ -3,7 +3,9 @@
  * Each hit starts a normal Personal Agent session (app + website).
  */
 
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { recentMessages } from "./imessage-read.js";
 import { findChatGuid } from "./imessage-send.js";
 import {
@@ -17,7 +19,10 @@ import {
 } from "./imessage-mention.js";
 import { OWNER_EMAIL as YAN_EMAIL } from "./identity.js";
 
-export const STATE_PATH = "/tmp/yanylevin-imessage-agent-mentions.json";
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+export const STATE_PATH = join(ROOT, "data", "agent-mentions", "imessage.json");
+/** Old path. A short write there could truncate the file, and the next poll then treated it as a first run. */
+export const LEGACY_STATE_PATH = "/tmp/yanylevin-imessage-agent-mentions.json";
 export const POLL_MS = 3_000;
 export const POLL_LIMIT = 40;
 const SEEN_MAX = 400;
@@ -47,22 +52,43 @@ export function parseMentionState(raw) {
  * @param {string} [path]
  */
 export async function loadMentionState(path = STATE_PATH) {
-  try {
-    const raw = JSON.parse(await readFile(path, "utf8"));
-    return parseMentionState(raw);
-  } catch {
-    return parseMentionState({});
+  const paths = path === STATE_PATH ? [path, LEGACY_STATE_PATH] : [path];
+  for (const p of paths) {
+    try {
+      const raw = JSON.parse(await readFile(p, "utf8"));
+      return parseMentionState(raw);
+    } catch {
+      // missing or half-written: try the next file
+    }
   }
+  return parseMentionState({});
 }
 
 /**
+ * Atomic write. A failed write leaves the previous file in place.
  * @param {{ lastAt?: string, seenIds?: string[] }} state
  * @param {string} [path]
  */
 export async function saveMentionState(state, path = STATE_PATH) {
   const next = parseMentionState(state);
-  await writeFile(path, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+  await mkdir(dirname(path), { recursive: true });
+  const tmp = `${path}.${process.pid}.tmp`;
+  await writeFile(tmp, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+  await rename(tmp, path);
   return next;
+}
+
+/**
+ * @param {string[]} nextSeen
+ * @param {Set<string>} seen
+ * @param {string} key
+ */
+export function removeSeenMentionKey(nextSeen, seen, key) {
+  const trimmed = String(key || "").trim();
+  if (!trimmed) return;
+  const i = nextSeen.lastIndexOf(trimmed);
+  if (i >= 0) nextSeen.splice(i, 1);
+  seen.delete(trimmed);
 }
 
 function messageAtIso(message) {
@@ -150,6 +176,8 @@ export async function pollIMessageAgentMentions(deps = {}) {
   const sendRateLimit = deps.deliverGuestRateLimit || deliverGuestRateLimit;
 
   let started = 0;
+  /** Created time of the oldest start() that threw. The reply is sent only after start() returns. */
+  let failedCreatedMs = NaN;
   const nextSeen = [...state.seenIds];
   for (const hit of hits) {
     const key = messageKey(hit);
@@ -217,10 +245,25 @@ export async function pollIMessageAgentMentions(deps = {}) {
       started += 1;
     } catch (err) {
       console.error("[imessage-agent] start", err);
+      removeSeenMentionKey(nextSeen, seen, key);
+      const createdMs = Date.parse(messageAtIso(hit));
+      if (Number.isFinite(createdMs)) {
+        failedCreatedMs = Number.isFinite(failedCreatedMs)
+          ? Math.min(failedCreatedMs, createdMs)
+          : createdMs;
+      }
+      await saveMentionState(
+        { lastAt: state.lastAt, seenIds: nextSeen.slice(-SEEN_MAX) },
+        path
+      );
     }
   }
 
   if (nowIso > newest) newest = nowIso;
+  if (Number.isFinite(failedCreatedMs)) {
+    const cap = new Date(failedCreatedMs + OVERLAP_MS).toISOString();
+    if (cap < newest) newest = cap;
+  }
   await saveMentionState(
     { lastAt: newest, seenIds: nextSeen.slice(-SEEN_MAX) },
     path

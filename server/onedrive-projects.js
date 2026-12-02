@@ -5,8 +5,18 @@
  * `id` stays the old kebab id when the Finder name has spaces.
  */
 
+import { readFileSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve, sep } from "node:path";
+import {
+  cloudBackupPreferred,
+  isCloudStoragePath,
+  isTransientCloudError,
+  noteCloudReadOk,
+  preferCloudBackup,
+  withCloudRetry,
+} from "./cloud-storage-io.js";
 import { canonicalizeEmail, OWNER_EMAIL as YAN_EMAIL } from "./identity.js";
 
 export const PERSONAL_PROJECTS =
@@ -53,6 +63,155 @@ export const BACKUP_FULL_DIRS = [
 
 /** Json, markdown, jsonl, and .chat-history only. */
 export const BACKUP_PROJECT_DIRS = [JYPE_DIR, COLLEGE_PREP_DIR, SCHOOL_PROJECTS];
+
+function backupLatestDir() {
+  const root =
+    String(process.env.ONEDRIVE_BACKUP_DIR || "").trim() ||
+    join(homedir(), "Library/Application Support/yanylevin/onedrive-backup");
+  return join(root, "latest");
+}
+
+function pathInsideRoot(root, path) {
+  const base = resolve(root);
+  const target = resolve(path);
+  return target === base || target.startsWith(base + sep);
+}
+
+/**
+ * Hourly rsync copy of a CloudStorage file, or null when that tree is not backed up.
+ * The File Provider can return EDEADLK or ETIMEDOUT while this copy is still readable.
+ * @param {string} path
+ * @returns {string|null}
+ */
+export function cloudBackupPath(path) {
+  const latest = backupLatestDir();
+  /** @type {{ live: string, backup: string }[]} */
+  const roots = [
+    { live: YAN_BACKEND_DIR, backup: join(latest, "personal", ".backend") },
+    { live: YAN_HOME_DIR, backup: join(latest, "personal", ".education") },
+    { live: PRASHAM_HOME_DIR, backup: join(latest, "personal", ".prasham-education") },
+    { live: FITNESS_DIR, backup: join(latest, "personal", ".fitness") },
+    { live: JYPE_DIR, backup: join(latest, "personal", "JYPE") },
+    { live: COLLEGE_PREP_DIR, backup: join(latest, "personal", "College Prep") },
+    { live: SCHOOL_GRADE_DIR, backup: join(latest, "school", "11th Grade") },
+    { live: SCHOOL_PROJECTS, backup: join(latest, "school", "Projects") },
+  ];
+  let best = null;
+  for (const row of roots) {
+    if (!pathInsideRoot(row.live, path)) continue;
+    if (!best || row.live.length > best.live.length) best = row;
+  }
+  if (!best) return null;
+  const rel = resolve(path).slice(resolve(best.live).length);
+  return best.backup + rel;
+}
+
+function readBackupSync(path) {
+  const alt = cloudBackupPath(path);
+  if (!alt) return null;
+  try {
+    return readFileSync(alt, "utf8");
+  } catch (err) {
+    if (err?.code === "ENOENT") return null;
+    throw err;
+  }
+}
+
+async function readBackup(path) {
+  const alt = cloudBackupPath(path);
+  if (!alt) return null;
+  try {
+    return await readFile(alt, "utf8");
+  } catch (err) {
+    if (err?.code === "ENOENT") return null;
+    throw err;
+  }
+}
+
+const LIVE_WAIT_MS = 500;
+const BACKUP_RACE = Symbol("backup");
+
+/**
+ * Read a CloudStorage text file. A provider failure or a stuck queue uses the hourly local copy.
+ * @param {string} path
+ */
+export async function readCloudUtf8(path) {
+  if (!isCloudStoragePath(path)) return readFile(path, "utf8");
+  if (cloudBackupPreferred()) {
+    const cached = await readBackup(path);
+    if (cached != null) return cached;
+    // Do not touch the File Provider again. A timeout there stalls the dashboard.
+    const err = Object.assign(new Error("cloud storage paused"), {
+      code: "ETIMEDOUT",
+      errno: -60,
+    });
+    throw err;
+  }
+
+  let usedBackup = false;
+  let timer;
+  const live = withCloudRetry(path, () => readFile(path, "utf8"))
+    .then((text) => {
+      if (!usedBackup) noteCloudReadOk();
+      return { ok: true, text };
+    })
+    .catch((err) => ({ ok: false, err }));
+  const backupP = readBackup(path).catch(() => null);
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(BACKUP_RACE), LIVE_WAIT_MS);
+  });
+  try {
+    const winner = await Promise.race([live, timeout]);
+    if (winner === BACKUP_RACE) {
+      usedBackup = true;
+    preferCloudBackup();
+    const cached = await backupP;
+    if (cached != null) return cached;
+    const err = Object.assign(new Error("cloud storage paused"), {
+      code: "ETIMEDOUT",
+      errno: -60,
+    });
+    throw err;
+  }
+    if (winner.ok) return winner.text;
+    if (!isTransientCloudError(winner.err)) throw winner.err;
+    usedBackup = true;
+    preferCloudBackup();
+    const cached = await backupP;
+    if (cached != null) return cached;
+    throw winner.err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Sync twin of readCloudUtf8. /health must not sit on a File Provider read.
+ * @param {string} path
+ */
+export function readCloudTextSync(path) {
+  if (!isCloudStoragePath(path)) return readFileSync(path, "utf8");
+  if (cloudBackupPreferred()) {
+    const cached = readBackupSync(path);
+    if (cached != null) return cached;
+    const err = Object.assign(new Error("cloud storage paused"), {
+      code: "ETIMEDOUT",
+      errno: -60,
+    });
+    throw err;
+  }
+  try {
+    const text = readFileSync(path, "utf8");
+    noteCloudReadOk();
+    return text;
+  } catch (err) {
+    if (!isTransientCloudError(err)) throw err;
+    preferCloudBackup();
+    const cached = readBackupSync(path);
+    if (cached == null) throw err;
+    return cached;
+  }
+}
 
 /** Pinned once with OneDrive /pin /r. School bookkeeping is pinned file by file. */
 export const PIN_RECURSIVE_DIRS = [...BACKUP_FULL_DIRS, JYPE_DIR];
@@ -176,7 +335,7 @@ export async function listTopLevelProjects(opts = {}) {
       /** @type {object|null} */
       let props = null;
       try {
-        props = JSON.parse(await readFile(join(dir, "project.json"), "utf8"));
+        props = JSON.parse(await readCloudUtf8(join(dir, "project.json")));
       } catch {
         continue;
       }

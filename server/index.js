@@ -8,6 +8,7 @@
 import express from "express";
 import cors from "cors";
 import { authConfigured, requireAuth, getAuthConfig } from "./auth.js";
+import { cloudBackupPreferred } from "./cloud-storage-io.js";
 import { createBrainSnapshotHandler } from "./brain-site.js";
 import { probeLmStudio, chatCompletions, getLmStudioConfig } from "./lmstudio.js";
 import {
@@ -880,6 +881,7 @@ const ONEDRIVE_VISIBILITY_GAP_MS = 3 * 60_000;
 
 function scheduleOnedriveVisibility(email) {
   if (canonicalizeEmail(email) !== YAN_EMAIL) return;
+  if (cloudBackupPreferred()) return;
   if (onedriveVisibilityJob) return;
   if (Date.now() - onedriveVisibilityFinishedAt < ONEDRIVE_VISIBILITY_GAP_MS) return;
   onedriveVisibilityJob = syncOnedriveObjectVisibility(email)

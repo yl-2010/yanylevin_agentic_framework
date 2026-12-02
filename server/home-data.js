@@ -10,6 +10,7 @@ import { mkdir, readdir, readFile, writeFile, stat } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  cloudBackupPreferred,
   isCloudStoragePath,
   isTransientCloudError,
   runCloudStorageIo,
@@ -67,6 +68,7 @@ import {
   homeDataDir,
   findTopLevelProject,
   listTopLevelProjects,
+  readCloudUtf8,
   usesTopLevelProjects,
 } from "./onedrive-projects.js";
 
@@ -1171,7 +1173,7 @@ async function locateProjectDir(root, projectId, email, workspace) {
 
 async function readJsonFile(path) {
   try {
-    const raw = await withCloudRetry(path, () => readFile(path, "utf8"));
+    const raw = await readCloudUtf8(path);
     return JSON.parse(raw);
   } catch (err) {
     if (err && (err.code === "ENOENT" || err instanceof SyntaxError)) return null;
@@ -2951,7 +2953,10 @@ export async function readHomeTree(email, opts = {}) {
         });
         // Refresh after the page read. The walk uses the same CloudStorage
         // queue, so starting it first makes the class list wait on OneDrive.
-        if (!metaFailed && snapshotIsStale(snap)) scheduleOnedriveSnapshotRefresh(email);
+        // A dead File Provider must not start another full OneDrive walk behind the page.
+        if (!metaFailed && snapshotIsStale(snap) && !cloudBackupPreferred()) {
+          scheduleOnedriveSnapshotRefresh(email);
+        }
         return tree;
       }
       if (!metaFailed) {
@@ -3169,10 +3174,10 @@ async function loadHomeTree(
     try {
       const snapPath = join(root, ".canvas", "snapshot.json");
       const mapPath = join(root, ".canvas", "course-map.json");
-      const snapRaw = await readFile(snapPath, "utf8").catch(() => "");
+      const snapRaw = await readCloudUtf8(snapPath).catch(() => "");
       if (snapRaw) {
         const snapshot = JSON.parse(snapRaw);
-        const mapRaw = await readFile(mapPath, "utf8").catch(() => "");
+        const mapRaw = await readCloudUtf8(mapPath).catch(() => "");
         const courseMap = mapRaw ? JSON.parse(mapRaw) : null;
         attachCanvasOverlay(tree, snapshot, courseMap, {
           term: canvasTerm,

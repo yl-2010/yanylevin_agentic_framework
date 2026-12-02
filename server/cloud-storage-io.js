@@ -15,9 +15,20 @@ export function isCloudStoragePath(path) {
   return String(path || "").includes(`${sep}Library${sep}CloudStorage${sep}`);
 }
 
-/** OneDrive File Provider sometimes returns EDEADLK (errno 11 / -11). */
+/**
+ * File Provider already waited and gave up. Another retry waits again.
+ * Callers should read the hourly local backup instead.
+ */
+export function isCloudTimeout(err) {
+  if (!err || err instanceof SyntaxError) return false;
+  if (err.errno === -60 || err.errno === 60) return true;
+  return String(err.code || "") === "ETIMEDOUT";
+}
+
+/** OneDrive File Provider sometimes returns EDEADLK (errno 11 / -11) or ETIMEDOUT. */
 export function isTransientCloudError(err) {
   if (!err || err instanceof SyntaxError) return false;
+  if (isCloudTimeout(err)) return true;
   if (err.errno === -11 || err.errno === 11) return true;
   const code = String(err.code || "");
   return (
@@ -26,6 +37,22 @@ export function isTransientCloudError(err) {
     code === "EDEADLK" ||
     code === "Unknown system error -11"
   );
+}
+
+const BACKUP_PREFER_MS = 30_000;
+let backupPreferredUntil = 0;
+
+/** After a CloudStorage read fails, serve the local backup for a short stretch. */
+export function preferCloudBackup() {
+  backupPreferredUntil = Date.now() + BACKUP_PREFER_MS;
+}
+
+export function cloudBackupPreferred() {
+  return Date.now() < backupPreferredUntil;
+}
+
+export function noteCloudReadOk() {
+  backupPreferredUntil = 0;
 }
 
 /**
@@ -69,13 +96,15 @@ export async function withCloudRetry(path, fn, { attempts = 4 } = {}) {
       } catch (err) {
         last = err;
         if (err && typeof err === "object" && !err.path) err.path = path;
-        if (!isTransientCloudError(err) || i === n - 1) throw err;
+        // A timeout already waited inside the kernel. Do not wait three more times.
+        if (!isTransientCloudError(err) || isCloudTimeout(err) || i === n - 1) throw err;
         // OneDrive often stays deadlocked past one immediate retry.
         await delay(Math.min(2000, 50 * 2 ** i));
       }
     }
     throw last;
   };
-  if (isCloudStoragePath(path)) return runCloudStorageIo(run);
+  // Once reads are failing, do not wait behind the other CloudStorage work.
+  if (isCloudStoragePath(path) && !cloudBackupPreferred()) return runCloudStorageIo(run);
   return run();
 }

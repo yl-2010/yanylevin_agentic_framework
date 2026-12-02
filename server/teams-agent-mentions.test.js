@@ -479,6 +479,111 @@ describe("teams-agent-mentions poller", () => {
     assert.equal(started.length, 1);
   });
 
+  it("unsees and rewinds chat watermark when start throws", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "teams-agent-"));
+    const statePath = join(dir, "state.json");
+    const chatId = "19:jype@thread.v2";
+    await saveMentionState(
+      {
+        lastAt: "2026-12-01T20:00:00.000Z",
+        seenIds: [],
+        chats: { [chatId]: "2026-12-01T19:00:00.000Z" },
+      },
+      statePath
+    );
+    const hit = {
+      id: "1796180321827",
+      fromMe: false,
+      text: "@agent clarify lit",
+      at: "2026-12-02T02:58:41.827Z",
+      chat: "JYPE",
+      chatId,
+      messageType: "message",
+    };
+    await pollTeamsAgentMentions({
+      statePath,
+      now: () => new Date("2026-12-02T03:00:00.000Z"),
+      fetchRecent: async () => [hit],
+      evaluateGuestMention: async () => ({
+        action: "start",
+        caller: { displayName: "Example Neighbor", slug: "everette" },
+      }),
+      startFromMessage: async () => {
+        throw new Error("ETIMEDOUT");
+      },
+      log: () => {},
+    });
+    const saved = await loadMentionState(statePath);
+    assert.equal(
+      saved.seenIds.includes(`teams:${chatId}:${hit.id}`),
+      false
+    );
+    assert.equal(saved.chats[chatId], "2026-12-01T19:00:00.000Z");
+    assert.equal(saved.lastAt, "2026-12-02T02:59:41.827Z");
+
+    const second = await pollTeamsAgentMentions({
+      statePath,
+      now: () => new Date("2026-12-02T03:10:00.000Z"),
+      fetchRecent: async () => [hit],
+      evaluateGuestMention: async () => ({
+        action: "start",
+        caller: { displayName: "Example Neighbor", slug: "everette" },
+      }),
+      startFromMessage: async () => ({ ok: true }),
+      log: () => {},
+    });
+    assert.equal(second.started, 1);
+  });
+
+  it("keeps an earlier failed start ahead of a later success in that chat", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "teams-agent-"));
+    const statePath = join(dir, "state.json");
+    const chatId = "19:prasham@thread.v2";
+    await saveMentionState(
+      {
+        lastAt: "2026-12-02T03:30:00.000Z",
+        seenIds: [],
+        chats: { [chatId]: "2026-12-02T03:00:00.000Z" },
+      },
+      statePath
+    );
+    const first = {
+      id: "1796182593673",
+      fromMe: true,
+      text: "@agent first",
+      at: "2026-12-02T03:36:33.673Z",
+      chat: "Alex",
+      chatId,
+      messageType: "message",
+    };
+    const second = {
+      id: "1796182687196",
+      fromMe: true,
+      text: "@agent second",
+      at: "2026-12-02T03:38:07.196Z",
+      chat: "Alex",
+      chatId,
+      messageType: "message",
+    };
+    const started = [];
+    await pollTeamsAgentMentions({
+      statePath,
+      now: () => new Date("2026-12-02T03:40:00.000Z"),
+      fetchRecent: async () => [second, first],
+      startFromMessage: async (message) => {
+        started.push(message.id);
+        if (message.id === first.id) throw new Error("ETIMEDOUT");
+      },
+      log: () => {},
+    });
+    const saved = await loadMentionState(statePath);
+    assert.deepEqual(started, [first.id, second.id]);
+    assert.equal(saved.seenIds.includes(`teams:${chatId}:${first.id}`), false);
+    assert.equal(saved.seenIds.includes(`teams:${chatId}:${second.id}`), true);
+    assert.equal(saved.chats[chatId], "2026-12-02T03:00:00.000Z");
+    assert.equal(saved.lastAt, "2026-12-02T03:37:33.673Z");
+  });
+
   it("parses a corrupt state file as empty and re-watermarks", async () => {
     const dir = await mkdtemp(join(tmpdir(), "teams-agent-"));
     const statePath = join(dir, "state.json");

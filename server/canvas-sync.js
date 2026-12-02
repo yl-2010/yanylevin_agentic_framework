@@ -33,7 +33,7 @@ import {
 import { scheduleOnedriveSnapshotRefresh } from "./home-onedrive-snapshot.js";
 import { formatDeletedBlock, loadDeletedMarkdown } from "./home-match.js";
 import { gitAddCommitPush } from "./git-publish.js";
-import { YAN_HOME_DIR } from "./onedrive-projects.js";
+import { readCloudUtf8, YAN_HOME_DIR } from "./onedrive-projects.js";
 import {
   attachCanvasComments,
   attachCanvasOverlay,
@@ -1561,7 +1561,7 @@ export function canvasDueSoonCount(snapshot, hours = 48, now = new Date()) {
 /** @param {string} [dir] */
 export async function readCanvasSnapshot(dir) {
   try {
-    const raw = JSON.parse(await readFile(join(canvasDir(dir), "snapshot.json"), "utf8"));
+    const raw = JSON.parse(await readCloudUtf8(join(canvasDir(dir), "snapshot.json")));
     return raw && typeof raw === "object" ? raw : null;
   } catch {
     return null;
@@ -2220,7 +2220,7 @@ function rememberLiveComments(comments) {
 async function readCanvasComments(dir) {
   try {
     const raw = JSON.parse(
-      await readFile(join(canvasDir(dir), "comments.json"), "utf8")
+      await readCloudUtf8(join(canvasDir(dir), "comments.json"))
     );
     return Array.isArray(raw?.comments) ? raw.comments : [];
   } catch {

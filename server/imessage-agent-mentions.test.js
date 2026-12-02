@@ -101,7 +101,7 @@ describe("imessage-agent-mentions poller", () => {
     assert.equal(started.length, 1);
   });
 
-  it("saves the seen key before start", async () => {
+  it("retries when start throws before a channel reply", async () => {
     const dir = await mkdtemp(join(tmpdir(), "imessage-agent-"));
     const statePath = join(dir, "state.json");
     await saveMentionState(
@@ -109,44 +109,45 @@ describe("imessage-agent-mentions poller", () => {
       statePath
     );
     let seenDuringStart = [];
+    let attempts = 0;
+    const hit = {
+      fromMe: true,
+      text: "@agent status",
+      guid: "before-start",
+      at: "2026-09-08 17:35:00",
+      chatId: "+15555550100",
+      handle: "+15555550100",
+    };
     await pollIMessageAgentMentions({
       statePath,
       now: () => new Date("2026-09-08T17:36:00.000Z"),
-      recentMessages: async () => [
-        {
-          fromMe: true,
-          text: "@agent status",
-          guid: "before-start",
-          at: "2026-09-08 17:35:00",
-          chatId: "+15555550100",
-          handle: "+15555550100",
-        },
-      ],
+      recentMessages: async () => [hit],
       startFromMessage: async () => {
+        attempts += 1;
         const mid = await loadMentionState(statePath);
         seenDuringStart = mid.seenIds;
         throw new Error("crash during start");
       },
     });
     assert.equal(seenDuringStart.includes("guid:before-start"), true);
+    const saved = await loadMentionState(statePath);
+    assert.equal(saved.seenIds.includes("guid:before-start"), false);
+    assert.equal(saved.lastAt, "2026-09-08T17:35:05.000Z");
+
     const second = await pollIMessageAgentMentions({
       statePath,
-      now: () => new Date("2026-09-08T17:36:20.000Z"),
-      recentMessages: async () => [
-        {
-          fromMe: true,
-          text: "@agent status",
-          guid: "before-start",
-          at: "2026-09-08 17:35:00",
-          chatId: "+15555550100",
-          handle: "+15555550100",
-        },
-      ],
+      now: () => new Date("2026-09-08T17:40:00.000Z"),
+      recentMessages: async (opts) => {
+        const since = Date.parse(opts.since);
+        const at = Date.parse("2026-09-08T17:35:00.000Z");
+        return Number.isFinite(since) && at >= since ? [hit] : [];
+      },
       startFromMessage: async () => {
-        throw new Error("should not start again");
+        attempts += 1;
       },
     });
-    assert.equal(second.started, 0);
+    assert.equal(second.started, 1);
+    assert.equal(attempts, 2);
   });
 
   it("does not advance the cursor past now when a row has a future date", async () => {

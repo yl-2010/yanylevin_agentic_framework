@@ -157,6 +157,19 @@ export function staleTeamsMentionReason(row, ctx) {
 const loggedSkips = new Set();
 
 /**
+ * @param {string[]} nextSeen
+ * @param {Set<string>} seen
+ * @param {string} key
+ */
+export function removeSeenMentionKey(nextSeen, seen, key) {
+  const trimmed = String(key || "").trim();
+  if (!trimmed) return;
+  const i = nextSeen.lastIndexOf(trimmed);
+  if (i >= 0) nextSeen.splice(i, 1);
+  seen.delete(trimmed);
+}
+
+/**
  * One poll. First run with empty state only writes a watermark (no backlog).
  * @param {{
  *   fetchRecent?: typeof fetchRecentChatMessages,
@@ -258,12 +271,17 @@ export async function pollTeamsAgentMentions(deps = {}) {
   const sendRateLimit = deps.deliverGuestRateLimit || deliverGuestRateLimit;
 
   let started = 0;
+  /** Oldest start() that threw. kickoffTurn is after start() returns, so a throw means no reply was sent. */
+  let failedCreatedMs = NaN;
+  /** @type {Map<string, { cap: string, prior: string }>} */
+  const failedChats = new Map();
   const nextSeen = [...state.seenIds];
   for (const hit of hits) {
     const key = teamsMessageKey(hit);
-    nextSeen.push(key);
     const chatId = String(hit?.chatId || "").trim();
     const createdIso = new Date(teamsMessageCreatedMs(hit)).toISOString();
+    const priorChatAt = chatId ? chats[chatId] || "" : "";
+    nextSeen.push(key);
     if (chatId && (!chats[chatId] || chats[chatId] < createdIso)) {
       chats[chatId] = createdIso;
     }
@@ -316,10 +334,41 @@ export async function pollTeamsAgentMentions(deps = {}) {
       started += 1;
     } catch (err) {
       console.error("[teams-agent] start", err);
+      removeSeenMentionKey(nextSeen, seen, key);
+      if (chatId && chats[chatId] === createdIso) {
+        if (priorChatAt) chats[chatId] = priorChatAt;
+        else delete chats[chatId];
+      }
+      const createdMs = teamsMessageCreatedMs(hit);
+      if (Number.isFinite(createdMs)) {
+        failedCreatedMs = Number.isFinite(failedCreatedMs)
+          ? Math.min(failedCreatedMs, createdMs)
+          : createdMs;
+      }
+      if (chatId) {
+        const prev = failedChats.get(chatId);
+        if (!prev || createdIso < prev.cap) {
+          failedChats.set(chatId, { cap: createdIso, prior: priorChatAt });
+        }
+      }
+      await saveMentionState(
+        { lastAt: state.lastAt, seenIds: nextSeen.slice(-SEEN_MAX), chats },
+        path
+      );
     }
   }
 
+  for (const [id, hold] of failedChats) {
+    if (chats[id] && chats[id] > hold.cap) {
+      if (hold.prior) chats[id] = hold.prior;
+      else delete chats[id];
+    }
+  }
   if (nowIso > newest) newest = nowIso;
+  if (Number.isFinite(failedCreatedMs)) {
+    const cap = new Date(failedCreatedMs + OVERLAP_MS).toISOString();
+    if (cap < newest) newest = cap;
+  }
   await saveMentionState(
     { lastAt: newest, seenIds: nextSeen.slice(-SEEN_MAX), chats },
     path

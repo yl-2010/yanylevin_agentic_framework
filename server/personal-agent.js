@@ -4330,7 +4330,15 @@ async function routeChannelMention(platform, message) {
   if (key) {
     const row = await readOrchestrator(key);
     if (row?.sessionId) {
-      session = await hydrateAgentSession(row.sessionId, startEmail, { workspace });
+      try {
+        session = await hydrateAgentSession(row.sessionId, startEmail, { workspace });
+      } catch (err) {
+        console.error(
+          "[personal-agent] orchestrator hydrate",
+          err instanceof Error ? err.message : err
+        );
+        session = null;
+      }
       if (session) sid = row.sessionId;
     }
   }

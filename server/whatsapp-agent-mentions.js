@@ -70,6 +70,19 @@ export async function saveMentionState(state, path = STATE_PATH) {
   return next;
 }
 
+/**
+ * @param {string[]} nextSeen
+ * @param {Set<string>} seen
+ * @param {string} key
+ */
+export function removeSeenMentionKey(nextSeen, seen, key) {
+  const trimmed = String(key || "").trim();
+  if (!trimmed) return;
+  const i = nextSeen.lastIndexOf(trimmed);
+  if (i >= 0) nextSeen.splice(i, 1);
+  seen.delete(trimmed);
+}
+
 function messageAtIso(message) {
   const raw = String(message?.at || "").trim();
   if (!raw) return "";
@@ -193,6 +206,7 @@ export async function pollWhatsAppAgentMentions(deps = {}) {
       started += 1;
     } catch (err) {
       console.error("[whatsapp-agent] start", err);
+      removeSeenMentionKey(nextSeen, seen, key);
     }
   }
 

@@ -3,7 +3,6 @@
  * Detail sections are retrieved per turn (ExampleNotes-style lexical RAG) — not stuffed whole.
  */
 
-import { readFileSync } from "node:fs";
 import { formatThemeContext } from "./chat-theme.js";
 import {
   buildCompactAboutYan,
@@ -12,7 +11,7 @@ import {
   retrieveYanSections,
 } from "./yan-retrieve.js";
 
-import { YAN_MD_PATH as ONEDRIVE_YAN_MD } from "./onedrive-projects.js";
+import { readCloudTextSync, YAN_MD_PATH as ONEDRIVE_YAN_MD } from "./onedrive-projects.js";
 
 const YAN_MD_PATH = ONEDRIVE_YAN_MD;
 
@@ -35,7 +34,7 @@ export function loadYanMarkdown() {
   const now = Date.now();
   if (cached && now - cachedAt < CACHE_MS) return cached;
   try {
-    cached = readFileSync(YAN_MD_PATH, "utf8");
+    cached = readCloudTextSync(YAN_MD_PATH);
     cachedAt = now;
     return cached;
   } catch (err) {

@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import {
+  isCloudTimeout,
   isTransientCloudError,
   runCloudStorageIo,
   withCloudRetry,
@@ -16,6 +17,22 @@ describe("cloud storage io", () => {
     assert.equal(isTransientCloudError(err), true);
     assert.equal(isTransientCloudError(Object.assign(new Error("nope"), { code: "ENOENT" })), false);
     assert.equal(isTransientCloudError(new SyntaxError("bad json")), false);
+    const timeout = Object.assign(new Error("timed out"), { errno: -60, code: "ETIMEDOUT" });
+    assert.equal(isCloudTimeout(timeout), true);
+    assert.equal(isTransientCloudError(timeout), true);
+  });
+
+  it("does not retry a File Provider timeout", async () => {
+    const path = join("/Users/yan/Library/CloudStorage/OneDrive", "meta.json");
+    let tries = 0;
+    await assert.rejects(
+      withCloudRetry(path, async () => {
+        tries += 1;
+        throw Object.assign(new Error("timed out"), { errno: -60, code: "ETIMEDOUT" });
+      }),
+      (err) => err?.code === "ETIMEDOUT"
+    );
+    assert.equal(tries, 1);
   });
 
   it("runs nested work inline and queues a second caller", async () => {

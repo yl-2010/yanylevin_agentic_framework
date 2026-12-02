@@ -1,14 +1,30 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   backupShouldCopy,
+  cloudBackupPath,
   listTopLevelProjects,
   normalizeTier,
   stableProjectId,
+  YAN_HOME_DIR,
 } from "./onedrive-projects.js";
+
+describe("onedrive backup paths", () => {
+  it("maps an education file onto the hourly copy", () => {
+    const live = join(YAN_HOME_DIR, "schedule.json");
+    assert.equal(
+      cloudBackupPath(live),
+      join(
+        homedir(),
+        "Library/Application Support/yanylevin/onedrive-backup/latest/personal/.education/schedule.json"
+      )
+    );
+    assert.equal(cloudBackupPath("/tmp/not-cloud"), null);
+  });
+});
 
 describe("onedrive project tiers", () => {
   it("uses the json tier, and a dot folder without one is hidden", () => {
