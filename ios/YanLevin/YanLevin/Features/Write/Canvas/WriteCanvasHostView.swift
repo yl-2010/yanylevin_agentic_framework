@@ -94,6 +94,9 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     private var gestureTool: WriteTool = .pen
     private var pendingAgentStrokes: [WriteObject] = []
     private var toolInUse = false
+    /// Session changes that came in mid-stroke. Setting the drawing then cancels
+    /// the stroke PencilKit is inking, so they wait for pen-up.
+    private var changesAfterStroke: [(WriteChange, String?)] = []
     /// The agentic stroke under the pen, for its glow only. PencilKit draws and
     /// keeps the ink itself.
     private var trail = WriteLiveTrail()
@@ -479,6 +482,16 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
         toolInUse = false
         diffAndCommit()
+        // PencilKit can hand over the finished stroke after this call; apply once it has.
+        DispatchQueue.main.async { [weak self] in self?.applyChangesAfterStroke() }
+    }
+
+    private func applyChangesAfterStroke() {
+        guard !toolInUse else { return }
+        let changes = changesAfterStroke
+        changesAfterStroke = []
+        for (change, author) in changes { apply(change, author: author) }
+        landPendingAgentStrokes()
     }
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
@@ -571,6 +584,10 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
 
     /// Applies edits that came from the session: agent tools, other clients, undo, redo.
     func apply(_ change: WriteChange, author: String?) {
+        if toolInUse {
+            changesAfterStroke.append((change, author))
+            return
+        }
         if change.reloaded {
             reloadAll()
             return
@@ -662,7 +679,7 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     }
 
     private func landPendingAgentStrokes() {
-        guard !pendingAgentStrokes.isEmpty, let session = controller?.session else { return }
+        guard !toolInUse, !pendingAgentStrokes.isEmpty, let session = controller?.session else { return }
         let landing = pendingAgentStrokes
         pendingAgentStrokes = []
         var strokes = canvas.drawing.strokes
