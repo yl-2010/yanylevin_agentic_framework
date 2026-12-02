@@ -2319,7 +2319,6 @@ function persistSessionHistory(sid, session) {
     opts.workspace = "";
     opts.origin = "write";
     opts.modelLock = WRITE_MODEL_LOCK;
-    opts.visibility = "showing";
   }
   opts.orchestratorKey = session.orchestratorKey || "";
   opts.children = Array.isArray(session.childSessionIds) ? session.childSessionIds : [];

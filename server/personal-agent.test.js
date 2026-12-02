@@ -83,7 +83,12 @@ import {
   discardAgentSessionForTests,
   persistSessionHistoryForTests,
 } from "./personal-agent.js";
-import { parseChatHistoryMeta, persistChatHistory } from "./home-chat-history.js";
+import {
+  listChatHistory,
+  parseChatHistoryMeta,
+  patchChatHistoryVisibility,
+  persistChatHistory,
+} from "./home-chat-history.js";
 import { chatHistoryAbsDir } from "./onedrive-projects.js";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -2344,6 +2349,66 @@ describe("write sessions", () => {
       assert.equal(meta.modelLock, "grok-fast");
       assert.equal(meta.visibility, "showing");
       assert.equal(meta.workspace, "");
+    } finally {
+      discardAgentSessionForTests(sid);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a hidden Write chat hidden on the next save and off both history lists", async () => {
+    const root = await mkdtemp(join(tmpdir(), "write-session-hide-"));
+    const sid = "write-hide-00000000-4000-8000-000000000001";
+    const shownId = "write-show-00000000-4000-8000-000000000001";
+    const session = {
+      email: YAN,
+      workspace: "write",
+      origin: "write",
+      writePage: pageId,
+      writeBatch: batchId,
+      modelLock: "grok-fast",
+      status: "idle",
+      messages: [stampMessage("user", "hide this chat", null)],
+      turnQueue: [],
+      uploads: [],
+    };
+    installAgentSessionForTests(sid, session);
+    try {
+      await persistSessionHistoryForTests(sid, { root });
+      assert.equal(
+        await patchChatHistoryVisibility({
+          root,
+          email: YAN,
+          sessionId: sid,
+          visibility: "hidden",
+        }),
+        "hidden"
+      );
+      session.messages.push(stampMessage("assistant", "Hidden", null));
+      await persistSessionHistoryForTests(sid, { root });
+      const text = await readFile(
+        join(root, "home", YAN, ".chat-history", `${sid}.md`),
+        "utf8"
+      );
+      const meta = parseChatHistoryMeta(text);
+      assert.equal(meta.visibility, "hidden");
+      assert.equal(meta.origin, "write");
+      assert.match(text, /## Assistant/);
+      assert.match(text, /Hidden/);
+      await persistChatHistory({
+        root,
+        email: YAN,
+        sessionId: shownId,
+        origin: "write",
+        messages: [{ role: "user", content: "leave this one", at: "2026-11-30T18:00:00.000Z" }],
+      });
+      const writeList = await listAgentChats(YAN, { origin: "write", root });
+      const all = await listAgentChats(YAN, { root });
+      assert.equal(writeList.chats.some((row) => row.sessionId === sid), false);
+      assert.equal(all.chats.some((row) => row.sessionId === sid), false);
+      assert.equal(writeList.chats.some((row) => row.sessionId === shownId), true);
+      assert.equal(all.chats.some((row) => row.sessionId === shownId), true);
+      const kept = await listChatHistory({ root, email: YAN, origin: "write" });
+      assert.equal(kept.some((row) => row.sessionId === sid), false);
     } finally {
       discardAgentSessionForTests(sid);
       await rm(root, { recursive: true, force: true });
