@@ -134,18 +134,16 @@ enum WriteViewportContent {
         return CGPoint(x: c.x * zoom - at.x, y: c.y * zoom - at.y)
     }
 
-    /// Center of the recenter button: the bottom trailing corner, level with a
-    /// tool picker docked at the bottom, or above the picker when it reaches the corner.
-    static func buttonCenter(bounds: CGRect, bottomInset: CGFloat, trailingInset: CGFloat, picker: CGRect?, side: CGFloat = 46, gap: CGFloat = 20) -> CGPoint {
+    /// Center of the recenter button: the top trailing corner, level with the
+    /// tab pill row, or below a picker that reaches that corner. `topInset` is
+    /// the status bar frame height. The 44 pt pill row starts at its bottom.
+    static func buttonCenter(bounds: CGRect, topInset: CGFloat, trailingInset: CGFloat, picker: CGRect?, side: CGFloat = 46, gap: CGFloat = 20) -> CGPoint {
         let x = bounds.maxX - trailingInset - gap - side / 2
-        let y = bounds.maxY - max(bottomInset, gap) - gap - side / 2
+        let y = bounds.minY + topInset + 22
         guard let p = picker, !p.isNull, !p.isEmpty else { return CGPoint(x: x, y: y) }
         let column = p.minX - gap / 2 < x + side / 2 && p.maxX + gap / 2 > x - side / 2
-        if column, p.maxY > y - side / 2 - gap {
-            return CGPoint(x: x, y: max(p.minY - gap - side / 2, bounds.minY + side))
-        }
-        if !column, p.minY > bounds.midY, p.maxY > bounds.maxY - 160 {
-            return CGPoint(x: x, y: p.midY)
+        if column, p.minY < y + side / 2 + gap {
+            return CGPoint(x: x, y: min(p.maxY + gap + side / 2, bounds.maxY - side))
         }
         return CGPoint(x: x, y: y)
     }

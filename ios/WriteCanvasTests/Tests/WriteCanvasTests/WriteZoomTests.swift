@@ -247,21 +247,23 @@ final class WriteZoomTests: XCTestCase {
 
     func testRecenterButtonStaysClearOfTheToolPicker() {
         let bounds = CGRect(x: 0, y: 0, width: 1376, height: 1032)
-        let corner = WriteViewportContent.buttonCenter(bounds: bounds, bottomInset: 20, trailingInset: 0, picker: nil)
-        XCTAssertEqual(corner, CGPoint(x: 1376 - 20 - 23, y: 1032 - 20 - 20 - 23))
+        let corner = WriteViewportContent.buttonCenter(bounds: bounds, topInset: 32, trailingInset: 0, picker: nil)
+        XCTAssertEqual(corner, CGPoint(x: 1376 - 20 - 23, y: 32 + 22))
+        XCTAssertGreaterThanOrEqual(corner.y - 23, 31, "clear of the status bar")
 
         let bottomCenter = CGRect(x: 320, y: 890, width: 730, height: 120)
-        let level = WriteViewportContent.buttonCenter(bounds: bounds, bottomInset: 20, trailingInset: 0, picker: bottomCenter)
-        XCTAssertEqual(level, CGPoint(x: 1333, y: 950))
+        let stayed = WriteViewportContent.buttonCenter(bounds: bounds, topInset: 32, trailingInset: 0, picker: bottomCenter)
+        XCTAssertEqual(stayed, corner, "a bottom dock stays out of the way")
 
-        let inCorner = CGRect(x: 900, y: 890, width: 476, height: 120)
-        let above = WriteViewportContent.buttonCenter(bounds: bounds, bottomInset: 20, trailingInset: 0, picker: inCorner)
-        XCTAssertEqual(above.y, 890 - 20 - 23)
-        let button = CGRect(x: above.x - 23, y: above.y - 23, width: 46, height: 46)
+        let inCorner = CGRect(x: 900, y: 20, width: 476, height: 80)
+        let below = WriteViewportContent.buttonCenter(bounds: bounds, topInset: 32, trailingInset: 0, picker: inCorner)
+        XCTAssertEqual(below.y, 100 + 20 + 23)
+        let button = CGRect(x: below.x - 23, y: below.y - 23, width: 46, height: 46)
         XCTAssertFalse(button.intersects(inCorner))
 
         let trailingDock = CGRect(x: 1280, y: 200, width: 96, height: 620)
-        let clear = WriteViewportContent.buttonCenter(bounds: bounds, bottomInset: 20, trailingInset: 0, picker: trailingDock)
+        let clear = WriteViewportContent.buttonCenter(bounds: bounds, topInset: 32, trailingInset: 0, picker: trailingDock)
+        XCTAssertEqual(clear.y, corner.y)
         XCTAssertFalse(CGRect(x: clear.x - 23, y: clear.y - 23, width: 46, height: 46).intersects(trailingDock))
     }
 }

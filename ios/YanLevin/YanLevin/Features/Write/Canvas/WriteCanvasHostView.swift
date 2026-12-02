@@ -285,7 +285,11 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     }
 
     var recenterButtonCenter: CGPoint {
-        WriteViewportContent.buttonCenter(bounds: bounds, bottomInset: safeAreaInsets.bottom, trailingInset: safeAreaInsets.right, picker: pickerFrame)
+        // The top safe area includes the tab pill, so it sits too low to use.
+        // The pill row starts at the bottom of the status bar frame.
+        let status = window?.windowScene?.statusBarManager?.statusBarFrame.height ?? 0
+        let top = status > 1 ? status : safeAreaInsets.top
+        return WriteViewportContent.buttonCenter(bounds: bounds, topInset: top, trailingInset: safeAreaInsets.right, picker: pickerFrame)
     }
 
     /// A floating tool picker reports no obscured frame. It floats at the bottom unless moved.
