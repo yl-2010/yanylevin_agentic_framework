@@ -2,11 +2,11 @@ import PencilKit
 import UIKit
 
 /// Above the ink, in canvas points: agent draw-on and glow, dashed ghosts of
-/// Yan's ink the agent moved or erased, the last-edit dot, and the open
-/// agentic batch glow. Never takes touches.
+/// Yan's ink the agent moved or erased, and the open agentic batch glow.
+/// Never takes touches. The last edit is not marked here. A circle at the
+/// middle of an agent text box covered the words and did nothing when tapped.
 @MainActor
 final class WriteAgentEffectsView: UIView {
-    private let dot = CAShapeLayer()
     private let batchGlow = CAShapeLayer()
     /// The glow under the agentic pen while it is down, styled like `batchGlow`
     /// so pen-up hands over without a change.
@@ -26,8 +26,6 @@ final class WriteAgentEffectsView: UIView {
             glow.actions = ["path": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull()]
             layer.addSublayer(glow)
         }
-        dot.isHidden = true
-        layer.addSublayer(dot)
     }
 
     @available(*, unavailable)
@@ -96,22 +94,6 @@ final class WriteAgentEffectsView: UIView {
         g.lineCap = .round
         layer.addSublayer(g)
         fadeOut(g, after: seconds)
-    }
-
-    /// Small dot at the last agent edit. Stays until the next one.
-    func markAgentEdit(at p: CGPoint, color: UIColor, zoom: CGFloat) {
-        let r: CGFloat = 5 / max(zoom, 0.25)
-        dot.path = UIBezierPath(ovalIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)).cgPath
-        dot.fillColor = color.cgColor
-        dot.strokeColor = UIColor.white.cgColor
-        dot.lineWidth = 1.5 / max(zoom, 0.25)
-        dot.isHidden = false
-        dot.removeFromSuperlayer()
-        layer.addSublayer(dot)
-    }
-
-    func clearAgentEdit() {
-        dot.isHidden = true
     }
 
     /// Soft glow on the open agentic batch until Ask agent or dismiss. It

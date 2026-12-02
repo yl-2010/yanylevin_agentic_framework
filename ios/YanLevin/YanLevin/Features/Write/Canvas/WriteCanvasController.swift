@@ -206,7 +206,6 @@ final class WriteCanvasController: ObservableObject {
                 }
                 lastAgentEdit = nil
                 edgeChip = nil
-                host?.effects.clearAgentEdit()
             } catch {
                 showToast("Couldn't undo the agent edit")
             }

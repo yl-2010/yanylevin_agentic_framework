@@ -640,7 +640,7 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
         syncAgenticBatch(after: change)
         if !newAgent.isEmpty { drawOn(newAgent) }
         if let p = lastAgentPoint {
-            effects.markAgentEdit(at: WriteCanvasGeometry.canvasPoint(page: p, origin: contentOrigin), color: controller?.agentUIColor ?? .orange, zoom: zoom)
+            // The off-screen arrow uses this point. A circle drawn here sat on the words and ignored taps.
             controller?.agentEdited(at: p)
         }
     }
