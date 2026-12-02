@@ -820,10 +820,14 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
         controller.viewportChanged()
     }
 
-    /// The strokes stay on the page. A snapshot of the ink fades out, then the
-    /// drawing drops it and the object is saved with `faded`.
-    func fadeAgenticInk(pageId: String, strokeIds: [String]) {
-        guard let session = controller?.session, session.pageId == pageId else { return }
+    /// The strokes stay on the page as objects. A snapshot of the sent ink and
+    /// the glow that was held for it fade out together, then the drawing drops
+    /// the ink and the object is saved with `faded`.
+    func fadeAgenticInk(pageId: String, strokeIds: [String], glow: CAShapeLayer? = nil) {
+        guard let session = controller?.session, session.pageId == pageId else {
+            effects.dropHeldGlow(glow)
+            return
+        }
         let wanted = Set(strokeIds)
         var strokes = Array(canvas.drawing.strokes)
         var drop = Set<Int>()
@@ -846,13 +850,18 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
             table.remove(id: id)
             drop.insert(i)
         }
-        guard !puts.isEmpty else { return }
+        let duration = 0.48
+        guard !puts.isEmpty else {
+            effects.fadeHeldGlow(glow, duration: duration)
+            return
+        }
         strokes = strokes.enumerated().filter { !drop.contains($0.offset) }.map(\.element)
         setDrawing(PKDrawing(strokes: strokes))
         session.commit(puts.map { .put($0) })
         refreshAgenticGlow()
         controller?.didCommitLocal()
-        UIView.animate(withDuration: 0.48, delay: 0, options: .curveEaseOut) {
+        effects.fadeHeldGlow(glow, duration: duration)
+        UIView.animate(withDuration: duration, delay: 0, options: .curveEaseOut) {
             ghosts.forEach { $0.alpha = 0 }
         } completion: { _ in
             ghosts.forEach { $0.removeFromSuperview() }

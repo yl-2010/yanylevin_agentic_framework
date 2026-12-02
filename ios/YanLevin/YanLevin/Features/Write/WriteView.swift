@@ -22,7 +22,7 @@ struct WriteTabView: View {
             WritePanelSlot(context: context)
         }
         .environment(\.writeAskAgent) { req in
-            Task { await model.askAgent(req) }
+            await model.askAgent(req)
         }
         .environment(\.writeInsertPDF) {
             showPDFImporter = true
@@ -143,10 +143,6 @@ final class WriteShellModel: ObservableObject {
     let panelHapticGate = YLHalfwayHapticGate()
     let historyHapticGate = YLHalfwayHapticGate()
     let navigatorHapticGate = YLHalfwayHapticGate()
-
-    /// Strokes to fade when the agent turn that was started from them finishes.
-    private var agentFadeBySession: [String: (pageId: String, strokeIds: [String])] = [:]
-    @Published private(set) var inkFade: WriteInkFadeRequest?
 
     enum Drawer: Hashable { case panel, history, navigator }
 
@@ -466,18 +462,24 @@ final class WriteShellModel: ObservableObject {
         await loadNotebooks()
     }
 
-    func askAgent(_ req: WriteAskAgentRequest) async {
+    /// True once the batch image has been sent and that chat is running.
+    /// The canvas then fades the sent ink. A demo page never starts a real chat.
+    func askAgent(_ req: WriteAskAgentRequest) async -> Bool {
+        if WriteCanvasDemo.isEnabled {
+            settlePanel(open: true)
+            return true
+        }
         do {
             guard let sid = try await WriteAPI.startAgent(
                 pageId: req.pageId,
                 batchId: req.batch,
                 viewport: WriteAskViewport.latest
-            ) else { return }
-            noteAgentStarted(sessionId: sid, pageId: req.pageId, strokeIds: req.strokeIds)
+            ) else { return false }
             WriteAgentHandoff.shared.open(sessionId: sid)
             settlePanel(open: true)
+            return true
         } catch {
-            return
+            return false
         }
     }
 
@@ -520,15 +522,6 @@ final class WriteShellModel: ObservableObject {
             }
         }
         return nil
-    }
-
-    func noteAgentStarted(sessionId: String, pageId: String, strokeIds: [String]) {
-        agentFadeBySession[sessionId] = (pageId, strokeIds)
-    }
-
-    func noteAgentFinished(sessionId: String) {
-        guard let pending = agentFadeBySession.removeValue(forKey: sessionId), !pending.strokeIds.isEmpty else { return }
-        inkFade = WriteInkFadeRequest(token: (inkFade?.token ?? 0) + 1, pageId: pending.pageId, strokeIds: pending.strokeIds)
     }
 
     private func alignSelection(toPage id: String) {
@@ -627,13 +620,6 @@ struct WriteView<Canvas: View, Panel: View>: View {
             model.settleNavigator(open: !model.isNavigatorOpen)
         }
     }
-}
-
-/// The agentic-pen strokes from one Ask, faded once that turn finishes.
-struct WriteInkFadeRequest: Equatable {
-    var token: Int
-    var pageId: String
-    var strokeIds: [String]
 }
 
 /// Lays out the canvas, the navigator, the agent panel, and (inside the
@@ -776,7 +762,7 @@ private struct WriteSplit<Canvas: View, Panel: View>: View, Animatable {
             closeHistory: { [model] in model.settleHistory(open: false) },
             togglePanel: { [model] in model.settlePanel(open: !model.isPanelOpen) },
             toggleNavigator: { [model] in model.settleNavigator(open: !model.isNavigatorOpen) },
-            agentTurnEnded: { [model] id in model.noteAgentFinished(sessionId: id) }
+            agentTurnEnded: { _ in }
         )
     }
 }

@@ -118,6 +118,41 @@ final class WriteAgentEffectsView: UIView {
         batchGlow.path = nil
     }
 
+    /// Lifts the open batch glow off the live layer. The copy stays put until
+    /// the sent batch fades or the ask is dropped. A later batch glows on its own.
+    func holdBatchGlow() -> CAShapeLayer? {
+        guard let path = batchGlow.path else { return nil }
+        let copy = CAShapeLayer()
+        copy.path = path
+        copy.fillColor = nil
+        copy.strokeColor = batchGlow.strokeColor
+        copy.lineWidth = batchGlow.lineWidth
+        copy.lineCap = .round
+        copy.lineJoin = .round
+        copy.shadowColor = batchGlow.shadowColor
+        copy.shadowOffset = .zero
+        copy.shadowRadius = batchGlow.shadowRadius
+        copy.shadowOpacity = batchGlow.shadowOpacity
+        layer.insertSublayer(copy, below: batchGlow)
+        clearBatchGlow()
+        return copy
+    }
+
+    func dropHeldGlow(_ glow: CAShapeLayer?) {
+        glow?.removeFromSuperlayer()
+    }
+
+    /// Fades a glow lifted by `holdBatchGlow`, in step with the ink snapshot.
+    func fadeHeldGlow(_ glow: CAShapeLayer?, duration: TimeInterval) {
+        guard let glow else { return }
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(duration)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+        CATransaction.setCompletionBlock { glow.removeFromSuperlayer() }
+        glow.opacity = 0
+        CATransaction.commit()
+    }
+
     /// The glow under the pen, from that stroke's samples only.
     func setLiveGlow(points: [CGPoint], width: CGFloat, color: UIColor) {
         guard let first = points.first else { return clearLiveGlow() }

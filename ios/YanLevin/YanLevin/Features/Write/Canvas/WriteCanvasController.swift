@@ -11,7 +11,7 @@ struct WriteAskAgentRequest: Equatable {
 }
 
 private struct WriteAskAgentKey: EnvironmentKey {
-    static let defaultValue: ((WriteAskAgentRequest) -> Void)? = nil
+    static let defaultValue: ((WriteAskAgentRequest) async -> Bool)? = nil
 }
 
 private struct WriteInsertPDFKey: EnvironmentKey {
@@ -20,8 +20,9 @@ private struct WriteInsertPDFKey: EnvironmentKey {
 
 extension EnvironmentValues {
     /// Called when Yan taps Ask agent after writing with the agentic pen. The
-    /// batch's strokes are already flushed to the server when this runs.
-    var writeAskAgent: ((WriteAskAgentRequest) -> Void)? {
+    /// batch's strokes are already flushed when this runs. True once the chat
+    /// that received the batch image is running.
+    var writeAskAgent: ((WriteAskAgentRequest) async -> Bool)? {
         get { self[WriteAskAgentKey.self] }
         set { self[WriteAskAgentKey.self] = newValue }
     }
@@ -67,7 +68,7 @@ final class WriteCanvasController: ObservableObject {
             host?.canvas.routedUndo.redoable = { [weak self] in self?.canRedo ?? false }
         }
     }
-    var onAskAgent: ((WriteAskAgentRequest) -> Void)?
+    var onAskAgent: ((WriteAskAgentRequest) async -> Bool)?
     /// Shown as the tool picker's accessory item when set.
     var onInsertPDF: (() -> Void)? {
         didSet {
@@ -240,13 +241,20 @@ final class WriteCanvasController: ObservableObject {
     func askAgent() {
         guard let session, let closed = agentic.close() else { return }
         askAgentAnchor = nil
-        host?.effects.clearBatchGlow()
+        let glow = host?.effects.holdBatchGlow()
         let request = WriteAskAgentRequest(pageId: session.pageId, batch: closed.batch, strokeIds: closed.strokeIds,
                                            bbox: WriteCanvasGeometry.bbox(closed.bounds))
         WriteAskViewport.remember(host, bbox: request.bbox)
+        let pageId = session.pageId
+        let strokeIds = closed.strokeIds
         Task {
             await session.flush()
-            onAskAgent?(request)
+            let started = if let onAskAgent { await onAskAgent(request) } else { false }
+            if started {
+                host?.fadeAgenticInk(pageId: pageId, strokeIds: strokeIds, glow: glow)
+            } else {
+                host?.effects.dropHeldGlow(glow)
+            }
         }
     }
 
@@ -256,8 +264,8 @@ final class WriteCanvasController: ObservableObject {
         host?.effects.clearBatchGlow()
     }
 
-    func fadeAgenticInk(pageId: String, strokeIds: [String]) {
-        host?.fadeAgenticInk(pageId: pageId, strokeIds: strokeIds)
+    func fadeAgenticInk(pageId: String, strokeIds: [String], glow: CAShapeLayer? = nil) {
+        host?.fadeAgenticInk(pageId: pageId, strokeIds: strokeIds, glow: glow)
     }
 
     // MARK: Tools
