@@ -128,46 +128,94 @@ function parseFrontmatterSafe(text, filePath, problems) {
   }
 }
 
+function readError(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function readEntitySafe(id, kind, filePath, problems) {
+  try {
+    return readEntityFile(id, kind, filePath, problems);
+  } catch (err) {
+    problems.push(`${filePath}: ${readError(err)}`);
+    return null;
+  }
+}
+
+function readDirSafe(dirPath, problems) {
+  try {
+    return fs
+      .readdirSync(dirPath, { withFileTypes: true })
+      .sort((a, b) => a.name.localeCompare(b.name));
+  } catch (err) {
+    problems.push(`${dirPath}: ${readError(err)}`);
+    return [];
+  }
+}
+
 // Lists every entity in the brain (people, groups, orgs, places, home
-// mirror). Files without valid frontmatter are reported in `problems`, not
-// thrown, so one bad card cannot take the graph down.
+// mirror). A timed-out OneDrive read is a problem row, not a thrown error,
+// so one stuck card cannot blank the whole people list.
 export function listEntities() {
   const entities = [];
   const problems = [];
 
   for (const { kind, dir, folder } of ENTITY_DIRS) {
     const dirPath = path.join(BRAIN_ROOT, dir);
-    if (!fs.existsSync(dirPath)) continue;
-    for (const entry of fs.readdirSync(dirPath, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    let exists = false;
+    try {
+      exists = fs.existsSync(dirPath);
+    } catch (err) {
+      problems.push(`${dirPath}: ${readError(err)}`);
+      continue;
+    }
+    if (!exists) continue;
+    for (const entry of readDirSafe(dirPath, problems)) {
       if (entry.name.startsWith(".") || GENERATED_FILES.has(entry.name)) continue;
       if (folder && entry.isDirectory()) {
         const cardPath = path.join(dirPath, entry.name, "person.md");
-        if (!fs.existsSync(cardPath)) {
+        let cardExists = false;
+        try {
+          cardExists = fs.existsSync(cardPath);
+        } catch (err) {
+          problems.push(`${cardPath}: ${readError(err)}`);
+          continue;
+        }
+        if (!cardExists) {
           problems.push(`${path.join(dirPath, entry.name)}: folder without person.md`);
           continue;
         }
-        const entity = readEntityFile(`${dir}/${entry.name}`, kind, cardPath, problems);
+        const entity = readEntitySafe(`${dir}/${entry.name}`, kind, cardPath, problems);
         if (entity) {
-          entity.extraFiles = fs
-            .readdirSync(path.join(dirPath, entry.name))
-            .filter((f) => f.endsWith(".md") && f !== "person.md")
+          entity.extraFiles = readDirSafe(path.join(dirPath, entry.name), problems)
+            .filter((f) => f.name.endsWith(".md") && f.name !== "person.md")
+            .map((f) => f.name)
             .sort();
           entities.push(entity);
         }
       } else if (entry.isFile() && entry.name.endsWith(".md")) {
         const id = `${dir}/${entry.name.replace(/\.md$/, "")}`;
-        const entity = readEntityFile(id, kind, path.join(dirPath, entry.name), problems);
+        const entity = readEntitySafe(id, kind, path.join(dirPath, entry.name), problems);
         if (entity) entities.push(entity);
       }
     }
   }
 
   const eduMirror = path.join(BRAIN_ROOT, "home");
-  if (fs.existsSync(eduMirror)) {
-    for (const filePath of walkMarkdown(eduMirror)) {
-      const id = path.relative(BRAIN_ROOT, filePath).replace(/\.md$/, "");
-      const entity = readEntityFile(id, "home", filePath, problems);
-      if (entity) entities.push(entity);
+  let mirrorExists = false;
+  try {
+    mirrorExists = fs.existsSync(eduMirror);
+  } catch (err) {
+    problems.push(`${eduMirror}: ${readError(err)}`);
+  }
+  if (mirrorExists) {
+    try {
+      for (const filePath of walkMarkdown(eduMirror)) {
+        const id = path.relative(BRAIN_ROOT, filePath).replace(/\.md$/, "");
+        const entity = readEntitySafe(id, "home", filePath, problems);
+        if (entity) entities.push(entity);
+      }
+    } catch (err) {
+      problems.push(`${eduMirror}: ${readError(err)}`);
     }
   }
 

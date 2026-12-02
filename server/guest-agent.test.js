@@ -27,6 +27,7 @@ import {
   hourKey,
   isFriendGuest,
   isUncappedGuest,
+  knownGuestSlug,
   hourlyLimitForSlug,
   phonesMatch,
   platformLabel,
@@ -280,7 +281,13 @@ describe("guest-agent limits", () => {
     const dir = await mkdtemp(join(tmpdir(), "guest-limit-"));
     const statePath = join(dir, "limits.json");
     assert.equal(isUncappedGuest("alex-rivera"), true);
+    assert.equal(isUncappedGuest("id:prasham dhruva"), true);
     assert.equal(hourlyLimitForSlug("alex-rivera"), Infinity);
+    assert.equal(knownGuestSlug({ name: "Alex Rivera" }), "alex-rivera");
+    assert.equal(
+      knownGuestSlug({ email: "friend@school.example" }),
+      "alex-rivera"
+    );
     for (let i = 0; i < FRIEND_HOURLY_LIMIT + 5; i += 1) {
       const slot = await takeGuestSlot({
         platform: "teams",
@@ -505,6 +512,50 @@ describe("evaluateGuestMention", () => {
     assert.equal(grok.action, "start");
     assert.equal(grok.caller.model.id, "grok-4.7");
     assert.equal(grok.caller.forceGrok, true);
+  });
+
+  it("does not cap Alex when Teams has his name, no email, and no people card", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "guest-eval-"));
+    const statePath = join(dir, "limits.json");
+    const base = {
+      platform: "teams",
+      message: {
+        fromMe: false,
+        from: "Alex Rivera",
+        fromEmail: "",
+        chat: "Alex Rivera",
+        chatId: "19:prasham",
+        chatType: "oneOnOne",
+        text: "@agent hi",
+      },
+      people: [],
+      now: FIVE_PM,
+      statePath,
+    };
+    for (let i = 0; i < HOURLY_LIMIT + 3; i += 1) {
+      const decision = await evaluateGuestMention(base);
+      assert.equal(decision.action, "start");
+      assert.equal(decision.caller.slug, "alex-rivera");
+      assert.equal(decision.caller.model.id, "composer-2.5");
+    }
+    const grok = await evaluateGuestMention({
+      ...base,
+      message: { ...base.message, text: "@agentg hi" },
+    });
+    assert.equal(grok.action, "start");
+    assert.equal(grok.caller.model.id, "grok-4.7");
+    assert.equal(grok.caller.forceGrok, true);
+    for (let i = 0; i < HOURLY_LIMIT + 2; i += 1) {
+      const slot = await takeGuestSlot({
+        platform: "teams",
+        personKey: "id:prasham dhruva",
+        slug: "",
+        now: FIVE_PM,
+        statePath,
+      });
+      assert.equal(slot.overHourly, false);
+      assert.equal(slot.overDaily, false);
+    }
   });
 
   it("uses Composer for Example Friend after half the hourly Grok cap", async () => {

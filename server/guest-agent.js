@@ -25,6 +25,7 @@ import { normalizeTeamsOrigin } from "./teams-mention.js";
 import {
   isJypeMember,
   jypeEmailForSlug,
+  jypeMember,
   originIsJypeThread,
 } from "./jype.js";
 
@@ -53,8 +54,50 @@ export const HOURLY_BY_SLUG = {
 /** No hourly cap, no @agentg daily cap, no Grok ceiling. @agent stays Composer. */
 export const UNCAPPED_GUEST_SLUGS = new Set(["alex-rivera"]);
 
+/**
+ * Quota keys that are Alex even when the people card never loaded.
+ * Teams messages tonight had his display name and no email, so the counter
+ * landed on `id:prasham dhruva` and the 10-an-hour stranger cap.
+ */
+const UNCAPPED_QUOTA_KEYS = new Set([
+  "alex-rivera",
+  "id:prasham",
+  "id:prasham dhruva",
+  "email:you@example.com",
+  "email:you@icloud.com",
+  "email:you@example.com",
+  "email:friend@school.example",
+]);
+
+const UNCAPPED_DISPLAY_NAMES = new Set(["prasham", "prasham dhruva"]);
+
 export function isUncappedGuest(slug) {
-  return UNCAPPED_GUEST_SLUGS.has(String(slug || "").trim());
+  const key = String(slug || "").trim().toLowerCase();
+  return UNCAPPED_GUEST_SLUGS.has(key) || UNCAPPED_QUOTA_KEYS.has(key);
+}
+
+/**
+ * Slug for a known guest when the brain people list is empty or missing him.
+ * Email wins. Alex's display name is enough on its own, because Teams
+ * often sends the name and leaves the email blank.
+ * @param {{ email?: string, name?: string, handle?: string }} ids
+ */
+export function knownGuestSlug(ids = {}) {
+  const handle = String(ids.handle || "").trim();
+  const mail = normalizeEmail(
+    ids.email || (handle.includes("@") ? handle : "")
+  );
+  if (mail) {
+    const member = jypeMember(mail);
+    if (member?.slug && member.slug !== "yan-levin") return member.slug;
+  }
+  const full = String(ids.name || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+  if (UNCAPPED_DISPLAY_NAMES.has(full)) return "alex-rivera";
+  if (givenNameOf(full) === "prasham") return "alex-rivera";
+  return "";
 }
 
 export function hourlyLimitForSlug(slug) {
@@ -470,7 +513,7 @@ export async function takeGuestSlot(opts) {
     row.dayKey = day;
     row.grokCount = 0;
   }
-  const uncapped = isUncappedGuest(slug);
+  const uncapped = isUncappedGuest(slug) || isUncappedGuest(personKey);
   const boosted = exampleImessageBoostActive(slug, platform, now);
   const hourCap = boosted || uncapped ? Infinity : hourlyLimitForSlug(slug);
   if (row.hourCount >= hourCap) {
@@ -633,15 +676,29 @@ function getCachedPeople(deps = {}) {
     return peopleCache.rows;
   }
   let rows = [];
+  let failed = false;
   try {
-    const listed = deps.listPeople ? deps.listPeople() : listEntities().entities;
-    rows = (Array.isArray(listed) ? listed : []).filter((e) => {
+    const listed = deps.listPeople
+      ? { entities: deps.listPeople(), problems: [] }
+      : listEntities();
+    const entities = Array.isArray(listed?.entities)
+      ? listed.entities
+      : Array.isArray(listed)
+        ? listed
+        : [];
+    rows = entities.filter((e) => {
       const kind = String(e?.kind || "");
       const id = String(e?.id || "");
       return kind === "person" || id.startsWith("people/");
     });
+    failed = !rows.length && Array.isArray(listed?.problems) && listed.problems.length > 0;
   } catch {
+    failed = true;
     rows = [];
+  }
+  if (failed) {
+    if (Array.isArray(peopleCache.rows) && peopleCache.rows.length) return peopleCache.rows;
+    return [];
   }
   peopleCache = { at: now, rows };
   return rows;
@@ -766,7 +823,15 @@ export async function evaluateGuestMention(opts) {
   ) {
     person = null;
   }
-  const slug = person ? personSlug(person) : "";
+  let slug = person ? personSlug(person) : "";
+  // WhatsApp push names are not identity. "Alex" there is just a label.
+  if (!slug && platform !== "whatsapp") {
+    slug = knownGuestSlug({
+      email,
+      name: fromName || contact?.name || "",
+      handle,
+    });
+  }
   const displayName = displayGivenName({ person, contact, fromName });
   if (
     platform === "teams" &&
