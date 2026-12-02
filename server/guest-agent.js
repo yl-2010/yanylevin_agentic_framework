@@ -69,17 +69,49 @@ const UNCAPPED_QUOTA_KEYS = new Set([
   "email:friend@school.example",
 ]);
 
-const UNCAPPED_DISPLAY_NAMES = new Set(["prasham", "prasham dhruva"]);
+/**
+ * @agent is Composer with no hourly cap. @agentg does not use this.
+ * Those turns still return before the counter when the caller is a JYPE member.
+ */
+export const UNLIMITED_COMPOSER_SLUGS = new Set(["example-friend", "example-neighbor"]);
+
+const UNLIMITED_COMPOSER_KEYS = new Set([
+  "example-friend",
+  "example-neighbor",
+  "id:jeffery",
+  "id:jeffery xu",
+  "id:everette",
+  "id:everette deng",
+  "email:friend@example.com",
+  "email:jxu28@school.example",
+  "email:neighbor@example.com",
+  "email:edeng@school.example",
+]);
+
+/** Display name or given name to slug. Teams often sends the name and no email. */
+const KNOWN_DISPLAY_SLUGS = {
+  prasham: "alex-rivera",
+  "prasham dhruva": "alex-rivera",
+  jeffery: "example-friend",
+  "jeffery xu": "example-friend",
+  everette: "example-neighbor",
+  "everette deng": "example-neighbor",
+};
 
 export function isUncappedGuest(slug) {
   const key = String(slug || "").trim().toLowerCase();
   return UNCAPPED_GUEST_SLUGS.has(key) || UNCAPPED_QUOTA_KEYS.has(key);
 }
 
+export function isUnlimitedComposerGuest(slug) {
+  const key = String(slug || "").trim().toLowerCase();
+  return UNLIMITED_COMPOSER_SLUGS.has(key) || UNLIMITED_COMPOSER_KEYS.has(key);
+}
+
 /**
- * Slug for a known guest when the brain people list is empty or missing him.
- * Email wins. Alex's display name is enough on its own, because Teams
- * often sends the name and leaves the email blank.
+ * Slug for a known guest when the brain people list is empty or missing them.
+ * Email wins. A display name is enough on its own, because Teams often sends
+ * the name and leaves the email blank.
  * @param {{ email?: string, name?: string, handle?: string }} ids
  */
 export function knownGuestSlug(ids = {}) {
@@ -95,8 +127,9 @@ export function knownGuestSlug(ids = {}) {
     .trim()
     .toLowerCase()
     .replace(/\s+/g, " ");
-  if (UNCAPPED_DISPLAY_NAMES.has(full)) return "alex-rivera";
-  if (givenNameOf(full) === "prasham") return "alex-rivera";
+  if (KNOWN_DISPLAY_SLUGS[full]) return KNOWN_DISPLAY_SLUGS[full];
+  const given = givenNameOf(full);
+  if (KNOWN_DISPLAY_SLUGS[given]) return KNOWN_DISPLAY_SLUGS[given];
   return "";
 }
 
@@ -514,8 +547,11 @@ export async function takeGuestSlot(opts) {
     row.grokCount = 0;
   }
   const uncapped = isUncappedGuest(slug) || isUncappedGuest(personKey);
+  const composerOpen =
+    !countAgentg &&
+    (isUnlimitedComposerGuest(slug) || isUnlimitedComposerGuest(personKey));
   const boosted = exampleImessageBoostActive(slug, platform, now);
-  const hourCap = boosted || uncapped ? Infinity : hourlyLimitForSlug(slug);
+  const hourCap = boosted || uncapped || composerOpen ? Infinity : hourlyLimitForSlug(slug);
   if (row.hourCount >= hourCap) {
     bag[personKey] = row;
     await saveLimitState(state, path);
@@ -546,10 +582,12 @@ export async function takeGuestSlot(opts) {
     };
   }
 
-  if (!boosted && !uncapped) row.hourCount += 1;
+  if (!boosted && !uncapped && !composerOpen) row.hourCount += 1;
   const grokCap = uncapped ? Infinity : Number(GROK_HOURLY[slug]) || 0;
   let useGrok = boosted || uncapped;
-  if (!boosted && !uncapped && grokCap > 0 && row.grokCount < grokCap) {
+  if (composerOpen) {
+    useGrok = false;
+  } else if (!boosted && !uncapped && grokCap > 0 && row.grokCount < grokCap) {
     row.grokCount += 1;
     useGrok = true;
   }
@@ -720,6 +758,13 @@ function guestModelSpec(useGrok, slug, name) {
   if (useGrok && friend) return copyModelSpec(GUEST_GROK_SPEC);
   if (friend) return copyModelSpec(GUEST_FRIEND_COMPOSER_SPEC);
   return copyModelSpec(GUEST_COMPOSER_SPEC);
+}
+
+function mentionModelForGuest({ platform, slug, useGrok, imessageBoost, name }) {
+  if (isUnlimitedComposerGuest(slug)) return copyModelSpec(GUEST_FRIEND_COMPOSER_SPEC);
+  if (platform === "teams") return copyModelSpec(GUEST_COMPOSER_SPEC);
+  if (imessageBoost) return copyModelSpec(GUEST_GROK_SPEC);
+  return guestModelSpec(Boolean(useGrok), slug, name);
 }
 
 function messageIsJypeThread(message) {
@@ -981,11 +1026,13 @@ export async function evaluateGuestMention(opts) {
       handle,
       inContacts,
       audience: describeGuestAudience(platform, message),
-      model: platform === "teams"
-        ? copyModelSpec(GUEST_COMPOSER_SPEC)
-        : imessageBoost
-          ? copyModelSpec(GUEST_GROK_SPEC)
-          : guestModelSpec(Boolean(slot.useGrok), slug, displayName),
+      model: mentionModelForGuest({
+        platform,
+        slug,
+        useGrok: slot.useGrok,
+        imessageBoost,
+        name: displayName,
+      }),
       ...(imessageBoost ? { forceGrok: true } : {}),
     },
   };

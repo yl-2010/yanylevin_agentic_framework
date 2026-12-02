@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   FRIEND_HOURLY_LIMIT,
-  GROK_HOURLY,
   GUEST_COMPOSER_SPEC,
   GUEST_FRIEND_COMPOSER_SPEC,
   GUEST_GROK_SPEC,
@@ -27,6 +26,7 @@ import {
   hourKey,
   isFriendGuest,
   isUncappedGuest,
+  isUnlimitedComposerGuest,
   knownGuestSlug,
   hourlyLimitForSlug,
   phonesMatch,
@@ -314,70 +314,46 @@ describe("guest-agent limits", () => {
     }
   });
 
-  it("gives Example Friend and Example Neighbor Grok for half the hourly cap", async () => {
+  it("gives Example Friend and Example Neighbor unlimited Composer on @agent and does not spend a Grok turn", async () => {
     const dir = await mkdtemp(join(tmpdir(), "guest-limit-"));
     const statePath = join(dir, "limits.json");
-    const cap = GROK_HOURLY["example-friend"];
-    assert.equal(cap, FRIEND_HOURLY_LIMIT / 2);
-    /** @type {boolean[]} */
-    const grok = [];
-    for (let i = 0; i < cap + 1; i += 1) {
-      const slot = await takeGuestSlot({
-        platform: "teams",
-        personKey: "example-friend",
-        slug: "example-friend",
-        now: FIVE_PM,
-        statePath,
-      });
-      grok.push(slot.useGrok);
-    }
-    assert.deepEqual(
-      grok,
-      Array.from({ length: cap }, () => true).concat(false)
-    );
-    const nextHour = await takeGuestSlot({
-      platform: "teams",
-      personKey: "example-friend",
-      slug: "example-friend",
-      now: SIX_PM,
-      statePath,
-    });
-    assert.equal(nextHour.useGrok, true);
-    assert.equal(GROK_HOURLY["example-neighbor"], FRIEND_HOURLY_LIMIT / 2);
-    assert.equal(GUEST_GROK_SPEC.id, "grok-4.7");
-    assert.equal(
-      GUEST_GROK_SPEC.params.find((p) => p.id === "fast")?.value,
-      "false"
-    );
-    assert.equal(GUEST_COMPOSER_SPEC.id, "composer-2.5");
-    assert.equal(GUEST_COMPOSER_SPEC.params[0].value, "false");
-    assert.equal(GUEST_FRIEND_COMPOSER_SPEC.params[0].value, "false");
-  });
-
-  it("gives Example Friend and Example Neighbor 20 turns per clock hour", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "guest-limit-"));
-    const statePath = join(dir, "limits.json");
-    assert.equal(FRIEND_HOURLY_LIMIT, 20);
+    assert.equal(isUnlimitedComposerGuest("example-friend"), true);
+    assert.equal(isUnlimitedComposerGuest("example-neighbor"), true);
+    assert.equal(isUnlimitedComposerGuest("id:jeffery xu"), true);
+    assert.equal(isUnlimitedComposerGuest("id:everette deng"), true);
     for (const slug of ["example-friend", "example-neighbor"]) {
-      for (let i = 0; i < FRIEND_HOURLY_LIMIT; i += 1) {
+      for (let i = 0; i < FRIEND_HOURLY_LIMIT + 5; i += 1) {
         const slot = await takeGuestSlot({
-          platform: "imessage",
+          platform: "teams",
           personKey: slug,
           slug,
           now: FIVE_PM,
           statePath,
         });
         assert.equal(slot.overHourly, false);
+        assert.equal(slot.useGrok, false);
       }
-      const blocked = await takeGuestSlot({
-        platform: "imessage",
-        personKey: slug,
-        slug,
-        now: FIVE_PM,
-        statePath,
-      });
-      assert.equal(blocked.overHourly, true);
     }
+    const named = await takeGuestSlot({
+      platform: "teams",
+      personKey: "id:everette deng",
+      slug: "",
+      now: FIVE_PM,
+      statePath,
+    });
+    assert.equal(named.overHourly, false);
+    assert.equal(named.useGrok, false);
+    const grok = await takeGuestSlot({
+      platform: "imessage",
+      personKey: "example-friend",
+      slug: "example-friend",
+      now: FIVE_PM,
+      statePath,
+      agentg: true,
+    });
+    assert.equal(grok.overHourly, false);
+    assert.equal(grok.overDaily, false);
+    assert.equal(grok.useGrok, true);
   });
 
   it("keeps Fast off on Grok and Composer for the three friends", () => {
@@ -558,10 +534,10 @@ describe("evaluateGuestMention", () => {
     }
   });
 
-  it("uses Composer for Example Friend after half the hourly Grok cap", async () => {
+  it("keeps Example Friend and Example Neighbor on Composer with no cap, and @agentg on Grok", async () => {
     const dir = await mkdtemp(join(tmpdir(), "guest-eval-"));
     const statePath = join(dir, "limits.json");
-    const base = {
+    const jeffery = {
       platform: "imessage",
       message: {
         fromMe: false,
@@ -573,12 +549,42 @@ describe("evaluateGuestMention", () => {
       now: FIVE_PM,
       statePath,
     };
-    for (let i = 0; i < GROK_HOURLY["example-friend"]; i += 1) {
-      assert.equal((await evaluateGuestMention(base)).caller.model.id, "grok-4.7");
+    for (let i = 0; i < FRIEND_HOURLY_LIMIT + 3; i += 1) {
+      const decision = await evaluateGuestMention(jeffery);
+      assert.equal(decision.action, "start");
+      assert.equal(decision.caller.slug, "example-friend");
+      assert.equal(decision.caller.model.id, "composer-2.5");
+      assert.equal(decision.caller.model.params[0].value, "false");
     }
-    const composer = await evaluateGuestMention(base);
-    assert.equal(composer.caller.model.id, "composer-2.5");
-    assert.equal(composer.caller.model.params[0].value, "false");
+    const grok = await evaluateGuestMention({
+      ...jeffery,
+      message: { ...jeffery.message, text: "@agentg hi" },
+    });
+    assert.equal(grok.action, "start");
+    assert.equal(grok.caller.model.id, "grok-4.7");
+    assert.equal(grok.caller.forceGrok, true);
+
+    const everette = {
+      platform: "teams",
+      message: {
+        fromMe: false,
+        from: "Example Neighbor",
+        fromEmail: "",
+        chat: "Example Neighbor",
+        chatId: "19:everette",
+        chatType: "oneOnOne",
+        text: "@agent hi",
+      },
+      people: [],
+      now: FIVE_PM,
+      statePath,
+    };
+    for (let i = 0; i < HOURLY_LIMIT + 3; i += 1) {
+      const decision = await evaluateGuestMention(everette);
+      assert.equal(decision.action, "start");
+      assert.equal(decision.caller.slug, "example-neighbor");
+      assert.equal(decision.caller.model.id, "composer-2.5");
+    }
   });
 
   it("keeps Fast off for Example Friend even without a people-card slug", async () => {
@@ -808,7 +814,7 @@ describe("evaluateGuestMention", () => {
       "Sam Classmate",
     ]);
 
-    const groupExample Friend = await evaluateGuestMention({
+    const groupFriend = await evaluateGuestMention({
       platform: "teams",
       message: {
         fromMe: false,
@@ -821,10 +827,10 @@ describe("evaluateGuestMention", () => {
       now: FIVE_PM,
       statePath,
     });
-    assert.equal(groupExample Friend.action, "start");
-    assert.equal(groupExample Friend.caller.slug, "example-friend");
+    assert.equal(groupFriend.action, "start");
+    assert.equal(groupFriend.caller.slug, "example-friend");
 
-    const groupExample Neighbor = await evaluateGuestMention({
+    const groupNeighbor = await evaluateGuestMention({
       platform: "teams",
       message: {
         fromMe: false,
@@ -838,8 +844,8 @@ describe("evaluateGuestMention", () => {
       now: FIVE_PM,
       statePath,
     });
-    assert.equal(groupExample Neighbor.action, "start");
-    assert.equal(groupExample Neighbor.caller.slug, "example-neighbor");
+    assert.equal(groupNeighbor.action, "start");
+    assert.equal(groupNeighbor.caller.slug, "example-neighbor");
   });
 
   it("leaves iMessage Class of 2028 groups alone and does not burn Teams quota on ignores", async () => {
