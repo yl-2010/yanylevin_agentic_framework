@@ -499,6 +499,43 @@ export function sanitizeChatVisibility(raw) {
 }
 
 /**
+ * Write-tab list. Missing or unknown means the file was never split.
+ * @param {unknown} raw
+ * @returns {'showing'|'hidden'|''}
+ */
+export function sanitizeWriteVisibility(raw) {
+  const s = String(raw ?? "")
+    .trim()
+    .toLowerCase();
+  if (s === "hidden" || s === "showing") return s;
+  return "";
+}
+
+/**
+ * Chat tab history. `visibility` is that list.
+ * @param {{ visibility?: string }|null|undefined} row
+ */
+export function chatShownInMain(row) {
+  return sanitizeChatVisibility(row?.visibility) !== "hidden";
+}
+
+/**
+ * Write tab history. An explicit writeVisibility wins.
+ * An old file with no writeVisibility line stays on the old rule:
+ * origin write, and not hidden.
+ * @param {{ visibility?: string, writeVisibility?: string, origin?: string }|null|undefined} row
+ */
+export function chatShownInWrite(row) {
+  const write = sanitizeWriteVisibility(row?.writeVisibility);
+  if (write === "hidden") return false;
+  if (write === "showing") return true;
+  return (
+    sanitizeChatOrigin(row?.origin) === "write" &&
+    sanitizeChatVisibility(row?.visibility) !== "hidden"
+  );
+}
+
+/**
  * iMessage/Teams @agent threads. Missing or unknown values are permanent.
  * @param {unknown} raw
  * @returns {boolean}
@@ -765,6 +802,7 @@ export function chatHistoryIsEphemeralHidden(row, now = new Date(), workingIds) 
  *   updatedAt?: string,
  *   title?: string,
  *   visibility?: string,
+ *   writeVisibility?: string,
  *   ephemeral?: boolean,
  *   role?: string,
  *   cursorAgent?: string,
@@ -785,6 +823,7 @@ export function formatChatHistoryMarkdown(opts) {
   );
   const title = sanitizeChatTitle(opts?.title);
   const visibility = sanitizeChatVisibility(opts?.visibility);
+  const writeVisibility = sanitizeWriteVisibility(opts?.writeVisibility);
   const ephemeral = sanitizeChatEphemeral(opts?.ephemeral);
   /** @type {string[]} */
   const lines = [
@@ -806,6 +845,7 @@ export function formatChatHistoryMarkdown(opts) {
   if (writePage) lines.push(`writePage: ${writePage}`);
   if (writeBatch) lines.push(`writeBatch: ${writeBatch}`);
   lines.push(`visibility: ${visibility}`);
+  if (writeVisibility) lines.push(`writeVisibility: ${writeVisibility}`);
   if (ephemeral) {
     lines.push("ephemeral: true");
     const ephemeralAt = sanitizeChatEphemeralAt(opts?.ephemeralAt);
@@ -872,6 +912,7 @@ export function formatChatHistoryMarkdown(opts) {
  *   updated: string,
  *   title: string,
  *   visibility: 'showing'|'hidden',
+ *   writeVisibility: ''|'showing'|'hidden',
  *   ephemeral: boolean,
  *   ephemeralAt: string,
  *   preview: string,
@@ -924,6 +965,7 @@ export function parseChatHistoryMeta(markdown) {
     updated: field("updated"),
     title: sanitizeChatTitle(titleMatch ? titleMatch[1] : ""),
     visibility: sanitizeChatVisibility(field("visibility")),
+    writeVisibility: sanitizeWriteVisibility(field("writeVisibility")),
     ephemeral: sanitizeChatEphemeral(field("ephemeral")),
     ephemeralAt: sanitizeChatEphemeralAt(field("ephemeralAt")),
     workspace: normalizeJypeWorkspace(field("workspace")),
@@ -1012,7 +1054,7 @@ export function formatChatHistoryHint(opts) {
   const lines = [
     "Past Personal Agent chats (text kept forever; the UI lists showing threads and can reopen them):",
     `Folder: ${dir}/  — Grep/Read when earlier chats could matter (callbacks, last time, decisions, unfinished work). Do not recap unprompted. Do not read another user's .chat-history/. Chat uploads stay in .chat-uploads for that thread.`,
-    "To hide a thread from the iOS/web chat history list, set visibility: hidden in that file header (add the line after title: or updated: if missing). Do not delete the file. Default is showing.",
+    "Chat tab history is visibility. Write history is writeVisibility. Set visibility: hidden to drop a thread from the Chat tab only, or writeVisibility: hidden to drop it from Write only. Leave the other line alone. A missing writeVisibility line is an old file: leave it listed where it is listed today. Do not delete the file.",
   ];
   if (current) {
     lines.push(`This thread file: ${dir}/${current}.md`);
@@ -1294,6 +1336,7 @@ export function applyChatWorkingStatus(chats, workingIds) {
  *   root?: string,
  *   title?: string,
  *   visibility?: string,
+ *   writeVisibility?: string,
  *   ephemeral?: boolean,
  *   markRead?: boolean,
  * }} opts
@@ -1314,6 +1357,8 @@ export async function persistChatHistory(opts) {
   let visibility = requestedVisibility
     ? sanitizeChatVisibility(requestedVisibility)
     : "";
+  /** @type {'showing'|'hidden'|''|null} */
+  let writeVisibility = null;
   let ephemeral = null;
   if (
     opts &&
@@ -1338,6 +1383,9 @@ export async function persistChatHistory(opts) {
   let mailScope = provided("mailScope") ? sanitizeMailScope(opts.mailScope) : null;
   let modelLock = provided("modelLock") ? sanitizeModelLock(opts.modelLock) : null;
   let origin = provided("origin") ? sanitizeChatOrigin(opts.origin) : null;
+  if (provided("writeVisibility")) {
+    writeVisibility = sanitizeWriteVisibility(opts.writeVisibility);
+  }
   let writePage = provided("writePage") ? sanitizeWriteId(opts.writePage) : null;
   let writeBatch = provided("writeBatch") ? sanitizeWriteId(opts.writeBatch) : null;
   let orchestratorKey = provided("orchestratorKey")
@@ -1355,6 +1403,7 @@ export async function persistChatHistory(opts) {
     previousUpdated = meta.updated;
     if (!title) title = meta.title;
     if (!visibility) visibility = meta.visibility;
+    if (writeVisibility == null) writeVisibility = meta.writeVisibility;
     if (ephemeral == null) ephemeral = meta.ephemeral;
     keepEphemeralAt = meta.ephemeralAt || "";
     if (!starter) starter = meta.starter;
@@ -1382,6 +1431,13 @@ export async function persistChatHistory(opts) {
   if (mailScope == null) mailScope = "";
   if (modelLock == null) modelLock = "";
   if (origin == null) origin = "";
+  if (writeVisibility == null) writeVisibility = "";
+  if (isNew) {
+    if (!visibility) visibility = origin === "write" ? "hidden" : "showing";
+    if (!writeVisibility) {
+      writeVisibility = origin === "write" ? "showing" : "hidden";
+    }
+  }
   if (writePage == null) writePage = "";
   if (writeBatch == null) writeBatch = "";
   if (orchestratorKey == null) orchestratorKey = "";
@@ -1446,6 +1502,7 @@ export async function persistChatHistory(opts) {
     updatedAt,
     title,
     visibility: visibility || "showing",
+    writeVisibility,
     ephemeral: Boolean(ephemeral),
     ephemeralAt,
     workspace: opts?.workspace,
@@ -1580,10 +1637,32 @@ export async function reapplyChatTitleStarters(rows, root) {
 }
 
 /**
+ * @param {string} text
+ * @param {string} key
+ * @param {string} value
+ */
+function upsertHeaderLine(text, key, value) {
+  const line = `${key}: ${value}`;
+  const re = new RegExp(`^${key}:\\s+.*$`, "m");
+  if (re.test(text)) return text.replace(re, line);
+  if (key === "writeVisibility" && /^visibility:\s+/m.test(text)) {
+    return text.replace(/^(visibility:\s+.*)$/m, `$1\n${line}`);
+  }
+  if (/^title:\s+/m.test(text)) {
+    return text.replace(/^(title:\s+.+)$/m, `$1\n${line}`);
+  }
+  return text.replace(/^(updated:\s+\S+)\s*$/m, `$1\n${line}`);
+}
+
+/**
+ * list main updates visibility. list write updates writeVisibility.
+ * Hiding a Chat-tab row on an old Write file pins writeVisibility showing
+ * first, so that hide does not also drop the Write list.
  * @param {{
  *   email: string,
  *   sessionId: string,
  *   visibility: string,
+ *   list?: 'main'|'write',
  *   root?: string,
  * }} opts
  * @returns {Promise<'showing'|'hidden'|null>}
@@ -1595,7 +1674,8 @@ export async function patchChatHistoryVisibility(opts) {
     .trim()
     .toLowerCase();
   if (requested !== "hidden" && requested !== "showing") return null;
-  const visibility = sanitizeChatVisibility(requested);
+  const visibility = requested === "hidden" ? "hidden" : "showing";
+  const list = opts?.list === "write" ? "write" : "main";
   const rel = chatHistoryFileRel(email, sessionId, opts?.workspace);
   if (!email || !sessionId || !rel) return null;
   const abs = absChatFile(email, rel, opts?.workspace, opts?.root);
@@ -1608,13 +1688,19 @@ export async function patchChatHistoryVisibility(opts) {
     }
     throw err;
   }
-  let next;
-  if (/^visibility:\s+/m.test(text)) {
-    next = text.replace(/^visibility:\s+.*$/m, `visibility: ${visibility}`);
-  } else if (/^title:\s+/m.test(text)) {
-    next = text.replace(/^(title:\s+.+)$/m, `$1\nvisibility: ${visibility}`);
+  const meta = parseChatHistoryMeta(text);
+  let next = text;
+  if (list === "write") {
+    next = upsertHeaderLine(next, "writeVisibility", visibility);
   } else {
-    next = text.replace(/^(updated:\s+\S+)\s*$/m, `$1\nvisibility: ${visibility}`);
+    const writeShownNow =
+      !sanitizeWriteVisibility(meta.writeVisibility) &&
+      meta.origin === "write" &&
+      meta.visibility !== "hidden";
+    if (writeShownNow && visibility === "hidden") {
+      next = upsertHeaderLine(next, "writeVisibility", "showing");
+    }
+    next = upsertHeaderLine(next, "visibility", visibility);
   }
   if (next === text) return visibility;
   await writeFile(abs, next, "utf8");
@@ -1779,6 +1865,7 @@ export async function loadChatHistory(opts) {
     sessionId,
     title: meta.title,
     visibility: meta.visibility,
+    writeVisibility: meta.writeVisibility,
     ephemeral: meta.ephemeral,
     started: meta.started,
     updated: meta.updated,
@@ -2003,6 +2090,7 @@ async function readChatHistoryRows(opts) {
         sessionId: file.sessionId,
         title: meta.title,
         visibility: meta.visibility,
+        writeVisibility: meta.writeVisibility || "",
         ephemeral: meta.ephemeral,
         ephemeralAt: meta.ephemeralAt || "",
         updated: meta.updated || new Date(file.mtimeMs).toISOString(),
@@ -2133,10 +2221,10 @@ export async function listChatHistory(opts) {
     opts?.workingIds instanceof Set
       ? opts.workingIds
       : new Set(opts?.workingIds || []);
+  const wantWrite = originFilter === "write";
   return rows
-    .filter((row) => row.visibility !== "hidden")
+    .filter((row) => (wantWrite ? chatShownInWrite(row) : chatShownInMain(row)))
     .filter((row) => !chatHistoryIsEphemeralHidden(row, now, workingIds))
-    .filter((row) => !originFilter || row.origin === originFilter)
     .slice(0, limit)
     .map((row) => {
       /** @type {Record<string, unknown>} */

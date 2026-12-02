@@ -1597,7 +1597,8 @@ describe("write chat headers", () => {
       assert.match(text, new RegExp(`^writePage: ${pageId}$`, "m"));
       assert.match(text, new RegExp(`^writeBatch: ${batchId}$`, "m"));
       assert.match(text, /^modelLock: grok-fast$/m);
-      assert.match(text, /^visibility: showing$/m);
+      assert.match(text, /^visibility: hidden$/m);
+      assert.match(text, /^writeVisibility: showing$/m);
       assert.doesNotMatch(text, /^workspace:/m);
 
       await persistChatHistory({
@@ -1614,7 +1615,8 @@ describe("write chat headers", () => {
       assert.equal(kept?.writePage, pageId);
       assert.equal(kept?.writeBatch, batchId);
       assert.equal(kept?.modelLock, "grok-fast");
-      assert.equal(kept?.visibility, "showing");
+      assert.equal(kept?.visibility, "hidden");
+      assert.equal(kept?.writeVisibility, "showing");
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -1649,14 +1651,161 @@ describe("write chat headers", () => {
       assert.equal(filtered[0].writeBatch, batchId);
       const all = await listChatHistory({ root, email: EMAIL });
       assert.deepEqual(
-        all.map((row) => row.sessionId).sort(),
-        [homeId, writeId].sort()
+        all.map((row) => row.sessionId),
+        [homeId]
       );
       const home = all.find((row) => row.sessionId === homeId);
       assert.equal(home.origin, undefined);
       assert.equal(home.writePage, undefined);
       const ignored = await listChatHistory({ root, email: EMAIL, origin: "nope" });
-      assert.equal(ignored.length, 2);
+      assert.deepEqual(
+        ignored.map((row) => row.sessionId),
+        [homeId]
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("splits Chat tab and Write visibility, and leaves an old file where it is listed today", async () => {
+    const root = await mkdtemp(join(tmpdir(), "home-chat-split-"));
+    const oldWrite = "old-write-0000001-4000-8000-000000000001";
+    const oldHome = "old-home-00000001-4000-8000-000000000001";
+    const shownHome = "show-home-0000001-4000-8000-000000000001";
+    try {
+      const oldWriteMd = formatChatHistoryMarkdown({
+        email: EMAIL,
+        sessionId: oldWrite,
+        origin: "write",
+        visibility: "showing",
+        title: "Old torque",
+        messages: [{ role: "user", content: "old write", at: "2026-11-01T18:00:00.000Z" }],
+      });
+      const oldHomeMd = formatChatHistoryMarkdown({
+        email: EMAIL,
+        sessionId: oldHome,
+        visibility: "showing",
+        title: "Old calc",
+        messages: [{ role: "user", content: "old home", at: "2026-11-01T17:00:00.000Z" }],
+      });
+      assert.doesNotMatch(oldWriteMd, /^writeVisibility:/m);
+      assert.doesNotMatch(oldHomeMd, /^writeVisibility:/m);
+      const dir = join(root, chatHistoryDirRel(EMAIL));
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, `${oldWrite}.md`), oldWriteMd);
+      await writeFile(join(dir, `${oldHome}.md`), oldHomeMd);
+
+      await persistChatHistory({
+        root,
+        email: EMAIL,
+        sessionId: writeId,
+        origin: "write",
+        messages: [{ role: "user", content: "new write", at: "2026-11-30T18:00:00.000Z" }],
+      });
+      await persistChatHistory({
+        root,
+        email: EMAIL,
+        sessionId: homeId,
+        messages: [{ role: "user", content: "new home", at: "2026-11-30T17:00:00.000Z" }],
+      });
+
+      const main = async () => listChatHistory({ root, email: EMAIL });
+      const write = async () => listChatHistory({ root, email: EMAIL, origin: "write" });
+      const ids = (rows) => rows.map((row) => row.sessionId).sort();
+      assert.deepEqual(ids(await main()), [oldHome, oldWrite, homeId].sort());
+      assert.deepEqual(ids(await write()), [oldWrite, writeId].sort());
+
+      assert.equal(
+        await patchChatHistoryVisibility({
+          root,
+          email: EMAIL,
+          sessionId: writeId,
+          list: "main",
+          visibility: "showing",
+        }),
+        "showing"
+      );
+      assert.deepEqual(ids(await main()), [oldHome, oldWrite, homeId, writeId].sort());
+      assert.deepEqual(ids(await write()), [oldWrite, writeId].sort());
+
+      await persistChatHistory({
+        root,
+        email: EMAIL,
+        sessionId: writeId,
+        messages: [
+          { role: "user", content: "new write", at: "2026-11-30T18:00:00.000Z" },
+          { role: "assistant", content: "kept on the Chat tab", at: "2026-11-30T18:02:00.000Z" },
+        ],
+      });
+      const stuck = await loadChatHistory({ root, email: EMAIL, sessionId: writeId });
+      assert.equal(stuck?.visibility, "showing");
+      assert.equal(stuck?.writeVisibility, "showing");
+      assert.ok(ids(await main()).includes(writeId));
+
+      assert.equal(
+        await patchChatHistoryVisibility({
+          root,
+          email: EMAIL,
+          sessionId: writeId,
+          list: "write",
+          visibility: "hidden",
+        }),
+        "hidden"
+      );
+      assert.ok(ids(await main()).includes(writeId));
+      assert.equal(ids(await write()).includes(writeId), false);
+
+      assert.equal(
+        await patchChatHistoryVisibility({
+          root,
+          email: EMAIL,
+          sessionId: homeId,
+          list: "write",
+          visibility: "showing",
+        }),
+        "showing"
+      );
+      assert.ok(ids(await write()).includes(homeId));
+      assert.ok(ids(await main()).includes(homeId));
+      assert.equal(
+        await patchChatHistoryVisibility({
+          root,
+          email: EMAIL,
+          sessionId: homeId,
+          visibility: "hidden",
+        }),
+        "hidden"
+      );
+      assert.equal(ids(await main()).includes(homeId), false);
+      assert.ok(ids(await write()).includes(homeId));
+
+      assert.equal(
+        await patchChatHistoryVisibility({
+          root,
+          email: EMAIL,
+          sessionId: oldWrite,
+          visibility: "hidden",
+        }),
+        "hidden"
+      );
+      const pinned = await loadChatHistory({ root, email: EMAIL, sessionId: oldWrite });
+      assert.equal(pinned?.visibility, "hidden");
+      assert.equal(pinned?.writeVisibility, "showing");
+      assert.equal(ids(await main()).includes(oldWrite), false);
+      assert.ok(ids(await write()).includes(oldWrite));
+
+      await persistChatHistory({
+        root,
+        email: EMAIL,
+        sessionId: shownHome,
+        messages: [{ role: "user", content: "plain", at: "2026-11-30T16:00:00.000Z" }],
+      });
+      const plain = await loadChatHistory({ root, email: EMAIL, sessionId: shownHome });
+      assert.equal(plain?.visibility, "showing");
+      assert.equal(plain?.writeVisibility, "hidden");
+      assert.equal(ids(await write()).includes(shownHome), false);
+      assert.ok(ids(await main()).includes(oldHome));
+      assert.equal(ids(await write()).includes(oldHome), false);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

@@ -1312,13 +1312,18 @@ function hideChatSoonTool(sid, session) {
 }
 
 /**
- * Immediate hide. Same visibility flag the Chat and Write lists already filter.
+ * Show or hide one list. The other list stays as it is.
  * @param {Session} session
  * @param {string} sid
  * @param {unknown} [targetId]
+ * @param {unknown} list
+ * @param {unknown} visibility
  */
-export async function hideChatNow(session, sid, targetId) {
+export async function setChatListVisibility(session, sid, targetId, list, visibility) {
   if (sessionWorkspace(session) === "jype") return "jype chats stay listed";
+  const which = list === "write" ? "write" : list === "main" ? "main" : "";
+  const state = visibility === "hidden" || visibility === "showing" ? visibility : "";
+  if (!which || !state) return "invalid list";
   const target = sanitizeSessionId(targetId || "") || sanitizeSessionId(sid);
   if (!target) return "thread not found";
   const workspace = chatFileWorkspace(session.workspace);
@@ -1334,7 +1339,8 @@ export async function hideChatNow(session, sid, targetId) {
     sessionId: target,
     workspace,
     root: session.historyRoot,
-    visibility: "hidden",
+    list: which,
+    visibility: state,
   });
   if (!patched) return "thread not found";
   notifyHomeClients(session.email, "change", {
@@ -1342,7 +1348,17 @@ export async function hideChatNow(session, sid, targetId) {
     sessionId: target,
     status: "idle",
   });
-  return "hidden";
+  return patched;
+}
+
+/**
+ * Hide from the Write list only. The Chat tab list stays as it is.
+ * @param {Session} session
+ * @param {string} sid
+ * @param {unknown} [targetId]
+ */
+export async function hideChatNow(session, sid, targetId) {
+  return setChatListVisibility(session, sid, targetId, "write", "hidden");
 }
 
 /**
@@ -1353,7 +1369,7 @@ function hideChatTool(sid, session) {
   return {
     hide_chat: {
       description:
-        "Hide a thread from the Chat tab history and the Write history right now. Omit sessionId for this thread. Sets visibility: hidden, the same flag both lists use. Use this when asked to hide a chat. Not the 10-minute hide.",
+        "Hide a thread from the Write history right now. Omit sessionId for this thread. Sets writeVisibility: hidden and leaves the Chat tab list alone. Use this when asked to hide a chat in Write. Not the 10-minute hide.",
       inputSchema: {
         type: "object",
         properties: {
@@ -1366,6 +1382,42 @@ function hideChatTool(sid, session) {
       async execute({ sessionId } = {}) {
         if (!sessions.has(sid) || sessions.get(sid) !== session) return "session gone";
         return hideChatNow(session, sid, sessionId);
+      },
+    },
+  };
+}
+
+/**
+ * @param {string} sid
+ * @param {Session} session
+ */
+function setChatListTool(sid, session) {
+  return {
+    set_chat_list: {
+      description:
+        "Show or hide a thread in one history list. list main is the Chat tab. list write is the Write tab. The other list stays as it is. Omit sessionId for this thread. A new Write chat starts hidden from the Chat tab. A chat started outside Write starts hidden from the Write list. showing puts it on that list too, and it sticks.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          list: {
+            type: "string",
+            enum: ["main", "write"],
+            description: "main is the Chat tab history. write is the Write tab history.",
+          },
+          visibility: {
+            type: "string",
+            enum: ["showing", "hidden"],
+          },
+          sessionId: {
+            type: "string",
+            description: "Another thread. Omit to change this thread.",
+          },
+        },
+        required: ["list", "visibility"],
+      },
+      async execute({ list, visibility, sessionId } = {}) {
+        if (!sessions.has(sid) || sessions.get(sid) !== session) return "session gone";
+        return setChatListVisibility(session, sid, sessionId, list, visibility);
       },
     },
   };
@@ -2259,6 +2311,7 @@ function sessionCustomTools(sid, session) {
     ...gradeWatchTools(sid, session),
     ...openHomePageTool(sid, session),
     ...hideChatSoonTool(sid, session),
+    ...setChatListTool(sid, session),
     ...(sessionMayUseBrowser(session) ? browserCustomTools(session) : {}),
     ...(session.origin === "write" ? writeCanvasTools(sid, session) : {}),
     ...(session.origin === "write" ? hideChatTool(sid, session) : {}),
@@ -3380,7 +3433,7 @@ export function systemPrompt(email, opts = {}) {
     ...(isWrite
       ? [
           "",
-          `Write notebook turn. Always Read ${PERSONAL_SKILL_PATHS.write} before you look at the page or change it. That file is the rule for this chat. The default answer is a normal chat message. Do not put that answer on the page. Mark the page only when Yan asked you to write or draw there, or when a mark on his existing work shows something the chat cannot, such as circling or highlighting the step that is wrong. AP study revisions are the exception and go on the page. Do not ask Yan to confirm an edit. When he asks to hide this chat, or another chat, call hide_chat. That sets the same hidden flag the Chat tab uses. Do not call hide_chat_soon for that.`,
+          `Write notebook turn. Always Read ${PERSONAL_SKILL_PATHS.write} before you look at the page or change it. That file is the rule for this chat. The default answer is a normal chat message. Do not put that answer on the page. Mark the page only when Yan asked you to write or draw there, or when a mark on his existing work shows something the chat cannot, such as circling or highlighting the step that is wrong. AP study revisions are the exception and go on the page. Do not ask Yan to confirm an edit. When he asks to hide this chat, or another chat, from the Write history, call hide_chat. That leaves the Chat tab list alone. Do not call hide_chat_soon for that. To also show a Write chat in the Chat tab, or a normal chat in the Write history, call set_chat_list.`,
         ]
       : []),
   ].join("\n");

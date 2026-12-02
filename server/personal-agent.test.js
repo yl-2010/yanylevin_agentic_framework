@@ -84,6 +84,7 @@ import {
   discardAgentSessionForTests,
   persistSessionHistoryForTests,
   hideChatNow,
+  setChatListVisibility,
 } from "./personal-agent.js";
 import {
   listChatHistory,
@@ -449,6 +450,8 @@ describe("Personal Agent system prompt", () => {
       assert.match(prompt, /Do not ask Yan to confirm an edit/);
       assert.match(prompt, /call hide_chat/);
       assert.match(prompt, /Do not call hide_chat_soon for that/);
+      assert.match(prompt, /call set_chat_list/);
+      assert.doesNotMatch(prompt, /A chat started here stays out of Write/);
     }
     assert.doesNotMatch(systemPrompt(YAN), /write-notebooks/);
     assert.doesNotMatch(systemPrompt(YAN, { workspace: "jype" }), /write-notebooks/);
@@ -2380,7 +2383,8 @@ describe("write sessions", () => {
       assert.equal(meta.writePage, pageId);
       assert.equal(meta.writeBatch, batchId);
       assert.equal(meta.modelLock, "grok-fast");
-      assert.equal(meta.visibility, "showing");
+      assert.equal(meta.visibility, "hidden");
+      assert.equal(meta.writeVisibility, "showing");
       assert.equal(meta.workspace, "");
     } finally {
       discardAgentSessionForTests(sid);
@@ -2388,7 +2392,7 @@ describe("write sessions", () => {
     }
   });
 
-  it("keeps a hidden Write chat hidden on the next save and off both history lists", async () => {
+  it("keeps a new Write chat off the Chat tab and on the Write list after the next save", async () => {
     const root = await mkdtemp(join(tmpdir(), "write-session-hide-"));
     const sid = "write-hide-00000000-4000-8000-000000000001";
     const shownId = "write-show-00000000-4000-8000-000000000001";
@@ -2424,6 +2428,7 @@ describe("write sessions", () => {
       );
       const meta = parseChatHistoryMeta(text);
       assert.equal(meta.visibility, "hidden");
+      assert.equal(meta.writeVisibility, "showing");
       assert.equal(meta.origin, "write");
       assert.match(text, /## Assistant/);
       assert.match(text, /Hidden/);
@@ -2436,12 +2441,12 @@ describe("write sessions", () => {
       });
       const writeList = await listAgentChats(YAN, { origin: "write", root });
       const all = await listAgentChats(YAN, { root });
-      assert.equal(writeList.chats.some((row) => row.sessionId === sid), false);
+      assert.equal(writeList.chats.some((row) => row.sessionId === sid), true);
       assert.equal(all.chats.some((row) => row.sessionId === sid), false);
       assert.equal(writeList.chats.some((row) => row.sessionId === shownId), true);
-      assert.equal(all.chats.some((row) => row.sessionId === shownId), true);
+      assert.equal(all.chats.some((row) => row.sessionId === shownId), false);
       const kept = await listChatHistory({ root, email: YAN, origin: "write" });
-      assert.equal(kept.some((row) => row.sessionId === sid), false);
+      assert.equal(kept.some((row) => row.sessionId === sid), true);
     } finally {
       discardAgentSessionForTests(sid);
       await rm(root, { recursive: true, force: true });
@@ -2451,6 +2456,8 @@ describe("write sessions", () => {
   it("gives a Write chat hide_chat and keeps that hide after the next save", async () => {
     assert.equal(sessionToolNames({ email: YAN, origin: "write" }).includes("hide_chat"), true);
     assert.equal(sessionToolNames({ email: YAN }).includes("hide_chat"), false);
+    assert.equal(sessionToolNames({ email: YAN, origin: "write" }).includes("set_chat_list"), true);
+    assert.equal(sessionToolNames({ email: YAN }).includes("set_chat_list"), true);
     const root = await mkdtemp(join(tmpdir(), "write-hide-tool-"));
     const sid = "write-tool-00000000-4000-8000-000000000001";
     const session = {
@@ -2477,11 +2484,27 @@ describe("write sessions", () => {
         "utf8"
       );
       assert.equal(parseChatHistoryMeta(text).visibility, "hidden");
+      assert.equal(parseChatHistoryMeta(text).writeVisibility, "hidden");
       assert.equal(parseChatHistoryMeta(text).origin, "write");
       const writeList = await listAgentChats(YAN, { origin: "write", root });
       const all = await listAgentChats(YAN, { root });
       assert.equal(writeList.chats.some((row) => row.sessionId === sid), false);
       assert.equal(all.chats.some((row) => row.sessionId === sid), false);
+      assert.equal(
+        await setChatListVisibility(session, sid, "", "main", "showing"),
+        "showing"
+      );
+      const shownMain = await listAgentChats(YAN, { root });
+      const stillWrite = await listAgentChats(YAN, { origin: "write", root });
+      assert.equal(shownMain.chats.some((row) => row.sessionId === sid), true);
+      assert.equal(stillWrite.chats.some((row) => row.sessionId === sid), false);
+      session.messages.push(stampMessage("assistant", "Still hidden in Write", null));
+      await persistSessionHistoryForTests(sid, { root });
+      const stuck = parseChatHistoryMeta(
+        await readFile(join(root, "home", YAN, ".chat-history", `${sid}.md`), "utf8")
+      );
+      assert.equal(stuck.visibility, "showing");
+      assert.equal(stuck.writeVisibility, "hidden");
     } finally {
       discardAgentSessionForTests(sid);
       await rm(root, { recursive: true, force: true });
@@ -2522,8 +2545,8 @@ describe("write sessions", () => {
       assert.equal(filtered.sessionId, null);
       const all = await listAgentChats(YAN, { root });
       assert.deepEqual(
-        all.chats.map((row) => row.sessionId).sort(),
-        [homeId, writeId].sort()
+        all.chats.map((row) => row.sessionId),
+        [homeId]
       );
       assert.equal(all.sessionId, web.sessionId);
       assert.equal(all.origin, undefined);
