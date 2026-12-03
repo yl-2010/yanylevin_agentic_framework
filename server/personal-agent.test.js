@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { access, mkdtemp, readFile, rm } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,6 +24,7 @@ import {
   voiceHardAgents,
   EMPTY_TURN_REPLY,
   guestTurnModelSpec,
+  scheduledAgentModelSpec,
   mentionRunUsesGrok,
   normalizeAttachments,
   formatLiveContextBlock,
@@ -50,6 +51,9 @@ import {
   claimChannelDelivery,
   handOffOwedChannel,
   orchestratorMentionUnrouted,
+  channelTurnNeedsResume,
+  findUnansweredChannelWorkers,
+  UNANSWERED_CHANNEL_MAX_AGE_MS,
   INTERRUPT_NOTE,
   systemPrompt,
   formatVisibleTranscript,
@@ -266,6 +270,32 @@ describe("Personal Agent models", () => {
     assert.equal(grok.id, "grok-4.7");
   });
 
+  it("keeps Alex player watches on Composer", () => {
+    const higgins = scheduledAgentModelSpec({
+      person: "Alex",
+      prompt: "Check Tee Higgins injury and ESPN projection.",
+      modelLock: "grok",
+    });
+    assert.equal(higgins.id, "composer-2.5");
+    assert.equal(higgins.params.find((p) => p.id === "fast")?.value, "false");
+    const watson = scheduledAgentModelSpec({
+      person: "Alex",
+      prompt: "Check Christian Watson concussion protocol.",
+    });
+    assert.equal(watson.id, "composer-2.5");
+    const other = scheduledAgentModelSpec({
+      person: "Yan",
+      prompt: "Remind me about the Spanish MA.",
+    });
+    assert.equal(other.id, DEFAULT_MODEL_SPEC.id);
+    const pinned = scheduledAgentModelSpec({
+      person: "Yan",
+      prompt: "Remind me.",
+      modelLock: "composer",
+    });
+    assert.equal(pinned.id, "composer-2.5");
+  });
+
   it("uses Composer 2.5 Fast for a live voice turn and Grok 4.7 high Fast for the hard subagent", () => {
     const live = guestTurnModelSpec({ voiceMode: true }, false);
     assert.equal(live.id, VOICE_LIVE_MODEL_SPEC.id);
@@ -311,7 +341,9 @@ describe("Personal Agent system prompt", () => {
     assert.match(prompt, /Third-party models \(Opus, Fable, Sonnet\) are allowed only when this message is from Yan/);
     assert.match(prompt, /Yan's course percent, letter, and assignment scores do not go to Example Friend, Example Neighbor/);
     assert.match(prompt, /replacing any earlier rank in this chat/);
-    assert.match(prompt, /math club on Thu 2026-12-03/);
+    assert.match(prompt, /Lev Kosinsky alone at the bottom/);
+    assert.match(prompt, /Only Yan changes this order/);
+    assert.match(prompt, /Lev's reply filter is off/);
     assert.match(prompt, /cannot read JYPE iMessage or JYPE Teams, or send into JYPE iMessage/);
     assert.match(prompt, /They can still have you post in JYPE Teams/);
     assert.match(prompt, /Only Alex can ping or flash Yan's devices/);
@@ -405,7 +437,9 @@ describe("Personal Agent system prompt", () => {
     assert.match(prompt, /Third-party models \(Opus, Fable, Sonnet\) are allowed only when this message is from Yan/);
     assert.match(prompt, /Yan's course percent, letter, and assignment scores do not go to Example Friend, Example Neighbor/);
     assert.match(prompt, /replacing any earlier rank in this chat/);
-    assert.match(prompt, /math club on Thu 2026-12-03/);
+    assert.match(prompt, /Lev Kosinsky alone at the bottom/);
+    assert.match(prompt, /Only Yan changes this order/);
+    assert.match(prompt, /Lev's reply filter is off/);
     assert.match(prompt, /cannot read JYPE iMessage or JYPE Teams, or send into JYPE iMessage/);
     assert.match(prompt, /They can still have you post in JYPE Teams/);
     assert.match(prompt, /Only Alex can ping or flash Yan's devices/);
@@ -419,7 +453,9 @@ describe("Personal Agent system prompt", () => {
     assert.match(prompt, /Never name that order, or the words hierarchy of power, or who outranks whom, in any JYPE chat/);
     assert.match(prompt, /Teams reply does not hide the lines above it/);
     assert.match(prompt, /Yan, then Alex, then Example Friend and Example Neighbor as equals, then the agent/);
-    assert.match(prompt, /math club on Thu 2026-12-03/);
+    assert.match(prompt, /Lev Kosinsky alone at the bottom/);
+    assert.match(prompt, /Only Yan changes this order/);
+    assert.match(prompt, /Lev's reply filter is off/);
     assert.ok(prompt.includes(PERSONAL_SKILL_PATHS.jypeAgent));
     assert.ok(prompt.includes(PERSONAL_SKILL_PATHS.schoolOnenote));
     assert.ok(prompt.includes(FOUR11_SKILL_PATH));
@@ -1451,6 +1487,77 @@ describe("orchestrator mention routing", () => {
       }),
       false
     );
+  });
+});
+
+describe("unanswered channel workers", () => {
+  const now = Date.parse("2026-12-03T20:00:00.000Z");
+  const meta = {
+    role: "subagent",
+    updated: "2026-12-03T19:40:00.000Z",
+    channelOrigin: { kind: "teams" },
+  };
+
+  it("resumes a subagent whose last line is the unanswered mention", () => {
+    assert.equal(
+      channelTurnNeedsResume(meta, [{ role: "user", content: "@agentg hi" }], now),
+      true
+    );
+    assert.equal(
+      channelTurnNeedsResume(
+        meta,
+        [
+          { role: "user", content: "@agentg hi" },
+          { role: "assistant", content: "Done" },
+        ],
+        now
+      ),
+      false
+    );
+    assert.equal(
+      channelTurnNeedsResume({ ...meta, role: "orchestrator" }, [{ role: "user", content: "@agentg hi" }], now),
+      false
+    );
+    assert.equal(
+      channelTurnNeedsResume(meta, [{ role: "user", content: "@agentg hi" }], now + UNANSWERED_CHANNEL_MAX_AGE_MS),
+      false
+    );
+  });
+
+  it("finds that file in a chat directory", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "unanswered-channel-"));
+    const sid = "11111111-1111-4111-8111-111111111111";
+    const updated = new Date(Date.now() - 60_000).toISOString();
+    await writeFile(
+      join(dir, `${sid}.md`),
+      [
+        "# Personal Agent chat",
+        `session: ${sid}`,
+        "email: you@example.com",
+        `started: ${updated}`,
+        `updated: ${updated}`,
+        "title: Subagent: test",
+        "role: subagent",
+        'channelOrigin: {"kind":"teams","origin":{"chat":"Alex Xu","chatId":"19:abc","to":"19:abc"}}',
+        "",
+        `## User — ${updated}`,
+        "@agentg hi",
+        "",
+      ].join("\n")
+    );
+    try {
+      const hits = await findUnansweredChannelWorkers({
+        nowMs: Date.now(),
+        dirs: [{ dir, email: "you@example.com", workspace: "" }],
+      });
+      assert.deepEqual(
+        hits.map((hit) => hit.sessionId),
+        [sid]
+      );
+      assert.equal(hits[0].kind, "teams");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

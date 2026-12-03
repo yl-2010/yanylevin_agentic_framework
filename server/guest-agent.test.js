@@ -38,6 +38,7 @@ import {
   takeGuestSlot,
   isTeamsClassOf2028Chat,
   isAllowedTeamsClassOf2028Caller,
+  isAllowedAgentReplyCaller,
   withoutFast,
 } from "./guest-agent.js";
 
@@ -74,7 +75,18 @@ const EVERETTE = {
   },
 };
 
-const PEOPLE = [PRASHAM, JEFFERY, EVERETTE];
+const LEV = {
+  id: "people/lev-kosinsky",
+  kind: "person",
+  name: "Lev Kosinsky",
+  fields: {
+    aliases: ["Lev"],
+    emails: ["lkosinsky@school.example"],
+    phones: ["+15555550888"],
+  },
+};
+
+const PEOPLE = [PRASHAM, JEFFERY, EVERETTE, LEV];
 
 const FIVE_PM = new Date("2026-09-10T17:12:00-07:00");
 const SIX_PM = new Date("2026-09-10T18:00:00-07:00");
@@ -212,6 +224,10 @@ describe("guest-agent helpers", () => {
     assert.equal(isAllowedTeamsClassOf2028Caller("example-neighbor", ""), true);
     assert.equal(isAllowedTeamsClassOf2028Caller("", "Example Friend"), true);
     assert.equal(isAllowedTeamsClassOf2028Caller("", "Sam Classmate"), false);
+    assert.equal(isAllowedAgentReplyCaller("lev-kosinsky", ""), true);
+    assert.equal(isAllowedAgentReplyCaller("", "Lev Kosinsky"), true);
+    assert.equal(isAllowedAgentReplyCaller("", "Sam Classmate"), false);
+    assert.equal(isAllowedAgentReplyCaller("example-classmate", "Example Classmate"), false);
   });
 });
 
@@ -410,18 +426,18 @@ describe("evaluateGuestMention", () => {
       platform: "imessage",
       message: {
         fromMe: false,
-        handle: "+15555550999",
-        chatId: "+15555550999",
+        handle: "+15555550888",
+        chatId: "+15555550888",
         text: "@agent hi",
-        chat: "Sam",
+        chat: "Lev",
       },
-      contacts: [contact("Sam", "+15555550999")],
+      contacts: [contact("Lev", "+15555550888", "lkosinsky@school.example")],
       people: PEOPLE,
       now: FIVE_PM,
       statePath: join(dir, "limits.json"),
     });
     assert.equal(decision.action, "start");
-    assert.equal(decision.caller.displayName, "Sam");
+    assert.equal(decision.caller.displayName, "Lev");
     assert.equal(decision.caller.model.id, "composer-2.5");
     assert.equal(decision.caller.model.params[0].value, "false");
     assert.equal(decision.caller.audience.kind, "dm");
@@ -616,10 +632,12 @@ describe("evaluateGuestMention", () => {
       platform: "imessage",
       message: {
         fromMe: false,
-        handle: "+15555550999",
+        handle: "+15555550888",
         text: "@agent hi",
       },
-      contacts: [contact("Sam", "+15555550999")],
+      contacts: [
+        contact("Lev", "+15555550888", "lkosinsky@school.example"),
+      ],
       people: PEOPLE,
       now: FIVE_PM,
       statePath,
@@ -635,7 +653,7 @@ describe("evaluateGuestMention", () => {
     );
   });
 
-  it("gives Example Classmate uncapped Grok on iMessage until the boost ends", async () => {
+  it("ignores Example Classmate on iMessage when he is below the agent reply tier", async () => {
     const dir = await mkdtemp(join(tmpdir(), "guest-example-"));
     const statePath = join(dir, "limits.json");
     const example = {
@@ -672,68 +690,34 @@ describe("evaluateGuestMention", () => {
       now: during,
       statePath,
     };
-    for (let i = 0; i < HOURLY_LIMIT + 3; i += 1) {
-      const decision = await evaluateGuestMention(base);
-      assert.equal(decision.action, "start");
-      assert.equal(decision.caller.slug, "example-classmate");
-      assert.equal(decision.caller.model.id, "grok-4.7");
-      assert.equal(
-        decision.caller.model.params.find((p) => p.id === "reasoning_effort")?.value,
-        "high"
-      );
-      assert.equal(
-        decision.caller.model.params.find((p) => p.id === "fast")?.value,
-        "false"
-      );
-      assert.equal(decision.caller.forceGrok, true);
-    }
-
-    for (let i = 0; i < AGENTG_DAILY_LIMIT + 2; i += 1) {
-      const decision = await evaluateGuestMention({
-        ...base,
-        message: { ...base.message, text: "@agentg hi" },
-      });
-      assert.equal(decision.action, "start");
-      assert.equal(decision.caller.model.id, "grok-4.7");
-    }
-
-    const teams = await evaluateGuestMention({
-      platform: "teams",
-      message: {
-        fromMe: false,
-        from: "Example Classmate",
-        fromEmail: "guest@school.example",
-        chatType: "oneOnOne",
-        text: "@agent hi",
-      },
-      people: [
-        ...PEOPLE,
-        {
-          ...example,
-          fields: {
-            ...example.fields,
-            emails: ["guest@school.example"],
+    assert.equal((await evaluateGuestMention(base)).action, "ignore");
+    assert.equal(
+      (
+        await evaluateGuestMention({
+          ...base,
+          message: { ...base.message, text: "@agentg hi" },
+        })
+      ).action,
+      "ignore"
+    );
+    assert.equal(
+      (
+        await evaluateGuestMention({
+          platform: "teams",
+          message: {
+            fromMe: false,
+            from: "Example Classmate",
+            fromEmail: "guest@school.example",
+            chatType: "oneOnOne",
+            text: "@agent hi",
           },
-        },
-      ],
-      now: during,
-      statePath,
-    });
-    assert.equal(teams.action, "start");
-    assert.equal(teams.caller.model.id, "composer-2.5");
-
-    const expired = await evaluateGuestMention({ ...base, now: after });
-    assert.equal(expired.action, "start");
-    assert.equal(expired.caller.model.id, "composer-2.5");
-    assert.equal(expired.caller.forceGrok, undefined);
-    for (let i = 1; i < HOURLY_LIMIT; i += 1) {
-      assert.equal(
-        (await evaluateGuestMention({ ...base, now: after })).action,
-        "start"
-      );
-    }
-    const blocked = await evaluateGuestMention({ ...base, now: after });
-    assert.equal(blocked.action, "rate-limit");
+          people: [...PEOPLE, example],
+          now: during,
+          statePath,
+        })
+      ).action,
+      "ignore"
+    );
   });
 
   it("allows any Teams 1:1 and other Teams groups; Class of 2028 is allowlisted", async () => {
@@ -752,8 +736,7 @@ describe("evaluateGuestMention", () => {
       now: FIVE_PM,
       statePath,
     });
-    assert.equal(stranger.action, "start");
-    assert.equal(stranger.caller.model.id, "composer-2.5");
+    assert.equal(stranger.action, "ignore");
 
     const otherGroup = await evaluateGuestMention({
       platform: "teams",
@@ -769,9 +752,7 @@ describe("evaluateGuestMention", () => {
       now: FIVE_PM,
       statePath,
     });
-    assert.equal(otherGroup.action, "start");
-    assert.equal(otherGroup.caller.audience.kind, "group");
-    assert.equal(otherGroup.caller.audience.threadLabel, "Robotics");
+    assert.equal(otherGroup.action, "ignore");
 
     const groupStranger = await evaluateGuestMention({
       platform: "teams",
@@ -865,7 +846,7 @@ describe("evaluateGuestMention", () => {
       now: FIVE_PM,
       statePath,
     });
-    assert.equal(imessageGroup.action, "start");
+    assert.equal(imessageGroup.action, "ignore");
 
     const blocked = {
       platform: "teams",
@@ -898,8 +879,7 @@ describe("evaluateGuestMention", () => {
       now: FIVE_PM,
       statePath,
     });
-    assert.equal(laterDm.action, "start");
-    assert.equal(laterDm.caller.audience.kind, "dm");
+    assert.equal(laterDm.action, "ignore");
   });
 
   it("ignores @agent and @agentg in the no-water group, including Alex", async () => {
@@ -1198,36 +1178,26 @@ describe("evaluateGuestMention", () => {
       now: FIVE_PM,
       statePath,
     });
-    assert.equal(stranger.action, "start");
-    assert.equal(stranger.caller.model.id, "grok-4.7");
-    assert.equal(stranger.caller.forceGrok, true);
+    assert.equal(stranger.action, "ignore");
   });
 
   it("gives everyone else 5 @agentg turns a day and still applies the hourly cap", async () => {
     const dir = await mkdtemp(join(tmpdir(), "guest-agentg-day-"));
     const statePath = join(dir, "limits.json");
     assert.equal(AGENTG_DAILY_LIMIT, 5);
-    const sam = {
-      id: "people/sam-classmate",
-      kind: "person",
-      name: "Sam Classmate",
-      fields: {
-        aliases: ["Sam"],
-        emails: ["sam@school.example"],
-        phones: ["+15555550999"],
-      },
-    };
-    const people = [...PEOPLE, sam];
+    const people = PEOPLE;
     const base = {
       platform: "imessage",
       message: {
         fromMe: false,
-        handle: "+15555550999",
-        chatId: "+15555550999",
-        chat: "Sam",
+        handle: "+15555550888",
+        chatId: "+15555550888",
+        chat: "Lev",
         text: "@agentg hi",
       },
-      contacts: [contact("Sam", "+15555550999")],
+      contacts: [
+        contact("Lev", "+15555550888", "lkosinsky@school.example"),
+      ],
       people,
       now: FIVE_PM,
       statePath,
@@ -1253,8 +1223,8 @@ describe("evaluateGuestMention", () => {
       platform: "teams",
       message: {
         fromMe: false,
-        from: "Sam Classmate",
-        fromEmail: "sam@school.example",
+        from: "Lev Kosinsky",
+        fromEmail: "lkosinsky@school.example",
         chatType: "oneOnOne",
         text: "@agentg hi",
       },
@@ -1280,8 +1250,8 @@ describe("evaluateGuestMention", () => {
     for (let i = 0; i < HOURLY_LIMIT; i += 1) {
       await takeGuestSlot({
         platform: "imessage",
-        personKey: "phone:5555550999",
-        slug: "",
+        personKey: "lev-kosinsky",
+        slug: "lev-kosinsky",
         now: FIVE_PM,
         statePath,
       });
@@ -1290,12 +1260,14 @@ describe("evaluateGuestMention", () => {
       platform: "imessage",
       message: {
         fromMe: false,
-        handle: "+15555550999",
-        chatId: "+15555550999",
-        chat: "Sam",
+        handle: "+15555550888",
+        chatId: "+15555550888",
+        chat: "Lev",
         text: "@agentg hi",
       },
-      contacts: [contact("Sam", "+15555550999")],
+      contacts: [
+        contact("Lev", "+15555550888", "lkosinsky@school.example"),
+      ],
       people: PEOPLE,
       now: FIVE_PM,
       statePath,
@@ -1306,12 +1278,14 @@ describe("evaluateGuestMention", () => {
       platform: "imessage",
       message: {
         fromMe: false,
-        handle: "+15555550999",
-        chatId: "+15555550999",
-        chat: "Sam",
+        handle: "+15555550888",
+        chatId: "+15555550888",
+        chat: "Lev",
         text: "@agentg hi",
       },
-      contacts: [contact("Sam", "+15555550999")],
+      contacts: [
+        contact("Lev", "+15555550888", "lkosinsky@school.example"),
+      ],
       people: PEOPLE,
       now: SIX_PM,
       statePath,
@@ -1379,8 +1353,8 @@ describe("evaluateGuestMention", () => {
     const statePath = join(dir, "limits.json");
     const message = {
       fromMe: false,
-      handle: "+15555550999",
-      senderName: "Sam",
+      handle: "+15555550888",
+      senderName: "Lev Kosinsky",
       chat: "Birthday",
       chatJid: "123@g.us",
       text: "@agent hi",
@@ -1412,8 +1386,8 @@ describe("evaluateGuestMention", () => {
     for (let i = 0; i < AGENTG_DAILY_LIMIT; i += 1) {
       await takeGuestSlot({
         platform: "imessage",
-        personKey: "phone:5555550999",
-        slug: "",
+        personKey: "lev-kosinsky",
+        slug: "lev-kosinsky",
         now: FIVE_PM,
         statePath,
         agentg: true,
@@ -1423,9 +1397,9 @@ describe("evaluateGuestMention", () => {
       platform: "whatsapp",
       message: {
         fromMe: false,
-        handle: "+15555550999",
-        senderName: "Sam",
-        chat: "Sam",
+        handle: "+15555550888",
+        senderName: "Lev Kosinsky",
+        chat: "Lev",
         direct: true,
         text: "@agentg hi",
       },

@@ -209,6 +209,11 @@ async function main() {
     startTeamsAgentMentionScheduler();
     startWhatsAppAgentMentionScheduler();
     agent.startFutureAgentScheduler();
+    // A kill mid-turn leaves the user line on disk and the mention already
+    // marked seen. The poller will not ask again.
+    agent.resumeUnansweredChannelWorkers().catch((err) => {
+      console.error("[agent-worker] resume unanswered", err);
+    });
   });
 }
 

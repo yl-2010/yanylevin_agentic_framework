@@ -7,6 +7,7 @@ import { parseChatHistoryMeta } from "./home-chat-history.js";
 import {
   cancelFutureAgent,
   formatPacificScheduleLabel,
+  cleanModelLock,
   cleanRepeatMinutes,
   formatScheduledSystemBlock,
   formatScheduledUserBubble,
@@ -172,6 +173,24 @@ describe("future agent schedule", () => {
       });
       const stored = await readFutureAgent(repeated.sessionId, { root });
       assert.equal(stored.repeatMinutes, 30);
+      assert.equal(stored.modelLock, "");
+      assert.equal(cleanModelLock("composer"), "composer");
+      assert.equal(cleanModelLock("grok-fast"), "grok-fast");
+      assert.equal(cleanModelLock("opus"), "");
+      const pinned = await scheduleFutureAgent({
+        root,
+        now: NOW,
+        runAt: "2026-10-14T16:05:00-07:00",
+        prompt: "Check Tee Higgins and stay on Composer.",
+        workspace: "personal",
+        email: YAN,
+        repeatMinutes: 5,
+        modelLock: "composer",
+        askedBy: { name: "Alex", kind: "dm", chat: "Alex" },
+        origin: { kind: "teams", chatId: "19:dm@thread.v2", chat: "Alex" },
+      });
+      const pinnedStored = await readFutureAgent(pinned.sessionId, { root });
+      assert.equal(pinnedStored.modelLock, "composer");
       assert.equal(stored.askedBy.name, "Alex");
       assert.equal(stored.askedBy.kind, "dm");
       assert.equal(cleanRepeatMinutes(1), 0);
@@ -194,7 +213,7 @@ describe("future agent schedule", () => {
       const left = await listUpcomingFutureAgents({ root });
       assert.deepEqual(
         left.map((row) => row.sessionId),
-        [personal.sessionId, repeated.sessionId]
+        [personal.sessionId, repeated.sessionId, pinned.sessionId]
       );
     } finally {
       await rm(root, { recursive: true, force: true });

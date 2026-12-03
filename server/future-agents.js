@@ -310,6 +310,18 @@ export function cleanRepeatMinutes(value) {
  * Who asked, and whether that room was a DM. Empty when this was Yan.
  * @param {unknown} raw
  */
+/**
+ * composer stays Composer. grok and grok-fast stay Grok.
+ * Anything else means no pin.
+ * @param {unknown} value
+ * @returns {'composer'|'grok'|'grok-fast'|''}
+ */
+export function cleanModelLock(value) {
+  const s = String(value || "").trim();
+  if (s === "composer" || s === "grok" || s === "grok-fast") return s;
+  return "";
+}
+
 export function cleanAskedBy(raw) {
   const src = raw && typeof raw === "object" ? /** @type {Record<string, unknown>} */ (raw) : null;
   if (!src) return null;
@@ -398,6 +410,7 @@ export function normalizeFutureAgentRecord(raw) {
     ephemeral: raw?.ephemeral === true,
     repeatMinutes: cleanRepeatMinutes(raw?.repeatMinutes),
     askedBy: cleanAskedBy(raw?.askedBy),
+    modelLock: cleanModelLock(raw?.modelLock),
   };
 }
 
@@ -526,6 +539,7 @@ export function publicFutureAgentEntry(record) {
  *   root?: string,
  *   now?: number,
  *   sessionId?: string,
+ *   modelLock?: string,
  * }} input
  */
 export async function scheduleFutureAgent(input) {
@@ -563,6 +577,7 @@ export async function scheduleFutureAgent(input) {
     ephemeral,
     repeatMinutes: cleanRepeatMinutes(input?.repeatMinutes),
     askedBy: cleanAskedBy(input?.askedBy),
+    modelLock: cleanModelLock(input?.modelLock),
   };
   const bubble = formatScheduledUserBubble(runAt, prompt);
   await persistChatHistory({

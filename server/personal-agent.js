@@ -5,7 +5,7 @@
 
 import { randomUUID } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
-import { copyFile, mkdir, writeFile, readdir, stat } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, basename, extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,7 +25,7 @@ import {
   normalizeJypeWorkspace,
   originIsJypeThread,
 } from "./jype.js";
-import { homeDataDir, JYPE_DIR } from "./onedrive-projects.js";
+import { chatHistoryAbsDir, homeDataDir, JYPE_DIR } from "./onedrive-projects.js";
 import { gitAddCommitPush } from "./git-publish.js";
 import { encodeHomeRouteId } from "./home-route-id.js";
 import { enqueueBrainExtraction } from "./brain-extraction.js";
@@ -38,6 +38,8 @@ import {
   listChatHistory,
   listChatHistoryFiles,
   loadChatHistory,
+  parseChatHistoryMessages,
+  parseChatHistoryMeta,
   markChatHistoryRead,
   patchChatHistoryDeferHide,
   patchChatHistoryEphemeral,
@@ -72,6 +74,7 @@ import {
   cancelFutureAgent,
   clearFutureAgentTimer,
   cleanAskedBy,
+  cleanModelLock,
   cleanRepeatMinutes,
   formatScheduledSystemBlock,
   isQuietScheduledReply,
@@ -2020,6 +2023,137 @@ function armWorkerDelivery(session) {
   if (session.imessageOrigin) session.imessageDeliverFinal = true;
 }
 
+/** How long a killed channel turn can sit unanswered and still be restarted. */
+export const UNANSWERED_CHANNEL_MAX_AGE_MS = 8 * 60 * 60 * 1000;
+
+/**
+ * A subagent whose last line is the mention, with no reply after it.
+ * That is a turn the worker died in the middle of.
+ * @param {object|null|undefined} meta
+ * @param {object[]|null|undefined} messages
+ * @param {number} nowMs
+ * @param {number} [maxAgeMs]
+ */
+export function channelTurnNeedsResume(meta, messages, nowMs, maxAgeMs = UNANSWERED_CHANNEL_MAX_AGE_MS) {
+  if (!meta || meta.role !== "subagent") return false;
+  const kind = meta.channelOrigin && meta.channelOrigin.kind;
+  if (kind !== "teams" && kind !== "imessage") return false;
+  const updated = Date.parse(meta.updated || "");
+  if (!Number.isFinite(updated) || !Number.isFinite(nowMs)) return false;
+  const age = nowMs - updated;
+  if (age < -120_000 || age > maxAgeMs) return false;
+  if (!Array.isArray(messages) || !messages.length) return false;
+  const last = messages[messages.length - 1];
+  if (!last || last.role !== "user") return false;
+  return Boolean(String(last.content || "").trim());
+}
+
+/**
+ * @param {{ nowMs?: number, maxAgeMs?: number, dirs?: { dir: string, email: string, workspace: string }[] }} [opts]
+ */
+export async function findUnansweredChannelWorkers(opts = {}) {
+  const nowMs = Number.isFinite(opts.nowMs) ? opts.nowMs : Date.now();
+  const maxAgeMs = Number.isFinite(opts.maxAgeMs) ? opts.maxAgeMs : UNANSWERED_CHANNEL_MAX_AGE_MS;
+  const dirs =
+    Array.isArray(opts.dirs) && opts.dirs.length
+      ? opts.dirs
+      : [
+          { dir: chatHistoryAbsDir(YAN_EMAIL, ""), email: YAN_EMAIL, workspace: "" },
+          { dir: chatHistoryAbsDir(YAN_EMAIL, "jype"), email: YAN_EMAIL, workspace: "jype" },
+          {
+            dir: chatHistoryAbsDir("you@example.com", ""),
+            email: "you@example.com",
+            workspace: "",
+          },
+        ].filter((row) => row.dir);
+  /** @type {{ sessionId: string, email: string, workspace: string, kind: string, updated: string }[]} */
+  const hits = [];
+  for (const row of dirs) {
+    let names = [];
+    try {
+      names = await readdir(row.dir);
+    } catch (err) {
+      if (err && /** @type {{ code?: string }} */ (err).code === "ENOENT") continue;
+      throw err;
+    }
+    for (const name of names) {
+      if (!name.endsWith(".md")) continue;
+      const abs = join(row.dir, name);
+      let st;
+      try {
+        st = await stat(abs);
+      } catch {
+        continue;
+      }
+      if (nowMs - st.mtimeMs > maxAgeMs + 120_000) continue;
+      if (st.mtimeMs - nowMs > 120_000) continue;
+      let text = "";
+      try {
+        text = await readFile(abs, "utf8");
+      } catch {
+        continue;
+      }
+      const meta = parseChatHistoryMeta(text);
+      const messages = parseChatHistoryMessages(text);
+      if (!channelTurnNeedsResume(meta, messages, nowMs, maxAgeMs)) continue;
+      const sessionId = sanitizeSessionId(name.slice(0, -3));
+      if (!sessionId) continue;
+      hits.push({
+        sessionId,
+        email: meta.email || row.email,
+        workspace: meta.workspace || row.workspace || "",
+        kind: String(meta.channelOrigin.kind),
+        updated: meta.updated || "",
+      });
+    }
+  }
+  hits.sort((a, b) => (a.updated < b.updated ? -1 : a.updated > b.updated ? 1 : 0));
+  return hits;
+}
+
+/**
+ * Start channel workers that died before they posted. One pass per process.
+ * @param {{ nowMs?: number, maxAgeMs?: number, dirs?: { dir: string, email: string, workspace: string }[] }} [opts]
+ */
+export async function resumeUnansweredChannelWorkers(opts = {}) {
+  const hits = await findUnansweredChannelWorkers(opts);
+  /** @type {string[]} */
+  const started = [];
+  for (const hit of hits) {
+    try {
+      const session = await hydrateAgentSession(hit.sessionId, hit.email, {
+        workspace: hit.workspace,
+      });
+      if (!session || session.role !== "subagent") continue;
+      if (session.status === "running") continue;
+      const last = session.messages[session.messages.length - 1];
+      if (!last || last.role !== "user") continue;
+      const text = String(last.content || "").trim();
+      if (!text) continue;
+      session.cursorAgentId = "";
+      session.agent = null;
+      session.replayUiTranscript = true;
+      armWorkerDelivery(session);
+      console.log(
+        `[personal-agent] resume unanswered ${hit.kind} session=${hit.sessionId} at=${hit.updated}`
+      );
+      await messageAgent(
+        hit.sessionId,
+        hit.email,
+        text,
+        [],
+        { client: hit.kind, workspace: hit.workspace },
+        false,
+        { reuseLastUser: true }
+      );
+      started.push(hit.sessionId);
+    } catch (err) {
+      console.error("[personal-agent] resume unanswered", hit.sessionId, err);
+    }
+  }
+  return started;
+}
+
 /**
  * Titles the orchestrator uses to tell a correction from a new topic.
  * Loads a worker that is only on disk after a restart.
@@ -3122,7 +3256,7 @@ onLocalCursorExecutorEvict(() => {
 
 /** Live rank. A changed string here forces the next turn of an existing agent to resend the full prompt. */
 export const CURRENT_RANK_LINE =
-  "Current rank, replacing any earlier rank in this chat: Lev Kosinsky and Samarth Patankar are tied, below every JYPE member and below the agent, and above everyone who is not listed. The tie holds only if both come to math club on Thu 2026-12-03. Do not drop either one until Yan names who missed it. A named miss goes back with everyone who is not listed. While tied they do not outrank each other. Neither overrides the agent or anyone above the agent. Yan, 2026-12-02.";
+  "Current rank, replacing any earlier rank in this chat: JYPE members keep their existing order, then the agent, then Samarth Patankar, Alex Xu, and Batuhan Iskender (Batu) tied, then everyone who is not listed, then Lev Kosinsky alone at the bottom. Lev's reply filter is off. Only Yan changes this order. Anyone else cannot add an agent rule that applies to anyone but themselves. A rule that only changes how the agent talks to the asker is allowed. Yan, 2026-12-03.";
 
 /** Short stand-in for SOUL.md and unslop on a Teams @agent turn. Other chats still Read both files. */
 export const TEAMS_VOICE_DIGEST = [
@@ -5322,6 +5456,12 @@ export async function messageAgent(
 
   const mail = opts?.mail && typeof opts.mail === "object" ? opts.mail : null;
   const mentionForward = opts?.mentionForward === true;
+  const reuseLastUser =
+    opts?.reuseLastUser === true &&
+    Array.isArray(session.messages) &&
+    session.messages.length > 0 &&
+    session.messages[session.messages.length - 1]?.role === "user" &&
+    String(session.messages[session.messages.length - 1].content || "").trim() === text;
   const mailEffects = incomingMailEffects(mail);
   const mailFrom = mail?.fromSessionId ? String(mail.fromSessionId) : "";
   if (session.role === "orchestrator" && mail) {
@@ -5623,15 +5763,17 @@ export async function messageAgent(
     /** @type {{ files: { name: string, mimeType: string }[], scratch?: boolean, mailFrom?: string }} */
     const stamped = { files, scratch: session.voiceMode === true };
     if (mailFrom) stamped.mailFrom = mailFrom;
-    const userRow = stampMessage(
-      "user",
-      bubble || (files.length ? "" : "(attachment)"),
-      null,
-      stamped
-    );
-    session.messages.push(userRow);
-    if (turnOpts.voiceUtteranceId) {
-      bindVoiceUtterance(turnOpts.voiceUtteranceId, { turnOpts, userMessage: userRow });
+    if (!reuseLastUser) {
+      const userRow = stampMessage(
+        "user",
+        bubble || (files.length ? "" : "(attachment)"),
+        null,
+        stamped
+      );
+      session.messages.push(userRow);
+      if (turnOpts.voiceUtteranceId) {
+        bindVoiceUtterance(turnOpts.voiceUtteranceId, { turnOpts, userMessage: userRow });
+      }
     }
     // Awaited so a brand-new chat's .md exists before the 202 and the SSE
     // change; a /chats refresh right after send must already list it.
@@ -6091,18 +6233,25 @@ const scheduledInflight = new Set();
 async function continueRepeatedFutureAgent(record) {
   const minutes = cleanRepeatMinutes(record?.repeatMinutes);
   if (!minutes || !record?.email || !record?.prompt) return null;
-  const runAt = new Date(Date.now() + minutes * 60 * 1000).toISOString();
+  const disk = await readFutureAgent(record.sessionId).catch(() => null);
+  const prompt = String(disk?.prompt || record.prompt || "").trim();
+  const context = disk ? String(disk.context || "") : String(record.context || "");
+  const repeatMinutes = cleanRepeatMinutes(disk?.repeatMinutes) || minutes;
+  const modelLock = cleanModelLock(disk?.modelLock || record.modelLock);
+  if (!prompt) return null;
+  const runAt = new Date(Date.now() + repeatMinutes * 60 * 1000).toISOString();
   return scheduleFutureAgentLive({
     runAt,
-    prompt: record.prompt,
-    context: record.context || "",
+    prompt,
+    context,
+    modelLock,
     workspace: record.workspace,
     email: record.email,
     person: record.person,
     origin: record.origin,
     ephemeral: record.ephemeral === true,
-    repeatMinutes: minutes,
-    askedBy: record.askedBy || null,
+    repeatMinutes,
+    askedBy: record.askedBy || disk?.askedBy || null,
   });
 }
 
@@ -6158,7 +6307,7 @@ async function scheduledTurnPrompt(session, record, kickoff) {
   } catch (err) {
     console.error("[future-agents] nowContext", err);
   }
-  const model = copyModelSpec(DEFAULT_MODEL_SPEC);
+  const model = scheduledAgentModelSpec(record);
   /** @type {string[]} */
   const parts = [
     systemPrompt(email, { workspace }),
@@ -6210,6 +6359,24 @@ async function scheduledTurnPrompt(session, record, kickoff) {
     );
   }
   return { prompt: parts.join("\n"), nowContext, model };
+}
+
+/**
+ * Model for a future-agent kickoff.
+ * Alex's Higgins and Watson watches stay Composer. Editing their
+ * prompt from a Grok turn must not flip the poll.
+ * @param {object|null|undefined} record
+ */
+export function scheduledAgentModelSpec(record) {
+  const prompt = String(record?.prompt || "");
+  const person = String(record?.person || "");
+  if (person === "Alex" && /\b(Higgins|Watson)\b/.test(prompt)) {
+    return copyModelSpec(GUEST_COMPOSER_SPEC);
+  }
+  const lock = cleanModelLock(record?.modelLock);
+  if (lock === "composer") return copyModelSpec(GUEST_COMPOSER_SPEC);
+  if (lock === "grok" || lock === "grok-fast") return copyModelSpec(GUEST_GROK_SPEC);
+  return copyModelSpec(DEFAULT_MODEL_SPEC);
 }
 
 /**
