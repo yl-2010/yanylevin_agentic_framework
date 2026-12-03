@@ -859,6 +859,7 @@ export function formatChatHistoryMarkdown(opts) {
     if (status) lines.push(`scheduledStatus: ${status}`);
   }
   const role = sanitizeChatRole(opts?.role);
+  const appSpoke = opts?.appSpoke === true;
   const cursorAgent = sanitizeHeaderToken(opts?.cursorAgent);
   const parentSession = sanitizeSessionId(opts?.parentSession);
   const mailScope = sanitizeMailScope(opts?.mailScope);
@@ -866,6 +867,7 @@ export function formatChatHistoryMarkdown(opts) {
   const orchestratorKey = sanitizeOrchestratorKey(opts?.orchestratorKey);
   const children = sanitizeChildren(opts?.children);
   if (role) lines.push(`role: ${role}`);
+  if (appSpoke) lines.push("appSpoke: true");
   if (cursorAgent) lines.push(`cursorAgent: ${cursorAgent}`);
   if (parentSession) lines.push(`parentSession: ${parentSession}`);
   if (mailScope) lines.push(`mailScope: ${mailScope}`);
@@ -974,6 +976,7 @@ export function parseChatHistoryMeta(markdown) {
     scheduledRunAt: field("scheduledRunAt"),
     scheduledStatus: field("scheduledStatus"),
     role: sanitizeChatRole(field("role")),
+    appSpoke: field("appSpoke") === "true",
     cursorAgent: sanitizeHeaderToken(field("cursorAgent")),
     parentSession: sanitizeSessionId(field("parentSession")),
     mailScope: sanitizeMailScope(field("mailScope")),
@@ -1189,6 +1192,21 @@ export async function chatTitlesForSessions(sessionIds, root = ROOT) {
 }
 
 /**
+ * Orchestrator and subagent rows stay read in web and the app while every
+ * message arrived from Teams, iMessage, or another agent. Typing in that
+ * thread from web or the app sets appSpoke. A pin from before that flag
+ * counts as the same thing.
+ * @param {{ role?: string, appSpoke?: boolean, ephemeral?: boolean }|null|undefined} row
+ */
+export function historySkipsDelegatedUnread(row) {
+  const role = row?.role;
+  if (role !== "orchestrator" && role !== "subagent") return false;
+  if (row.appSpoke === true) return false;
+  if (row.ephemeral === false) return false;
+  return true;
+}
+
+/**
  * @param {unknown} updated
  * @param {unknown} lastRead
  * @returns {boolean}
@@ -1378,6 +1396,7 @@ export async function persistChatHistory(opts) {
   const provided = (key) =>
     Boolean(opts && Object.prototype.hasOwnProperty.call(opts, key));
   let role = provided("role") ? sanitizeChatRole(opts.role) : null;
+  let appSpoke = provided("appSpoke") ? opts.appSpoke === true : null;
   let cursorAgent = provided("cursorAgent") ? sanitizeHeaderToken(opts.cursorAgent) : null;
   let parentSession = provided("parentSession") ? sanitizeSessionId(opts.parentSession) : null;
   let mailScope = provided("mailScope") ? sanitizeMailScope(opts.mailScope) : null;
@@ -1411,6 +1430,8 @@ export async function persistChatHistory(opts) {
     if (!scheduledRunAt) scheduledRunAt = meta.scheduledRunAt;
     if (!scheduledStatus) scheduledStatus = meta.scheduledStatus;
     if (role == null) role = meta.role;
+    if (appSpoke == null) appSpoke = meta.appSpoke === true;
+    else if (meta.appSpoke) appSpoke = true;
     if (cursorAgent == null) cursorAgent = meta.cursorAgent;
     if (parentSession == null) parentSession = meta.parentSession;
     if (mailScope == null) mailScope = meta.mailScope;
@@ -1426,6 +1447,7 @@ export async function persistChatHistory(opts) {
     isNew = true;
   }
   if (role == null) role = "";
+  if (appSpoke == null) appSpoke = false;
   if (cursorAgent == null) cursorAgent = "";
   if (parentSession == null) parentSession = "";
   if (mailScope == null) mailScope = "";
@@ -1511,6 +1533,7 @@ export async function persistChatHistory(opts) {
     scheduledRunAt,
     scheduledStatus,
     role,
+    appSpoke,
     cursorAgent,
     parentSession,
     mailScope,
@@ -1876,6 +1899,7 @@ export async function loadChatHistory(opts) {
     scheduledRunAt: meta.scheduledRunAt,
     scheduledStatus: meta.scheduledStatus,
     role: meta.role,
+    appSpoke: meta.appSpoke === true,
     cursorAgent: meta.cursorAgent,
     parentSession: meta.parentSession,
     mailScope: meta.mailScope,
@@ -2102,6 +2126,7 @@ async function readChatHistoryRows(opts) {
         writePage: meta.writePage || "",
         writeBatch: meta.writeBatch || "",
         role: meta.role || "",
+        appSpoke: meta.appSpoke === true,
         parentSession: meta.parentSession || "",
         mtimeMs: file.mtimeMs,
       };
@@ -2234,7 +2259,9 @@ export async function listChatHistory(opts) {
         updated: row.updated,
         preview: row.preview,
         started: row.started,
-        unread: chatHistoryIsUnread(row.updated, lastRead[row.sessionId]),
+        unread: historySkipsDelegatedUnread(row)
+          ? false
+          : chatHistoryIsUnread(row.updated, lastRead[row.sessionId]),
       };
       if (row.origin) item.origin = row.origin;
       if (row.writePage) item.writePage = row.writePage;

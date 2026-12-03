@@ -757,6 +757,34 @@ describe("inferTag", () => {
     );
     assert.equal(
       inferTag({
+        id: 40551010,
+        courseId: 3639110,
+        title: "ET: Day 02",
+        pointsPossible: 2,
+        types: ["online_text_entry"],
+      }),
+      "CW"
+    );
+    assert.equal(
+      inferTag({
+        courseId: 3639110,
+        title: "Exit Ticket: Day 12",
+        pointsPossible: 2,
+        types: ["online_text_entry"],
+      }),
+      "CW"
+    );
+    assert.equal(
+      inferTag({
+        courseId: 3639000,
+        title: "ET: Day 02",
+        pointsPossible: 2,
+        types: ["online_text_entry"],
+      }),
+      "HW"
+    );
+    assert.equal(
+      inferTag({
         id: 40523273,
         title: "RA Before Winter Break",
         pointsPossible: 25,

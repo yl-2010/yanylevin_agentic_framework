@@ -54,6 +54,8 @@ The front page is `index.html` with its own CSS. An extra page gets its own `ind
 
 Pile on motion, color, and toys. Confetti, canvas, click effects, whatever fits this theme. Put sound behind a button so a phone in class stays quiet. Honor `prefers-reduced-motion`. The page has to work on a phone. Hover cannot be the only way to use it.
 
+Sung audio: when Alex Peng or a friend in the chat that asked wants a real track (ACE-Step, like the Ayo pages), run local ACE-Step with `gen.py` and host the mp3. Do not ship browser TTS when they asked for ACE-Step. Standing rule is in `SOUL.md`. Yan, 2026-12-02.
+
 Copy is specific. Names, the joke, what actually happened. Apply unslop. `noindex, nofollow` on every page.
 
 ## URL

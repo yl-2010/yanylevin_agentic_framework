@@ -9,6 +9,7 @@ import {
   chatHistoryFileRel,
   chatHistoryGroup,
   chatHistoryIsUnread,
+  historySkipsDelegatedUnread,
   fallbackChatTitle,
   formatChatHistoryHint,
   formatChatHistoryMarkdown,
@@ -1059,6 +1060,109 @@ describe("persist/list", () => {
       });
       const listed = await listChatHistory({ root, email: EMAIL });
       assert.equal(listed[0].unread, false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps channel-only orchestrators and subagents read", async () => {
+    const root = await mkdtemp(join(tmpdir(), "home-chat-delegated-read-"));
+    const subId = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff";
+    try {
+      const orchPath = join(root, chatHistoryFileRel(EMAIL, SID));
+      await mkdir(dirname(orchPath), { recursive: true });
+      await writeFile(
+        orchPath,
+        formatChatHistoryMarkdown({
+          email: EMAIL,
+          sessionId: SID,
+          role: "orchestrator",
+          ephemeral: true,
+          updatedAt: "2026-08-24T20:00:00.000Z",
+          messages: [
+            { role: "user", content: "@agent one", at: "2026-08-24T19:00:00.000Z" },
+            { role: "user", content: "@agent two", at: "2026-08-24T20:00:00.000Z" },
+          ],
+        }),
+        "utf8"
+      );
+      await markChatHistoryRead({
+        root,
+        email: EMAIL,
+        sessionId: SID,
+        at: "2026-08-24T19:00:00.000Z",
+      });
+      const hidden = await listChatHistory({
+        root,
+        email: EMAIL,
+        now: new Date("2026-08-24T20:01:00.000Z"),
+      });
+      assert.equal(hidden[0].unread, false);
+      assert.equal(
+        historySkipsDelegatedUnread({ role: "orchestrator", ephemeral: true }),
+        true
+      );
+
+      await persistChatHistory({
+        root,
+        email: EMAIL,
+        sessionId: SID,
+        role: "orchestrator",
+        ephemeral: true,
+        appSpoke: true,
+        messages: [
+          { role: "user", content: "@agent one" },
+          { role: "user", content: "typed in the app" },
+          { role: "assistant", content: "on it" },
+        ],
+      });
+      const spoke = await listChatHistory({ root, email: EMAIL });
+      assert.equal(spoke[0].unread, true);
+      assert.equal(
+        (await loadChatHistory({ root, email: EMAIL, sessionId: SID }))?.appSpoke,
+        true
+      );
+
+      await persistChatHistory({
+        root,
+        email: EMAIL,
+        sessionId: SID,
+        role: "orchestrator",
+        ephemeral: true,
+        appSpoke: false,
+        messages: [
+          { role: "user", content: "@agent one" },
+          { role: "user", content: "typed in the app" },
+          { role: "assistant", content: "still here" },
+        ],
+      });
+      assert.equal(
+        (await loadChatHistory({ root, email: EMAIL, sessionId: SID }))?.appSpoke,
+        true
+      );
+
+      await writeFile(
+        join(root, chatHistoryFileRel(EMAIL, subId)),
+        formatChatHistoryMarkdown({
+          email: EMAIL,
+          sessionId: subId,
+          role: "subagent",
+          ephemeral: false,
+          updatedAt: "2026-08-24T21:00:00.000Z",
+          messages: [{ role: "user", content: "from the app before the flag" }],
+        }),
+        "utf8"
+      );
+      await markChatHistoryRead({
+        root,
+        email: EMAIL,
+        sessionId: subId,
+        at: "2026-08-24T18:00:00.000Z",
+      });
+      const pinned = await listChatHistory({ root, email: EMAIL });
+      const sub = pinned.find((row) => row.sessionId === subId);
+      assert.equal(sub.unread, true);
+      assert.equal(historySkipsDelegatedUnread({ role: "subagent", ephemeral: false }), false);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

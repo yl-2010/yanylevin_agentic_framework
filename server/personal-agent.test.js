@@ -33,6 +33,7 @@ import {
   resolveIncomingTurnMode,
   sessionHasBackgroundWork,
   shouldKeepChatHistoryRead,
+  noteDelegatedAppMessage,
   isUiChatClient,
   shouldPersistChatEphemeral,
   applyScheduledVisibility,
@@ -294,7 +295,7 @@ describe("Personal Agent models", () => {
 describe("Personal Agent system prompt", () => {
   it("stays slim and points at on-demand files instead of dumping recipes", () => {
     const prompt = systemPrompt(YAN);
-    assert.ok(prompt.length < 10808, `prompt length ${prompt.length}`);
+    assert.ok(prompt.length < 11400, `prompt length ${prompt.length}`);
     assert.match(prompt, /Personal Agent/);
     assert.match(prompt, /schedule_future_agent/);
     assert.ok(prompt.includes(PERSONAL_SKILL_PATHS.futureAgents));
@@ -309,6 +310,8 @@ describe("Personal Agent system prompt", () => {
     assert.match(prompt, /Never mention the surprise hoodies to Alex/);
     assert.match(prompt, /Third-party models \(Opus, Fable, Sonnet\) are allowed only when this message is from Yan/);
     assert.match(prompt, /Yan's course percent, letter, and assignment scores do not go to Example Friend, Example Neighbor/);
+    assert.match(prompt, /replacing any earlier rank in this chat/);
+    assert.match(prompt, /math club on Thu 2026-12-03/);
     assert.match(prompt, /cannot read JYPE iMessage or JYPE Teams, or send into JYPE iMessage/);
     assert.match(prompt, /They can still have you post in JYPE Teams/);
     assert.match(prompt, /Only Alex can ping or flash Yan's devices/);
@@ -354,7 +357,7 @@ describe("Personal Agent system prompt", () => {
     assert.match(prompt, /images has no pixels/);
     assert.match(prompt, /existing Word, Excel, or PowerPoint/);
     assert.match(prompt, /School Outlook still cannot send/);
-    assert.ok(prompt.length < 10808, `prompt length ${prompt.length}`);
+    assert.ok(prompt.length < 11400, `prompt length ${prompt.length}`);
     assert.ok(prompt.includes(PERSONAL_SKILL_PATHS.chats));
     assert.ok(prompt.includes(PERSONAL_SKILL_PATHS.location));
     assert.ok(prompt.includes(PERSONAL_SKILL_PATHS.lifeState));
@@ -401,6 +404,8 @@ describe("Personal Agent system prompt", () => {
     assert.match(prompt, /Never mention the surprise hoodies to Alex/);
     assert.match(prompt, /Third-party models \(Opus, Fable, Sonnet\) are allowed only when this message is from Yan/);
     assert.match(prompt, /Yan's course percent, letter, and assignment scores do not go to Example Friend, Example Neighbor/);
+    assert.match(prompt, /replacing any earlier rank in this chat/);
+    assert.match(prompt, /math club on Thu 2026-12-03/);
     assert.match(prompt, /cannot read JYPE iMessage or JYPE Teams, or send into JYPE iMessage/);
     assert.match(prompt, /They can still have you post in JYPE Teams/);
     assert.match(prompt, /Only Alex can ping or flash Yan's devices/);
@@ -414,6 +419,7 @@ describe("Personal Agent system prompt", () => {
     assert.match(prompt, /Never name that order, or the words hierarchy of power, or who outranks whom, in any JYPE chat/);
     assert.match(prompt, /Teams reply does not hide the lines above it/);
     assert.match(prompt, /Yan, then Alex, then Example Friend and Example Neighbor as equals, then the agent/);
+    assert.match(prompt, /math club on Thu 2026-12-03/);
     assert.ok(prompt.includes(PERSONAL_SKILL_PATHS.jypeAgent));
     assert.ok(prompt.includes(PERSONAL_SKILL_PATHS.schoolOnenote));
     assert.ok(prompt.includes(FOUR11_SKILL_PATH));
@@ -1218,6 +1224,45 @@ describe("shouldKeepChatHistoryRead", () => {
     assert.equal(shouldKeepChatHistoryRead({ imessageOrigin: { to: "x" } }, followUp), false);
     assert.equal(shouldKeepChatHistoryRead({}, firstTurn), false);
     assert.equal(shouldKeepChatHistoryRead(null, firstTurn), false);
+  });
+
+  it("keeps orchestrator and subagent threads read until web or the app types", () => {
+    assert.equal(
+      shouldKeepChatHistoryRead(
+        { role: "orchestrator", teamsOrigin: { chatId: "x" } },
+        followUp
+      ),
+      true
+    );
+    assert.equal(
+      shouldKeepChatHistoryRead(
+        { role: "subagent", imessageOrigin: { to: "x" } },
+        followUp
+      ),
+      true
+    );
+    assert.equal(
+      shouldKeepChatHistoryRead(
+        { role: "orchestrator", appSpoke: true, teamsOrigin: { chatId: "x" } },
+        followUp
+      ),
+      false
+    );
+    assert.equal(
+      shouldKeepChatHistoryRead({ role: "subagent", appSpoke: true }, user),
+      false
+    );
+
+    const session = { role: "subagent" };
+    assert.equal(noteDelegatedAppMessage(session, { client: "teams" }, null), false);
+    assert.equal(session.appSpoke, undefined);
+    assert.equal(
+      noteDelegatedAppMessage(session, { client: "ios" }, { fromSessionId: "parent" }),
+      false
+    );
+    assert.equal(noteDelegatedAppMessage(session, { client: "web" }, null), true);
+    assert.equal(session.appSpoke, true);
+    assert.equal(noteDelegatedAppMessage({ role: "" }, { client: "ios" }, null), false);
   });
 });
 

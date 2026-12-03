@@ -118,6 +118,13 @@ export function inferTag(assignment) {
   const types = Array.isArray(assignment.types) ? assignment.types : [];
   const title = String(assignment.title || "").toLowerCase();
   const rawTitle = String(assignment.title || "");
+  // Yan, 2026-12-02. Adv Prog Topics exit tickets are classwork.
+  if (
+    Number(assignment?.courseId) === 3639110 &&
+    /^(?:ET|exit ticket)\b/i.test(rawTitle.trim())
+  ) {
+    return "CW";
+  }
   if (/^yoga class\s*#/i.test(rawTitle) || /work period/i.test(rawTitle)) return "CW";
   if (/student[- ]led/i.test(rawTitle)) return "MA";
   if (/survey/i.test(rawTitle) && assignment.courseId === 3638895) return "CW";

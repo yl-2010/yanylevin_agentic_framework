@@ -161,5 +161,6 @@ export function unpinOrchestratorForMention(session) {
   if (!session || session.role !== "orchestrator") return false;
   session.ephemeralPinned = false;
   session.agentDeferHide = false;
+  // appSpoke stays. A later mention does not erase a web or app send.
   return true;
 }

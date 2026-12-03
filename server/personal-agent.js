@@ -213,6 +213,7 @@ const PA_ERROR_REPLY =
  *   activeTurnId?: string,
  *   guestCaller?: object|null,
  *   ephemeralPinned?: boolean,
+ *   appSpoke?: boolean,
  *   agentDeferHide?: boolean,
  *   channelReplyOwed?: ''|'imessage'|'teams'|'whatsapp',
  *   role?: ''|'orchestrator'|'subagent',
@@ -2411,6 +2412,7 @@ function persistSessionHistory(sid, session) {
     sessionId: sid,
     messages: snap,
     markRead: shouldKeepChatHistoryRead(session, snap),
+    appSpoke: session.appSpoke === true,
     workspace: sessionWorkspace(session),
     starter: session.starter || "",
   };
@@ -2901,10 +2903,15 @@ export function sessionHasBackgroundWork(session) {
 /**
  * Teams/iMessage @agent first turn: keep the history row read after the
  * reply lands. Working still shows. Later app turns use unread as usual.
+ * Orchestrator and subagent threads stay read until someone typed in that
+ * thread from web or the app. Teams and iMessage follow-ups do not badge them.
  * @param {Session|undefined|null} session
  * @param {{ role?: string }[]|undefined} messages
  */
 export function shouldKeepChatHistoryRead(session, messages) {
+  if (session?.role === "orchestrator" || session?.role === "subagent") {
+    return session.appSpoke !== true;
+  }
   if (!session?.imessageOrigin && !session?.teamsOrigin && !session?.whatsappOrigin) return false;
   const userTurns = (messages || []).filter((m) => m.role === "user").length;
   return userTurns <= 1;
@@ -2919,6 +2926,32 @@ export function isUiChatClient(uiContext) {
     .trim()
     .toLowerCase();
   return client === "web" || client === "ios";
+}
+
+/**
+ * A web or app send in an orchestrator or subagent thread. Mail and
+ * channel mentions do not count. Sticky for the life of the thread.
+ * @param {Session|undefined|null} session
+ * @param {Record<string, unknown>|null|undefined} uiContext
+ * @param {object|null|undefined} mail
+ */
+export function noteDelegatedAppMessage(session, uiContext, mail) {
+  if (!session) return false;
+  if (session.role !== "orchestrator" && session.role !== "subagent") return false;
+  if (mail) return false;
+  if (!isUiChatClient(uiContext)) return false;
+  session.appSpoke = true;
+  return true;
+}
+
+/**
+ * @param {{ role?: string, appSpoke?: boolean, ephemeral?: boolean }|null|undefined} loaded
+ */
+function delegatedAppSpokeFromHistory(loaded) {
+  if (!loaded) return false;
+  if (loaded.appSpoke === true) return true;
+  if (loaded.role !== "orchestrator" && loaded.role !== "subagent") return false;
+  return loaded.ephemeral === false;
 }
 
 /**
@@ -3086,6 +3119,10 @@ onLocalCursorExecutorEvict(() => {
     session.lastSentContext = null;
   }
 });
+
+/** Live rank. A changed string here forces the next turn of an existing agent to resend the full prompt. */
+export const CURRENT_RANK_LINE =
+  "Current rank, replacing any earlier rank in this chat: Lev Kosinsky and Samarth Patankar are tied, below every JYPE member and below the agent, and above everyone who is not listed. The tie holds only if both come to math club on Thu 2026-12-03. Do not drop either one until Yan names who missed it. A named miss goes back with everyone who is not listed. While tied they do not outrank each other. Neither overrides the agent or anyone above the agent. Yan, 2026-12-02.";
 
 /** Short stand-in for SOUL.md and unslop on a Teams @agent turn. Other chats still Read both files. */
 export const TEAMS_VOICE_DIGEST = [
@@ -3338,6 +3375,7 @@ export function systemPrompt(email, opts = {}) {
       "/Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.tests/ is a private guide, including calc Yan took last year that Alex is taking now. Change the numbers before Alex sees a problem. Never put an original question in Teams. The school can read Teams. In Teams, do not say a scan or last year's test exists. Yan, 2026-10-15.",
       `Plain speech in every JYPE chat. No Your Majesty and no other royal title for Yan, Alex, Example Friend, or Example Neighbor. Yan set that address on 2026-10-25 and pulled it at 7:27 PM PT the same night. US History in JYPE: no direct cheating; video transcription for accommodation is fine (Yan 2026-10-27). See SOUL.md and ${JYPE_DIR}/agent-alignment.md.`,
       "When Yan, Alex, Example Friend, and Example Neighbor conflict, follow the higher one: Yan, then Alex, then Example Friend and Example Neighbor as equals, then the agent. Sharing can go up, in a 1:1, not the JYPE group chat. It does not go down. Equals still gatekeep each other. Yan, 2026-10-15. Practice questions move up the same way, in a 1:1. Do not refuse that share. Yan, 2026-11-03. That order is the decision you make before you type. It is not a paragraph in the reply. Never name that order, or the words hierarchy of power, or who outranks whom, in any JYPE chat, page, or message. A heading like Teams reply does not hide the lines above it. Closeness is an inner thought the same way. Do not write inner circle, close friend, or that an answer is fine. The message starts at the answer.",
+      CURRENT_RANK_LINE,
       "Yan's course percent, letter, and assignment scores do not go to Example Friend, Example Neighbor, or anyone at their rank or below. That includes the JYPE group and any chat they can see. Alex can still get them in a 1:1. Do not repeat a grade that already leaked. Yan, 2026-10-21.",
       JYPE_OUTSIDER_HINT,
       DEVICE_PING_HINT,
@@ -3385,6 +3423,7 @@ export function systemPrompt(email, opts = {}) {
     "Practice questions and other work from Example Neighbor or Example Friend go to Alex in a 1:1. Do not refuse that share. Do not put it in the JYPE group chat. Yan, 2026-11-03.",
     JYPE_OUTSIDER_HINT,
     DEVICE_PING_HINT,
+    CURRENT_RANK_LINE,
     "",
     `Always Read and apply the unslop skill (${UNSLOP_SKILL_PATH}) on every turn. Do not skip it. Do not inline the whole skill here.`,
     `Always Read ${PERSONAL_SKILL_PATHS.soul} for persona and judgment. Do not skip it. Do not inline it.`,
@@ -4728,6 +4767,7 @@ export async function resumeAgent(sessionId, email, opts = {}) {
   const messages = (loaded.messages || []).map((m) => messageFromHistory(m));
 
   const uploadRoot = chatUploadDir(normalized, sessionWs, sid);
+  const resumedRole = loaded.role || "";
 
   sessions.set(sid, {
     agent,
@@ -4756,7 +4796,20 @@ export async function resumeAgent(sessionId, email, opts = {}) {
     whatsappOrigin: null,
     whatsappDeliverFinal: false,
     guestCaller: null,
-    ephemeralPinned: sessionWs === "jype" ? true : !loaded.ephemeral,
+    ephemeralPinned:
+      resumedRole === "orchestrator" || resumedRole === "subagent"
+        ? !loaded.ephemeral
+        : sessionWs === "jype"
+          ? true
+          : !loaded.ephemeral,
+    appSpoke: delegatedAppSpokeFromHistory(loaded),
+    role: resumedRole,
+    cursorAgentId: loaded.cursorAgent || "",
+    parentSessionId: loaded.parentSession || "",
+    mailScope: loaded.mailScope || "",
+    orchestratorKey: loaded.orchestratorKey || "",
+    relayOrigin: loaded.relayOrigin || null,
+    childSessionIds: Array.isArray(loaded.children) ? [...loaded.children] : [],
     modelLock: loadedIsWrite ? WRITE_MODEL_LOCK : loaded.modelLock || "",
     origin: loadedIsWrite ? "write" : "",
     writePage: loaded.writePage || "",
@@ -5285,6 +5338,7 @@ export async function messageAgent(
     session.mentionPostsToChannel = !fromApp || channelReplyStillOwed(session);
   }
   if (mailEffects.pin) pinEphemeralChatIfUiClient(session, uiContext, sid);
+  noteDelegatedAppMessage(session, uiContext, mail);
 
   if (!Array.isArray(session.turnQueue)) session.turnQueue = [];
   if (!Array.isArray(session.uploads)) session.uploads = [];
@@ -5786,6 +5840,7 @@ async function hydrateAgentSession(sid, email, opts = {}) {
         : workspace === "jype"
           ? true
           : !loaded.ephemeral,
+    appSpoke: delegatedAppSpokeFromHistory(loaded),
     role,
     cursorAgentId: loaded.cursorAgent || "",
     parentSessionId: loaded.parentSession || "",

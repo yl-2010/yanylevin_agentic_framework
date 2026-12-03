@@ -345,8 +345,9 @@ final class AgentThreadController: ObservableObject {
                 }
             } else if chatHistory[i].working {
                 chatHistory[i].working = false
-                // Unread comes from the server list. iMessage and Teams @agent
-                // first turns stay read. In-app turns still show unread.
+                // Unread comes from the server list. Working stays on this row
+                // until that reload. Orchestrator and subagent threads stay
+                // read unless this thread was typed in from the app.
                 if let token = liveToken, !chatHistory.isEmpty {
                     Task { await loadChatList(token: token) }
                 }
