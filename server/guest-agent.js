@@ -107,28 +107,6 @@ const KNOWN_DISPLAY_SLUGS = {
   "batuhan iskender": "batuhan-iskender",
 };
 
-/** Guest @agent: JYPE four plus Alex, Lev, Samarth, Batu (Yan is fromMe). Yan 2026-12-03. */
-export const AGENT_REPLY_ALLOW_SLUGS = new Set([
-  "alex-rivera",
-  "example-friend",
-  "example-neighbor",
-  "alex-xu",
-  "lev-kosinsky",
-  "samarth-patankar",
-  "batuhan-iskender",
-]);
-
-export const AGENT_REPLY_ALLOW_GIVEN = new Set([
-  "prasham",
-  "jeffery",
-  "everette",
-  "alex",
-  "lev",
-  "samarth",
-  "batu",
-  "batuhan",
-]);
-
 export function isUncappedGuest(slug) {
   const key = String(slug || "").trim().toLowerCase();
   return UNCAPPED_GUEST_SLUGS.has(key) || UNCAPPED_QUOTA_KEYS.has(key);
@@ -654,19 +632,6 @@ export function isAllowedTeamsClassOf2028Caller(slug, fromName) {
   return TEAMS_CLASS_OF_2028_ALLOW_GIVEN.has(given);
 }
 
-export function isAllowedAgentReplyCaller(slug, fromName) {
-  const key = String(slug || "").trim();
-  if (key && AGENT_REPLY_ALLOW_SLUGS.has(key)) return true;
-  const given = givenNameOf(fromName).toLowerCase();
-  if (AGENT_REPLY_ALLOW_GIVEN.has(given)) return true;
-  const full = String(fromName || "")
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, " ");
-  const fromFull = KNOWN_DISPLAY_SLUGS[full];
-  return Boolean(fromFull && AGENT_REPLY_ALLOW_SLUGS.has(fromFull));
-}
-
 function viewerLabels(raw) {
   if (!Array.isArray(raw)) return [];
   /** @type {string[]} */
@@ -927,9 +892,6 @@ export async function evaluateGuestMention(opts) {
     isTeamsClassOf2028Chat(message) &&
     !isAllowedTeamsClassOf2028Caller(slug, fromName)
   ) {
-    return { action: "ignore" };
-  }
-  if (!isAllowedAgentReplyCaller(slug, fromName)) {
     return { action: "ignore" };
   }
   if (platform === "imessage" && isNoWaterThread(message)) {

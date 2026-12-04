@@ -38,7 +38,6 @@ import {
   takeGuestSlot,
   isTeamsClassOf2028Chat,
   isAllowedTeamsClassOf2028Caller,
-  isAllowedAgentReplyCaller,
   withoutFast,
 } from "./guest-agent.js";
 
@@ -224,10 +223,6 @@ describe("guest-agent helpers", () => {
     assert.equal(isAllowedTeamsClassOf2028Caller("example-neighbor", ""), true);
     assert.equal(isAllowedTeamsClassOf2028Caller("", "Example Friend"), true);
     assert.equal(isAllowedTeamsClassOf2028Caller("", "Sam Classmate"), false);
-    assert.equal(isAllowedAgentReplyCaller("lev-kosinsky", ""), true);
-    assert.equal(isAllowedAgentReplyCaller("", "Lev Kosinsky"), true);
-    assert.equal(isAllowedAgentReplyCaller("", "Sam Classmate"), false);
-    assert.equal(isAllowedAgentReplyCaller("example-classmate", "Example Classmate"), false);
   });
 });
 
@@ -653,7 +648,7 @@ describe("evaluateGuestMention", () => {
     );
   });
 
-  it("ignores Example Classmate on iMessage when he is below the agent reply tier", async () => {
+  it("gives Example Classmate uncapped Grok on iMessage until the boost ends", async () => {
     const dir = await mkdtemp(join(tmpdir(), "guest-example-"));
     const statePath = join(dir, "limits.json");
     const example = {
@@ -690,34 +685,49 @@ describe("evaluateGuestMention", () => {
       now: during,
       statePath,
     };
-    assert.equal((await evaluateGuestMention(base)).action, "ignore");
-    assert.equal(
-      (
-        await evaluateGuestMention({
-          ...base,
-          message: { ...base.message, text: "@agentg hi" },
-        })
-      ).action,
-      "ignore"
-    );
-    assert.equal(
-      (
-        await evaluateGuestMention({
-          platform: "teams",
-          message: {
-            fromMe: false,
-            from: "Example Classmate",
-            fromEmail: "guest@school.example",
-            chatType: "oneOnOne",
-            text: "@agent hi",
+    for (let i = 0; i < HOURLY_LIMIT + 3; i += 1) {
+      const decision = await evaluateGuestMention(base);
+      assert.equal(decision.action, "start");
+      assert.equal(decision.caller.slug, "example-classmate");
+      assert.equal(decision.caller.model.id, "grok-4.7");
+    }
+
+    const teams = await evaluateGuestMention({
+      platform: "teams",
+      message: {
+        fromMe: false,
+        from: "Example Classmate",
+        fromEmail: "guest@school.example",
+        chatType: "oneOnOne",
+        text: "@agent hi",
+      },
+      people: [
+        ...PEOPLE,
+        {
+          ...example,
+          fields: {
+            ...example.fields,
+            emails: ["guest@school.example"],
           },
-          people: [...PEOPLE, example],
-          now: during,
-          statePath,
-        })
-      ).action,
-      "ignore"
-    );
+        },
+      ],
+      now: during,
+      statePath,
+    });
+    assert.equal(teams.action, "start");
+    assert.equal(teams.caller.model.id, "composer-2.5");
+
+    const expired = await evaluateGuestMention({ ...base, now: after });
+    assert.equal(expired.action, "start");
+    assert.equal(expired.caller.model.id, "composer-2.5");
+    for (let i = 1; i < HOURLY_LIMIT; i += 1) {
+      assert.equal(
+        (await evaluateGuestMention({ ...base, now: after })).action,
+        "start"
+      );
+    }
+    const blocked = await evaluateGuestMention({ ...base, now: after });
+    assert.equal(blocked.action, "rate-limit");
   });
 
   it("allows any Teams 1:1 and other Teams groups; Class of 2028 is allowlisted", async () => {
@@ -736,7 +746,8 @@ describe("evaluateGuestMention", () => {
       now: FIVE_PM,
       statePath,
     });
-    assert.equal(stranger.action, "ignore");
+    assert.equal(stranger.action, "start");
+    assert.equal(stranger.caller.model.id, "composer-2.5");
 
     const otherGroup = await evaluateGuestMention({
       platform: "teams",
@@ -752,7 +763,9 @@ describe("evaluateGuestMention", () => {
       now: FIVE_PM,
       statePath,
     });
-    assert.equal(otherGroup.action, "ignore");
+    assert.equal(otherGroup.action, "start");
+    assert.equal(otherGroup.caller.audience.kind, "group");
+    assert.equal(otherGroup.caller.audience.threadLabel, "Robotics");
 
     const groupStranger = await evaluateGuestMention({
       platform: "teams",
@@ -846,7 +859,7 @@ describe("evaluateGuestMention", () => {
       now: FIVE_PM,
       statePath,
     });
-    assert.equal(imessageGroup.action, "ignore");
+    assert.equal(imessageGroup.action, "start");
 
     const blocked = {
       platform: "teams",
@@ -879,7 +892,8 @@ describe("evaluateGuestMention", () => {
       now: FIVE_PM,
       statePath,
     });
-    assert.equal(laterDm.action, "ignore");
+    assert.equal(laterDm.action, "start");
+    assert.equal(laterDm.caller.audience.kind, "dm");
   });
 
   it("ignores @agent and @agentg in the no-water group, including Alex", async () => {
@@ -1178,7 +1192,9 @@ describe("evaluateGuestMention", () => {
       now: FIVE_PM,
       statePath,
     });
-    assert.equal(stranger.action, "ignore");
+    assert.equal(stranger.action, "start");
+    assert.equal(stranger.caller.model.id, "grok-4.7");
+    assert.equal(stranger.caller.forceGrok, true);
   });
 
   it("gives everyone else 5 @agentg turns a day and still applies the hourly cap", async () => {
