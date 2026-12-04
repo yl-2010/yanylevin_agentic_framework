@@ -16,7 +16,7 @@ export const PROJECTS = join(homedir(), ".cursor", "projects");
 const INDEX_PATH = join(USAGE_DIR, "local-index.json");
 const PROMPT_MAX = 6000;
 const READ_MAX = 80_000;
-const TAG_VERSION = 5;
+const TAG_VERSION = 6;
 
 const AGENT_RULES = [
   [/life-state skill/i, "life-state"],
@@ -83,6 +83,25 @@ export function classifyLocalPrompt(text, repo, fallbackPerson = "Yan") {
     if (/\bon Teams:/i.test(raw)) kind = "teams-agent";
     else if (/\bon iMessage:/i.test(raw)) kind = "imessage-agent";
     else if (/\bon WhatsApp:/i.test(raw)) kind = "whatsapp-agent";
+  }
+  // A repeating poll runs as Yan's signed-in email. The caller is the
+  // "Called by" line, or "Alex asked in a private ..." on the scheduled block.
+  const scheduled =
+    /You are a scheduled agent\b/i.test(raw) || /\bAgent scheduled for /i.test(raw);
+  if (
+    scheduled &&
+    (kind === "personal-agent" ||
+      kind === "teams-agent" ||
+      kind === "imessage-agent" ||
+      kind === "whatsapp-agent" ||
+      kind === "cursor-desktop")
+  ) {
+    kind = "future-agent";
+    agent = true;
+    const called = raw.match(/Called by ([A-Z][a-z]+) \(not Yan\)/);
+    const asked = raw.match(/\b([A-Z][a-z]+) asked in a private\b/);
+    if (called) person = called[1];
+    else if (asked) person = asked[1];
   }
   return {
     person,

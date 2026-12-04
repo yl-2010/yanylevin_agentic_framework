@@ -303,6 +303,47 @@ describe("usage clumps", () => {
     assert.equal(eve.kind, "cursor-desktop");
   });
 
+  it("gives a poller's bill to the scheduled log when the transcript still says Yan", () => {
+    const index = new Map([
+      ["agent-poll", { person: "Yan", repo: "yanylevin-agents", kind: "personal-agent", prompt: "Check Tee Higgins" }],
+    ]);
+    const clumps = buildClumps(
+      [
+        {
+          id: "sdk:poll",
+          source: "sdk",
+          at: "2026-12-03T02:24:33.000Z",
+          startedAt: "2026-12-03T02:24:02.000Z",
+          endedAt: "2026-12-03T02:24:33.000Z",
+          person: "Alex",
+          repo: "yanylevin-agents",
+          kind: "future-agent",
+          prompt: "Check Tee Higgins",
+          threadId: "chat-poll",
+          conversationId: "agent-poll",
+          requestId: "req-poll",
+          tokens: tokensFromUsage({ inputTokens: 49000, outputTokens: 1800 }),
+        },
+        {
+          id: "bill:poll",
+          source: "billing",
+          at: "2026-12-03T02:24:33.100Z",
+          usageEventId: "bill-poll",
+          conversationId: "agent-poll",
+          model: "composer-2.5",
+          chargedCents: 22,
+          tokens: tokensFromUsage({ inputTokens: 17000, outputTokens: 900, cacheReadTokens: 41000 }),
+        },
+      ],
+      index
+    );
+    const poll = clumps.find((row) => row.id === "sdk:poll");
+    assert.equal(poll.person, "Alex");
+    assert.equal(poll.kind, "future-agent");
+    assert.equal(poll.chargedCents, 22);
+    assert.equal(clumps.some((row) => row.person === "Yan" && row.chargedCents > 0), false);
+  });
+
   it("tags a local transcript and attributes off-machine billing to Alex", () => {
     const index = new Map([
       ["agent-1", { person: "Alex", repo: "yanylevin-agents", kind: "jype-agent", prompt: "what is due" }],
@@ -658,6 +699,31 @@ describe("usage clumps", () => {
     assert.equal(title.prompt, "send a sticker");
     const caller = classifyLocalPrompt("Signed-in user: owner@example.com (Yan).\nFrom Example Friend on Teams:\nhello", "yanylevin");
     assert.equal(caller.person, "Example Friend");
+    const poll = classifyLocalPrompt(
+      [
+        "Agent scheduled for Wed, Dec 2, 2026, 8:28 AM PT:",
+        "Check Christian Watson (Packers WR).",
+        "You are the Personal Agent for yanylevin.com.",
+        "Signed-in user email: you@example.com",
+        "Called by Alex (not Yan) on Teams.",
+        "You are a scheduled agent.",
+        "Alex asked in a private Teams DM.",
+      ].join("\n"),
+      "yanylevin"
+    );
+    assert.equal(poll.person, "Alex");
+    assert.equal(poll.kind, "future-agent");
+    assert.equal(poll.repo, "yanylevin-agents");
+    const extract = classifyLocalPrompt(
+      [
+        "You are the post-turn brain extraction pass for Yan.",
+        "Agent scheduled for Friday. Called by Alex (not Yan) on Teams.",
+        "Signed-in user email: you@example.com",
+      ].join("\n"),
+      "yanylevin"
+    );
+    assert.equal(extract.kind, "brain-extract");
+    assert.equal(extract.person, "Yan");
     const desk = classifyLocalPrompt("<user_query>plan a site</user_query>", "sockethr");
     assert.equal(desk.repo, "sockethr");
     assert.equal(desk.kind, "cursor-desktop");

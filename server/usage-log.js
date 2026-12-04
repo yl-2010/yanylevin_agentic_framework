@@ -464,6 +464,7 @@ async function appendRows(rows) {
  *   person?: string,
  *   kind?: string,
  *   threadId?: string,
+ *   conversationId?: string,
  *   prompt?: string,
  *   model?: unknown,
  *   result?: { id?: string, requestId?: string, status?: string, usage?: object }|null,
@@ -485,6 +486,7 @@ export async function logSdkResult(input) {
   const at = new Date().toISOString();
   const id = `sdk:${requestId || runId || randomUUID()}`;
   const prompt = clip(input.prompt || "", PROMPT_STORE_MAX);
+  const conversationId = String(input.conversationId || "").trim();
   const row = {
     id,
     source: "sdk",
@@ -498,6 +500,7 @@ export async function logSdkResult(input) {
     modelConfig: described.modelConfig,
     prompt,
     threadId: String(input.threadId || "").trim(),
+    ...(conversationId ? { conversationId } : {}),
     requestId,
     runId,
     tokens,
@@ -892,6 +895,21 @@ function localAgentKind(local, conversationId) {
  * @param {Set<string>} explained
  */
 function matchSdkBilling(prompt, bills, explained) {
+  const conv = String(prompt.conversationId || "").trim();
+  if (conv) {
+    const start = Date.parse(prompt.startedAt || prompt.at) - 15_000;
+    const end = Date.parse(prompt.endedAt || prompt.at) + 30_000;
+    /** @type {object[]} */
+    const owned = [];
+    for (const bill of bills.byConv.get(conv) || []) {
+      if (explained.has(bill.id)) continue;
+      const t = Date.parse(bill.at);
+      if (Number.isNaN(start) || Number.isNaN(end) || Number.isNaN(t) || t < start || t > end) continue;
+      owned.push(bill);
+    }
+    if (owned.length) return owned;
+  }
+
   /** @type {object[]} */
   const direct = [];
   for (const key of [prompt.requestId, prompt.runId]) {
