@@ -104,6 +104,73 @@ function collectText(value, out) {
     const v = o[key];
     if (typeof v === "string" && v) out.push(v);
   }
+  if (o.cause && o.cause !== value) collectText(o.cause, out);
+}
+
+/**
+ * Cursor leaves a run RUNNING when the worker dies mid-turn. The next send
+ * throws this and is not retryable. The run itself is stale.
+ * @param {unknown} err
+ */
+export function isAgentBusyError(err) {
+  if (!err || typeof err !== "object") return false;
+  if (/** @type {{ name?: string }} */ (err).name === "AgentBusyError") return true;
+  const texts = [];
+  collectText(err, texts);
+  return /already has active run/i.test(texts.join("\n"));
+}
+
+/**
+ * Mark this agent's RUNNING rows cancelled. A dead worker's row blocks every
+ * later send on that agent id.
+ * @param {string} agentId
+ * @param {string} cwd
+ */
+export async function cancelActiveLocalRuns(agentId, cwd) {
+  const id = String(agentId || "").trim();
+  if (!id) return 0;
+  const { Agent } = await import("@cursor/sdk");
+  const listed = await Agent.listRuns(id, { runtime: "local", cwd });
+  const items = Array.isArray(listed?.items) ? listed.items : [];
+  let n = 0;
+  for (const run of items) {
+    const status = String(run?.status || "").toLowerCase();
+    if (status !== "running") continue;
+    if (typeof run?.cancel !== "function") continue;
+    await run.cancel();
+    n += 1;
+  }
+  return n;
+}
+
+/**
+ * Send one turn. On a leftover active run, cancel it and try once more.
+ * @param {{
+ *   agent: { send: (payload: unknown, opts: object) => Promise<unknown> },
+ *   payload: unknown,
+ *   sendOpts: object,
+ *   agentId?: string,
+ *   cwd: string,
+ *   cancelRuns?: (agentId: string, cwd: string) => Promise<number>,
+ * }} opts
+ */
+export async function sendLocalAgentTurn(opts) {
+  const { agent, payload, sendOpts, cwd } = opts;
+  const agentId = String(opts.agentId || "").trim();
+  const cancelRuns = opts.cancelRuns || cancelActiveLocalRuns;
+  try {
+    return await agent.send(payload, sendOpts);
+  } catch (err) {
+    if (!isAgentBusyError(err) || !agentId) throw err;
+    console.warn(`[cursor-sdk] cancelling stale run on ${agentId}`);
+    await cancelRuns(agentId, cwd).catch((cancelErr) => {
+      console.warn(
+        "[cursor-sdk] cancel stale run",
+        cancelErr instanceof Error ? cancelErr.message : cancelErr
+      );
+    });
+    return await agent.send(payload, sendOpts);
+  }
 }
 
 /**

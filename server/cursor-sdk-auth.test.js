@@ -6,6 +6,8 @@ import { join } from "node:path";
 import {
   isCursorAuthFailure,
   isCursorCapacityFailure,
+  isAgentBusyError,
+  sendLocalAgentTurn,
   promptWithAuthRetry,
   createLaterAuthRetry,
   reloadCursorApiKeyFromEnv,
@@ -343,6 +345,72 @@ describe("runWithModelFallback interactive ladder", () => {
       if (prev === undefined) delete process.env.CURSOR_API_KEY;
       else process.env.CURSOR_API_KEY = prev;
     }
+  });
+});
+
+describe("sendLocalAgentTurn", () => {
+  it("treats a leftover active run as busy, including the cause", () => {
+    const err = new Error("wrapper");
+    err.cause = new Error("Agent agent-1 already has active run");
+    assert.equal(isAgentBusyError(err), true);
+    assert.equal(isAgentBusyError(new Error("network")), false);
+    const named = new Error("nope");
+    named.name = "AgentBusyError";
+    assert.equal(isAgentBusyError(named), true);
+  });
+
+  it("cancels the stale run and sends again", async () => {
+    const sends = [];
+    const agent = {
+      async send(payload) {
+        sends.push(payload);
+        if (sends.length === 1) {
+          throw new Error("Agent agent-1 already has active run");
+        }
+        return { id: "run-2", status: "running" };
+      },
+    };
+    /** @type {string[]} */
+    const cancelled = [];
+    const run = await sendLocalAgentTurn({
+      agent,
+      payload: "hello",
+      sendOpts: {},
+      agentId: "agent-1",
+      cwd: "/tmp",
+      cancelRuns: async (agentId) => {
+        cancelled.push(agentId);
+        return 1;
+      },
+    });
+    assert.equal(run.id, "run-2");
+    assert.deepEqual(sends, ["hello", "hello"]);
+    assert.deepEqual(cancelled, ["agent-1"]);
+  });
+
+  it("does not cancel on a normal send failure", async () => {
+    let cancels = 0;
+    const agent = {
+      async send() {
+        throw new Error("network down");
+      },
+    };
+    await assert.rejects(
+      () =>
+        sendLocalAgentTurn({
+          agent,
+          payload: "hello",
+          sendOpts: {},
+          agentId: "agent-1",
+          cwd: "/tmp",
+          cancelRuns: async () => {
+            cancels += 1;
+            return 0;
+          },
+        }),
+      /network down/
+    );
+    assert.equal(cancels, 0);
   });
 });
 

@@ -155,6 +155,8 @@ import {
   requireCursorApiKey,
   runWithModelFallback,
   workingLabelForAttempt,
+  isAgentBusyError,
+  sendLocalAgentTurn,
 } from "./cursor-sdk-auth.js";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -5100,8 +5102,14 @@ async function executeAgentTurn(sid, session, opts) {
         }
       },
       run: async (nextModel) => {
-        if (!session.agent) {
+        const beforeId = session.cursorAgentId || "";
+        if (!session.agent || typeof session.agent.send !== "function") {
           await ensureCursorAgent(session, nextModel);
+        }
+        const liveId = String(session.agent?.agentId || "");
+        if (liveId && liveId !== beforeId) {
+          session.cursorAgentId = liveId;
+          persistSessionHistory(sid, session);
         }
         const sendOpts = {
           model: nextModel,
@@ -5133,7 +5141,28 @@ async function executeAgentTurn(sid, session, opts) {
         const text = history ? `${history}\n\n${turnPrompt}` : turnPrompt;
         const sendPayload = images.length > 0 ? { text, images } : text;
         chunks.length = 0;
-        const run = await session.agent.send(sendPayload, sendOpts);
+        let run;
+        try {
+          run = await sendLocalAgentTurn({
+            agent: session.agent,
+            payload: sendPayload,
+            sendOpts,
+            agentId: session.cursorAgentId || liveId,
+            cwd: REPO_ROOT,
+          });
+        } catch (err) {
+          if (!isAgentBusyError(err)) throw err;
+          console.warn(
+            `[personal-agent] stale run still blocking ${session.cursorAgentId}; starting a new agent`
+          );
+          await replaceSessionAgent(session, nextModel);
+          persistSessionHistory(sid, session);
+          const replay = formatVisibleTranscript(session, opts.bubble);
+          const retryText = replay ? `${replay}\n\n${turnPrompt}` : turnPrompt;
+          const retryPayload = images.length > 0 ? { text: retryText, images } : retryText;
+          chunks.length = 0;
+          run = await session.agent.send(retryPayload, sendOpts);
+        }
         session.activeRun = run;
         if (session.interrupting && typeof run.cancel === "function") {
           await run.cancel().catch(() => {});
@@ -6548,18 +6577,22 @@ async function restoreGitDirty(before) {
 }
 
 async function hiddenAgentText(session, prompt) {
-  if (!session.agent || typeof session.agent.send !== "function") {
-    session.agent = await createPersonalCursorAgent({
-      model: copyModelSpec(DEFAULT_MODEL_SPEC),
-    });
-  }
-  // Voice summary stays on the slow default. Do not pass the live voice spec.
   const model = copyModelSpec(DEFAULT_MODEL_SPEC);
+  if (!session.agent || typeof session.agent.send !== "function") {
+    await ensureCursorAgent(session, model);
+  }
   const chunks = [];
   // Same send shape as a normal turn, without the extra chat tools.
   // This checkout has no SDK types that show a tools-off flag, so none is passed.
   // Tracked file edits from this turn are checked out. Tool bubbles are dropped.
-  const run = await session.agent.send(prompt, { model });
+  // Voice summary stays on the slow default. Do not pass the live voice spec.
+  const run = await sendLocalAgentTurn({
+    agent: session.agent,
+    payload: prompt,
+    sendOpts: { model },
+    agentId: session.cursorAgentId || session.agent?.agentId || "",
+    cwd: REPO_ROOT,
+  });
   session.activeRun = run;
   if (typeof run.stream === "function") {
     for await (const event of run.stream()) {
