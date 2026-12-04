@@ -11,12 +11,16 @@ import {
   cleanRepeatMinutes,
   formatScheduledSystemBlock,
   formatScheduledUserBubble,
+  inheritListHidden,
   isQuietScheduledReply,
   futureAgentWait,
   listUpcomingFutureAgents,
+  markFutureAgentStatus,
   parseRunAt,
   readFutureAgent,
+  resolveScheduleHistory,
   scheduleFutureAgent,
+  scheduleListHidden,
   scheduledThreadShouldInheritHide,
   selectDueFutureAgents,
 } from "./future-agents.js";
@@ -215,6 +219,111 @@ describe("future agent schedule", () => {
         left.map((row) => row.sessionId),
         [personal.sessionId, repeated.sessionId, pinned.sessionId]
       );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a shown schedule listed and drops a hidden one immediately", async () => {
+    const root = await mkdtemp(join(tmpdir(), "future-agents-list-hidden-"));
+    try {
+      const shown = await scheduleFutureAgent({
+        root,
+        now: NOW,
+        runAt: "2026-10-14T15:00:00-07:00",
+        prompt: "Remind me to mail the form.",
+        workspace: "personal",
+        email: YAN,
+      });
+      const shownMeta = parseChatHistoryMeta(
+        await readFile(
+          join(root, "home", YAN, ".chat-history", `${shown.sessionId}.md`),
+          "utf8"
+        )
+      );
+      assert.equal(shownMeta.visibility, "showing");
+      assert.equal(shown.record.listHidden, false);
+      const shownStored = await readFutureAgent(shown.sessionId, { root });
+      assert.equal(shownStored.listHidden, false);
+      const listed = await listChatHistory({
+        root,
+        email: YAN,
+        now: new Date(NOW),
+      });
+      assert.equal(
+        listed.some((row) => row.sessionId === shown.sessionId),
+        true
+      );
+
+      const hidden = await scheduleFutureAgent({
+        root,
+        now: NOW,
+        runAt: "2026-10-14T15:05:00-07:00",
+        prompt: "Check Tee Higgins and stay off the chat list.",
+        workspace: "personal",
+        email: YAN,
+        history: "hidden",
+        repeatMinutes: 5,
+      });
+      const hiddenMeta = parseChatHistoryMeta(
+        await readFile(
+          join(root, "home", YAN, ".chat-history", `${hidden.sessionId}.md`),
+          "utf8"
+        )
+      );
+      assert.equal(hiddenMeta.visibility, "hidden");
+      assert.equal(hidden.record.listHidden, true);
+      await markFutureAgentStatus(hidden.sessionId, "running", { root });
+      const hiddenStored = await readFutureAgent(hidden.sessionId, { root });
+      assert.equal(hiddenStored.listHidden, true);
+      assert.equal(hiddenStored.status, "running");
+      const after = await listChatHistory({
+        root,
+        email: YAN,
+        now: new Date(NOW),
+      });
+      assert.equal(
+        after.some((row) => row.sessionId === hidden.sessionId),
+        false
+      );
+      const block = formatScheduledSystemBlock(hiddenStored, { kickoff: true });
+      assert.match(block, /pass history hidden/);
+      assert.match(block, /Do not call set_chat_list/);
+      assert.doesNotMatch(
+        formatScheduledSystemBlock(shownStored, { kickoff: true }),
+        /pass history hidden/
+      );
+
+      const jypeHidden = await scheduleFutureAgent({
+        root,
+        now: NOW,
+        runAt: "2026-10-14T15:10:00-07:00",
+        prompt: "Stay off the JYPE list too.",
+        workspace: "jype",
+        email: YAN,
+        listHidden: true,
+      });
+      const jypeListed = await listChatHistory({
+        root,
+        email: YAN,
+        workspace: "jype",
+        now: new Date(NOW),
+      });
+      assert.equal(
+        jypeListed.some((row) => row.sessionId === jypeHidden.sessionId),
+        false
+      );
+
+      assert.equal(resolveScheduleHistory(undefined, false), "shown");
+      assert.equal(resolveScheduleHistory("", true), "hidden");
+      assert.equal(resolveScheduleHistory("shown", true), "shown");
+      assert.equal(resolveScheduleHistory("hidden", false), "hidden");
+      assert.equal(inheritListHidden({ listHidden: false }, { listHidden: true }), true);
+      assert.equal(inheritListHidden({ listHidden: true }, null), true);
+      assert.equal(inheritListHidden({}, {}), false);
+      assert.equal(scheduleListHidden({ history: "shown", listHidden: true }), false);
+      assert.equal(scheduleListHidden({ listHidden: true }), true);
+      assert.equal(scheduleListHidden({}), false);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

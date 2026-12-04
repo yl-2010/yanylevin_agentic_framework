@@ -4,7 +4,7 @@
  * The JSON file is what the timer and the dashboard rail read.
  *
  * CLI (Cursor Desktop, no live chat session):
- *   node server/future-agents.js schedule --at <ISO> --prompt "..." --context "..." --workspace personal --email you@example.com --teams-chat <id>
+ *   node server/future-agents.js schedule --at <ISO> --prompt "..." --context "..." --workspace personal --email you@example.com --teams-chat <id> [--history shown|hidden]
  *   node server/future-agents.js list
  *   node server/future-agents.js cancel --session <id>
  * The CLI talks to the running server on the local socket. If that
@@ -228,6 +228,13 @@ export function formatScheduledSystemBlock(record, opts = {}) {
       `This check repeats every ${repeatMinutes} minutes. When you finish, the server schedules the next one. If this is the last update, call cancel_future_agent with session ${String(record?.sessionId || "").trim()} before you finish.`
     );
   }
+  if (record?.listHidden === true) {
+    lines.push(
+      "",
+      "This thread is off the web and app chat history list. Leave it there. Do not call set_chat_list to show it.",
+      "If you schedule another future agent, pass history hidden. That agent is told the same thing, and so is every agent after it."
+    );
+  }
   if (kickoff) lines.push("", QUIET_CHECK_LINE);
   if (kind === "teams" && origin.chatId) {
     lines.push(
@@ -322,6 +329,39 @@ export function cleanModelLock(value) {
   return "";
 }
 
+/**
+ * shown or hidden in the web and app chat list. An explicit value wins.
+ * Omitted stays shown unless the scheduling thread is already hidden.
+ * @param {unknown} history
+ * @param {boolean} [parentHidden]
+ * @returns {'shown'|'hidden'}
+ */
+export function resolveScheduleHistory(history, parentHidden = false) {
+  const raw = String(history ?? "").trim().toLowerCase();
+  if (raw === "hidden" || raw === "shown") return raw;
+  return parentHidden === true ? "hidden" : "shown";
+}
+
+/**
+ * Job flag. `history` wins when it is shown or hidden. Otherwise the boolean.
+ * @param {object|null|undefined} input
+ */
+export function scheduleListHidden(input) {
+  const raw = String(input?.history ?? "").trim().toLowerCase();
+  if (raw === "hidden") return true;
+  if (raw === "shown") return false;
+  return input?.listHidden === true;
+}
+
+/**
+ * A repeat stays hidden if the wake's record or the file on disk says so.
+ * @param {object|null|undefined} record
+ * @param {object|null|undefined} disk
+ */
+export function inheritListHidden(record, disk) {
+  return record?.listHidden === true || disk?.listHidden === true;
+}
+
 export function cleanAskedBy(raw) {
   const src = raw && typeof raw === "object" ? /** @type {Record<string, unknown>} */ (raw) : null;
   if (!src) return null;
@@ -408,6 +448,7 @@ export function normalizeFutureAgentRecord(raw) {
     title: String(raw?.title || "").trim(),
     createdAt: String(raw?.createdAt || "").trim(),
     ephemeral: raw?.ephemeral === true,
+    listHidden: raw?.listHidden === true,
     repeatMinutes: cleanRepeatMinutes(raw?.repeatMinutes),
     askedBy: cleanAskedBy(raw?.askedBy),
     modelLock: cleanModelLock(raw?.modelLock),
@@ -536,6 +577,8 @@ export function publicFutureAgentEntry(record) {
  *   person?: string,
  *   origin?: object,
  *   ephemeral?: boolean,
+ *   listHidden?: boolean,
+ *   history?: string,
  *   root?: string,
  *   now?: number,
  *   sessionId?: string,
@@ -560,8 +603,10 @@ export async function scheduleFutureAgent(input) {
   const sessionId = String(input?.sessionId || "").trim() || randomUUID();
   const title = scheduledChatTitle(prompt);
   const createdAt = new Date().toISOString();
-  // JYPE chats stay listed. Personal chats inherit the parent's hide rule.
+  // JYPE chats stay listed for the 10-minute channel hide. Personal chats
+  // inherit that rule. listHidden is separate and drops the thread now.
   const ephemeral = input?.ephemeral === true && workspace !== "jype";
+  const listHidden = scheduleListHidden(input);
   const record = {
     sessionId,
     runAt,
@@ -575,6 +620,7 @@ export async function scheduleFutureAgent(input) {
     title,
     createdAt,
     ephemeral,
+    listHidden,
     repeatMinutes: cleanRepeatMinutes(input?.repeatMinutes),
     askedBy: cleanAskedBy(input?.askedBy),
     modelLock: cleanModelLock(input?.modelLock),
@@ -587,7 +633,7 @@ export async function scheduleFutureAgent(input) {
     root: input?.root,
     title,
     ephemeral,
-    visibility: "showing",
+    visibility: listHidden ? "hidden" : "showing",
     scheduled: true,
     scheduledRunAt: runAt,
     scheduledStatus: "pending",
@@ -798,6 +844,7 @@ async function cliMain() {
         chatGuid: argValue("--imessage-guid"),
       };
     }
+    const history = argValue("--history").trim().toLowerCase();
     const data = await ipcJson("POST", "/future-agents/schedule", {
       runAt: argValue("--at"),
       prompt: argValue("--prompt"),
@@ -806,6 +853,7 @@ async function cliMain() {
       email: argValue("--email"),
       person: argValue("--person"),
       origin,
+      ...(history === "hidden" || history === "shown" ? { history } : {}),
     });
     process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
     return;

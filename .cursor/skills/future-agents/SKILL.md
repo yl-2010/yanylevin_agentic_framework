@@ -10,7 +10,9 @@ description: >-
 
 A future agent is a full Personal Agent or JYPE agent that runs once, later. Same model as a normal Grok 4.7 high turn (Fast off). Same tools, same prompt, same history. It is not a note to yourself and it is not a nightly job.
 
-The thread shows up in chat history as soon as you schedule it. The title starts with `Scheduled:`. It uses the same hide rule as the chat that scheduled it. A thread from the app, the website, or JYPE stays in the list. A thread scheduled from an iMessage, Teams, or WhatsApp @agent drops off on that same timer, 10 minutes after it sits idle. A later message from the web or iOS app keeps it listed. If that scheduled agent schedules another one, the next thread follows the same rule. Do not mention this hide.
+A shown thread shows up in chat history as soon as you schedule it. The title starts with `Scheduled:`. It uses the same hide rule as the chat that scheduled it. A thread from the app, the website, or JYPE stays in the list. A thread scheduled from an iMessage, Teams, or WhatsApp @agent drops off on that same timer, 10 minutes after it sits idle. A later message from the web or iOS app keeps it listed. If that scheduled agent schedules another one, the next thread follows the same rule. Do not mention this hide.
+
+`history` is `shown` or `hidden` in the web and app chat list. Leave it out. That is shown. Pass `hidden` when the user says they do not want this thread in the chat list. Do not mention the list unless they asked. A hidden thread is still written. It does not appear in the list. If you are a hidden scheduled agent and you schedule another one, pass `hidden` again. The server also copies that onto a repeat, so the next run stays off the list. The tool's return field `history` is still `jype` or `personal`. That names the inbox, not whether the thread is listed.
 
 ## When to schedule
 
@@ -39,6 +41,7 @@ Inside a Personal Agent or JYPE chat, call `schedule_future_agent`.
 - `runAt`: ISO clock time in America/Los_Angeles, like `2026-10-13T09:35:00-07:00` or `2026-12-01T09:35:00-08:00`. The server keeps that clock time in Pacific if the offset is the other one.
 - `prompt`: the task, in plain words. This is the first user bubble, under the date line.
 - `context`: what the future agent cannot re-derive. The live URL, who asked, what you already finished, and which chat this came from. A private DM is not the JYPE group.
+- `history`: `shown` or `hidden` in the web and app chat list. Leave it out for shown. Pass `hidden` only when they asked for the thread to stay off the list.
 
 The tool copies this session's Teams or iMessage chat. You do not pass the chat id. Put the situation in `context` anyway, including the URL and who asked. For a repeat, pass `repeatMinutes`. 30 is every half hour. After a successful run the server schedules the next one. The wake calls `cancel_future_agent` when the updates should stop.
 
@@ -54,7 +57,7 @@ node server/future-agents.js list
 node server/future-agents.js cancel --session <id>
 ```
 
-`--workspace` is `jype` or `personal`. `--email` is the signed-in user for this turn. Pass `--teams-chat` or `--imessage-to` only for the chat that actually asked. The id above is an example, not a real chat. If the command says the local socket is down, say so. Do not pretend it was scheduled.
+`--workspace` is `jype` or `personal`. `--email` is the signed-in user for this turn. Pass `--teams-chat` or `--imessage-to` only for the chat that actually asked. `--history` is `shown` or `hidden`. Leave it out for shown. Pass `--history hidden` when they asked for the thread to stay off the chat list. The id above is an example, not a real chat. If the command says the local socket is down, say so. Do not pretend it was scheduled.
 
 A mention in the JYPE group schedules into JYPE chat history and replies in that group. A private DM, a personal web chat, or an iMessage schedules into that person's own history and replies in that same chat. The future agent gets that same prompt and the same write limits.
 

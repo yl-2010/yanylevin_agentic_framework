@@ -77,11 +77,13 @@ import {
   cleanModelLock,
   cleanRepeatMinutes,
   formatScheduledSystemBlock,
+  inheritListHidden,
   isQuietScheduledReply,
   listFutureAgentRecords,
   markFutureAgentEphemeral,
   markFutureAgentStatus,
   readFutureAgent,
+  resolveScheduleHistory,
   scheduledThreadShouldInheritHide,
   scheduleFutureAgent,
 } from "./future-agents.js";
@@ -1635,7 +1637,7 @@ function futureAgentTools(sid, session) {
   return {
     schedule_future_agent: {
       description:
-        "Schedule a one-time future agent in this same chat history. Use it whenever the user wants a reminder, a message after something finishes, or anything that has to wait (end of a period, once we're done, send it later). A hint is enough. Pass an ISO time with a timezone offset, the task the future agent should do, and context it cannot re-derive (URLs, who asked, what you already did). For a repeat, pass repeatMinutes, such as 30 for every half hour. After a successful run the server schedules the next one. The wake calls cancel_future_agent when the updates should stop. A poll that should message only when something changed must say so in the prompt, and tell the wake to reply with exactly (no update) when nothing changed. The server does not post that line. The tool copies the Teams or iMessage chat that mentioned you, including a private DM. The JYPE group is only when the mention was in that group. Do not run future-agents.js. Do not schedule a second copy into a different chat. The thread shows up immediately. Do the work that can happen now yourself. Schedule only the part that has to wait.",
+        "Schedule a one-time future agent in this same chat history. Use it whenever the user wants a reminder, a message after something finishes, or anything that has to wait (end of a period, once we're done, send it later). A hint is enough. Pass an ISO time with a timezone offset, the task the future agent should do, and context it cannot re-derive (URLs, who asked, what you already did). For a repeat, pass repeatMinutes, such as 30 for every half hour. After a successful run the server schedules the next one. The wake calls cancel_future_agent when the updates should stop. A poll that should message only when something changed must say so in the prompt, and tell the wake to reply with exactly (no update) when nothing changed. The server does not post that line. The tool copies the Teams or iMessage chat that mentioned you, including a private DM. The JYPE group is only when the mention was in that group. Do not run future-agents.js. Do not schedule a second copy into a different chat. history is shown or hidden in the web and app chat list. Leave it out, or pass shown, unless the user asked for this thread to stay off that list. Then pass hidden. Do not mention the list unless they asked. If this thread is already hidden, leave history out and the next one stays hidden. Pass shown only when that next thread should appear. A shown thread shows up immediately. A hidden one is written and left off the list. Do the work that can happen now yourself. Schedule only the part that has to wait.",
       inputSchema: {
         type: "object",
         properties: {
@@ -1659,15 +1661,26 @@ function futureAgentTools(sid, session) {
             description:
               "Optional. Minutes between runs, from 5 to 10080. 30 is every half hour. Omit for a one-time run.",
           },
+          history: {
+            type: "string",
+            enum: ["shown", "hidden"],
+            description:
+              "shown or hidden in the web and app chat list. Omit for shown, unless this thread is already hidden. Then omit and the next one stays hidden. Pass hidden only when the user asked for this thread to stay off the list. Pass shown when a hidden thread's next run should appear.",
+          },
         },
         required: ["runAt", "prompt"],
       },
-      async execute({ runAt, prompt, context, repeatMinutes }) {
+      async execute({ runAt, prompt, context, repeatMinutes, history }) {
         if (!sessions.has(sid) || sessions.get(sid) !== session) {
           return "session gone";
         }
         try {
           const origin = channelOriginForSchedule(session, (id) => sessions.get(id));
+          const listHidden =
+            resolveScheduleHistory(
+              history,
+              session.futureAgentRecord?.listHidden === true
+            ) === "hidden";
           const result = await scheduleFutureAgentLive({
             runAt,
             prompt,
@@ -1677,6 +1690,7 @@ function futureAgentTools(sid, session) {
             person: usagePerson(session),
             origin,
             ephemeral: shouldPersistChatEphemeral(session) === true,
+            listHidden,
             repeatMinutes,
             askedBy: askedByFromSession(session),
           });
@@ -6250,6 +6264,7 @@ async function continueRepeatedFutureAgent(record) {
     person: record.person,
     origin: record.origin,
     ephemeral: record.ephemeral === true,
+    listHidden: inheritListHidden(record, disk),
     repeatMinutes,
     askedBy: record.askedBy || disk?.askedBy || null,
   });

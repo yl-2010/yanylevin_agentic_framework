@@ -64,7 +64,7 @@ Read `.cursor/skills/future-agents/SKILL.md` and call `schedule_future_agent`. O
 
 A Canvas grade is a grade watch. Read `.cursor/skills/grade-watch/SKILL.md` and call `start_grade_watch`. Leave `schedule_future_agent` for reminders and later sends.
 
-Alex's Christian Watson and Tee Higgins watches post in his Teams DM only. No iMessage. One message, and only when practice, protocol, designation, or whether he plays changes. A projection tick is quiet. Yan, 2026-12-02.
+Alex's Christian Watson and Tee Higgins watches post in his Teams DM only. No iMessage. One message, and only when practice, protocol, designation, or whether he plays changes. A projection tick is quiet. Those threads stay off the chat list, including every later run. Yan, 2026-12-02. Yan, 2026-12-03.
 
 ## Always: named people (Yan only)
 
