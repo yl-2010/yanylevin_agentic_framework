@@ -1,8 +1,8 @@
 /**
  * One pass through the Write HTTP API against a temp notebook root.
  * Covers create, select, expectRev, the large-change brake, undo,
- * opsSince reload with background, PDF text, journal pruning, and
- * the guest agent-start refusal.
+ * opsSince reload with background, PDF text, and journal pruning.
+ * A request with no token stays 401, including when WRITE_GUEST_TEST=1.
  */
 
 import { describe, it } from "node:test";
@@ -10,14 +10,13 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import express from "express";
 import { SignJWT } from "jose";
 import { YAN_EMAIL } from "../onedrive-projects.js";
 import { ulid } from "./paths.js";
 import { NotebookStore } from "./store.js";
 import { attachWriteRoutes } from "./routes.js";
-import { resetGuestTestState } from "./guest-test.js";
 
 const DAY = 86_400_000;
 const START = Date.parse("2026-12-01T12:00:00.000Z");
@@ -160,9 +159,8 @@ async function journalFiles(dir) {
 }
 
 describe("write API end to end", () => {
-  it("walks create, edit, brake, undo, opsSince, PDF, prune, and guest agent start", async () => {
+  it("walks create, edit, brake, undo, opsSince, PDF, and prune", async () => {
     const root = await mkdtemp(join(tmpdir(), "write-e2e-"));
-    const guestRoot = await mkdtemp(join(tmpdir(), "write-e2e-guest-"));
     const pdfDir = await mkdtemp(join(tmpdir(), "write-e2e-pdf-"));
     const time = { clock: START };
     const store = new NotebookStore({ root, now: () => new Date(time.clock) });
@@ -182,7 +180,6 @@ describe("write API end to end", () => {
     });
     const server = await listen(app);
     const prevFlag = process.env.WRITE_GUEST_TEST;
-    const prevDir = process.env.WRITE_GUEST_TEST_DIR;
     try {
       const yan = await tokenFor(YAN_EMAIL);
       const notebook = await call(server.base, "POST", "/api/home/write/notebooks", {
@@ -407,27 +404,19 @@ describe("write API end to end", () => {
       const stillKept = await journalFiles(pageDir);
       assert.equal(stillKept.get(keptName).bytes.equals(beforePrune.get(keptName).bytes), true);
 
-      delete process.env.WRITE_GUEST_TEST;
-      resetGuestTestState();
       process.env.WRITE_GUEST_TEST = "1";
-      process.env.WRITE_GUEST_TEST_DIR = guestRoot;
-      resetGuestTestState();
-      const guestAgent = await call(server.base, "POST", "/api/home/write/agent/start", {
+      const unsignedAgent = await call(server.base, "POST", "/api/home/write/agent/start", {
         body: { pageId, batchId: ulid(), viewport: [0, 0, 10, 10] },
       });
-      assert.equal(guestAgent.status, 403, "guest agent start");
-      assert.match(guestAgent.json.error, /Guest test mode cannot start a Write agent/);
+      assert.equal(unsignedAgent.status, 401, "signed-out agent start");
       assert.equal(starts, 0);
-      assert.equal(resolve(guestRoot), resolve(process.env.WRITE_GUEST_TEST_DIR));
+      const unsignedList = await call(server.base, "GET", "/api/home/write/notebooks");
+      assert.equal(unsignedList.status, 401, "signed-out notebook list");
     } finally {
       if (prevFlag === undefined) delete process.env.WRITE_GUEST_TEST;
       else process.env.WRITE_GUEST_TEST = prevFlag;
-      if (prevDir === undefined) delete process.env.WRITE_GUEST_TEST_DIR;
-      else process.env.WRITE_GUEST_TEST_DIR = prevDir;
-      resetGuestTestState();
       await server.close();
       await rm(root, { recursive: true, force: true });
-      await rm(guestRoot, { recursive: true, force: true });
       await rm(pdfDir, { recursive: true, force: true });
     }
   });

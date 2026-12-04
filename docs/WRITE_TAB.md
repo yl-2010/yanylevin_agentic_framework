@@ -167,7 +167,7 @@ The journal keeps 7 days. Pruning deletes whole day files older than that and do
 
 ## Live updates
 
-A committed write emits event name `write` on `GET /api/home/events`. The data line is `{ type: "write", pageId, rev, by, at }`. `at` is added by `notifyHomeClients`. It is not a `change` event, so the home dashboard does not refetch on every stroke. Guest writes do not emit it. The open page pulls `ops?since=` and applies the result.
+A committed write emits event name `write` on `GET /api/home/events`. The data line is `{ type: "write", pageId, rev, by, at }`. `at` is added by `notifyHomeClients`. It is not a `change` event, so the home dashboard does not refetch on every stroke. The open page pulls `ops?since=` and applies the result.
 
 The iPad draws with PencilKit. The JSON files are the source of truth. The iPad converts to and from `PKDrawing` when it loads and saves. Undo on the iPad uses this journal, not PencilKit's undo stack.
 
@@ -179,20 +179,6 @@ The browser asks for the manifest, then the tiles that intersect the window, and
 
 An SSE `write` event for that page pulls `ops?since`. The page also polls every few seconds. A server that does not know `manifest=1` still returns the tiles, and the viewer uses those.
 
-## Guest test mode
-
-`TODO(remove-after-notebooks)`. This is temporary, while Google sign-in is broken in the simulator. It is off unless `WRITE_GUEST_TEST=1`.
-
-A request with no `Authorization` header then reaches every Write route except agent start, against a different root. A bad token, or any present token, still goes through the JWT and is not a guest. The loopback token still uses Yan's real notebooks.
-
-The default guest root is the sibling `Notebooks-test` next to `NOTEBOOKS_DIR`. On this Mac that is `Projects/.backend/Notebooks-test`. `WRITE_GUEST_TEST_DIR` overrides it. The root is rejected if it sits inside the real Notebooks folder, AP Study, or the study copy.
-
-The first empty tree gets Physics / Mechanics / Torque problems and Scratch / Notes / Blank. Torque problems has a pen stroke, the text "Test page. Draw on this.", and background `#FDFCF8`. Guests are `by: "ipad"`. Their writes do not show up on Yan's SSE. Upload sources other than `bytes` are 400. `POST /agent/start` is 403 `Guest test mode cannot start a Write agent. Sign in as Yan.`
-
-Search `TODO(remove-after-notebooks)` to delete the server branch, `server/notebooks/guest-test.js`, and the iPad flag `WriteGuestTestAccess`. `server/.env` is not the switch. Do not leave the flag on against the public API. Those test notebooks would be reachable at `https://api.yanylevin.com` with no login.
-
-The debug iPad build turns the same idea on in the simulator, so a signed-out iPad shows Write instead of the Voice sign-in screen. Release builds leave it off. `-YLSimFullAccess YES` only changes which tabs are on screen. It does not create a session.
-
 ## Tests
 
 From `server/`:
@@ -202,7 +188,7 @@ node --test notebooks/write-e2e.test.js
 node --test
 ```
 
-The end-to-end test uses a temp `NOTEBOOKS_DIR` via a `NotebookStore` root. It creates a notebook, section, and page, adds text and strokes, selects and updates with `expectRev`, checks a stale `expectRev`, hits the large-change 409 and then `confirm: "large"`, undoes by call id, reads `ops?since` including a reload that carries `background`, sets the background, places a PDF, reads the PDF text, prunes the journal, and checks that guest mode returns 403 on agent start.
+The end-to-end test uses a temp `NOTEBOOKS_DIR` via a `NotebookStore` root. It creates a notebook, section, and page, adds text and strokes, selects and updates with `expectRev`, checks a stale `expectRev`, hits the large-change 409 and then `confirm: "large"`, undoes by call id, reads `ops?since` including a reload that carries `background`, sets the background, places a PDF, reads the PDF text, prunes the journal, and checks that a request with no token gets 401.
 
 ## Free-team install
 

@@ -21,8 +21,6 @@
  * touch more than 50 objects, or more than 20 of Yan's (by ipad), is
  * refused until the same call comes back with confirm "large". That
  * confirm is the agent checking its own diff. Nothing asks Yan.
- *
- * TODO(remove-after-notebooks): guest branch in requireWriteUser.
  */
 
 import express from "express";
@@ -47,11 +45,6 @@ import { pdfRasterPath, renderRegion, renderThumbnail, NotebookFileError } from 
 import { renderSelection, selectResult } from "./select.js";
 import { getNotebookStore, NotebookError } from "./store.js";
 import { linkWritePage } from "./page-link-home.js";
-import {
-  guestNotebookStore,
-  seedGuestNotebooks,
-  writeGuestTestEnabled,
-} from "./guest-test.js";
 
 export const UPLOAD_MAX_BYTES = 64 * 1024 * 1024;
 export const LARGE_OBJECT_LIMIT = 50;
@@ -197,17 +190,6 @@ function sourceFromBody(body) {
     return { ...source, kind: "bytes", bytes };
   }
   return source;
-}
-
-function assertGuestSource(req, source) {
-  // TODO(remove-after-notebooks): guests only upload bytes they send.
-  if (!req.writeGuest) return;
-  if (source && source.kind !== "bytes") {
-    throw new NotebookError(
-      "bad_request",
-      "Guest uploads send the file bytes. Paths and URLs are not available."
-    );
-  }
 }
 
 function unzoned(obj) {
@@ -452,21 +434,11 @@ function requireWriteUser(deps) {
             return;
           }
           req.writeBy = by;
-          req.writeGuest = false;
           req.writeEmail = YAN_EMAIL;
           req.writeStore = deps.store || getNotebookStore();
           next();
           return;
         }
-      }
-      // TODO(remove-after-notebooks): unsigned simulator access, test root only.
-      if (!header && writeGuestTestEnabled()) {
-        req.writeBy = "ipad";
-        req.writeGuest = true;
-        req.writeEmail = null;
-        req.writeStore = guestNotebookStore();
-        next();
-        return;
       }
       requireAuth(req, res, () => {
         if (!isHomeUser(req.user?.email) || canonicalizeEmail(req.user?.email) !== YAN_EMAIL) {
@@ -474,7 +446,6 @@ function requireWriteUser(deps) {
           return;
         }
         req.writeBy = "ipad";
-        req.writeGuest = false;
         req.writeEmail = YAN_EMAIL;
         req.writeStore = deps.store || getNotebookStore();
         next();
@@ -610,8 +581,6 @@ export function attachWriteRoutes(app, deps = {}) {
   const wrap = (fn) => async (req, res) => {
     try {
       res.setHeader("Cache-Control", "no-store");
-      // TODO(remove-after-notebooks)
-      if (req.writeGuest) await seedGuestNotebooks(req.writeStore);
       await fn(req, res);
     } catch (err) {
       if (!res.headersSent) fail(res, err);
@@ -620,7 +589,7 @@ export function attachWriteRoutes(app, deps = {}) {
   };
 
   app.post(`${prefix}/links`, guard, wrap(async (req, res) => {
-    if (req.writeGuest || !req.writeEmail) {
+    if (!req.writeEmail) {
       res.status(403).json({ ok: false, error: "Write page links stay on Yan's home." });
       return;
     }
@@ -991,7 +960,6 @@ export function attachWriteRoutes(app, deps = {}) {
     let assetId = body.assetId ? assertId(body.assetId, "asset id") : "";
     if (body.source) {
       const source = sourceFromBody(body);
-      assertGuestSource(req, source);
       const imported = await savePdf(req.writeStore, id, source, body.name || source.name);
       assetId = imported.assetId;
     }
@@ -1004,7 +972,6 @@ export function attachWriteRoutes(app, deps = {}) {
     const body = req.body || {};
     const source = sourceFromBody(body);
     if (!source) throw new NotebookError("bad_request", "image needs a source");
-    assertGuestSource(req, source);
     const image = await saveImage(
       req.writeStore,
       id,
@@ -1023,14 +990,6 @@ export function attachWriteRoutes(app, deps = {}) {
   }));
 
   app.post(`${prefix}/agent/start`, guard, wrap(async (req, res) => {
-    // TODO(remove-after-notebooks): guests never start an agent.
-    if (req.writeGuest) {
-      res.status(403).json({
-        ok: false,
-        error: "Guest test mode cannot start a Write agent. Sign in as Yan.",
-      });
-      return;
-    }
     const body = req.body || {};
     const pageId = assertId(body.pageId, "page id");
     const batchId = assertId(body.batchId, "batch id");

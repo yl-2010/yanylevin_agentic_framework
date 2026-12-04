@@ -92,7 +92,6 @@ final class WriteCanvasController: ObservableObject {
             sync = demo
             assets = demo
         } else {
-            // Guest test mode and a signed-in session without full access send no token.
             let token: () async -> String? = { await MainActor.run { WriteBearer.token() } }
             sync = WriteSyncClient(apiBase: APIConfig.apiBaseURL, token: token)
             assets = WriteRemoteAssets(apiBase: APIConfig.apiBaseURL, token: token)

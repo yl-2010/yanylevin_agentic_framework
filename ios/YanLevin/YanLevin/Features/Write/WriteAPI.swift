@@ -1,20 +1,11 @@
 import Foundation
 import SwiftUI
 
-/// Bearer for `/api/home/write`. DEBUG guest test mode sends no Authorization
-/// header unless the session has full access. A signed-in denied session takes
-/// the same guest path, because a present token is never treated as a guest.
+/// Bearer for `/api/home/write`. Nil when the session has no token.
 enum WriteBearer {
     @MainActor
     static func token() -> String? {
-        let auth = AuthStore.shared
-        #if DEBUG
-        if WriteGuestTestAccess.enabled {
-            guard auth.hasFullAccess, let token = auth.session?.token, !token.isEmpty else { return nil }
-            return token
-        }
-        #endif
-        guard let token = auth.session?.token, !token.isEmpty else { return nil }
+        guard let token = AuthStore.shared.session?.token, !token.isEmpty else { return nil }
         return token
     }
 }
@@ -151,7 +142,7 @@ enum WriteAPI {
         )
     }
 
-    /// Nil on 403, including guest test mode, which cannot start an agent.
+    /// Nil on 403.
     static func startAgent(pageId: String, batchId: String, viewport: [Double]) async throws -> String? {
         do {
             let res: Started = try await APIClient.shared.request(

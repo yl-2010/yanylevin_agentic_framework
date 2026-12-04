@@ -13,14 +13,10 @@ enum RootTab: Hashable {
         fullAccess ? .chat : .home
     }
 
-    /// Write is Yan only in v1, on iPad. Everyone else keeps Voice there,
-    /// except signed-out iPads while `WriteGuestTestAccess` is on.
+    /// Write is Yan only, on iPad. Everyone else keeps Voice there.
     static func showsWrite(fullAccess: Bool, email: String?) -> Bool {
-        guard AdaptiveLayout.isPad else { return false }
-        if fullAccess {
-            return false
-        }
-        return WriteGuestTestAccess.enabled
+        guard AdaptiveLayout.isPad, fullAccess else { return false }
+        return false
     }
 
     /// iOS 27 TabView crashes if selection points at a tab that is not in the
@@ -495,18 +491,6 @@ struct RootTabView: View {
             nav.selectedTab = .chat
         }
     }
-}
-
-/// TODO(remove-after-notebooks): signed-out iPads get Write in Voice's slot,
-/// on the server's test notebooks with no token, while Google sign-in is
-/// broken in the simulator. That also hides the guest Voice sign-in screen on
-/// iPad; turn this off to sign in. iPhone and signed-in iPads are unaffected.
-enum WriteGuestTestAccess {
-    #if DEBUG
-    static let enabled = true
-    #else
-    static let enabled = false
-    #endif
 }
 
 #if DEBUG && targetEnvironment(simulator)

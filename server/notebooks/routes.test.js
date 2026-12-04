@@ -3,18 +3,13 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import express from "express";
 import { SignJWT } from "jose";
-import { AP_STUDY_DIR, STUDY_DIR, YAN_BACKEND_DIR, YAN_EMAIL } from "../onedrive-projects.js";
+import { YAN_EMAIL } from "../onedrive-projects.js";
 import { ulid } from "./paths.js";
 import { NotebookStore } from "./store.js";
 import { isLargeChange, attachWriteRoutes } from "./routes.js";
-import {
-  guestNotebookStore,
-  resetGuestTestState,
-  resolveGuestNotebookRoot,
-} from "./guest-test.js";
 
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
@@ -128,26 +123,8 @@ describe("write routes", { concurrency: 1 }, () => {
     assert.equal(isLargeChange(rows(60, "add", "agent:s")), false);
   });
 
-  it("refuses a guest root inside real notebooks or AP Study", () => {
-    const real = join(YAN_BACKEND_DIR, "Notebooks");
-    const allowed = resolveGuestNotebookRoot({
-      notebooksDir: real,
-      requested: join(YAN_BACKEND_DIR, "Notebooks-test"),
-    });
-    assert.equal(allowed, resolve(join(YAN_BACKEND_DIR, "Notebooks-test")));
-    const temp = join(tmpdir(), "guest-root-unit");
-    assert.equal(
-      resolveGuestNotebookRoot({ notebooksDir: real, requested: temp }),
-      resolve(temp)
-    );
-    for (const requested of [real, join(real, "Physics"), AP_STUDY_DIR, STUDY_DIR, YAN_BACKEND_DIR]) {
-      assert.throws(() => resolveGuestNotebookRoot({ notebooksDir: real, requested }), /cannot use/);
-    }
-  });
-
-  it("serves Yan, blocks other accounts, and keeps guests on a separate root", async () => {
+  it("serves Yan and blocks other accounts", async () => {
     const root = await mkdtemp(join(tmpdir(), "write-routes-"));
-    const guestRoot = await mkdtemp(join(tmpdir(), "write-guest-"));
     const store = new NotebookStore({ root });
     let starts = 0;
     let startedOpts = null;
@@ -165,7 +142,6 @@ describe("write routes", { concurrency: 1 }, () => {
     });
     const server = await listen(app);
     const prevFlag = process.env.WRITE_GUEST_TEST;
-    const prevDir = process.env.WRITE_GUEST_TEST_DIR;
     try {
       const yan = await tokenFor(YAN_EMAIL);
       const other = await tokenFor("you@example.com");
@@ -297,72 +273,23 @@ describe("write routes", { concurrency: 1 }, () => {
       const tagged = await call(server.base, "GET", `/api/home/write/pages/${agentPage.json.id}`, { token: yan });
       assert.equal(tagged.json.page.agentic[0].session, "session-abc-1234");
 
-      delete process.env.WRITE_GUEST_TEST;
-      resetGuestTestState();
       const signedOut = await call(server.base, "GET", "/api/home/write/notebooks");
       assert.equal(signedOut.status, 401);
-
-      process.env.WRITE_GUEST_TEST = "1";
-      process.env.WRITE_GUEST_TEST_DIR = guestRoot;
-      resetGuestTestState();
       const badToken = await call(server.base, "GET", "/api/home/write/notebooks", { token: "not-a-jwt" });
       assert.equal(badToken.status, 401);
-      const guestList = await call(server.base, "GET", "/api/home/write/notebooks");
-      assert.equal(guestList.status, 200);
-      const titles = guestList.json.notebooks.map((row) => row.title).sort();
-      assert.deepEqual(titles, ["Physics", "Scratch"]);
-      assert.equal(guestNotebookStore().root, resolve(guestRoot));
-      assert.notEqual(guestNotebookStore().root, store.root);
-      const guestPage = guestList.json.notebooks
-        .flatMap((nb) => nb.sections)
-        .flatMap((sec) => sec.pages)
-        .find((row) => row.title === "Torque problems");
-      assert.ok(guestPage.thumb.includes(guestPage.id));
-      const guestSnap = await call(server.base, "GET", `/api/home/write/pages/${guestPage.id}`);
-      assert.equal(guestSnap.json.page.background, "#FDFCF8");
-      assert.equal(guestSnap.json.page.title, "Torque problems");
-      const guestIds = idsOf(guestSnap.json);
-      assert.equal(guestIds.length, 2);
-      const guestEvents = events.length;
-      const guestWrite = await call(server.base, "POST", `/api/home/write/pages/${guestPage.id}/ops`, {
-        body: { ops: [{ op: "put", object: stroke(ulid(), 80, 200) }] },
+      process.env.WRITE_GUEST_TEST = "1";
+      const flagged = await call(server.base, "GET", "/api/home/write/notebooks");
+      assert.equal(flagged.status, 401);
+      const flaggedAgent = await call(server.base, "POST", "/api/home/write/agent/start", {
+        body: { pageId, batchId: batch, viewport: [0, 0, 10, 10] },
       });
-      assert.equal(guestWrite.json.ok, true);
-      assert.equal(events.length, guestEvents);
-      const guestUndo = await call(server.base, "POST", `/api/home/write/pages/${guestPage.id}/undo`, {
-        body: { call: guestWrite.json.call },
-      });
-      assert.equal(guestUndo.json.ok, true);
-      assert.equal(events.length, guestEvents);
-      const guestUpload = await call(server.base, "POST", `/api/home/write/pages/${guestPage.id}/assets`, {
-        raw: PNG,
-        headers: { "content-type": "image/png", "x-file-name": "guest.png" },
-      });
-      assert.equal(guestUpload.status, 200);
-      const guestFile = await call(server.base, "POST", `/api/home/write/pages/${guestPage.id}/images`, {
-        body: { source: { kind: "file", path: "/tmp/nope.png" }, x: 0, y: 0 },
-      });
-      assert.equal(guestFile.status, 400);
-      assert.match(guestFile.json.error, /Guest uploads/);
-      const guestAgent = await call(server.base, "POST", "/api/home/write/agent/start", {
-        body: { pageId: guestPage.id, batchId: batch, viewport: [0, 0, 10, 10] },
-      });
-      assert.equal(guestAgent.status, 403);
-      assert.match(guestAgent.json.error, /Guest test mode cannot start a Write agent/);
+      assert.equal(flaggedAgent.status, 401);
       assert.equal(starts, 1);
-      const hidden = await call(server.base, "GET", `/api/home/write/pages/${guestPage.id}`, { token: yan });
-      assert.equal(hidden.status, 404);
-      const hiddenYan = await call(server.base, "GET", `/api/home/write/pages/${pageId}`);
-      assert.equal(hiddenYan.status, 404);
     } finally {
       if (prevFlag === undefined) delete process.env.WRITE_GUEST_TEST;
       else process.env.WRITE_GUEST_TEST = prevFlag;
-      if (prevDir === undefined) delete process.env.WRITE_GUEST_TEST_DIR;
-      else process.env.WRITE_GUEST_TEST_DIR = prevDir;
-      resetGuestTestState();
       await server.close();
       await rm(root, { recursive: true, force: true });
-      await rm(guestRoot, { recursive: true, force: true });
     }
   });
 

@@ -435,8 +435,7 @@ final class WriteShellModel: ObservableObject {
 
     /// SSE `write` events are instant when the stream stays up. The public
     /// host often resets that stream, so the open page also polls `ops?since`.
-    /// Guest test mode has no token and is not on Yan's event stream, so it
-    /// only polls.
+    /// No token means no event stream, so that case only polls.
     func liveLoop() async {
         guard loadsFromAPI else { return }
         if let token = WriteBearer.token() {
