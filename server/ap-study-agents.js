@@ -455,7 +455,7 @@ export function normalizeGrade(raw, packet, index, crops) {
   for (const [k, v] of Object.entries(raw?.notes && typeof raw.notes === "object" ? raw.notes : {})) {
     const id = String(k).trim();
     const text = String(v ?? "").replace(/\s+/g, " ").trim();
-    if (/^q\d+(-[\w.]+)?$/.test(id) && byId.has(id.split("-")[0]) && text) notes[id] = text.slice(0, 400);
+    if (/^q\d+(-[\w.]+)?$/.test(id) && byId.has(id.split("-")[0]) && text) notes[id] = text;
   }
   for (const it of items) {
     if (it.feedback) continue;

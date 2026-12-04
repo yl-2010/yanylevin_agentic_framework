@@ -78,6 +78,29 @@ describe("notebook render", () => {
     assert.ok((await countDark(rendered.png)) > 20);
   });
 
+  it("draws text that does not fit the box", async () => {
+    const rendered = await renderRegion({
+      page: { background: "#ffffff" },
+      objects: [
+        {
+          id: "t",
+          type: "text",
+          x: 4,
+          y: 4,
+          w: 36,
+          h: 8,
+          text: "normal force on the ramp",
+          size: 16,
+          color: "#111111",
+        },
+      ],
+      rect: [0, 0, 240, 140],
+      scale: 2,
+    });
+    const below = await countBand(rendered.png, 28, 140, (r, g, b) => r < 40 && g < 40 && b < 40);
+    assert.ok(below > 20, "the rest of the note was clipped to the box");
+  });
+
   it("paints marker ink with alpha instead of a solid fill", async () => {
     const rendered = await renderRegion({
       page: { background: "#fdfcf8" },

@@ -314,6 +314,19 @@ describe("packet", () => {
     assert.equal(grade.items.find((i) => i.id === "q2").feedback, "(a) 1/2. Units are m/s.");
   });
 
+  it("keeps a long margin note whole", () => {
+    const packet = normalizePacket(raw);
+    const note = `0/2 | ${"missing the normal force ".repeat(30)}`.trim();
+    assert.ok(note.length > 400);
+    const grade = normalizeGrade(
+      { items: [{ id: "q2", points: 2, earned: 1 }], notes: { "q2-a": note } },
+      packet,
+      index,
+      [{ item: "q2", part: "a", strokes: 3 }]
+    );
+    assert.equal(grade.notes["q2-a"], note);
+  });
+
   it("prefixes bare topic keys with the section exam", () => {
     const p = normalizePacket({ sections: [{ exam: "physics-2", items: [{ topic: "13.3", prompt: "p", answer: "a" }] }] });
     assert.equal(p.sections[0].items[0].topic, "physics-2:13.3");

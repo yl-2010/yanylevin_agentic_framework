@@ -175,6 +175,28 @@ function drawStroke(ctx, object) {
   ctx.fill();
 }
 
+function wrapText(ctx, line, maxWidth) {
+  if (!(maxWidth > 0) || ctx.measureText(line).width <= maxWidth) return [line];
+  const parts = line.split(/(\s+)/);
+  const out = [];
+  let cur = "";
+  const push = () => {
+    const trimmed = cur.replace(/\s+$/, "");
+    if (trimmed) out.push(trimmed);
+    cur = "";
+  };
+  for (const part of parts) {
+    if (!part) continue;
+    const next = cur + part;
+    if (cur && ctx.measureText(next).width > maxWidth) {
+      push();
+      cur = part.trimStart();
+    } else cur = next;
+  }
+  push();
+  return out.length ? out : [line];
+}
+
 function drawText(ctx, object) {
   const text = String(object.text ?? "");
   if (!text) return;
@@ -183,12 +205,6 @@ function drawText(ctx, object) {
   const x = Number(object.x) || 0;
   const y = Number(object.y) || 0;
   const w = Number(object.w);
-  const h = Number(object.h);
-  if (w > 0 && h > 0) {
-    ctx.beginPath();
-    ctx.rect(x, y, w, h);
-    ctx.clip();
-  }
   const family = object.font === "SF Pro" || !object.font ? FONT : `"${object.font}", ${FONT}`;
   ctx.font = `${size}px ${family}`;
   ctx.fillStyle = cssColor(color);
@@ -199,7 +215,9 @@ function drawText(ctx, object) {
   if (align === "center" && w > 0) tx = x + w / 2;
   if (align === "right" && w > 0) tx = x + w;
   const lineHeight = size * 1.25;
-  text.split("\n").forEach((line, i) => {
+  const lines = [];
+  for (const raw of text.split("\n")) lines.push(...wrapText(ctx, raw, w > 0 ? w : 0));
+  lines.forEach((line, i) => {
     ctx.fillText(line, tx, y + i * lineHeight);
   });
 }

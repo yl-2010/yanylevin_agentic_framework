@@ -49,6 +49,21 @@ describe("isQuietScheduledReply", () => {
     assert.equal(isQuietScheduledReply(""), false);
     assert.equal(isQuietScheduledReply("Done"), false);
   });
+
+  it("drops a comparison that ends on the quiet line", () => {
+    assert.equal(
+      isQuietScheduledReply(
+        "Thursday's report matches the baseline. No change, so that's not worth a Teams ping.\n(no update)"
+      ),
+      true
+    );
+    assert.equal(
+      isQuietScheduledReply(
+        "Thursday's report matches the baseline.\n(no update)\n\n// Sent by Yan's Personal Agent"
+      ),
+      true
+    );
+  });
 });
 
 describe("parseRunAt", () => {

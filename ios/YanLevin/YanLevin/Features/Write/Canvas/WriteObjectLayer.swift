@@ -189,7 +189,12 @@ final class WriteObjectLayerView: UIView, UITextViewDelegate {
     }
 
     private func frame(for o: WriteObject) -> CGRect {
-        Self.pageFrame(o).offsetBy(dx: -origin.x, dy: -origin.y)
+        var rect = Self.pageFrame(o).offsetBy(dx: -origin.x, dy: -origin.y)
+        if o.type == .text {
+            let box = Self.textBox(o)
+            rect.size = box
+        }
+        return rect
     }
 
     /// The object's frame in page points. Line shapes pad their points by the stroke width.
@@ -212,6 +217,7 @@ final class WriteObjectLayerView: UIView, UITextViewDelegate {
         case .text:
             let l = UILabel()
             l.numberOfLines = 0
+            l.lineBreakMode = .byWordWrapping
             l.font = Self.font(o)
             l.textColor = WriteDrawingConverter.color(o.color ?? "#1c1c1e")
             l.textAlignment = Self.alignment(o.align)
@@ -241,6 +247,21 @@ final class WriteObjectLayerView: UIView, UITextViewDelegate {
             guard let data = await self?.assets?.assetData(pageId: pageId, assetId: asset) else { return }
             then(data)
         }
+    }
+
+    /// Wrap width stays the stored box. Height grows so a short box cannot end the line with "...".
+    static func textBox(_ o: WriteObject) -> CGSize {
+        let width = CGFloat(max(o.w ?? 320, 1))
+        let height = CGFloat(o.h ?? 28)
+        let text = o.text ?? ""
+        guard !text.isEmpty else { return CGSize(width: width, height: height) }
+        let measured = (text as NSString).boundingRect(
+            with: CGSize(width: width, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font(o)],
+            context: nil
+        )
+        return CGSize(width: max(width, ceil(measured.width)), height: max(height, ceil(measured.height) + 2))
     }
 
     static func font(_ o: WriteObject) -> UIFont {
