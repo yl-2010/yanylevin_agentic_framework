@@ -183,6 +183,35 @@ export async function harvestWriteInk(pageId, opts = {}) {
   return { ...mapped, pageId };
 }
 
+const MARK_SIZE = 13;
+/** Wider than SF Pro at MARK_SIZE, so the saved box is never a line short. */
+const MARK_CHAR = 9;
+const MARK_LINE = 20;
+
+/**
+ * Box for red type at 13pt. The placer's pixel box is scaled onto the PDF
+ * and comes out shorter than the glyphs, which is what made the iPad paint "...".
+ * @param {string} text
+ * @param {number} width
+ */
+export function fittedMarkBox(text, width) {
+  const words = String(text || "").split(/\s+/).filter(Boolean);
+  const longest = words.reduce((m, word) => Math.max(m, word.length), 0) * MARK_CHAR + 8;
+  const w = Math.max(36, Number(width) || 0, longest);
+  const limit = Math.max(8, w - 4);
+  let lines = 1;
+  let col = 0;
+  for (const word of words) {
+    const wordW = word.length * MARK_CHAR;
+    const gap = col > 0 ? MARK_CHAR * 0.35 : 0;
+    if (col > 0 && col + gap + wordW > limit) {
+      lines += 1;
+      col = wordW;
+    } else col += gap + wordW;
+  }
+  return { w, h: Math.max(MARK_LINE, lines * MARK_LINE) };
+}
+
 /**
  * Red type, in page points, sitting on the question surface.
  * @param {{ x: number, y: number, w: number, h: number }} surface
@@ -193,8 +222,10 @@ export function markToText(surface, mark) {
   const sy = surface.h / PAGE_PX_H;
   const x = roundPt(surface.x + num(mark.left) * sx);
   const y = roundPt(surface.y + num(mark.top) * sy);
-  const w = roundPt(Math.max(36, num(mark.width) * sx));
-  const h = roundPt(Math.max(16, num(mark.height || 20) * sy));
+  const placedW = Math.max(36, num(mark.width) * sx);
+  const fit = fittedMarkBox(mark.text, placedW);
+  const w = roundPt(Math.max(placedW, fit.w));
+  const h = roundPt(Math.max(fit.h, num(mark.height || 0) * sy));
   return {
     id: ulid(),
     type: "text",
@@ -204,7 +235,7 @@ export function markToText(surface, mark) {
     h,
     text: String(mark.text || ""),
     font: "SF Pro",
-    size: 13,
+    size: MARK_SIZE,
     color: RED,
     align: "left",
   };

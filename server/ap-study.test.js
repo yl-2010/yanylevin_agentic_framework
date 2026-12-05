@@ -36,7 +36,7 @@ import {
   parseJsonLoose,
 } from "./ap-study-agents.js";
 import { SCHOOL_CLASSES, apStudyBriefingCapsule, buildStudyTodo, captureSyllabi, fallbackAlign, insertApStudyCapsule, looksLikeTest, mergeStudyTodo, runDay, shouldRecoverMissed, shortDate, statusPageUrl } from "./ap-study.js";
-import { mapWriteStrokes, packetSection, studyNotebook, writeMonthSectionName } from "./ap-study-write.js";
+import { fittedMarkBox, mapWriteStrokes, markToText, packetSection, studyNotebook, writeMonthSectionName } from "./ap-study-write.js";
 import * as studyOnenote from "./ap-study-onenote.js";
 import { buildPrintoutPageHtml, stablePageId } from "./ap-study-onenote.js";
 import { CELL, inkEnd, noteSize, parseNote, placeMarks } from "./ap-study-marks.js";
@@ -498,6 +498,19 @@ describe("overrides", () => {
     assert.deepEqual(parseNote("0/2 | W on gas = −PΔV | = −400 J"), { score: "0/2", comments: ["W on gas = −PΔV", "= −400 J"] });
     assert.deepEqual(parseNote("Tb = 3Ta is right"), { score: "", comments: ["Tb = 3Ta is right"] });
     assert.equal(noteSize("= −(2×10⁵)(2×10⁻³) = −400 J").height, 20);
+  });
+
+  it("saves a red note tall enough for 13pt type", () => {
+    const text = "9.5/20 · Name the law that makes your answer true";
+    const obj = markToText(
+      { x: 36, y: 72, w: 612, h: 792 },
+      { left: 80, top: 120, width: 318, height: 20, text }
+    );
+    assert.equal(obj.text, text);
+    assert.equal(obj.size, 13);
+    assert.equal(obj.w, 238.5);
+    assert.ok(obj.h >= 40, `height ${obj.h}`);
+    assert.equal(fittedMarkBox("1/1", 36).h, 20);
   });
 
   it("puts the score by the points label and comments right after his ink", () => {

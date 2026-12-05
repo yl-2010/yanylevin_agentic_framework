@@ -249,19 +249,19 @@ final class WriteObjectLayerView: UIView, UITextViewDelegate {
         }
     }
 
-    /// Wrap width stays the stored box. Height grows so a short box cannot end the line with "...".
+    /// Wrap width stays the stored box. Height is what UILabel lays out, which boundingRect underestimates.
     static func textBox(_ o: WriteObject) -> CGSize {
         let width = CGFloat(max(o.w ?? 320, 1))
         let height = CGFloat(o.h ?? 28)
         let text = o.text ?? ""
         guard !text.isEmpty else { return CGSize(width: width, height: height) }
-        let measured = (text as NSString).boundingRect(
-            with: CGSize(width: width, height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: font(o)],
-            context: nil
-        )
-        return CGSize(width: max(width, ceil(measured.width)), height: max(height, ceil(measured.height) + 2))
+        let probe = UILabel()
+        probe.numberOfLines = 0
+        probe.lineBreakMode = .byWordWrapping
+        probe.font = font(o)
+        probe.text = text
+        let fit = probe.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: max(width, ceil(fit.width)), height: max(height, ceil(fit.height) + 1))
     }
 
     static func font(_ o: WriteObject) -> UIFont {
