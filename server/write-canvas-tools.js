@@ -11,6 +11,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ulid } from "./notebooks/paths.js";
 import { writeLoopbackToken } from "./write-loopback.js";
+import { obstacleBoxes, placeTextClear } from "./write-place.js";
 
 const INKS = ["pen", "pencil", "marker", "monoline", "fountainPen", "watercolor", "crayon"];
 
@@ -207,7 +208,7 @@ function strokeObject(raw) {
 }
 
 function findSpace(objects, near, w, h, pad = 16) {
-  const boxes = (objects || []).filter((obj) => Array.isArray(obj.bbox)).map((obj) => obj.bbox);
+  const boxes = obstacleBoxes(objects);
   const hit = (x, y) =>
     boxes.some((b) => x < b[2] + pad && x + w + pad > b[0] && y < b[3] + pad && y + h + pad > b[1]);
   const x0 = near?.[0] ?? 0;
@@ -479,16 +480,30 @@ export function writeCanvasTools(sid, session, opts = {}) {
       async execute(input = {}) {
         const page = needPage(input);
         if (page.error) return page.error;
+        const loaded = await loadPage(page.pageId);
+        if (!loaded.ok) return toolError(loaded);
         const size = input.size ?? 18;
         const w = input.w ?? 280;
         const id = ulid();
+        const spot = placeTextClear(
+          {
+            id,
+            text: String(input.text),
+            size,
+            x: round(input.x),
+            y: round(input.y),
+            w: round(w),
+            h: round(input.h ?? textHeight(input.text, w, size)),
+          },
+          loaded.objects
+        );
         const object = {
           id,
           type: "text",
-          x: round(input.x),
-          y: round(input.y),
-          w: round(w),
-          h: round(input.h ?? textHeight(input.text, w, size)),
+          x: spot.x,
+          y: spot.y,
+          w: spot.w,
+          h: spot.h,
           text: String(input.text),
           font: input.font || "SF Pro",
           size,

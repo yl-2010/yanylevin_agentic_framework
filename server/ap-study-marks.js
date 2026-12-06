@@ -3,11 +3,13 @@
  * answer box ("0/2 | work on gas is −PΔV | gas expands, so −400 J"). This
  * module splits it into a score beside the box's points label and short
  * comments placed in blank space right after his ink in that box.
- * A comment is never dropped on top of print or ink. If no open spot
- * exists, that note is skipped.
+ * A comment is never dropped on top of print or ink. If the page has no
+ * open spot, the note continues past the PDF.
  *
  * All geometry is in page px (816 x 1056), the space boxes.json uses.
  */
+
+import { canvasNoteHeight } from "./write-place.js";
 
 export const CELL = 4;
 const PAGE_W = 816;
@@ -75,6 +77,7 @@ function filled(s, cols, rows, x, y, w, h) {
   const r0 = Math.max(0, Math.floor(y / CELL));
   const c1 = Math.min(cols, Math.ceil((x + w) / CELL));
   const r1 = Math.min(rows, Math.ceil((y + h) / CELL));
+  if (c1 <= c0 || r1 <= r0) return 0;
   const W = cols + 1;
   return s[r1 * W + c1] - s[r0 * W + c1] - s[r1 * W + c0] + s[r0 * W + c0];
 }
@@ -88,7 +91,7 @@ function filled(s, cols, rows, x, y, w, h) {
  * @param {number} h
  */
 function isFree(g, x, y, w, h) {
-  if (x < 0 || y < 0 || x + w > PAGE_W || y + h > PAGE_H) return false;
+  if (x < 0 || y < 0 || !(w > 0) || !(h > 0)) return false;
   return filled(/** @type {Int32Array} */ (g.sum), g.cols, g.rows, x - PAD, y - PAD, w + PAD * 2, h + PAD * 2) === 0;
 }
 
@@ -166,8 +169,10 @@ export function placeMarks(input) {
   const put = (page, region, at, text, kind, maxW = MAX_W) => {
     const g = input.grids[page];
     const size = noteSize(text, maxW);
+    size.height = Math.max(size.height, canvasNoteHeight(text, size.width));
     const spot = (g && findSpot(g, region, at, size))
-      || (g && findSpot(g, { x0: region.x0, y0: Math.max(0, region.y0 - 8), x1: PAGE_W - 4, y1: Math.min(PAGE_H - 4, region.y1 + 48) }, at, size));
+      || (g && findSpot(g, { x0: region.x0, y0: Math.max(0, region.y0 - 8), x1: PAGE_W - 4, y1: Math.min(PAGE_H - 4, region.y1 + 48) }, at, size))
+      || (g && findSpot(g, { x0: region.x0, y0: region.y0, x1: region.x1 + size.width, y1: region.y1 + size.height }, at, size));
     if (!spot) return null;
     const mark = { page, left: spot.left, top: spot.top, width: size.width, height: size.height, text, kind };
     if (g) claim(g, mark);

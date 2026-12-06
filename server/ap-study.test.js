@@ -513,6 +513,28 @@ describe("overrides", () => {
     assert.equal(fittedMarkBox("1/1", 36).h, 20);
   });
 
+  it("stacks tall red notes so the saved boxes do not overlap", () => {
+    const cols = Math.ceil(816 / CELL);
+    const rows = Math.ceil(1056 / CELL);
+    const grid = () => ({ cols, rows, occ: new Uint8Array(cols * rows) });
+    const text = "9.5/20 · Name the law that makes your answer true";
+    const boxes = [{ item: "q1", part: "a", page: 0, x: 48, y: 200, width: 640, height: 420 }];
+    const marks = placeMarks({
+      boxes,
+      notes: { "q1-a": `${text} | ${text}` },
+      grids: [grid()],
+      bboxes: [[]],
+    });
+    const comments = marks.filter((m) => m.text === text);
+    assert.equal(comments.length, 2);
+    const surface = { x: 36, y: 72, w: 612, h: 792 };
+    const saved = comments.map((m) => markToText(surface, m));
+    const [a, b] = saved;
+    const overlap = a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+    assert.equal(overlap, false);
+    assert.ok(a.h >= 40 && b.h >= 40);
+  });
+
   it("puts the score by the points label and comments right after his ink", () => {
     const cols = Math.ceil(816 / CELL);
     const rows = Math.ceil(1056 / CELL);

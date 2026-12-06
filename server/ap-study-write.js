@@ -15,6 +15,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AP_NOTEBOOK_NAME, monthSectionName } from "./ap-study-onenote.js";
 import { NOTEBOOKS_DIR, ulid } from "./notebooks/paths.js";
+import { fittedTextBox, placeTextClear } from "./write-place.js";
 
 function roundPt(n) {
   return Math.round((Number(n) || 0) * 100) / 100;
@@ -184,9 +185,6 @@ export async function harvestWriteInk(pageId, opts = {}) {
 }
 
 const MARK_SIZE = 13;
-/** Wider than SF Pro at MARK_SIZE, so the saved box is never a line short. */
-const MARK_CHAR = 9;
-const MARK_LINE = 20;
 
 /**
  * Box for red type at 13pt. The placer's pixel box is scaled onto the PDF
@@ -195,21 +193,7 @@ const MARK_LINE = 20;
  * @param {number} width
  */
 export function fittedMarkBox(text, width) {
-  const words = String(text || "").split(/\s+/).filter(Boolean);
-  const longest = words.reduce((m, word) => Math.max(m, word.length), 0) * MARK_CHAR + 8;
-  const w = Math.max(36, Number(width) || 0, longest);
-  const limit = Math.max(8, w - 4);
-  let lines = 1;
-  let col = 0;
-  for (const word of words) {
-    const wordW = word.length * MARK_CHAR;
-    const gap = col > 0 ? MARK_CHAR * 0.35 : 0;
-    if (col > 0 && col + gap + wordW > limit) {
-      lines += 1;
-      col = wordW;
-    } else col += gap + wordW;
-  }
-  return { w, h: Math.max(MARK_LINE, lines * MARK_LINE) };
+  return fittedTextBox(text, width, MARK_SIZE);
 }
 
 /**
@@ -251,13 +235,23 @@ export function markToText(surface, mark) {
 export async function placeRedMarks(pageId, surfaces, marks, opts = {}) {
   const store = opts.store || getNotebookStore();
   const objects = await store.listObjects(pageId);
-  const ops = objects
-    .filter((o) => o && !o.deleted && o.by === MARK_BY && o.type === "text")
-    .map((o) => ({ op: "del", id: o.id }));
+  const dropping = new Set(
+    objects.filter((o) => o && !o.deleted && o.by === MARK_BY && o.type === "text").map((o) => o.id)
+  );
+  const kept = objects.filter((o) => o && !o.deleted && !dropping.has(o.id));
+  const ops = [...dropping].map((id) => ({ op: "del", id }));
+  const fresh = [];
   for (const mark of marks || []) {
     const surface = surfaces[mark.page];
     if (!surface || !String(mark.text || "").trim()) continue;
-    ops.push({ op: "put", object: markToText(surface, mark) });
+    const object = markToText(surface, mark);
+    const spot = placeTextClear(object, kept.concat(fresh));
+    object.x = spot.x;
+    object.y = spot.y;
+    object.w = spot.w;
+    object.h = spot.h;
+    fresh.push(object);
+    ops.push({ op: "put", object });
   }
   if (!ops.length) return { ok: true, marks: 0 };
   const res = await store.applyOps(pageId, {
