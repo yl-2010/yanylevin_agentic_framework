@@ -26,7 +26,7 @@ If a tool result does not show the PNG inline, Read the file in `imagePaths`.
 
 Answer in the chat. The default answer is a normal chat message. Do not put that answer on the page as a text box or as ink.
 
-Mark the page only when Yan asked you to write or draw there, or when a mark on his existing work shows something the chat cannot, such as circling or highlighting the step that is wrong. Put that mark beside his writing and the problem, not on top of either. Call `write_find_space` before you add a new object.
+Mark the page only when Yan asked you to write or draw there, or when a mark on his existing work shows something the chat cannot, such as circling or highlighting the step that is wrong. Put that mark beside his writing and the problem, not on top of either. Call `write_find_space` before you add a new object. You choose the point. `occupied` is the text, ink, and other objects near it, with text at the height it draws. The page PDF is paper. If `write_add_text` says the spot is blocked, the box was not moved. Pick a gap close to the thing you are marking and call it again.
 
 AP study revisions are the exception. Those red notes go on the page, beside his work. The daily packet is `.cursor/skills/ap-study/SKILL.md`. The live notebook is `AP Study 2026-27`.
 

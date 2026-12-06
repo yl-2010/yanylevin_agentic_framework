@@ -15,7 +15,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AP_NOTEBOOK_NAME, monthSectionName } from "./ap-study-onenote.js";
 import { NOTEBOOKS_DIR, ulid } from "./notebooks/paths.js";
-import { fittedTextBox, placeTextClear } from "./write-place.js";
+import { fittedTextBox } from "./write-place.js";
 
 function roundPt(n) {
   return Math.round((Number(n) || 0) * 100) / 100;
@@ -235,23 +235,13 @@ export function markToText(surface, mark) {
 export async function placeRedMarks(pageId, surfaces, marks, opts = {}) {
   const store = opts.store || getNotebookStore();
   const objects = await store.listObjects(pageId);
-  const dropping = new Set(
-    objects.filter((o) => o && !o.deleted && o.by === MARK_BY && o.type === "text").map((o) => o.id)
-  );
-  const kept = objects.filter((o) => o && !o.deleted && !dropping.has(o.id));
-  const ops = [...dropping].map((id) => ({ op: "del", id }));
-  const fresh = [];
+  const ops = objects
+    .filter((o) => o && !o.deleted && o.by === MARK_BY && o.type === "text")
+    .map((o) => ({ op: "del", id: o.id }));
   for (const mark of marks || []) {
     const surface = surfaces[mark.page];
     if (!surface || !String(mark.text || "").trim()) continue;
-    const object = markToText(surface, mark);
-    const spot = placeTextClear(object, kept.concat(fresh));
-    object.x = spot.x;
-    object.y = spot.y;
-    object.w = spot.w;
-    object.h = spot.h;
-    fresh.push(object);
-    ops.push({ op: "put", object });
+    ops.push({ op: "put", object: markToText(surface, mark) });
   }
   if (!ops.length) return { ok: true, marks: 0 };
   const res = await store.applyOps(pageId, {

@@ -11,7 +11,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ulid } from "./notebooks/paths.js";
 import { writeLoopbackToken } from "./write-loopback.js";
-import { obstacleBoxes, placeTextClear } from "./write-place.js";
+import { obstacleBoxes, occupiedRegions, textBlock } from "./write-place.js";
 
 const INKS = ["pen", "pencil", "marker", "monoline", "fountainPen", "watercolor", "crayon"];
 
@@ -404,7 +404,8 @@ export function writeCanvasTools(sid, session, opts = {}) {
       },
     },
     write_find_space: {
-      description: "A free rect of the given size near a point, avoiding existing ink.",
+      description:
+        "Occupied regions near a point, and one open rect of the size you asked for. Text is listed at the height it draws. The page PDF and a full-page image are paper and are not listed. You choose the spot. write_add_text will not move a box that lands on one of these regions.",
       inputSchema: {
         type: "object",
         properties: {
@@ -424,9 +425,13 @@ export function writeCanvasTools(sid, session, opts = {}) {
         const w = Number(input.w);
         const h = Number(input.h);
         if (!(w > 0) || !(h > 0)) return "w and h must be greater than 0";
+        const near = { x: Number(input.near?.[0]) || 0, y: Number(input.near?.[1]) || 0, w, h };
+        const occupied = occupiedRegions(loaded.objects, near);
         return JSON.stringify({
           rev: loaded.snap.page.rev,
           ...findSpace(loaded.objects, input.near, w, h, input.pad ?? 16),
+          occupied: occupied.slice(0, 60),
+          ...(occupied.length > 60 ? { occupiedMore: true } : {}),
         });
       },
     },
@@ -460,7 +465,7 @@ export function writeCanvasTools(sid, session, opts = {}) {
     },
     write_add_text: {
       description:
-        "Text box for words that belong on the page. Use it when Yan asked you to write there, or for an AP study revision. A chat answer, a status, and a time stay in the chat. Do not draw those words as strokes.",
+        "Text box for words that belong on the page, at the x and y you choose. Use it when Yan asked you to write there, or for an AP study revision. A chat answer, a status, and a time stay in the chat. Do not draw those words as strokes. If the box would cover text, ink, or another object, nothing is written. The result lists those regions and the box stays at the point you asked for. Pick a nearby gap and call again. The page PDF is paper and may be written on.",
       inputSchema: {
         type: "object",
         properties: {
@@ -485,7 +490,7 @@ export function writeCanvasTools(sid, session, opts = {}) {
         const size = input.size ?? 18;
         const w = input.w ?? 280;
         const id = ulid();
-        const spot = placeTextClear(
+        const block = textBlock(
           {
             id,
             text: String(input.text),
@@ -497,13 +502,25 @@ export function writeCanvasTools(sid, session, opts = {}) {
           },
           loaded.objects
         );
+        if (block.blocked) {
+          return JSON.stringify({
+            ok: false,
+            blocked: true,
+            message:
+              "That spot covers something already on the page. The box was not moved. box is the size that would be written, which can be taller than the h you passed. Pick a gap near what you are marking. occupied lists the text, ink, and other objects around that spot.",
+            box: { x: block.x, y: block.y, w: block.w, h: block.h },
+            conflicts: block.conflicts,
+            occupied: block.occupied,
+            ...(block.occupiedMore ? { occupiedMore: true } : {}),
+          });
+        }
         const object = {
           id,
           type: "text",
-          x: spot.x,
-          y: spot.y,
-          w: spot.w,
-          h: spot.h,
+          x: block.x,
+          y: block.y,
+          w: block.w,
+          h: block.h,
           text: String(input.text),
           font: input.font || "SF Pro",
           size,

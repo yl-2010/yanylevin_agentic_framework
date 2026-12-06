@@ -1,11 +1,10 @@
 /**
- * Where a new text box goes.
+ * What a new text box would cover.
  *
- * The PDF page and a full-page image are the paper. A note may sit on them
- * and may run past the edge. It starts at the requested point. If that rect
- * hits text, ink, or any other object, it moves down until it misses.
- * Text counts at the height the label draws, which can be taller than the
- * box that was saved. Saved boxes are not moved.
+ * The model picks the point. This does not move the box. The PDF page and a
+ * full-page image are the paper, so they are not occupied. Text counts at
+ * the height the label draws, which can be taller than the box that was saved.
+ * Saved boxes are not moved.
  */
 
 import { computeBbox } from "./notebooks/store.js";
@@ -127,31 +126,103 @@ export function obstacleBoxes(objects, exceptId) {
   return out;
 }
 
+const NEAR = 280;
+const OCCUPIED_CAP = 60;
+
 /**
- * Move `box` down until it misses `objects`. x stays. w and h grow to the
- * fitted glyphs when the requested box is shorter than the label.
- * @param {{ id?: string, text?: string, size?: number, x: number, y: number, w: number, h: number }} box
- * @param {any[]} objects
+ * The box that would be saved at the requested point. No movement.
+ * @param {{ text?: string, size?: number, x: number, y: number, w: number, h: number }} box
  */
-export function placeTextClear(box, objects) {
+export function textBoxAt(box) {
   const size = Number(box?.size) > 0 ? Number(box.size) : 18;
   const requestedW = Number(box?.w) || 0;
   const requestedH = Number(box?.h) || 0;
   const fit = box?.text != null ? fittedTextBox(String(box.text), requestedW, size) : { w: requestedW, h: requestedH };
-  const w = Math.max(requestedW, fit.w || 0);
-  const h = Math.max(requestedH, fit.h || 0);
   let x = Number(box?.x);
   let y = Number(box?.y);
   if (!Number.isFinite(x)) x = 0;
   if (!Number.isFinite(y)) y = 0;
-  const obstacles = obstacleBoxes(objects, box?.id);
-  for (let n = 0; n < obstacles.length + 1; n++) {
-    let floor = y;
-    for (const b of obstacles) {
-      if (x < b[2] && x + w > b[0] && y < b[3] && y + h > b[1] && b[3] > floor) floor = b[3];
-    }
-    if (floor === y) return { x: round(x), y: round(y), w: round(w), h: round(h) };
-    y = floor;
+  return {
+    x: round(x),
+    y: round(y),
+    w: round(Math.max(requestedW, fit.w || 0)),
+    h: round(Math.max(requestedH, fit.h || 0)),
+  };
+}
+
+/**
+ * @param {{ x: number, y: number, w: number, h: number }} a
+ * @param {{ x: number, y: number, w: number, h: number }} b
+ */
+function overlaps(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+/**
+ * @param {{ x: number, y: number, w: number, h: number }} a
+ * @param {{ x: number, y: number, w: number, h: number }} b
+ */
+function dist2(a, b) {
+  const ax = a.x + a.w / 2;
+  const ay = a.y + a.h / 2;
+  const bx = b.x + b.w / 2;
+  const by = b.y + b.h / 2;
+  return (ax - bx) ** 2 + (ay - by) ** 2;
+}
+
+/**
+ * Occupied rects near `around`. Text is the height the label draws.
+ * The page PDF and a full-page image are left out.
+ * @param {any[]} objects
+ * @param {{ x: number, y: number, w: number, h: number }} around
+ * @param {string} [exceptId]
+ */
+export function occupiedRegions(objects, around, exceptId) {
+  const window = {
+    x: around.x - NEAR,
+    y: around.y - NEAR,
+    w: around.w + NEAR * 2,
+    h: around.h + NEAR * 2,
+  };
+  /** @type {{ id?: string, type: string, x: number, y: number, w: number, h: number }[]} */
+  const regions = [];
+  for (const obj of objects || []) {
+    if (!obj || obj.deleted || obj.anchor) continue;
+    if (exceptId && obj.id === exceptId) continue;
+    if (isPaper(obj)) continue;
+    const b = drawnBox(obj);
+    if (!b) continue;
+    const region = {
+      ...(obj.id ? { id: obj.id } : {}),
+      type: obj.type || "object",
+      x: round(b[0]),
+      y: round(b[1]),
+      w: round(b[2] - b[0]),
+      h: round(b[3] - b[1]),
+    };
+    if (overlaps(window, region)) regions.push(region);
   }
-  return { x: round(x), y: round(y), w: round(w), h: round(h) };
+  regions.sort((a, b) => dist2(around, a) - dist2(around, b));
+  return regions;
+}
+
+/**
+ * Whether `box` can sit where it was asked. On a conflict, `occupied` is the
+ * nearby map and `conflicts` is what this box would cover. x and y stay.
+ * @param {{ id?: string, text?: string, size?: number, x: number, y: number, w: number, h: number }} box
+ * @param {any[]} objects
+ */
+export function textBlock(box, objects) {
+  const at = textBoxAt(box);
+  const nearby = occupiedRegions(objects, at, box?.id);
+  const conflicts = nearby.filter((region) => overlaps(at, region));
+  const rest = nearby.filter((region) => !overlaps(at, region));
+  const occupiedMore = rest.length > OCCUPIED_CAP;
+  return {
+    ...at,
+    blocked: conflicts.length > 0,
+    conflicts,
+    occupied: conflicts.concat(rest.slice(0, OCCUPIED_CAP)),
+    ...(occupiedMore ? { occupiedMore: true } : {}),
+  };
 }

@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { placeRedMarks } from "./ap-study-write.js";
-import { canvasNoteHeight, fittedTextBox, placeTextClear } from "./write-place.js";
+import { markToText, placeRedMarks } from "./ap-study-write.js";
+import { canvasNoteHeight, fittedTextBox, textBlock } from "./write-place.js";
 
 const NOTE = "9.5/20 · Name the law that makes your answer true";
 
-describe("placeTextClear", () => {
-  it("moves a new box below a short saved note that draws tall", () => {
+describe("textBlock", () => {
+  it("reports a short saved note at the height it draws and does not move the request", () => {
     const saved = {
       id: "old",
       type: "text",
@@ -19,11 +19,14 @@ describe("placeTextClear", () => {
     };
     const fit = fittedTextBox(NOTE, saved.w, 13);
     assert.ok(fit.h >= 40, `drawn height ${fit.h}`);
-    const next = placeTextClear(
+    const next = textBlock(
       { type: "text", x: 100, y: 216, w: 238.5, h: 20, size: 13, text: "1/1" },
       [saved]
     );
-    assert.ok(next.y >= 200 + fit.h, `y ${next.y} drawn ${fit.h}`);
+    assert.equal(next.blocked, true);
+    assert.equal(next.x, 100);
+    assert.equal(next.y, 216);
+    assert.ok(next.conflicts.some((region) => region.id === "old" && region.h >= fit.h));
     assert.equal(saved.x, 100);
     assert.equal(saved.y, 200);
     assert.equal(saved.w, 238.5);
@@ -31,34 +34,32 @@ describe("placeTextClear", () => {
     assert.equal(saved.text, NOTE);
   });
 
-  it("keeps a box that already misses the note, the ink, and the PDF", () => {
-    const saved = { type: "text", x: 100, y: 200, w: 238.5, h: 40, size: 13, text: NOTE };
-    const pdf = { type: "pdf", x: 36, y: 72, w: 612, h: 792 };
-    const pageImage = { type: "image", x: 36, y: 900, w: 612, h: 792 };
-    const clear = placeTextClear({ x: 100, y: 260, w: 180, h: 20, size: 13, text: "1/1" }, [saved, pdf, pageImage]);
+  it("lets a clear spot sit on the PDF and ignores a full-page image", () => {
+    const saved = { id: "note", type: "text", x: 100, y: 200, w: 238.5, h: 40, size: 13, text: NOTE };
+    const pdf = { id: "page", type: "pdf", x: 36, y: 72, w: 612, h: 792 };
+    const pageImage = { id: "scan", type: "image", x: 36, y: 900, w: 612, h: 792 };
+    const clear = textBlock({ x: 100, y: 260, w: 180, h: 20, size: 13, text: "1/1" }, [saved, pdf, pageImage]);
+    assert.equal(clear.blocked, false);
     assert.equal(clear.x, 100);
     assert.equal(clear.y, 260);
+    assert.equal(clear.conflicts.length, 0);
+    assert.equal(clear.occupied.some((region) => region.id === "page" || region.id === "scan"), false);
+    assert.equal(clear.occupied.some((region) => region.id === "note"), true);
   });
 
-  it("moves down off ink and off a smaller image", () => {
-    const stroke = { type: "stroke", width: 2, pts: [[80, 150], [220, 150]] };
-    const moved = placeTextClear({ x: 90, y: 140, w: 80, h: 20, size: 13, text: "0/2" }, [stroke]);
-    assert.equal(moved.x, 90);
-    assert.ok(moved.y >= 151);
-    const photo = { type: "image", x: 40, y: 40, w: 120, h: 80 };
-    const offPhoto = placeTextClear({ x: 50, y: 50, w: 60, h: 20, size: 13, text: "note" }, [photo]);
-    assert.ok(offPhoto.y >= 120);
-  });
-
-  it("separates two new boxes and leaves an open spot where it was", () => {
-    const first = { type: "text", x: 10, y: 10, w: 200, h: 40, size: 13, text: "first line of the note" };
-    const second = { type: "text", x: 10, y: 20, w: 200, h: 40, size: 13, text: "second line of the note" };
-    const a = placeTextClear(first, []);
-    const b = placeTextClear(second, [a]);
-    assert.equal(a.x, 10);
-    assert.equal(a.y, 10);
-    assert.ok(b.y >= a.y + a.h);
-    assert.equal(b.x, 10);
+  it("names the ink it would cover and leaves the point where it was asked", () => {
+    const stroke = { id: "ink", type: "stroke", width: 2, pts: [[80, 150], [220, 150]] };
+    const blocked = textBlock({ x: 90, y: 140, w: 80, h: 20, size: 13, text: "0/2" }, [stroke]);
+    assert.equal(blocked.blocked, true);
+    assert.equal(blocked.x, 90);
+    assert.equal(blocked.y, 140);
+    assert.equal(blocked.conflicts[0].id, "ink");
+    assert.equal(blocked.conflicts[0].type, "stroke");
+    const photo = { id: "photo", type: "image", x: 40, y: 40, w: 120, h: 80 };
+    const onPhoto = textBlock({ x: 50, y: 50, w: 60, h: 20, size: 13, text: "note" }, [photo]);
+    assert.equal(onPhoto.blocked, true);
+    assert.equal(onPhoto.y, 50);
+    assert.equal(onPhoto.conflicts[0].id, "photo");
   });
 
   it("reserves the canvas height for the sentence that used to be 16pt", () => {
@@ -70,7 +71,7 @@ describe("placeTextClear", () => {
 });
 
 describe("placeRedMarks", () => {
-  it("places the next red note off his text and does not rewrite that box", async () => {
+  it("keeps the chosen point and does not rewrite the box already on the page", async () => {
     const his = {
       id: "his",
       type: "text",
@@ -98,29 +99,25 @@ describe("placeRedMarks", () => {
     };
     const surface = { x: 36, y: 72, w: 612, h: 792 };
     const scale = 612 / 816;
-    const placed = await placeRedMarks(
-      "page",
-      [surface],
-      [
-        {
-          page: 0,
-          left: (his.x - surface.x) / scale,
-          top: (his.y - surface.y) / scale,
-          width: his.w / scale,
-          height: 20,
-          text: NOTE,
-        },
-        {
-          page: 0,
-          left: (his.x - surface.x) / scale,
-          top: (his.y - surface.y) / scale + 8,
-          width: his.w / scale,
-          height: 20,
-          text: `${NOTE} again`,
-        },
-      ],
-      { store }
-    );
+    const marks = [
+      {
+        page: 0,
+        left: (his.x - surface.x) / scale,
+        top: (his.y - surface.y) / scale,
+        width: his.w / scale,
+        height: 20,
+        text: NOTE,
+      },
+      {
+        page: 0,
+        left: (his.x - surface.x) / scale,
+        top: (his.y - surface.y) / scale + 24,
+        width: his.w / scale,
+        height: 20,
+        text: "1/1",
+      },
+    ];
+    const placed = await placeRedMarks("page", [surface], marks, { store });
     assert.equal(placed.ok, true);
     assert.equal(placed.marks, 2);
     assert.equal(his.h, 16);
@@ -130,12 +127,11 @@ describe("placeRedMarks", () => {
     assert.equal(ops.some((op) => op.op === "del" && op.id === "his"), false);
     assert.equal(ops.some((op) => op.op === "del" && op.id === "old-red"), true);
     const notes = ops.filter((op) => op.op === "put").map((op) => op.object);
-    const drawnBottom = his.y + fittedTextBox(NOTE, his.w, 13).h;
-    for (const note of notes) {
-      assert.ok(note.y >= drawnBottom, `note y ${note.y} drawn ${drawnBottom}`);
-    }
-    const [a, b] = notes;
-    const overlap = a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
-    assert.equal(overlap, false);
+    const wanted = marks.map((mark) => markToText(surface, mark));
+    assert.equal(notes[0].x, wanted[0].x);
+    assert.equal(notes[0].y, wanted[0].y);
+    assert.equal(notes[1].x, wanted[1].x);
+    assert.equal(notes[1].y, wanted[1].y);
+    assert.ok(notes[0].y < his.y + fittedTextBox(NOTE, his.w, 13).h);
   });
 });
