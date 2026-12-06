@@ -11,6 +11,41 @@ final class WriteInkCanvasView: PKCanvasView {
     override var canBecomeFirstResponder: Bool { true }
 }
 
+/// Clear view in front of the ink. A finger or click on a URL is taken here,
+/// so PencilKit never starts a stroke. Every other point falls through.
+final class WriteLinkCatcher: UIView {
+    weak var objectLayer: WriteObjectLayerView?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+        tap.allowedTouchTypes = [
+            NSNumber(value: UITouch.TouchType.direct.rawValue),
+            NSNumber(value: UITouch.TouchType.indirectPointer.rawValue),
+        ]
+        addGestureRecognizer(tap)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let objectLayer else { return nil }
+        if event?.allTouches?.contains(where: { $0.type == .pencil }) == true { return nil }
+        let local = objectLayer.convert(point, from: self)
+        guard objectLayer.linkURL(at: local) != nil else { return nil }
+        return self
+    }
+
+    @objc private func tapped(_ gesture: UITapGestureRecognizer) {
+        guard let objectLayer, gesture.state == .ended else { return }
+        let local = objectLayer.convert(gesture.location(in: self), from: self)
+        objectLayer.openLink(at: local)
+    }
+}
+
 /// Records every coalesced point of a stroke. It does not cancel PencilKit's
 /// drawing gesture, so the pen still receives the same touches.
 final class WriteStrokeSampler: UIGestureRecognizer {
@@ -77,6 +112,7 @@ final class WriteRoutedUndoManager: UndoManager {
 final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecognizerDelegate, @preconcurrency UIEditMenuInteractionDelegate {
     let canvas = WriteInkCanvasView()
     let objectLayer = WriteObjectLayerView()
+    let linkCatcher = WriteLinkCatcher()
     let effects = WriteAgentEffectsView()
     let tools = WriteSystemToolPicker()
 
@@ -130,6 +166,8 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
         canvas.contentInsetAdjustmentBehavior = .never
         canvas.bouncesZoom = true
         addSubview(canvas)
+        linkCatcher.objectLayer = objectLayer
+        addSubview(linkCatcher)
         #if DEBUG
         if WriteShellDebug.probe {
             addSubview(WriteCanvasProbe(canvas: canvas))
@@ -180,6 +218,8 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     override func layoutSubviews() {
         super.layoutSubviews()
         canvas.frame = bounds
+        linkCatcher.frame = bounds
+        bringSubviewToFront(linkCatcher)
         if !laidOut, bounds.width > 0, controller?.session != nil {
             reloadAll(scrollHome: true)
         }

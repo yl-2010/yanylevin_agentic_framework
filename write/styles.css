@@ -38,6 +38,10 @@ body.write-body {
   cursor: grabbing;
 }
 
+#write-view.is-link:not(.is-panning) {
+  cursor: pointer;
+}
+
 #write-world {
   position: absolute;
   left: 0;

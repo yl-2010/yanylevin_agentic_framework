@@ -1,8 +1,9 @@
 /**
  * Read-only Write page. /write/?page=<id>
  * Pan, zoom, and the tiles in view. No pens, selection, or editing.
+ * A URL in a text box opens in a new tab. The rest of the page still pans.
  */
-import { computeBbox, drawObjects, paperColor, paperIsLight } from "./draw.js";
+import { computeBbox, drawObjects, paperColor, paperIsLight, textLinkAt } from "./draw.js";
 
 const TILE = 2048;
 const API = "/api/home/write";
@@ -482,21 +483,62 @@ function panBy(dx, dy) {
   requestPaint();
 }
 
+function linkAtClient(clientX, clientY) {
+  let any = false;
+  for (const obj of objects.values()) {
+    if (obj?.type === "text" && typeof obj.text === "string" && /https?:\/\/|www\./i.test(obj.text)) {
+      any = true;
+      break;
+    }
+  }
+  if (!any) return null;
+  const ctx = linkContext();
+  if (!ctx) return null;
+  const rect = viewEl.getBoundingClientRect();
+  const x = view.x + (clientX - rect.left) / view.zoom;
+  const y = view.y + (clientY - rect.top) / view.zoom;
+  return textLinkAt(objects.values(), x, y, ctx);
+}
+
+let linkCtx = null;
+function linkContext() {
+  if (!linkCtx) linkCtx = document.createElement("canvas").getContext("2d");
+  return linkCtx;
+}
+
 function bindPointer() {
   /** @type {Map<number, { x: number, y: number }>} */
   const pointers = new Map();
+  /** @type {{ id: number, x: number, y: number, viewX: number, viewY: number, moved: boolean } | null} */
+  let press = null;
 
   viewEl.addEventListener("pointerdown", (event) => {
     if (event.button != null && event.button !== 0) return;
     viewEl.setPointerCapture(event.pointerId);
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    press = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      viewX: view.x,
+      viewY: view.y,
+      moved: false,
+    };
     viewEl.classList.add("is-panning");
   });
 
   viewEl.addEventListener("pointermove", (event) => {
     const prev = pointers.get(event.pointerId);
-    if (!prev) return;
+    if (!prev) {
+      if (!pointers.size && event.buttons === 0) {
+        viewEl.classList.toggle("is-link", Boolean(linkAtClient(event.clientX, event.clientY)));
+      }
+      return;
+    }
     const next = { x: event.clientX, y: event.clientY };
+    if (press && press.id === event.pointerId) {
+      if (Math.hypot(next.x - press.x, next.y - press.y) > 8) press.moved = true;
+    }
     if (pointers.size === 1) {
       panBy(next.x - prev.x, next.y - prev.y);
     } else if (pointers.size >= 2) {
@@ -513,11 +555,24 @@ function bindPointer() {
   });
 
   const end = (event) => {
+    const ended = press && press.id === event.pointerId ? press : null;
+    const alone = pointers.size <= 1;
     pointers.delete(event.pointerId);
     if (!pointers.size) viewEl.classList.remove("is-panning");
+    if (ended) press = null;
+    if (!ended || ended.moved || !alone || event.type === "pointercancel") return;
+    const href = linkAtClient(event.clientX, event.clientY);
+    if (!href) return;
+    view.x = ended.viewX;
+    view.y = ended.viewY;
+    requestPaint();
+    window.open(href, "_blank", "noopener,noreferrer");
   };
   viewEl.addEventListener("pointerup", end);
   viewEl.addEventListener("pointercancel", end);
+  viewEl.addEventListener("pointerleave", () => {
+    if (!pointers.size) viewEl.classList.remove("is-link");
+  });
 
   viewEl.addEventListener(
     "wheel",

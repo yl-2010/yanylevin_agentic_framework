@@ -35,6 +35,13 @@ final class WriteObjectLayerView: UIView, UITextViewDelegate {
     var pageId: String?
     var onCommitText: ((WriteObject?) -> Void)?
     var onEditingChanged: ((Bool) -> Void)?
+    /// Opens a URL from a text box. Tests replace this. The default is Safari.
+    var openURL: (URL) -> Void = { url in
+        #if DEBUG
+        NSLog("[write-link] %@", url.absoluteString)
+        #endif
+        UIApplication.shared.open(url)
+    }
 
     private var views: [String: UIView] = [:]
     private var objects: [String: WriteObject] = [:]
@@ -130,7 +137,17 @@ final class WriteObjectLayerView: UIView, UITextViewDelegate {
         tv.font = Self.font(o)
         tv.textColor = WriteDrawingConverter.color(o.color ?? "#1c1c1e")
         tv.textAlignment = Self.alignment(o.align)
-        tv.text = o.text
+        let color = WriteDrawingConverter.color(o.color ?? "#1c1c1e")
+        if let linked = Self.linkedText(o.text ?? "", font: Self.font(o), color: color, alignment: Self.alignment(o.align)) {
+            tv.attributedText = linked
+            tv.typingAttributes = [.font: Self.font(o), .foregroundColor: color]
+            tv.linkTextAttributes = [
+                .foregroundColor: Self.linkColor,
+                .underlineStyle: NSUnderlineStyle.single.rawValue,
+            ]
+        } else {
+            tv.text = o.text
+        }
         tv.delegate = self
         tv.layer.borderColor = UIColor.systemBlue.withAlphaComponent(0.35).cgColor
         tv.layer.borderWidth = 1
@@ -158,6 +175,11 @@ final class WriteObjectLayerView: UIView, UITextViewDelegate {
         if editing?.view === textView { endEditing() }
     }
 
+    func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
+        guard case .link(let url) = textItem.content else { return defaultAction }
+        return UIAction { [weak self] _ in self?.openURL(url) }
+    }
+
     func textViewDidChange(_ textView: UITextView) {
         guard var e = editing, e.view === textView else { return }
         let h = textView.sizeThatFits(CGSize(width: CGFloat(e.object.w ?? 320), height: .greatestFiniteMagnitude)).height
@@ -167,9 +189,38 @@ final class WriteObjectLayerView: UIView, UITextViewDelegate {
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard let e = editing else { return nil }
-        let p = convert(point, to: e.view)
-        return e.view.point(inside: p, with: event) ? e.view.hitTest(p, with: event) : nil
+        if let e = editing {
+            let p = convert(point, to: e.view)
+            return e.view.point(inside: p, with: event) ? e.view.hitTest(p, with: event) : nil
+        }
+        // A Pencil still draws through a URL. A finger or click on the glyphs follows it.
+        if event?.allTouches?.contains(where: { $0.type == .pencil }) == true { return nil }
+        for view in subviews.reversed() {
+            guard let label = view as? WriteTextLabel, !label.isHidden, label.alpha > 0.01 else { continue }
+            let local = convert(point, to: label)
+            guard label.point(inside: local, with: event), label.url(at: local) != nil else { continue }
+            return label
+        }
+        return nil
+    }
+
+    /// The URL under a point in this view, or nil when the point is on the other words.
+    func linkURL(at point: CGPoint) -> URL? {
+        guard editing == nil else { return nil }
+        for view in subviews.reversed() {
+            guard let label = view as? WriteTextLabel, !label.isHidden else { continue }
+            let local = convert(point, to: label)
+            guard label.bounds.contains(local) else { continue }
+            if let url = label.url(at: local) { return url }
+        }
+        return nil
+    }
+
+    @discardableResult
+    func openLink(at point: CGPoint) -> URL? {
+        guard let url = linkURL(at: point) else { return nil }
+        openURL(url)
+        return url
     }
 
     // MARK: Building views
@@ -215,12 +266,27 @@ final class WriteObjectLayerView: UIView, UITextViewDelegate {
     private func makeView(_ o: WriteObject) -> UIView? {
         switch o.type {
         case .text:
+            let color = WriteDrawingConverter.color(o.color ?? "#1c1c1e")
+            let font = Self.font(o)
+            let alignment = Self.alignment(o.align)
+            if let linked = Self.linkedText(o.text ?? "", font: font, color: color, alignment: alignment) {
+                let l = WriteTextLabel()
+                l.numberOfLines = 0
+                l.lineBreakMode = .byWordWrapping
+                l.font = font
+                l.textColor = color
+                l.textAlignment = alignment
+                l.attributedText = linked
+                l.isUserInteractionEnabled = true
+                l.onOpen = { [weak self] url in self?.openURL(url) }
+                return l
+            }
             let l = UILabel()
             l.numberOfLines = 0
             l.lineBreakMode = .byWordWrapping
-            l.font = Self.font(o)
-            l.textColor = WriteDrawingConverter.color(o.color ?? "#1c1c1e")
-            l.textAlignment = Self.alignment(o.align)
+            l.font = font
+            l.textColor = color
+            l.textAlignment = alignment
             l.text = o.text
             return l
         case .shape:
@@ -276,6 +342,123 @@ final class WriteObjectLayerView: UIView, UITextViewDelegate {
         case "right": return .right
         default: return .left
         }
+    }
+
+    static let linkColor = UIColor(red: 0, green: 122.0 / 255.0, blue: 1, alpha: 1)
+
+    private static let linkPattern: NSRegularExpression = {
+        let pattern = "(?i)(?:https?://|www\\.)[^\\s<>\"'\\[\\]{}]+"
+        return try! NSRegularExpression(pattern: pattern)
+    }()
+
+    /// Plain text when there is no URL, so a box without one is unchanged.
+    static func linkedText(_ text: String, font: UIFont, color: UIColor, alignment: NSTextAlignment) -> NSAttributedString? {
+        let ns = text as NSString
+        let matches = linkPattern.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return nil }
+        let para = NSMutableParagraphStyle()
+        para.alignment = alignment
+        para.lineBreakMode = .byWordWrapping
+        let base: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: color,
+            .paragraphStyle: para,
+        ]
+        let out = NSMutableAttributedString(string: text, attributes: base)
+        var found = false
+        for match in matches {
+            var range = match.range
+            var raw = ns.substring(with: range)
+            while let last = raw.last {
+                let drop: Bool
+                if ",.;:!?".contains(last) {
+                    drop = true
+                } else if last == ")" {
+                    drop = raw.filter { $0 == ")" }.count > raw.filter { $0 == "(" }.count
+                } else {
+                    drop = false
+                }
+                guard drop else { break }
+                raw.removeLast()
+                range.length -= 1
+            }
+            guard range.length > 0 else { continue }
+            let href = raw.range(of: "www.", options: [.anchored, .caseInsensitive]) != nil && raw.range(of: "http", options: [.anchored, .caseInsensitive]) == nil
+                ? "https://\(raw)" : raw
+            guard let parts = URLComponents(string: href),
+                  let scheme = parts.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https",
+                  let host = parts.host, !host.isEmpty,
+                  let url = parts.url
+            else { continue }
+            var attrs = base
+            attrs[.foregroundColor] = linkColor
+            attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+            attrs[.link] = url
+            out.setAttributes(attrs, range: range)
+            found = true
+        }
+        return found ? out : nil
+    }
+}
+
+/// A text box that contains a URL. Only the link glyphs take the touch.
+final class WriteTextLabel: UILabel {
+    var onOpen: ((URL) -> Void)?
+    private var layoutStorage: NSTextStorage?
+    private var layout: (manager: NSLayoutManager, container: NSTextContainer)?
+    private var layoutWidth: CGFloat = -1
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+        addGestureRecognizer(tap)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override var attributedText: NSAttributedString? {
+        didSet {
+            layout = nil
+            layoutStorage = nil
+        }
+    }
+
+    func url(at local: CGPoint) -> URL? {
+        guard let attr = attributedText, attr.length > 0, bounds.width > 1 else { return nil }
+        let textRect = textRect(forBounds: bounds, limitedToNumberOfLines: numberOfLines)
+        let point = CGPoint(x: local.x - textRect.minX, y: local.y - textRect.minY)
+        let box = ensureLayout(attr, width: max(textRect.width, 1))
+        var fraction: CGFloat = 0
+        let glyph = box.manager.glyphIndex(for: point, in: box.container, fractionOfDistanceThroughGlyph: &fraction)
+        let rect = box.manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: box.container)
+        guard rect.insetBy(dx: -1, dy: -3).contains(point) else { return nil }
+        let charIndex = box.manager.characterIndexForGlyph(at: glyph)
+        guard charIndex < attr.length else { return nil }
+        return attr.attribute(.link, at: charIndex, effectiveRange: nil) as? URL
+    }
+
+    @objc private func tapped(_ g: UITapGestureRecognizer) {
+        guard let url = url(at: g.location(in: self)) else { return }
+        onOpen?(url)
+    }
+
+    private func ensureLayout(_ attr: NSAttributedString, width: CGFloat) -> (manager: NSLayoutManager, container: NSTextContainer) {
+        if let layout, abs(layoutWidth - width) < 0.5 { return layout }
+        let storage = NSTextStorage(attributedString: attr)
+        let manager = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        container.lineBreakMode = lineBreakMode
+        container.maximumNumberOfLines = numberOfLines
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        manager.ensureLayout(for: container)
+        layoutStorage = storage
+        layout = (manager, container)
+        layoutWidth = width
+        return (manager, container)
     }
 }
 

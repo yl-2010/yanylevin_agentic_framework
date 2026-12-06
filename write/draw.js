@@ -175,8 +175,8 @@ function drawStroke(ctx, object) {
   ctx.fill();
 }
 
-function wrapText(ctx, line, maxWidth) {
-  if (!(maxWidth > 0) || ctx.measureText(line).width <= maxWidth) return [line];
+function wrapText(line, maxWidth, measure) {
+  if (!(maxWidth > 0) || measure(line) <= maxWidth) return [line];
   const parts = line.split(/(\s+)/);
   const out = [];
   let cur = "";
@@ -188,7 +188,7 @@ function wrapText(ctx, line, maxWidth) {
   for (const part of parts) {
     if (!part) continue;
     const next = cur + part;
-    if (cur && ctx.measureText(next).width > maxWidth) {
+    if (cur && measure(next) > maxWidth) {
       push();
       cur = part.trimStart();
     } else cur = next;
@@ -197,29 +197,170 @@ function wrapText(ctx, line, maxWidth) {
   return out.length ? out : [line];
 }
 
-function drawText(ctx, object) {
-  const text = String(object.text ?? "");
-  if (!text) return;
+const LINK_BLUE = "rgb(0, 122, 255)";
+const LINK_RE = /(?:https?:\/\/|www\.)[^\s<>"'[\]{}]+/gi;
+
+function textFont(object) {
   const size = Math.max(1, Number(object.size) || 16);
-  const color = parseColor(object.color) || { r: 28, g: 28, b: 28, a: 1 };
+  const family = object.font === "SF Pro" || !object.font ? FONT : `"${object.font}", ${FONT}`;
+  return { size, css: `${size}px ${family}` };
+}
+
+function trimLink(token) {
+  let s = token;
+  while (s.length) {
+    const last = s[s.length - 1];
+    if (",.;:!?".includes(last)) {
+      s = s.slice(0, -1);
+      continue;
+    }
+    if (last === ")") {
+      const open = (s.match(/\(/g) || []).length;
+      const close = (s.match(/\)/g) || []).length;
+      if (close > open) {
+        s = s.slice(0, -1);
+        continue;
+      }
+    }
+    break;
+  }
+  return s;
+}
+
+function linkRuns(line) {
+  const runs = [];
+  const re = new RegExp(LINK_RE.source, "gi");
+  let match;
+  while ((match = re.exec(line))) {
+    const trimmed = trimLink(match[0]);
+    if (!trimmed) continue;
+    const href = /^www\./i.test(trimmed) ? `https://${trimmed}` : trimmed;
+    let url;
+    try {
+      url = new URL(href);
+    } catch {
+      continue;
+    }
+    if ((url.protocol !== "http:" && url.protocol !== "https:") || !url.hostname) continue;
+    runs.push({ start: match.index, end: match.index + trimmed.length, href: url.href });
+  }
+  return runs;
+}
+
+function textAlignOf(object) {
+  return object.align === "center" || object.align === "right" ? object.align : "left";
+}
+
+function laidLines(object, measure) {
+  const text = String(object.text ?? "");
+  const { size } = textFont(object);
   const x = Number(object.x) || 0;
   const y = Number(object.y) || 0;
   const w = Number(object.w);
-  const family = object.font === "SF Pro" || !object.font ? FONT : `"${object.font}", ${FONT}`;
-  ctx.font = `${size}px ${family}`;
-  ctx.fillStyle = cssColor(color);
-  ctx.textBaseline = "top";
-  const align = object.align === "center" || object.align === "right" ? object.align : "left";
-  ctx.textAlign = align;
+  const align = textAlignOf(object);
   let tx = x;
   if (align === "center" && w > 0) tx = x + w / 2;
   if (align === "right" && w > 0) tx = x + w;
   const lineHeight = size * 1.25;
   const lines = [];
-  for (const raw of text.split("\n")) lines.push(...wrapText(ctx, raw, w > 0 ? w : 0));
-  lines.forEach((line, i) => {
-    ctx.fillText(line, tx, y + i * lineHeight);
-  });
+  for (const raw of text.split("\n")) lines.push(...wrapText(raw, w > 0 ? w : 0, measure));
+  return lines.map((line, i) => ({
+    text: line,
+    tx,
+    y: y + i * lineHeight,
+    lineHeight,
+    align,
+    width: measure(line),
+  }));
+}
+
+function linkSegments(line, measure) {
+  const runs = linkRuns(line.text);
+  if (!runs.length) return [];
+  let left = line.tx;
+  if (line.align === "center") left = line.tx - line.width / 2;
+  if (line.align === "right") left = line.tx - line.width;
+  const cuts = [0, line.text.length];
+  for (const run of runs) cuts.push(run.start, run.end);
+  const points = [...new Set(cuts)].sort((a, b) => a - b);
+  const segments = [];
+  let x = left;
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    if (a === b) continue;
+    const chunk = line.text.slice(a, b);
+    const w = measure(chunk);
+    const href = runs.find((run) => a >= run.start && b <= run.end)?.href || null;
+    segments.push({ text: chunk, x, w, href, y: line.y, h: line.lineHeight });
+    x += w;
+  }
+  return segments;
+}
+
+function drawText(ctx, object) {
+  const text = String(object.text ?? "");
+  if (!text) return;
+  const { size, css } = textFont(object);
+  const color = parseColor(object.color) || { r: 28, g: 28, b: 28, a: 1 };
+  const align = textAlignOf(object);
+  ctx.font = css;
+  ctx.fillStyle = cssColor(color);
+  ctx.textBaseline = "top";
+  ctx.textAlign = align;
+  const measure = (s) => ctx.measureText(s).width;
+  const ink = cssColor(color);
+  for (const line of laidLines(object, measure)) {
+    const segments = linkSegments(line, measure);
+    if (!segments.length) {
+      ctx.fillStyle = ink;
+      ctx.textAlign = align;
+      ctx.fillText(line.text, line.tx, line.y);
+      continue;
+    }
+    ctx.textAlign = "left";
+    for (const seg of segments) {
+      ctx.fillStyle = seg.href ? LINK_BLUE : ink;
+      ctx.fillText(seg.text, seg.x, line.y);
+      if (!seg.href || !(seg.w > 0)) continue;
+      ctx.strokeStyle = LINK_BLUE;
+      ctx.lineWidth = Math.max(1, size / 14);
+      const uy = line.y + size * 0.92;
+      ctx.beginPath();
+      ctx.moveTo(seg.x, uy);
+      ctx.lineTo(seg.x + seg.w, uy);
+      ctx.stroke();
+    }
+  }
+  ctx.textAlign = align;
+}
+
+/**
+ * URL under a page point, from the topmost text box. `ctx` is only used to
+ * measure the same font the drawer uses. A point on the other words is null.
+ * @param {object[] | Iterable<object>} objects
+ * @param {number} x page points
+ * @param {number} y page points
+ * @param {CanvasRenderingContext2D} ctx
+ */
+export function textLinkAt(objects, x, y, ctx) {
+  if (!ctx) return null;
+  const list = (Array.isArray(objects) ? objects : [...objects])
+    .filter((object) => object && !object.deleted && object.type === "text" && object.text)
+    .sort(byZ);
+  for (let i = list.length - 1; i >= 0; i--) {
+    const object = list[i];
+    ctx.font = textFont(object).css;
+    const measure = (s) => ctx.measureText(s).width;
+    for (const line of laidLines(object, measure)) {
+      if (y < line.y || y >= line.y + line.lineHeight) continue;
+      for (const seg of linkSegments(line, measure)) {
+        if (!seg.href || !(seg.w > 0)) continue;
+        if (x >= seg.x && x <= seg.x + seg.w) return seg.href;
+      }
+    }
+  }
+  return null;
 }
 
 function drawShape(ctx, object) {
