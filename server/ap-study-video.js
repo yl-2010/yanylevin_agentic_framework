@@ -164,11 +164,12 @@ function buildVideoPrompt(p) {
   const lines = [
     `You are the AP study video agent for ${p.date}. You are running on this Mac, the same way the 04:00 job starts you. Stay here. Do not start a cloud agent.`,
     `Before you write the script, the pictures, or the voice in this thread, fan out parallel local subagents. One for the script, one for the pictures, one for the voice. Grok 4.7 high, or another first-party Cursor model. Not fast. Not Claude, not Opus, not any third-party model. Not a cloud agent. Subagents that render, assemble, or upload stay on this Mac. Do not do those three jobs yourself in this one thread.`,
-    `Opus already made today's PDF and graded yesterday. Do not redo the packet or the red notes. Do not explain what this video is, or why it exists. Open on the review.`,
-    `The video has two parts and nothing else. First, review yesterday's packet completely, including the grading in ${yGrade}. The packet is ${yPacket}. Second, teach the Learn section of today's packet. That is the learn cards in ${p.packet}. Teach them. Do not read the PDF aloud.`,
-    `Speech. Talk to Yan, out loud. Write lines a person would say. "Now on question four, you got zero out of one." Not "Question four. Zero out of one." No labels. No score stubs. Read /Users/you/.cursor/skills/unslop/SKILL.md and follow it. Do not re-explain the video, the packet, or the channel. Cut anything that is not the review or the lesson.`,
+    `Opus already made today's PDF and graded yesterday. Do not redo the packet or the red notes. Do not explain what this video is, or why it exists. The first frame is the contents card. Then the review.`,
+    `The video has two parts and nothing else. Part 1 reviews yesterday's packet completely, including the grading in ${yGrade}. The packet is ${yPacket}. The printed pages are ${yday}/pages/page-1.png and the rest, plus work.pdf. His writing is ${yday}/ink/ink-page-1.png and the rest. Show the problem as that page with his writing on it. Part 2 teaches the Learn section of today's packet. That is the learn cards in ${p.packet}. Teach them. Do not read the PDF aloud.`,
+    `Title cards stay, and they are real text. Open with one that is a table of contents of what to expect. Put one between the review and the lesson, and one between each subject. The pictures sit with those cards. They do not replace the words. The voice stays a person talking. "Now let's pivot to history" is the shape of a turn, not a line to copy.`,
+    `Speech. Talk to Yan, out loud. Write lines a person would say. "Now on question four, you got zero out of one." Not "Question four. Zero out of one." No labels. No score stubs. Read /Users/you/.cursor/skills/unslop/SKILL.md and follow it. Do not re-explain the video, the packet, or the channel. Cut anything that is not the review or the lesson. Leave a pause where a person would pause. After a score, before the correction. Between subjects. Between the review and the lesson. Render those as short silences. Not one pace from the first word to the last.`,
     `Colors. Read brand/palette.mjs in this repo, including ACTIVE_THEME and the personal brand after the theme merge. Use personal colors only. Not agent, not JYPE, not debate. Do not invent a palette. As of the last read, ACTIVE_THEME is fall and the personal accent is #d9620b in light and #f28c38 in dark. Read the file. It wins if those values moved.`,
-    `Pictures. Download stock photos, Google Images, and similar, and use those in the frames. Do not build the video out of SVG animations. A few simple shapes are fine. The Learn half needs real pictures. Still not a wall of text. For character, show what is said outright, what the person notices, and what they want. For setting, show place, time, weather, and the social world, then the gap with the character.`,
+    `Pictures. When you review one of yesterday's problems, show that page with his writing on it. On top of that, draw what explains the solution. Stock photos and real photos are for a real person or a real place, such as history, where a drawn person is worse than a picture of that person. You draw the rest. Never a full-screen stock image. Math and physics never use a stock image. Those are a graphic model on the screen. When an equation is being worked, show the equation, and show each step.`,
     `Voice. The id is ${p.voiceId}, exported as AP_STUDY_VIDEO_VOICE_ID from server/ap-study-video-voice.js. That file is the only place to change the speaker. Kokoro 82M, British, lang_code b. Weights at ~/Library/Application Support/yanylevin/voice-models/kokoro/kokoro-v1_0.pth and voices/${p.voiceId}.pt. Interpreter: ~/Library/Application Support/yanylevin/voice-speech-venv/bin/python. from kokoro import KPipeline. KPipeline(lang_code="b"), then pipeline(text, voice="${p.voiceId}"). Use that same id on every line. Do not use Orpheus. Orpheus skipped words and the accent changed between clips. After you render, spot-check several lines against the script. If a word is missing, render that line again.`,
     `Assemble the picture and the voice yourself. ffmpeg is at /opt/homebrew/bin/ffmpeg. Do not open a video editor. Do not drive one with computer use.`,
     `The data root is ${p.root}. Today's folder is ${join(p.root, "days", p.date)}.`,
@@ -199,7 +200,10 @@ async function launch(date, opts = {}) {
   let held = false;
   try {
     const paths = await studyPaths(date, opts);
-    if (!opts.force && (await uploadAlreadyDone(paths.videoJson, date))) return { ok: true, skipped: true };
+    if (!opts.force && (await uploadAlreadyDone(paths.videoJson, date))) {
+      await linkUploadedVideo(date, paths.videoJson);
+      return { ok: true, skipped: true };
+    }
     sdk = await import("./cursor-sdk-auth.js");
     sdk.beginScheduledCursorWork();
     held = true;
@@ -237,6 +241,7 @@ async function launch(date, opts = {}) {
     }
     const result = typeof run?.wait === "function" ? await run.wait() : null;
     const status = String(result?.status || "").toLowerCase();
+    await linkUploadedVideo(date, paths.videoJson);
     if (status === "error") {
       console.error(`[ap-study-video] ${date} failed`, result?.error || result?.result || status);
       return { ok: false, date };
@@ -253,6 +258,28 @@ async function launch(date, opts = {}) {
       });
     }
     if (held && sdk) sdk.endScheduledCursorWork();
+  }
+}
+
+/**
+ * After an upload, put that watch url on the day's College Prep todo.
+ * @param {string} date
+ * @param {string} videoJson
+ */
+async function linkUploadedVideo(date, videoJson) {
+  let record = null;
+  try {
+    record = JSON.parse(await readFile(videoJson, "utf8"));
+  } catch {
+    return;
+  }
+  if (!record?.youtubeUrl) return;
+  try {
+    const { attachStudyVideo } = await import("./ap-study.js");
+    const linked = await attachStudyVideo(date, record.youtubeUrl);
+    if (linked?.ok && !linked.skipped) console.log(`[ap-study-video] ${date} todo ${record.youtubeUrl}`);
+  } catch (err) {
+    console.error(`[ap-study-video] ${date} todo`, err instanceof Error ? err.message : err);
   }
 }
 

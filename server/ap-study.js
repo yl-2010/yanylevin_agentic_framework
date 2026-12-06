@@ -32,7 +32,6 @@ import {
   planDay,
   topicIndex,
   weekday,
-  aprilPriorityList,
 } from "./ap-study-model.js";
 import { normalizePacket, renderPacket, renderInk } from "./ap-study-render.js";
 import { stablePageId } from "./ap-study-onenote.js";
@@ -43,7 +42,6 @@ import {
   importMapPath,
   pageHasHisInk,
   placeRedMarks,
-  publishNotePage,
   publishPdfPage,
 } from "./ap-study-write.js";
 import { applyWriteSite, writeSite } from "./notebooks/page-links.js";
@@ -641,6 +639,48 @@ export function mergeStudyTodo(prev, next) {
 }
 
 /**
+ * A YouTube watch link for the day's video. Empty when the url is not one.
+ * @param {string} url
+ */
+export function studyVideoSite(url) {
+  const href = String(url || "").trim();
+  if (!/^https:\/\/(www\.)?youtube\.com\/watch\?v=[\w-]{6,}/.test(href) && !/^https:\/\/youtu\.be\/[\w-]{6,}/.test(href)) return null;
+  return { name: "AP study video", url: href };
+}
+
+/**
+ * Put the day's video after the Write page. Replaces an older video link.
+ * @param {any} todo
+ * @param {string} url
+ */
+export function withStudyVideo(todo, url) {
+  if (!todo || typeof todo !== "object") return null;
+  const site = studyVideoSite(url);
+  if (!site) return todo;
+  const sites = (Array.isArray(todo.sites) ? todo.sites : []).filter((row) => {
+    if (!row || typeof row !== "object") return false;
+    if (row.name === "AP study video") return false;
+    const href = String(row.url || "");
+    return !href.includes("youtube.com/watch") && !href.includes("youtu.be/");
+  });
+  return { ...todo, sites: [...sites, site] };
+}
+
+/**
+ * @param {string} date
+ * @param {string} url
+ */
+export async function attachStudyVideo(date, url) {
+  const path = studyTodoPath(date);
+  const prev = await readJson(path);
+  if (!prev) return { ok: false, reason: "no todo", path };
+  const next = withStudyVideo(prev, url);
+  if (!next || JSON.stringify(prev) === JSON.stringify(next)) return { ok: true, skipped: true, path };
+  await writeJson(path, next);
+  return { ok: true, path, url: next.sites?.at?.(-1)?.url || url };
+}
+
+/**
  * @param {string} date
  * @param {any} page
  * @param {any} plan
@@ -846,25 +886,15 @@ export async function markDay(date, extra = {}) {
 
 // ---------------------------------------------------------------- pace page
 
-/** @param {string} date */
+/**
+ * Sunday pace check for the planner. Saved as pace.json. Not a notebook page.
+ * @param {string} date
+ */
 export async function publishPace(date) {
   const S = await loadState();
   const pace = paceCheck(S.calendar, S.model, date);
   await writeJson(S.P.pace, pace);
-  const lines = ["Introduced means a learn page plus 2 graded items. Weak means introduced over 14 days ago and still under 0.6 mastery. Minutes are next week's plan.", ""];
-  lines.push("Exam | Introduced | Due by now | Status | Weak | Next week");
-  for (const e of EXAM_IDS) {
-    const p = pace.exams[e];
-    const status = p.behindWeeks > 0 ? `${p.behindWeeks} wk behind` : p.ahead ? `${p.ahead} topics ahead` : "on schedule";
-    lines.push(`${S.curricula[e].name} | ${p.introduced} of ${p.topics} | ${p.scheduled} | ${status} | ${p.onTrackMiss} | ${p.minutes} min`);
-  }
-  const april = date >= "2027-03-25" ? aprilPriorityList(S.calendar, S.model).slice(0, 12) : [];
-  if (april.length) {
-    lines.push("", "April priorities");
-    for (const k of april) lines.push(`${S.curricula[S.index[k].exam].short}: ${S.index[k].name}`);
-  }
-  const page = await publishNotePage({ date, title: `${shortDate(date)} pace check`, text: lines.join("\n") });
-  return { ok: true, pace, page: page.webUrl };
+  return { ok: true, pace };
 }
 
 // ---------------------------------------------------------------- run
@@ -1260,7 +1290,7 @@ const USAGE = `node server/ap-study.js <command> [--date YYYY-MM-DD] [--force]
   mark        type the red notes from grade.json; --note q3-b="1/2 | comment" adds or replaces one box
   run         nightly job for a date (default today)
   video       same video agent the 04:00 job starts (--force makes another cut)
-  pace        Sunday pace check on a Write page
+  pace        write the Sunday pace check for the agents. Not a notebook page
   adopt       link imported pages to the old todos and drop Write-app test ink
   status      summary JSON
   know        mark topics already known (--topic key, repeatable)

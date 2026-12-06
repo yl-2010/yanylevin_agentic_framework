@@ -38,7 +38,7 @@ import {
   packetRules,
   parseJsonLoose,
 } from "./ap-study-agents.js";
-import { SCHOOL_CLASSES, apStudyBriefingCapsule, buildStudyTodo, captureSyllabi, fallbackAlign, insertApStudyCapsule, looksLikeTest, mergeStudyTodo, runDay, shouldRecoverMissed, shortDate, statusPageUrl } from "./ap-study.js";
+import { SCHOOL_CLASSES, apStudyBriefingCapsule, buildStudyTodo, captureSyllabi, fallbackAlign, insertApStudyCapsule, looksLikeTest, mergeStudyTodo, runDay, shouldRecoverMissed, shortDate, statusPageUrl, withStudyVideo } from "./ap-study.js";
 import { installShellCwdGuard, shouldStartApStudyVideo } from "./ap-study-video.js";
 import { fittedMarkBox, mapWriteStrokes, markToText, packetSection, studyNotebook, writeMonthSectionName } from "./ap-study-write.js";
 import * as studyOnenote from "./ap-study-onenote.js";
@@ -681,9 +681,28 @@ describe("morning video", () => {
     assert.match(src, /bm_daniel|AP_STUDY_VIDEO_VOICE_ID/);
     assert.match(src, /unslop/);
     assert.match(src, /Now on question four, you got zero out of one/);
-    assert.match(src, /Google Images/);
+    assert.match(src, /Never a full-screen stock image/);
+    assert.match(src, /title card/i);
+    assert.match(src, /show each step/);
+    assert.match(src, /short silences/);
     assert.match(src, /parallel local subagents/);
     assert.match(src, /earlierYoutubeUrls/);
+    assert.match(src, /linkUploadedVideo/);
+  });
+
+  it("puts the video under the day's todo and replaces an older one", () => {
+    const write = { name: "packet", url: "https://yanylevin.com/write/?page=abc", write: "page", pageId: "abc" };
+    const first = withStudyVideo({ name: "Sun", sites: [write] }, "https://www.youtube.com/watch?v=57TShkmGTtI");
+    assert.deepEqual(first.sites.map((row) => row.url), [
+      "https://yanylevin.com/write/?page=abc",
+      "https://www.youtube.com/watch?v=57TShkmGTtI",
+    ]);
+    const next = withStudyVideo(first, "https://youtu.be/abcdefghijk");
+    assert.equal(next.sites.length, 2);
+    assert.equal(next.sites[0].write, "page");
+    assert.equal(next.sites[1].url, "https://youtu.be/abcdefghijk");
+    assert.equal(next.sites[1].name, "AP study video");
+    assert.equal(withStudyVideo(first, "not a url"), first);
   });
 
   it("runs zsh when the shell cwd was deleted", async () => {
