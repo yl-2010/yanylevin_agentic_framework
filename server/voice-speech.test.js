@@ -225,6 +225,8 @@ describe("voice-speech.py", () => {
       assert.equal(health.license, "Apache-2.0");
       assert.equal(health.runtime, "haru_mlx");
       assert.equal(health.voice, "reference");
+      assert.equal(health.speaker, "dan");
+      assert.equal(health.speakerModel, "orpheus-3b-0.1-ft");
       assert.equal(health.sampleRate, 24000);
       assert.equal(health.frameSamples, 3200);
       assert.equal(health.fake, true);
@@ -387,6 +389,15 @@ assert len(frame["audio"]) > 10
 silent = mod.pack_frame(4, [0.0] * 3200, "", False, True, True)
 assert silent["audio"] == ""
 assert silent["cut"] is True
+assert mod.ORPHEUS_VOICE == "dan"
+assert mod.ORPHEUS_MODEL == "orpheus-3b-0.1-ft"
+assert mod.orpheus_prompt("Hello.") == "<|audio|>dan: Hello.<|eot_id|>"
+assert mod.orpheus_chunks("You have physics at ten.") == ["You have physics at ten."]
+raw = []
+for index, code in enumerate([100] * 7):
+    raw.append(str(code + 10 + (index % 7) * 4096))
+blob = "".join("<custom_token_%s>" % item for item in raw)
+assert mod.orpheus_codes(blob) == [100] * 7
 print("ok")
 `,
       ],
@@ -454,6 +465,9 @@ print("ok")
     assert.match(py, /haru_mlx/);
     assert.match(py, /python3 server\/download-voice-models\.py/);
     assert.match(py, /DEFAULT_PORT = 3016/);
+    assert.match(py, /ORPHEUS_VOICE = "dan"/);
+    assert.match(py, /orpheus-3b-0\.1-ft/);
+    assert.doesNotMatch(py, /Say these words, then stop/);
     assert.doesNotMatch(py, /kokoro|parakeet|af_heart|AVSpeech/i);
     const client = readFileSync(join(REPO, "server", "voice-speech-client.js"), "utf8");
     assert.doesNotMatch(client, /kokoro|parakeet|af_heart|AVSpeech/i);

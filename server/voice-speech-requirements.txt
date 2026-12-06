@@ -11,3 +11,6 @@
 haru-speech-mlx @ git+https://github.com/higurashi-ai/Haru.git@7fe6b7665f8bf035998f401f8cb779fbe53f2751#subdirectory=haru_mlx
 numpy
 huggingface_hub>=0.26
+# SNAC 24 kHz turns Orpheus Dan audio tokens into PCM. The weights are
+# hubertsiuzdak/snac_24khz and stay in the local Hugging Face cache.
+snac==1.2.1

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Local mouth for the Personal Agent voice call.
 
-Binds to 127.0.0.1 only. One model hears and speaks. That model is
-higurashi-ai/Haru-4B, Apache-2.0, through haru_mlx on Apple silicon.
+Binds to 127.0.0.1 only. The frame loop is higurashi-ai/Haru-4B,
+Apache-2.0, through haru_mlx on Apple silicon.
 https://huggingface.co/higurashi-ai/Haru-4B
 https://github.com/higurashi-ai/Haru
 
@@ -11,23 +11,27 @@ of speech and text. User audio, model audio, and model text are one
 language-model position. The model learned when to stop. This process
 does not time a silence gap and does not read a route word.
 
+The spoken reply is British Orpheus Dan. The model is orpheus-3b-0.1-ft,
+run locally, and the prompt prefix is "dan: ". /speak returns that voice.
+https://github.com/canopyai/Orpheus-TTS
+
 Weights are not in git. On the Mac Studio, from the repo:
 
   python3 server/download-voice-models.py
 
 That writes the checkpoint under
 ~/Library/Application Support/yanylevin/voice-models/haru/.
-Haru ships no voice. Put one clip beside the checkpoint:
+The frame loop still wants a reference clip beside the checkpoint:
 
   ~/Library/Application Support/yanylevin/voice-models/haru/voice.wav
 
-Mono 16-bit WAV, 24 kHz, 3 seconds to 3 minutes. The LaunchAgent venv
-installs the MLX package. The exact pip line is in
-server/voice-speech-requirements.txt. Do not run the download anywhere
-except the Mac Studio.
+Mono 16-bit WAV, 24 kHz, 3 seconds to 3 minutes. Replies do not read
+that clip. The LaunchAgent venv installs the MLX package and SNAC.
+The exact pip line is in server/voice-speech-requirements.txt. Do not
+run the download anywhere except the Mac Studio.
 
-Nothing in this process calls a hosted speech API. Nothing here is a
-second speaker.
+Nothing in this process calls a hosted speech API. If Dan is down, the
+reply is an error. This process does not start a second speaker.
 """
 
 from __future__ import annotations
@@ -37,10 +41,14 @@ import base64
 import json
 import os
 import queue
+import re
 import struct
+import subprocess
 import sys
 import threading
 import traceback
+import urllib.error
+import urllib.request
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -57,7 +65,15 @@ MODEL_REPO = "higurashi-ai/Haru-4B"
 MODEL_PAGE = "https://huggingface.co/higurashi-ai/Haru-4B"
 MODEL_LICENSE = "Apache-2.0"
 HARU_REV = "7fe6b7665f8bf035998f401f8cb779fbe53f2751"
+ORPHEUS_MODEL = "orpheus-3b-0.1-ft"
+ORPHEUS_VOICE = "dan"
+ORPHEUS_CONTEXT = 8192
+ORPHEUS_PAGE = "https://github.com/canopyai/Orpheus-TTS"
+LM_STUDIO_HOST = "127.0.0.1"
+LM_STUDIO_PORT = 1234
 QUANTIZE = 8
+_TOKEN_RE = re.compile(r"<custom_token_(\d+)>")
+_snac_box: dict = {}
 MAX_PCM_BYTES = 2_500_000
 # Character card. Haru speaks this voice. It is not the Personal Agent.
 CARD = (
@@ -179,6 +195,285 @@ def resolve_host(raw: str | None) -> str:
         )
         raise SystemExit(2)
     return host
+
+
+def orpheus_prompt(text: str) -> str:
+    return f"<|audio|>{ORPHEUS_VOICE}: {text}<|eot_id|>"
+
+
+def orpheus_chunks(text: str) -> list[str]:
+    words = " ".join(str(text or "").split())
+    if not words:
+        return []
+    if len(words) > 4000:
+        words = words[:4000]
+    sentences = [part.strip() for part in re.split(r"(?<=[.!?])\s+", words) if part.strip()]
+    if not sentences:
+        return [words]
+    chunks: list[str] = []
+    current: list[str] = []
+
+    def flush() -> None:
+        if current:
+            chunks.append(" ".join(current))
+            current.clear()
+
+    for sentence in sentences:
+        if len(sentence) > 320:
+            flush()
+            piece = ""
+            for word in sentence.split():
+                candidate = f"{piece} {word}".strip()
+                if piece and len(candidate) > 320:
+                    chunks.append(piece)
+                    piece = word
+                else:
+                    piece = candidate
+            if piece:
+                current.append(piece)
+            continue
+        trial = current + [sentence]
+        if current and (len(" ".join(trial)) > 320 or len(trial) > 2):
+            flush()
+            current.append(sentence)
+        else:
+            current = trial
+    flush()
+    return chunks
+
+
+def orpheus_codes(blob: str) -> list[int]:
+    codes: list[int] = []
+    for raw in _TOKEN_RE.findall(blob or ""):
+        index = len(codes)
+        code = int(raw) - 10 - ((index % 7) * 4096)
+        if code > 0:
+            codes.append(code)
+    return codes
+
+
+def orpheus_token_budget(text: str) -> int:
+    needed = int(len(text) * 1.3) * 7 + 21
+    return max(400, min(4096, needed))
+
+
+def lms_bin() -> Path:
+    return Path.home() / ".lmstudio" / "bin" / "lms"
+
+
+def orpheus_rows(data) -> list:
+    rows = data if isinstance(data, list) else []
+    if isinstance(data, dict):
+        rows = data.get("models") or data.get("data") or []
+    return rows if isinstance(rows, list) else []
+
+
+def orpheus_model_key() -> str:
+    for row in orpheus_rows(lms_json(["ls", "--json"], 30)):
+        if not isinstance(row, dict):
+            continue
+        key = str(row.get("modelKey") or "")
+        path = str(row.get("path") or "")
+        if "orpheus-3b-0.1-ft" in key or "orpheus-3b-0.1-ft" in path:
+            if key:
+                return key
+    raise SpeechError("dan-not-loaded")
+
+
+def lms_json(args: list[str], timeout: int):
+    binary = lms_bin()
+    if not binary.is_file():
+        raise SpeechError("dan-not-loaded")
+    try:
+        proc = subprocess.run(
+            [str(binary), *args],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"orpheus lms failed: {exc}", file=sys.stderr)
+        raise SpeechError("dan-not-loaded") from exc
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        print(f"orpheus lms failed: {detail}", file=sys.stderr)
+        raise SpeechError("dan-not-loaded")
+    if not proc.stdout.strip():
+        return None
+    try:
+        return json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return proc.stdout
+
+
+def orpheus_loaded() -> bool:
+    for row in orpheus_rows(lms_json(["ps", "--json"], 30)):
+        if not isinstance(row, dict):
+            continue
+        ident = str(row.get("identifier") or "")
+        key = str(row.get("modelKey") or "")
+        path = str(row.get("path") or "")
+        if (
+            ident == ORPHEUS_MODEL
+            or "orpheus-3b-0.1-ft" in key
+            or "orpheus-3b-0.1-ft" in path
+        ):
+            return True
+    return False
+
+
+def ensure_orpheus() -> None:
+    if orpheus_loaded():
+        return
+    lms_json(
+        [
+            "load",
+            orpheus_model_key(),
+            "--context-length",
+            str(ORPHEUS_CONTEXT),
+            "--parallel",
+            "1",
+            "--identifier",
+            ORPHEUS_MODEL,
+            "-y",
+        ],
+        180,
+    )
+    if not orpheus_loaded():
+        raise SpeechError("dan-not-loaded")
+
+
+def orpheus_completion(text: str) -> str:
+    ensure_orpheus()
+    payload = json.dumps(
+        {
+            "model": ORPHEUS_MODEL,
+            "prompt": orpheus_prompt(text),
+            "max_tokens": orpheus_token_budget(text),
+            "temperature": 0.6,
+            "top_p": 0.9,
+            "repeat_penalty": 1.1,
+            "stream": True,
+        }
+    ).encode("utf-8")
+    url = f"http://{LM_STUDIO_HOST}:{LM_STUDIO_PORT}/v1/completions"
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    parts: list[str] = []
+    try:
+        with urllib.request.urlopen(req, timeout=180) as res:
+            if not str(res.geturl()).startswith(f"http://{LM_STUDIO_HOST}:"):
+                raise SpeechError("dan-not-loaded")
+            for raw in res:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    body = json.loads(data)
+                except json.JSONDecodeError:
+                    continue
+                choices = body.get("choices") if isinstance(body, dict) else None
+                if not choices:
+                    continue
+                piece = choices[0].get("text") or ""
+                if piece:
+                    parts.append(piece)
+    except SpeechError:
+        raise
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        print(f"orpheus completion failed: {exc}", file=sys.stderr)
+        raise SpeechError("dan-not-loaded") from exc
+    return "".join(parts)
+
+
+def snac_decoder():
+    if _snac_box.get("model") is not None:
+        return _snac_box["model"], _snac_box["device"]
+    import torch
+    from snac import SNAC
+
+    model = SNAC.from_pretrained("hubertsiuzdak/snac_24khz", local_files_only=True).eval()
+    device = "mps" if torch.backends.mps.is_available() else "cpu"
+    model = model.to(device)
+    _snac_box["model"] = model
+    _snac_box["device"] = device
+    return model, device
+
+
+def window_pcm(model, device, window: list[int]) -> bytes:
+    import torch
+
+    if len(window) < 7:
+        return b""
+    frames = len(window) // 7
+    frame = window[: frames * 7]
+    codes_0: list[int] = []
+    codes_1: list[int] = []
+    codes_2: list[int] = []
+    for j in range(frames):
+        i = 7 * j
+        codes_0.append(frame[i])
+        codes_1.extend((frame[i + 1], frame[i + 4]))
+        codes_2.extend((frame[i + 2], frame[i + 3], frame[i + 5], frame[i + 6]))
+    books = (codes_0, codes_1, codes_2)
+    for book in books:
+        if any(code < 0 or code > 4096 for code in book):
+            return b""
+    codes = [torch.tensor(book, device=device, dtype=torch.int32).unsqueeze(0) for book in books]
+    with torch.inference_mode():
+        audio = model.decode(codes)
+    piece = audio[:, :, 2048:4096].detach().float().cpu().reshape(-1)
+    return floats_to_s16le(piece.tolist())
+
+
+def codes_to_pcm(codes: list[int]) -> bytes:
+    if len(codes) < 28:
+        raise SpeechError("no-audio")
+    model, device = snac_decoder()
+    chunks: list[bytes] = []
+    count = (len(codes) // 7) * 7
+    start = 28
+    while start <= count:
+        pcm = window_pcm(model, device, codes[start - 28 : start])
+        if pcm:
+            chunks.append(pcm)
+        start += 7
+    if not chunks:
+        raise SpeechError("no-audio")
+    return b"".join(chunks)
+
+
+def synthesize_dan_chunk(text: str) -> bytes:
+    last = SpeechError("no-audio")
+    for _ in range(3):
+        try:
+            return codes_to_pcm(orpheus_codes(orpheus_completion(text)))
+        except SpeechError as exc:
+            if exc.code == "dan-not-loaded":
+                raise
+            last = exc
+    raise last
+
+
+def orpheus_dan_pcm(text: str) -> bytes:
+    chunks = orpheus_chunks(text)
+    if not chunks:
+        raise SpeechError("empty-text")
+    audio: list[bytes] = []
+    gap = b"\x00\x00" * int(SAMPLE_RATE * 0.06)
+    for index, chunk in enumerate(chunks):
+        if index:
+            audio.append(gap)
+        audio.append(synthesize_dan_chunk(chunk))
+    return b"".join(audio)
 
 
 def pack_frame(index: int, audio, text: str, speaking: bool, yielded: bool, cut: bool) -> dict:
@@ -357,46 +652,6 @@ class RealLoop(FrameLoop):
         text = getattr(frame, "text", "") or ""
         return self.note(audio, text, user_rms)
 
-    def speak(self, text: str) -> bytes:
-        words = " ".join(str(text or "").split())
-        if not words:
-            raise SpeechError("empty-text")
-        if len(words) > 4000:
-            words = words[:4000]
-        import numpy as np
-
-        self.reset_buffer()
-        self.session = self.DuplexSession(
-            self.model,
-            system_prompt="Say these words, then stop. Do not add anything else. " + words,
-            reference=self.reference,
-            config=self.DuplexConfig(seed=1, speak_first=True, max_frames=160, temperature=0.4),
-        )
-        chunks: list[bytes] = []
-        spoke = False
-        quiet = 0
-
-        def take(frame: dict) -> None:
-            nonlocal spoke, quiet
-            if frame.get("speaking") and frame.get("audio"):
-                chunks.append(base64.b64decode(frame["audio"]))
-                spoke = True
-                quiet = 0
-            elif spoke:
-                quiet += 1
-
-        take(self._from_model(self.session.start(), 0.0))
-        silence = np.zeros(FRAME_SAMPLES, dtype=np.float32)
-        for _ in range(160):
-            if spoke and quiet >= 3:
-                break
-            take(self.step_frame(silence.tolist(), 0.0))
-        self.session = None
-        self.reset_buffer()
-        if not chunks:
-            raise SpeechError("no-audio")
-        return b"".join(chunks)
-
 
 class Mouth:
     """One MLX thread owns the session. HTTP handlers only enqueue."""
@@ -471,13 +726,19 @@ class Mouth:
         return self.call(run)
 
     def speak(self, text: str) -> bytes:
-        if not self.ready or self._loop is None:
-            raise SpeechError(self.error or "haru-not-loaded")
+        if self.fake:
+            if not self.ready or self._loop is None:
+                raise SpeechError(self.error or "haru-not-loaded")
 
-        def run():
-            return self._loop.speak(text)
+            def run_fake():
+                return self._loop.speak(text)
 
-        return self.call(run)
+            return self.call(run_fake)
+
+        def run_dan():
+            return orpheus_dan_pcm(text)
+
+        return self.call(run_dan)
 
     def close(self) -> None:
         if self._loop is None:
@@ -557,6 +818,9 @@ def make_handler(mouth: Mouth, bound: dict):
                 "frameSamples": FRAME_SAMPLES,
                 "frameMs": FRAME_MS,
                 "voice": "reference",
+                "speaker": ORPHEUS_VOICE,
+                "speakerModel": ORPHEUS_MODEL,
+                "speakerPage": ORPHEUS_PAGE,
                 "reference": bool(mouth.reference),
                 "fake": bool(mouth.fake),
                 "reason": mouth.error,
@@ -697,7 +961,7 @@ def serve(host: str, port: int, mouth: Mouth) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Haru duplex mouth on 127.0.0.1")
+    parser = argparse.ArgumentParser(description="Voice mouth on 127.0.0.1. Replies use Orpheus Dan.")
     parser.add_argument("--host", default=None)
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument(

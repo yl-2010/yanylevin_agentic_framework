@@ -1,8 +1,8 @@
 /**
  * Client for server/voice-speech.py on 127.0.0.1.
- * One Haru session hears and speaks. A frame of caller audio goes in.
- * A frame of model audio and text comes out. This file does not start a
- * second speaker when the model is down, and it does not wait on a
+ * A frame of caller audio goes in. A frame of model audio and text comes
+ * out. Spoken replies are Orpheus Dan from /speak. This file does not
+ * start a second speaker when Dan is down, and it does not wait on a
  * silence timer or a route word.
  * Do not point it at a public host. There is no hosted speech API.
  */
@@ -149,7 +149,7 @@ export async function closeMouth({ signal } = {}) {
 }
 
 /**
- * Ask Haru to say one finished line. Returns 24 kHz mono s16le.
+ * Ask Orpheus Dan to say one finished line. Returns 24 kHz mono s16le.
  * @param {string} text
  */
 export async function speakText(text, { signal } = {}) {

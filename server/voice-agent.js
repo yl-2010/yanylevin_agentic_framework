@@ -1,7 +1,7 @@
 /**
  * Tap-to-stop voice. The phone posts one recording. Parakeet writes the
  * transcript. A Composer 2.5 Fast orchestrator routes it and never answers.
- * The worker's words are spoken by Haru on 127.0.0.1:3016.
+ * The worker's words are spoken by Orpheus Dan on 127.0.0.1:3016.
  *
  * The original file stays for 24 hours so that worker can open it.
  * This module does not take the website's open chat.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the Haru mouth on 127.0.0.1:3016.
+# Install the voice mouth on 127.0.0.1:3016. Replies are Orpheus Dan.
 # Mac Studio only. Weights download only from this script, into
 # ~/Library/Application Support/yanylevin/voice-models/.
 # Does not restart the Express API.
