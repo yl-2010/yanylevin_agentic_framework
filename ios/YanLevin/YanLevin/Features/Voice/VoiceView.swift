@@ -1,9 +1,8 @@
 import SwiftUI
-import ThinkingOrbsKit
 import UIKit
 
 /// Signed-out Voice is the Account sign-in cards. Signed-in Voice is the dots.
-/// Connecting is the moving colored web. Idle is the still gray rubik and wave blend.
+/// Connecting is the moving colored web. Idle is a slow gray wave.
 /// A tap records. The next tap sends the file.
 /// Reply cards sit at the top. A tap plays the Mac file. A swipe up or sideways dismisses one.
 struct VoiceView: View {
@@ -127,16 +126,17 @@ struct VoiceStage: View {
             .accessibilityAddTraits(session.orbIsControl || onOrbTap != nil ? .isButton : [])
     }
 
-    /// Web while the first poll is out. Idle holds rubik and wave, still and gray.
-    /// The open mic is the moving colored wave. Sending, or a running turn, fades
-    /// into the moving colored rubik. Playback fades into the moving colored braid.
+    /// Web while the first poll is out. Idle is a slow gray wave, quieter than listening.
+    /// The open mic is the moving colored wave. Sending, or a running turn, blends
+    /// into the moving colored rubik. Playback moves the same dots into the braid.
     private var orbGlass: some View {
         YLTintedOrb(
-            state: voiceDrawing.state,
-            companion: voiceDrawing.companion,
+            state: session.orbPhase.drawing.state,
+            companion: session.orbPhase.drawing.companion,
             size: orbPoints,
-            tinted: voiceDrawing.tinted,
-            moving: voiceDrawing.moving
+            tinted: session.orbPhase.drawing.tinted,
+            moving: session.orbPhase.drawing.moving,
+            calm: session.orbPhase.drawing.calm
         )
         .frame(width: circlePoints, height: circlePoints)
         .ylGlassRounded(
@@ -144,22 +144,6 @@ struct VoiceStage: View {
             interactive: session.orbIsControl || onOrbTap != nil,
             clear: true
         )
-    }
-
-    /// One view for every phase, so the fade keeps its previous drawing.
-    private var voiceDrawing: (state: OrbState, companion: OrbState?, tinted: Bool, moving: Bool) {
-        switch session.orbPhase {
-        case .connecting:
-            return (.connecting, nil, true, true)
-        case .idle:
-            return (.listening, .solving, false, false)
-        case .listening:
-            return (.listening, nil, true, true)
-        case .working:
-            return (.solving, nil, true, true)
-        case .speaking:
-            return (.weaving, nil, true, true)
-        }
     }
 }
 
@@ -599,7 +583,7 @@ private struct VoicePreviewHost: View {
     }
 }
 
-/// Tap the orb to switch the still gray blend and the moving colored wave.
+/// Tap the orb to switch the slow gray wave and the moving colored wave.
 /// No mic. A sample card shows the glass reply while the dots are gray.
 private struct VoiceStateBrowser: View {
     var prefersPadLayout: Bool? = nil

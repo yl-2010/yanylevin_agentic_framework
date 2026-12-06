@@ -11,6 +11,8 @@ struct YanLevinApp: App {
     @State private var showLaunchCover = true
 
     init() {
+        _ = AuthStore.shared
+        WatchVoiceBridge.shared.start()
         // iPhone Max landscape used `.sidebarAdaptable` and wrote split
         // column widths (including −FLT_MAX) plus UITabSidebar. Restoring
         // that on the next portrait launch, or onto iPad's tab split,

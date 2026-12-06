@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { agentTypeLabel, billingSnapshotsToSend, buildClumps, filterClumps, hideWhatsAppAgentPrompt, isGrokBotCloudAgent, kindFromPrefix, packUsageEvents, personFromEmail, scrubWhatsAppAgentTitles, summarizeClumps, threadLabelFromRows, tokensFromUsage, unpackUsageEvents, visibleKind } from "./usage-log.js";
+import { agentTypeLabel, billingSnapshotsToSend, buildClumps, filterClumps, hideWhatsAppAgentPrompt, isGrokBotCloudAgent, kindFromPrefix, packUsageEvents, personFromEmail, repoFromCloudAgent, scrubWhatsAppAgentTitles, summarizeClumps, threadLabelFromRows, tokensFromUsage, unpackUsageEvents, visibleKind } from "./usage-log.js";
 import { classifyLocalPrompt, projectRepo } from "./usage-local.js";
 
 describe("usage clumps", () => {
@@ -161,6 +161,22 @@ describe("usage clumps", () => {
     assert.equal(tagged.person, "Yan");
     assert.equal(tagged.repo, "yanylevin");
     assert.equal(clumps.find((row) => row.threadId === handRun).person, "Alex");
+  });
+
+  it("names a cloud agent repo from its workspace or git url", () => {
+    const names = ["sockethr", "yanylevin", "EPSynapse"];
+    assert.equal(
+      repoFromCloudAgent({ workspaceRootPath: "/Users/you/github/sockethr", repoUrl: "github.com/ExampleCo/ExampleCo" }, names),
+      "sockethr"
+    );
+    assert.equal(repoFromCloudAgent({ repoUrl: "https://github.com/ExampleCo/ExampleCo.git" }, names), "sockethr");
+    assert.equal(repoFromCloudAgent({ workspaceRootPath: "/agent/repos/yanylevin" }, names), "yanylevin");
+    assert.equal(
+      repoFromCloudAgent({ workspaceRootPath: "/workspace", repoUrl: "github.com/yl-2010/yanylevin" }, names),
+      "yanylevin"
+    );
+    assert.equal(repoFromCloudAgent({ repoUrl: "origin.cursor.com/git/yanylevin/tmp-9da80f6801ebffac" }, names), "temp");
+    assert.equal(repoFromCloudAgent({ workspaceRootPath: "/agent", repoUrl: "" }, names), "");
   });
 
   it("splits one desktop thread across prompts and can filter", () => {
@@ -464,6 +480,84 @@ describe("usage clumps", () => {
     assert.equal(right.byModel[0].name, left.byModel[0].name);
     assert.equal(back[0].label, agentTypeLabel(clumps[0]));
     assert.equal(back[0].threadId, "comp");
+  });
+
+  it("keeps each billed call on the day it ran", () => {
+    const oldAt = "2026-11-30T20:00:00.000Z";
+    const newAt = "2026-12-06T20:32:00.000Z";
+    const clumps = buildClumps([
+      {
+        id: "tx:studio:write",
+        source: "transcript",
+        at: newAt,
+        conversationId: "write",
+        person: "Yan",
+        repo: "Write",
+        kind: "cursor-desktop",
+        prompt: "keep going",
+      },
+      {
+        id: "bill:old",
+        source: "billing",
+        at: oldAt,
+        usageEventId: "old",
+        conversationId: "write",
+        model: "claude-opus-4-5",
+        tokens: { input: 160, output: 10, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+        chargedCents: 20,
+      },
+      {
+        id: "bill:new",
+        source: "billing",
+        at: newAt,
+        usageEventId: "new",
+        conversationId: "write",
+        model: "claude-opus-4-5",
+        tokens: { input: 40, output: 4, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+        chargedCents: 5,
+      },
+    ]);
+    assert.equal(clumps.length, 1);
+    assert.equal(clumps[0].at, newAt);
+    assert.equal(clumps[0].chargedCents, 25);
+    const back = unpackUsageEvents(packUsageEvents(clumps));
+    const old = back.find((row) => row.at.startsWith("2026-11-30"));
+    const today = back.find((row) => row.at.startsWith("2026-12-06"));
+    assert.equal(back.length, 2);
+    assert.equal(old.chargedCents, 20);
+    assert.equal(old.tokens.input, 160);
+    assert.equal(today.chargedCents, 5);
+    assert.equal(today.tokens.input, 40);
+    assert.equal(old.threadId, "write");
+    assert.equal(today.threadId, "write");
+  });
+
+  it("does not move an older call onto the day the thread was opened again", () => {
+    const packed = packUsageEvents([
+      {
+        at: "2026-12-06T20:32:00.000Z",
+        person: "Yan",
+        repo: "Write",
+        kind: "cursor-desktop",
+        model: "claude-opus-4-5",
+        threadId: "write",
+        tokens: { input: 100, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+        chargedCents: 20,
+        calls: [
+          {
+            at: "2026-11-30T20:00:00.000Z",
+            model: "claude-opus-4-5",
+            tokens: { input: 100, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+            chargedCents: 20,
+          },
+        ],
+      },
+    ]);
+    const back = unpackUsageEvents(packed);
+    assert.equal(back.length, 1);
+    assert.equal(back[0].at.startsWith("2026-11-30"), true);
+    assert.equal(back[0].chargedCents, 20);
+    assert.equal(back[0].tokens.input, 100);
   });
 
   it("keeps reasoning tokens in the packed index", () => {

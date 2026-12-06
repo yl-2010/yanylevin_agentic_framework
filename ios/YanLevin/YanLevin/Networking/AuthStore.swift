@@ -44,6 +44,7 @@ final class AuthStore: ObservableObject {
 
     private func applySession(_ session: AuthSession?, syncNav: Bool = true) {
         self.session = session
+        WatchVoiceBridge.shared.push(token: session?.token, full: session?.isFull == true)
         guard syncNav else { return }
         AppNavigationStore.shared.adoptAccess(fullAccess: session?.isFull == true)
     }

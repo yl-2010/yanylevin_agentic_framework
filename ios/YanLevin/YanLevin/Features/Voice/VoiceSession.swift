@@ -11,9 +11,9 @@ enum VoiceDeviceKind: String, Equatable {
     }
 }
 
-/// Push-to-talk. Idle is the gray still rubik and wave blend until a tap
-/// opens the mic. The second tap sends the file. A reply card plays the Mac
-/// file only while the mic is closed.
+/// Push-to-talk. Idle is a slow gray wave until a tap opens the mic.
+/// The second tap sends the file. A reply card plays the Mac file only
+/// while the mic is closed.
 @MainActor
 final class VoiceSession: ObservableObject {
     let thisDevice: VoiceDeviceKind
@@ -76,18 +76,11 @@ final class VoiceSession: ObservableObject {
     /// The orb is the control when this device may record.
     var orbIsControl: Bool { micEnabled }
 
-    /// Connecting is the web until the first poll. Idle is the rubik and wave
-    /// blend, still and gray. Listening is the wave. Working is rubik while
-    /// the file posts or the desk is in a turn. Speaking is the braid.
-    enum OrbPhase: Equatable {
-        case connecting
-        case idle
-        case listening
-        case working
-        case speaking
-    }
-
-    var orbPhase: OrbPhase {
+    /// Connecting is the web until the first poll. Idle is a slow gray wave.
+    /// Listening is the colored wave. Working is rubik while the file posts
+    /// or the desk is in a turn. Speaking is the braid.
+    /// `VoiceOrbPhase` is the same list the Watch walks.
+    var orbPhase: VoiceOrbPhase {
         if recording { return .listening }
         if playingReplyID != nil { return .speaking }
         if sending || agentRunning { return .working }

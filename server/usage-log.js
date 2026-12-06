@@ -6,14 +6,14 @@
  * rows stay cursor-desktop and repo Other. From 2026-11-26 Pacific that
  * leftover billing is Yan's cloud agents. A tagged run, including Alex's
  * @agent turns, still keeps the person on the prompt or transcript.
- * Cloud agents Grok Bot started are always Yan (isGrokBotCloudAgent).
+ * Cloud agents started outside a desktop chat are always Yan (isGrokBotCloudAgent).
  * Files stay on the Mac under data/usage/. Gitignored.
  */
 
 import { createHash, timingSafeEqual, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { appendFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { chatTitlesForSessions } from "./home-chat-history.js";
 import { canonicalizeEmail } from "./identity.js";
 
@@ -67,12 +67,39 @@ export function isCloudAgentId(id) {
 }
 
 /**
- * A cloud agent Grok Bot started. Those are always Yan's.
- * Runs started through the Cursor API or SDK (Grok Bot's cloud agents) get a
- * name-based v5 uuid. Runs started by hand on cursor.com or in the desktop app
- * get a random v4 uuid. A v4 run with no transcript follows billingOnlyClump.
- * This server never starts cloud agents. A transcript row with kind
- * grok-bot-cloud-agent marks any other run.
+ * Repo name for a cloud agent Cursor already listed.
+ * A path on this Mac, or `/agent/repos/<name>`, uses that folder name.
+ * `/workspace` is the VM root, so the git URL wins there.
+ * The URL's last segment is cased like a folder in `knownNames`
+ * (`ExampleCo` on GitHub is `sockethr` on disk). Scratch `tmp-` slugs are temp.
+ * @param {{ repoUrl?: string, workspaceRootPath?: string }|null|undefined} agent
+ * @param {string[]} [knownNames]
+ */
+export function repoFromCloudAgent(agent, knownNames = []) {
+  const root = String(agent?.workspaceRootPath || "").replace(/\/+$/, "");
+  const folder = root ? basename(root) : "";
+  const onDisk = root.startsWith("/Users/") || root.startsWith("/home/") || /\/agent\/repos\/[^/]+$/.test(root);
+  const fromPath = onDisk && folder && folder !== "agent" && folder !== "repos" && folder !== "workspace" ? folder : "";
+  const url = String(agent?.repoUrl || "")
+    .trim()
+    .replace(/\.git$/, "")
+    .replace(/\/+$/, "");
+  const slug = url ? url.split("/").filter(Boolean).pop() || "" : "";
+  const raw = fromPath || slug;
+  if (!raw || raw === "agent" || raw === "workspace") return "";
+  if (/^tmp-/i.test(raw)) return "temp";
+  const known = knownNames.find((name) => String(name).toLowerCase() === raw.toLowerCase());
+  return known || raw;
+}
+
+/**
+ * A cloud agent that did not start as a hand-clicked desktop chat.
+ * Those runs are always Yan's. A version digit of 5 used to mean Grok Bot,
+ * because only the API and SDK minted that id. Glass cloud agents use it now
+ * too. The repo is the transcript the usage collector posts from Cursor's
+ * cloud agent list. With no transcript, the repo stays "Grok Bot".
+ * A v4 run with no transcript follows billingOnlyClump.
+ * A transcript row with kind grok-bot-cloud-agent marks any other run.
  * @param {unknown} id
  * @param {{ kind?: string }|null|undefined} [tag] transcript index entry for the run
  */
@@ -1442,9 +1469,153 @@ async function loadBuiltClumps() {
   }
 }
 
+const TOKEN_FIELDS = ["input", "output", "cacheRead", "cacheWrite", "reasoning"];
+
+/**
+ * @param {string} iso
+ * @param {number} from
+ * @param {number} now
+ */
+function timeInWindow(iso, from, now) {
+  const t = Date.parse(iso || "");
+  return !Number.isNaN(t) && t >= from && t <= now;
+}
+
+/**
+ * A thread stays in the index when the prompt time or any billed call
+ * falls in the window. The last message is not the only clock.
+ * @param {object} row
+ * @param {number} from
+ * @param {number} now
+ */
+function clumpInWindow(row, from, now) {
+  if (timeInWindow(row.at, from, now)) return true;
+  const calls = Array.isArray(row.calls) ? row.calls : [];
+  return calls.some((call) => timeInWindow(call?.at, from, now));
+}
+
+/**
+ * Integer shares that add up to `total`. Weights of 0 split the total evenly.
+ * @param {number} total
+ * @param {number[]} weights
+ */
+function allocateCounts(total, weights) {
+  const n = weights.length;
+  const whole = Math.round(num(total));
+  if (!n || whole <= 0) return weights.map(() => 0);
+  const sum = weights.reduce((acc, w) => acc + num(w), 0);
+  if (!(sum > 0)) {
+    const base = Math.floor(whole / n);
+    let rem = whole - base * n;
+    return weights.map(() => base + (rem-- > 0 ? 1 : 0));
+  }
+  const raw = weights.map((w) => (whole * num(w)) / sum);
+  const floors = raw.map((v) => Math.floor(v));
+  let rem = whole - floors.reduce((acc, v) => acc + v, 0);
+  const order = raw
+    .map((v, i) => ({ i, frac: v - Math.floor(v) }))
+    .sort((a, b) => b.frac - a.frac || a.i - b.i);
+  for (let k = 0; k < rem; k++) floors[order[k].i] += 1;
+  return floors;
+}
+
+/**
+ * Float shares that add up to `total`.
+ * @param {number} total
+ * @param {number[]} weights
+ */
+function allocateFloats(total, weights) {
+  const n = weights.length;
+  const whole = num(total);
+  if (!n || !(whole > 0)) return weights.map(() => 0);
+  const sum = weights.reduce((acc, w) => acc + num(w), 0);
+  const out =
+    sum > 0 ? weights.map((w) => (whole * num(w)) / sum) : weights.map(() => whole / n);
+  const drift = whole - out.reduce((acc, v) => acc + v, 0);
+  out[out.length - 1] += drift;
+  return out;
+}
+
+/**
+ * Bills for one source, grouped by Pacific day. The stamp is the latest
+ * call that day, so a later touch of the thread does not move the day.
+ * @param {object[]} calls
+ * @param {string} fallbackAt
+ */
+function callsByDay(calls, fallbackAt) {
+  /** @type {Map<string, { at: string, tokens: ReturnType<typeof emptyTokens>, chargedCents: number }>} */
+  const days = new Map();
+  for (const call of calls) {
+    const parsed = Date.parse(call.at || "");
+    const at = Number.isNaN(parsed) ? fallbackAt : String(call.at);
+    const day = pacificDay(at) || "";
+    let bucket = days.get(day);
+    if (!bucket) {
+      bucket = { at, tokens: emptyTokens(), chargedCents: 0 };
+      days.set(day, bucket);
+    } else if ((Date.parse(at) || 0) > (Date.parse(bucket.at) || 0)) {
+      bucket.at = at;
+    }
+    bucket.tokens = addTokens(bucket.tokens, tokensFromUsage(call.tokens));
+    bucket.chargedCents += num(call.chargedCents);
+  }
+  return [...days.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([, bucket]) => bucket);
+}
+
+/**
+ * Spread one source's tokens and cents across the days its calls ran.
+ * The totals stay the same. Only the day changes.
+ * @param {{ model: string, tokens: ReturnType<typeof emptyTokens>, chargedCents: number }} part
+ * @param {{ at: string, tokens: ReturnType<typeof emptyTokens>, chargedCents: number }[]} buckets
+ */
+function splitPartAcrossDays(part, buckets) {
+  /** @type {Record<string, number[]>} */
+  const shares = {};
+  for (const field of TOKEN_FIELDS) {
+    shares[field] = allocateCounts(
+      part.tokens?.[field],
+      buckets.map((bucket) => bucket.tokens?.[field])
+    );
+  }
+  const cents = allocateFloats(
+    part.chargedCents,
+    buckets.map((bucket) => bucket.chargedCents)
+  );
+  /** @type {{ model: string, tokens: ReturnType<typeof emptyTokens>, chargedCents: number, at: string }[]} */
+  const out = [];
+  for (let i = 0; i < buckets.length; i++) {
+    const tokens = emptyTokens();
+    for (const field of TOKEN_FIELDS) tokens[field] = shares[field][i];
+    if (tokenSum(tokens) === 0 && !(cents[i] > 0)) continue;
+    out.push({ model: part.model, tokens, chargedCents: cents[i], at: buckets[i].at });
+  }
+  return out.length ? out : [{ ...part, at: buckets[buckets.length - 1].at }];
+}
+
+/**
+ * One packed row per source per Pacific day. A thread's last event used
+ * to carry every earlier call, so Monday's Opus showed up on the day
+ * someone sent a follow-up.
+ * @param {object} row
+ * @returns {{ model: string, tokens: ReturnType<typeof emptyTokens>, chargedCents: number, at: string }[]}
+ */
+function chartParts(row) {
+  const at = row.at || "";
+  const parts = sourceParts(row);
+  const calls = Array.isArray(row.calls) ? row.calls.filter((call) => call && call.model) : [];
+  if (!calls.length) return parts.map((part) => ({ ...part, at }));
+  return parts.flatMap((part) => {
+    const mine = calls.filter((call) => sourceOf(call.model) === sourceOf(part.model));
+    const buckets = callsByDay(mine.length ? mine : calls, at);
+    if (buckets.length <= 1) return [{ ...part, at: buckets[0]?.at || at }];
+    return splitPartAcrossDays(part, buckets);
+  });
+}
+
 /**
  * Compact events for the browser. Field order is the client contract.
  * [time, person, repo, kind, model, thread, label, input, output, cacheRead, cacheWrite, cents]
+ * Time is the billed call's own time. A later message in the thread does not move older spend.
  * @param {object[]} clumps
  */
 export function packUsageEvents(clumps) {
@@ -1470,10 +1641,10 @@ export function packUsageEvents(clumps) {
     return id;
   };
   const events = clumps.flatMap((row) =>
-    sourceParts(row).map((part) => {
+    chartParts(row).map((part) => {
       const tokens = part.tokens;
       return [
-        Date.parse(row.at || "") || 0,
+        Date.parse(part.at || "") || 0,
         idOf("person", row.person || "Other"),
         idOf("repo", row.repo || "Other"),
         idOf("kind", visibleKind(row.kind) || "other"),
@@ -1551,11 +1722,15 @@ export async function usageIndex(now = Date.now(), query = {}) {
   /** @type {object[]} */
   const ranged = [];
   for (const row of clumps) {
-    const t = Date.parse(row.at || "");
-    if (Number.isNaN(t) || t < from || t > now) continue;
+    if (!clumpInWindow(row, from, now)) continue;
     ranged.push(row);
   }
   const packed = packUsageEvents(ranged);
+  // Calls from before this window stay on their own day, so they are not in this payload.
+  packed.events = packed.events.filter((event) => {
+    const t = event[0] || 0;
+    return t >= from && t <= now;
+  });
   /** @type {Record<string, string>} */
   let titles = {};
   try {

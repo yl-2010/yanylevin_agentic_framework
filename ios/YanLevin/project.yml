@@ -3,6 +3,7 @@ options:
   bundleIdPrefix: com.example
   deploymentTarget:
     iOS: "18.0"
+    watchOS: "11.0"
   xcodeVersion: "16.0"
   createIntermediateGroups: true
 settings:
@@ -107,10 +108,54 @@ targets:
     dependencies:
       - package: GoogleSignIn
         product: GoogleSignIn
-      - package: LibrariesDev
+      - package: ThinkingOrbsKit
         product: ThinkingOrbsKit
       - target: YanLevinWidgets
         embed: true
+      # The watch target is not a dependency. Xcode 27 has no watchos11.0 SDK,
+      # and embedding it makes the iPhone scheme look that SDK up.
+  YanLevinWatch:
+    type: application
+    platform: watchOS
+    sources:
+      - path: YanLevinWatch
+        excludes:
+          - "**/.DS_Store"
+      - path: YanLevin/Design/VoiceOrbDrawing.swift
+      - path: YanLevin/Design/VoiceOrbGeometry.swift
+      - path: YanLevin/Design/BrandPalette.generated.swift
+      - path: YanLevin/Networking/APIClient.swift
+      - path: YanLevin/Networking/APIClient+URL.swift
+    info:
+      path: YanLevinWatch/Info.plist
+      properties:
+        CFBundleDisplayName: Yan Levin
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        MinimumOSVersion: "11.0"
+        WKCompanionAppBundleIdentifier: com.example.personalagent
+        NSMicrophoneUsageDescription: "Yan Levin uses the microphone so you can talk to the Personal Agent. Audio goes to your Mac and is not sent to a speech service."
+        YanApiBaseURL: https://api.yanylevin.com
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.personalagent.watchkitapp
+        # Series 8 is arm64_32 and stops at watchOS 11. `SDKROOT = watchos` is the
+        # watchOS 27 SDK, which does not contain that device.
+        SDKROOT: watchos11.0
+        "SDKROOT[sdk=watchsimulator*]": watchsimulator11.0
+        SUPPORTED_PLATFORMS: "watchos watchsimulator"
+        WATCHOS_DEPLOYMENT_TARGET: "11.0"
+        ONLY_ACTIVE_ARCH: NO
+        "ARCHS[sdk=watchos*]": arm64_32
+        "ARCHS[sdk=watchsimulator*]": arm64
+        TARGETED_DEVICE_FAMILY: "4"
+        SKIP_INSTALL: YES
+        DEVELOPMENT_TEAM: "YOUR_TEAM_ID"
+        CODE_SIGN_STYLE: Automatic
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+    dependencies:
+      - package: ThinkingOrbsKit
+        product: ThinkingOrbsKit
   YanLevinWidgets:
     type: app-extension
     platform: iOS
@@ -190,10 +235,9 @@ packages:
   GoogleSignIn:
     url: https://github.com/google/GoogleSignIn-iOS
     from: "8.0.0"
-  # MIT. Root manifest exposes one product per port; only ThinkingOrbsKit is linked.
-  LibrariesDev:
-    url: https://github.com/Jakubantalik/Libraries.dev
-    revision: bad63221ebafa08d830586aa1721ecbd4ea02fcb
+  # MIT. Local copy of Libraries.dev revision bad63221, with watchOS 11 added.
+  ThinkingOrbsKit:
+    path: ThinkingOrbsKit
 schemes:
   YanLevin:
     build:
@@ -209,3 +253,9 @@ schemes:
         - YanLevinUITests
     archive:
       config: Release
+  YanLevinWatch:
+    build:
+      targets:
+        YanLevinWatch: all
+    run:
+      config: Debug

@@ -22,6 +22,10 @@ open YanLevin.xcodeproj
 - **Sign in with Apple** — native; exchanges identity token via `POST /api/auth/mobile`. Temporarily **disabled for Personal Team device installs** (free teams cannot provision the capability). Code + AuthStore path remain; restore by uncommenting `com.apple.developer.applesignin` in `YanLevin.entitlements` / `project.yml` and setting `AccountView.signInWithAppleEnabled = true` under a paid Apple Developer team.
 - **Sign in with Google** — `ASWebAuthenticationSession` opens `/api/auth/google?mobile=1`, then the existing web OAuth callback redirects to `personalagent://oauth?token=…` with a mobile JWT (no separate Google iOS OAuth client required). Optional native Google SDK path still works if `GOOGLE_IOS_CLIENT_ID` is set.
 
+## Watch
+
+`YanLevinWatch` is a watchOS 11 companion, bundle `com.example.personalagent.watchkitapp`, signed with the free team. Layout is the 41mm Series 8, 176 by 215 points. Its base SDK stays `watchos11.0`, deployment stays 11.0, and the device slice stays `arm64_32`. Xcode 27 only ships the watchOS 27 SDK, so the YanLevin scheme does not build or embed that target. The `YanLevinWatch` scheme is the one that needs `watchos11.0`. The screen is the Voice orb, push to talk, and the purple reply cards. The phone sends the session token over WatchConnectivity. Agents do not install it on the watch. The free profile lasts 7 days, same rebuild as the iPhone.
+
 ## Features
 
 | Audience | Tabs |

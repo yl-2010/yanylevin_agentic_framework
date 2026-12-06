@@ -7,12 +7,14 @@
  */
 
 import { DatabaseSync } from "node:sqlite";
+import { createReadStream } from "node:fs";
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { createInterface } from "node:readline";
 import { homedir, hostname } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { classifyLocalPrompt, projectRepo, PROJECTS, readHead, refreshLocalIndex } from "./usage-local.js";
-import { billingSnapshotsToSend, desktopKind } from "./usage-log.js";
+import { USAGE_DIR, billingSnapshotsToSend, desktopKind, isCloudAgentId, repoFromCloudAgent } from "./usage-log.js";
 import { grokWeeklyFromBreakdown } from "./grokbot-usage.js";
 
 const ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "..");
@@ -27,6 +29,11 @@ const WORKSPACE_ROOT = join(
   "Library/Application Support/Cursor/User/workspaceStorage"
 );
 const BILLING_URL = "https://api2.cursor.sh/aiserver.v1.DashboardService/GetFilteredUsageEvents";
+const CLOUD_RUNS_URL = "https://api2.cursor.sh/aiserver.v1.BackgroundComposerService/ListCloudAgentRunsForDashboard";
+const CLOUD_ONE_URL = "https://api2.cursor.sh/aiserver.v1.BackgroundComposerService/ListBackgroundComposers";
+/** First instant untraced billing is Yan's cloud agents, matching usage-log.js. */
+const YAN_CLOUD_FROM = Date.parse("2026-11-26T08:00:00.000Z");
+const CLOUD_LOOKUPS_PER_TICK = 20;
 const USAGE_URL = "https://api2.cursor.sh/auth/usage";
 const PLAN_URL = "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage";
 const GROK_BREAKDOWN_URL = "https://api2.cursor.sh/aiserver.v1.DashboardService/GetGrokBotUsageBreakdown";
@@ -377,11 +384,36 @@ async function accessToken(db) {
  * @param {string} person
  * @param {import('node:sqlite').DatabaseSync} db
  */
+/**
+ * @param {object[]} rows
+ */
+function cloudIds(rows) {
+  /** @type {string[]} */
+  const ids = [];
+  const seen = new Set();
+  for (const row of rows || []) {
+    const id = String(row?.conversationId || "");
+    if (!isCloudAgentId(id) || seen.has(id)) continue;
+    seen.add(id);
+    ids.push(id);
+  }
+  return ids;
+}
+
+/**
+ * @param {number|string} createdAtMs
+ */
+function cloudPerson(createdAtMs) {
+  const t = Number(createdAtMs);
+  if (!Number.isFinite(t) || t < 1e11) return "Yan";
+  return t >= YAN_CLOUD_FROM ? "Yan" : "Alex";
+}
+
 async function pullBilling(state, person, db) {
   const token = await accessToken(db);
   if (!token) {
     console.error("[usage-collect] no usable Cursor token. Set CURSOR_API_KEY in server/.env");
-    return;
+    return [];
   }
   const now = Date.now();
   const backfillStart = now - BACKFILL_MS;
@@ -412,11 +444,11 @@ async function pullBilling(state, person, db) {
       state.billingBackfillDone = true;
       state.billingUntil = state.billingUntil || now;
       await writeState(state);
-      return;
+      return [];
     }
     const rows = evs.map(billingRow).filter(Boolean);
     const ok = await post({ machine: machineName(), person, billing: rows, periodStart, plan, billingOk: true });
-    if (!ok) return;
+    if (!ok) return [];
     const newest = rows.reduce((max, row) => Math.max(max, Number(row.timestamp) || 0), state.billingUntil || 0);
     state.billingUntil = newest;
     const oldest = rows.reduce((min, row) => Math.min(min, Number(row.timestamp) || min), now);
@@ -427,7 +459,7 @@ async function pullBilling(state, person, db) {
     }
     await writeState(state);
     console.log(`[usage-collect] billing page ${page} events=${rows.length}`);
-    return;
+    return cloudIds(rows);
   }
 
   const until = Number(state.billingUntil) || 0;
@@ -458,14 +490,164 @@ async function pullBilling(state, person, db) {
     state.billingUntil = newest;
     state.billingSeen = seen;
     await writeState(state);
-    return;
+    return cloudIds(batch);
   }
   const ok = await post({ machine: machineName(), person, billing: changed, periodStart, plan, billingOk: true });
-  if (!ok) return;
+  if (!ok) return [];
   state.billingUntil = newest;
   state.billingSeen = seen;
   await writeState(state);
   console.log(`[usage-collect] billing refresh=${changed.length}`);
+  return cloudIds(batch);
+}
+
+/**
+ * @param {string} token
+ * @param {string} url
+ * @param {object} body
+ */
+async function cursorJson(token, url, body) {
+  const res = await fetchSoon(url, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+      "connect-protocol-version": "1",
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    if (res.status === 401) exchanged = { token: "", exp: 0 };
+    const detail = await res.text().catch(() => "");
+    throw new Error(`cloud repos ${res.status} ${detail.slice(0, 160)}`);
+  }
+  return res.json();
+}
+
+/** Folder names under ~/github, so a GitHub slug can share a desktop repo bar. */
+async function localRepoNames() {
+  try {
+    return await readdir(join(homedir(), "github"));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Cloud agent ids in the billing log that this collector has not named yet.
+ * One pass. The queue is saved so a restart does not read the log again.
+ * @param {Record<string, string>} known
+ */
+async function unreadCloudIds(known) {
+  /** @type {Set<string>} */
+  const ids = new Set();
+  const stream = createReadStream(join(USAGE_DIR, "rows.jsonl"));
+  stream.on("error", () => {});
+  const rl = createInterface({ input: stream, crlfDelay: Infinity });
+  try {
+    for await (const line of rl) {
+      if (!line.includes('"conversationId":"bc-')) continue;
+      let row;
+      try {
+        row = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      const id = String(row?.conversationId || "");
+      if (row?.source === "billing" && isCloudAgentId(id) && known[id] == null) ids.add(id);
+    }
+  } catch (err) {
+    if (!err || err.code !== "ENOENT") throw err;
+  }
+  return [...ids];
+}
+
+/**
+ * Ask Cursor which repo each cloud agent ran in, and post that as a transcript
+ * so the usage page stops filing them all under "Grok Bot".
+ * @param {object} state
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string[]} billingIds cloud agent ids from this tick's billing pull
+ */
+async function pullCloudRepos(state, db, billingIds) {
+  const token = await accessToken(db);
+  if (!token) return;
+  /** @type {Record<string, string>} */
+  const known = state.cloudRepos && typeof state.cloudRepos === "object" ? { ...state.cloudRepos } : {};
+  const names = await localRepoNames();
+  const since = Date.now() - BACKFILL_MS;
+  /** @type {Map<string, object>} */
+  const byId = new Map();
+  let cursor;
+  for (let page = 0; page < 80; page++) {
+    const body = { filter: { createdAfterMs: since } };
+    if (cursor) body.cursor = cursor;
+    const data = await cursorJson(token, CLOUD_RUNS_URL, body);
+    const rows = Array.isArray(data.rows) ? data.rows : [];
+    let unseen = false;
+    for (const row of rows) {
+      const id = String(row?.bcId || "");
+      if (!id) continue;
+      byId.set(id, row);
+      if (known[id] == null) unseen = true;
+    }
+    if (!data.hasMore || !data.nextCursor || !rows.length) break;
+    if (!unseen && Object.keys(known).length) break;
+    cursor = data.nextCursor;
+  }
+
+  if (!Array.isArray(state.cloudRepoQueue)) {
+    const queued = new Set(await unreadCloudIds(known));
+    for (const id of billingIds || []) {
+      if (isCloudAgentId(id) && known[id] == null) queued.add(id);
+    }
+    for (const id of byId.keys()) queued.delete(id);
+    state.cloudRepoQueue = [...queued];
+  }
+  /** @type {string[]} */
+  const queue = state.cloudRepoQueue;
+  for (const id of billingIds || []) {
+    if (isCloudAgentId(id) && known[id] == null && !byId.has(id) && !queue.includes(id)) queue.push(id);
+  }
+  for (let n = 0; n < CLOUD_LOOKUPS_PER_TICK && queue.length; n++) {
+    const id = queue.pop();
+    if (!id || known[id] != null || byId.has(id)) continue;
+    try {
+      const data = await cursorJson(token, CLOUD_ONE_URL, { bcId: id, n: 1, includeArchived: true });
+      const composer = (data.composers || [])[0];
+      if (composer?.bcId) byId.set(String(composer.bcId), composer);
+      else known[id] = "";
+    } catch (err) {
+      queue.push(id);
+      console.error("[usage-collect] cloud repo", err instanceof Error ? err.message : err);
+      break;
+    }
+  }
+
+  /** @type {object[]} */
+  const transcripts = [];
+  for (const [id, row] of byId) {
+    const repo = repoFromCloudAgent(row, names);
+    if (!repo || known[id] === repo) continue;
+    const created = Number(row.createdAtMs);
+    transcripts.push({
+      conversationId: id,
+      at: Number.isFinite(created) && created > 1e11 ? new Date(created).toISOString() : new Date().toISOString(),
+      person: cloudPerson(created),
+      repo,
+      kind: "cloud-agent",
+      prompt: String(row.name || "").slice(0, 500),
+    });
+    known[id] = repo;
+  }
+  if (transcripts.length) {
+    const ok = await post({ machine: machineName(), person: "Yan", transcripts });
+    if (!ok) return;
+  }
+  state.cloudRepos = known;
+  state.cloudRepoQueue = queue;
+  await writeState(state);
+  if (transcripts.length) console.log(`[usage-collect] cloud repos ${transcripts.length}`);
 }
 
 async function pullGrokWeekly(headers) {
@@ -619,10 +801,16 @@ async function tick() {
   try {
     left = await scanDesktop(db, state, folders, person);
     if (isStudio()) {
+      let cloudBillingIds = [];
       try {
-        await pullBilling(state, person, db);
+        cloudBillingIds = (await pullBilling(state, person, db)) || [];
       } catch (err) {
         console.error("[usage-collect] billing", err instanceof Error ? err.message : err);
+      }
+      try {
+        await pullCloudRepos(state, db, cloudBillingIds);
+      } catch (err) {
+        console.error("[usage-collect] cloud repos", err instanceof Error ? err.message : err);
       }
     }
   } finally {

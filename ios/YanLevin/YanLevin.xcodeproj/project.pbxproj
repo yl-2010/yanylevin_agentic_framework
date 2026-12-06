@@ -7,6 +7,18 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		B1A7C0000000000000000001 /* WatchVoiceApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A7C0000000000000000001 /* WatchVoiceApp.swift */; };
+		B1A7C0000000000000000002 /* WatchVoiceScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A7C0000000000000000002 /* WatchVoiceScreen.swift */; };
+		B3A7C0000000000000000001 /* WatchVoiceLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3A7C0000000000000000001 /* WatchVoiceLink.swift */; };
+		B3A7C0000000000000000002 /* WatchVoiceMic.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3A7C0000000000000000002 /* WatchVoiceMic.swift */; };
+		B3A7C0000000000000000003 /* WatchVoiceDesk.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3A7C0000000000000000003 /* WatchVoiceDesk.swift */; };
+		B3A7C0000000000000000004 /* WatchVoiceBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3A7C0000000000000000004 /* WatchVoiceBridge.swift */; };
+		B3A7C0000000000000000005 /* APIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3696B966768BE75F409A9700 /* APIClient.swift */; };
+		B3A7C0000000000000000006 /* APIClient+URL.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2723AF7679B0DE1C331A02F3 /* APIClient+URL.swift */; };
+		B1A7C0000000000000000003 /* VoiceOrbDrawing.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A7C0000000000000000003 /* VoiceOrbDrawing.swift */; };
+		B1A7C0000000000000000004 /* VoiceOrbDrawing.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A7C0000000000000000003 /* VoiceOrbDrawing.swift */; };
+		B1A7C0000000000000000005 /* BrandPalette.generated.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6610FE3E29D6F593B1DC26FC /* BrandPalette.generated.swift */; };
+		B1A7C0000000000000000006 /* ThinkingOrbsKit in Frameworks */ = {isa = PBXBuildFile; productRef = D2A7C0000000000000000001 /* ThinkingOrbsKit */; };
 		016EA89B8F227C0DDEED8851 /* ChatSendFlight.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA73E841EE806831FD0F0861 /* ChatSendFlight.swift */; };
 		0176F9C055AC87C95524E633 /* ChatWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0293C4406F9D69D94DEF0AF /* ChatWidgets.swift */; };
 		02E4B0AB334E7E786B92BAFF /* AuthStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D468F5B66C3D9BB130D39AAA /* AuthStore.swift */; };
@@ -146,6 +158,8 @@
 		F09A0B5A99E3EF0FB76EBB23 /* WriteNavMemoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DE2C7BEFB6AD6F71B79D701 /* WriteNavMemoryTests.swift */; };
 		F42A52E29287660A0A3C1E15 /* YLDisplayCorner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3684BF0E5983154F456DA19C /* YLDisplayCorner.swift */; };
 		F45C99C5519725B12E0C2130 /* YLTintedOrb.swift in Sources */ = {isa = PBXBuildFile; fileRef = B48A79E30C688E32642F479E /* YLTintedOrb.swift */; };
+		F0E1D2C3B4A5968700010002 /* VoiceOrbGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0E1D2C3B4A5968700010001 /* VoiceOrbGeometry.swift */; };
+		F0E1D2C3B4A5968700010003 /* VoiceOrbGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0E1D2C3B4A5968700010001 /* VoiceOrbGeometry.swift */; };
 		F4D7D1D5846E78005F4C7208 /* GymView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 832A6558D9C48C7524ACB200 /* GymView.swift */; };
 		F8E78EDDD052981BC36B8AD8 /* BrandPalette.generated.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6610FE3E29D6F593B1DC26FC /* BrandPalette.generated.swift */; };
 		F9C7AD0752E69A760C92D4A4 /* KaTeX_Size2-Regular.woff2 in Resources */ = {isa = PBXBuildFile; fileRef = E3AE16848FCC140C9B24282B /* KaTeX_Size2-Regular.woff2 */; };
@@ -198,6 +212,15 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		F1A7C0000000000000000001 /* WatchVoiceApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchVoiceApp.swift; sourceTree = "<group>"; };
+		F1A7C0000000000000000002 /* WatchVoiceScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchVoiceScreen.swift; sourceTree = "<group>"; };
+		F3A7C0000000000000000001 /* WatchVoiceLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchVoiceLink.swift; sourceTree = "<group>"; };
+		F3A7C0000000000000000002 /* WatchVoiceMic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchVoiceMic.swift; sourceTree = "<group>"; };
+		F3A7C0000000000000000003 /* WatchVoiceDesk.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchVoiceDesk.swift; sourceTree = "<group>"; };
+		F3A7C0000000000000000004 /* WatchVoiceBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchVoiceBridge.swift; sourceTree = "<group>"; };
+		F1A7C0000000000000000003 /* VoiceOrbDrawing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceOrbDrawing.swift; sourceTree = "<group>"; };
+		F1A7C0000000000000000004 /* YanLevinWatch.app */ = {isa = PBXFileReference; explicitFileType = "wrapper.application"; includeInIndex = 0; path = YanLevinWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		E1A7C0000000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		01123A1F85674AA9B191F78D /* WriteSystemToolPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteSystemToolPicker.swift; sourceTree = "<group>"; };
 		03B019B6E0B0488314D38BD9 /* ChatControlWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatControlWidget.swift; sourceTree = "<group>"; };
 		04A8DB8C41E27CE6AF4D0CE1 /* WriteModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteModels.swift; sourceTree = "<group>"; };
@@ -304,6 +327,7 @@
 		B401B3788E5F2BB9E86B98AE /* WriteCanvasDemo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteCanvasDemo.swift; sourceTree = "<group>"; };
 		B414370293577E90FDB3BC95 /* RootTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootTabView.swift; sourceTree = "<group>"; };
 		B48A79E30C688E32642F479E /* YLTintedOrb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YLTintedOrb.swift; sourceTree = "<group>"; };
+		F0E1D2C3B4A5968700010001 /* VoiceOrbGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceOrbGeometry.swift; sourceTree = "<group>"; };
 		BD7AE7215F57F3740AB87531 /* YanLevinApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YanLevinApp.swift; sourceTree = "<group>"; };
 		BE69351E7F5EA54D38D8FA97 /* YanLevinWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YanLevinWidgetsBundle.swift; sourceTree = "<group>"; };
 		C2218E78606F58B2FE0D60B8 /* WriteNavMemory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteNavMemory.swift; sourceTree = "<group>"; };
@@ -352,6 +376,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C2A7C0000000000000000002 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B1A7C0000000000000000006 /* ThinkingOrbsKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -395,6 +427,7 @@
 				D0DC305A4F5AED5A5B48DB84 /* VoiceSpeaker.swift */,
 				470D5BF76B75C97C4675CE41 /* VoiceStore.swift */,
 				E4554E2F1189213892BAE7DF /* VoiceView.swift */,
+				F3A7C0000000000000000004 /* WatchVoiceBridge.swift */,
 			);
 			path = Voice;
 			sourceTree = "<group>";
@@ -422,6 +455,7 @@
 				1CE393575000D67CA4ECBD08 /* YanLevinTests.xctest */,
 				37C9DE959E832FE95D435E76 /* YanLevinUITests.xctest */,
 				057315720E940707A886B356 /* YanLevinWidgets.appex */,
+				F1A7C0000000000000000004 /* YanLevinWatch.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -564,7 +598,9 @@
 				080B5543DFC0877FE81D2D84 /* YLMark.swift */,
 				F851AE2250BE4269E53498EE /* YLMarkdown.swift */,
 				9A015C81FA07EC99A09C44AE /* YLMotion.swift */,
+				F0E1D2C3B4A5968700010001 /* VoiceOrbGeometry.swift */,
 				B48A79E30C688E32642F479E /* YLTintedOrb.swift */,
+				F1A7C0000000000000000003 /* VoiceOrbDrawing.swift */,
 				4BAB5B4C79A9563E4CD43937 /* YLWebMarkdown.swift */,
 			);
 			path = Design;
@@ -624,6 +660,7 @@
 				6C5C455662C57D2E82C5E589 /* YanLevinTests */,
 				BB994E1100800C2FC5DA87AE /* YanLevinUITests */,
 				CDCBB76352E8F1EDBA6E65B3 /* YanLevinWidgets */,
+				A1A7C0000000000000000001 /* YanLevinWatch */,
 				40A2D816426D38376D2A48CE /* Products */,
 			);
 			sourceTree = "<group>";
@@ -677,6 +714,19 @@
 				6DDA4E123B9105D7DC4FA3ED /* KaTeX_Typewriter-Regular.woff2 */,
 			);
 			path = fonts;
+			sourceTree = "<group>";
+		};
+		A1A7C0000000000000000001 /* YanLevinWatch */ = {
+			isa = PBXGroup;
+			children = (
+				F1A7C0000000000000000001 /* WatchVoiceApp.swift */,
+				F1A7C0000000000000000002 /* WatchVoiceScreen.swift */,
+				F3A7C0000000000000000001 /* WatchVoiceLink.swift */,
+				F3A7C0000000000000000002 /* WatchVoiceMic.swift */,
+				F3A7C0000000000000000003 /* WatchVoiceDesk.swift */,
+				E1A7C0000000000000000001 /* Info.plist */,
+			);
+			path = YanLevinWatch;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -759,6 +809,25 @@
 			productReference = 311ADB15534A57F1748F1E96 /* YanLevin.app */;
 			productType = "com.apple.product-type.application";
 		};
+		E2A7C0000000000000000001 /* YanLevinWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C1A7C0000000000000000001 /* Build configuration list for PBXNativeTarget "YanLevinWatch" */;
+			buildPhases = (
+				C2A7C0000000000000000001 /* Sources */,
+				C2A7C0000000000000000002 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = YanLevinWatch;
+			packageProductDependencies = (
+				D2A7C0000000000000000001 /* ThinkingOrbsKit */,
+			);
+			productName = YanLevinWatch;
+			productReference = F1A7C0000000000000000004 /* YanLevinWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -785,6 +854,10 @@
 						DevelopmentTeam = YOUR_TEAM_ID;
 						ProvisioningStyle = Automatic;
 					};
+					E2A7C0000000000000000001 = {
+						DevelopmentTeam = YOUR_TEAM_ID;
+						ProvisioningStyle = Automatic;
+					};
 				};
 			};
 			buildConfigurationList = AE28DED9DA20A342F9FF93AC /* Build configuration list for PBXProject "YanLevin" */;
@@ -798,7 +871,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				18C178DA3D94F5ED2C35D329 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */,
-				C7E8D1010EB5BDE6885CB0E4 /* XCRemoteSwiftPackageReference "Libraries.dev" */,
+				11A7C0000000000000000001 /* XCLocalSwiftPackageReference "ThinkingOrbsKit" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 40A2D816426D38376D2A48CE /* Products */;
@@ -807,6 +880,7 @@
 			targets = (
 				EC58E0DD739B869051D8D28B /* YanLevin */,
 				258E3907C6B36740B61E8D73 /* YanLevinWidgets */,
+				E2A7C0000000000000000001 /* YanLevinWatch */,
 				23EFE1376B9D3E84D0CAB007 /* YanLevinTests */,
 				96957087A10916D946CC6317 /* YanLevinUITests */,
 			);
@@ -914,6 +988,7 @@
 				DD33ECE28C5C893EE9FB173F /* VoiceSpeaker.swift in Sources */,
 				DCA57DF810C80F4D3DE62D58 /* VoiceStore.swift in Sources */,
 				7D4C235B17BEBBA33C5DC048 /* VoiceView.swift in Sources */,
+				B3A7C0000000000000000004 /* WatchVoiceBridge.swift in Sources */,
 				A3B8CE8E9663AA5E4C713419 /* WriteAPI.swift in Sources */,
 				6BCC4A07038D8DB78BAB9D30 /* WriteAgentEffects.swift in Sources */,
 				5E8D40ABBF310F64EF595D34 /* WriteAgentPanelShape.swift in Sources */,
@@ -949,7 +1024,9 @@
 				A0F684FF13DDC6E02923E9CD /* YLMark.swift in Sources */,
 				1D54D63591106F2E66FD43BC /* YLMarkdown.swift in Sources */,
 				92B5F17CAFBFD2DE8AA97AEB /* YLMotion.swift in Sources */,
+				F0E1D2C3B4A5968700010002 /* VoiceOrbGeometry.swift in Sources */,
 				F45C99C5519725B12E0C2130 /* YLTintedOrb.swift in Sources */,
+				B1A7C0000000000000000004 /* VoiceOrbDrawing.swift in Sources */,
 				45C10542870F5305373A709F /* YLWebMarkdown.swift in Sources */,
 				B6F580E7F659994D82092817 /* YanLevinApp.swift in Sources */,
 			);
@@ -1003,6 +1080,23 @@
 				DFF9B7522C2CBE25D1F65B58 /* WidgetEducationLoader.swift in Sources */,
 				032BFEAC925AFA4D167E6C32 /* WidgetTheme.swift in Sources */,
 				C26C2C6C35B5E1DBD0FE36EF /* YanLevinWidgetsBundle.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C2A7C0000000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B1A7C0000000000000000001 /* WatchVoiceApp.swift in Sources */,
+				B1A7C0000000000000000002 /* WatchVoiceScreen.swift in Sources */,
+				B3A7C0000000000000000001 /* WatchVoiceLink.swift in Sources */,
+				B3A7C0000000000000000002 /* WatchVoiceMic.swift in Sources */,
+				B3A7C0000000000000000003 /* WatchVoiceDesk.swift in Sources */,
+				B3A7C0000000000000000005 /* APIClient.swift in Sources */,
+				B3A7C0000000000000000006 /* APIClient+URL.swift in Sources */,
+				B1A7C0000000000000000003 /* VoiceOrbDrawing.swift in Sources */,
+				F0E1D2C3B4A5968700010003 /* VoiceOrbGeometry.swift in Sources */,
+				B1A7C0000000000000000005 /* BrandPalette.generated.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1300,6 +1394,54 @@
 			};
 			name = Release;
 		};
+		C1A7C0000000000000000002 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = YOUR_TEAM_ID;
+				INFOPLIST_FILE = YanLevinWatch/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"ARCHS[sdk=watchos*]" = arm64_32;
+				"ARCHS[sdk=watchsimulator*]" = arm64;
+				ONLY_ACTIVE_ARCH = NO;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.personalagent.watchkitapp;
+				SDKROOT = watchos11.0;
+				"SDKROOT[sdk=watchsimulator*]" = watchsimulator11.0;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 11.0;
+			};
+			name = Debug;
+		};
+		C1A7C0000000000000000003 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = YOUR_TEAM_ID;
+				INFOPLIST_FILE = YanLevinWatch/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"ARCHS[sdk=watchos*]" = arm64_32;
+				"ARCHS[sdk=watchsimulator*]" = arm64;
+				ONLY_ACTIVE_ARCH = NO;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.personalagent.watchkitapp;
+				SDKROOT = watchos11.0;
+				"SDKROOT[sdk=watchsimulator*]" = watchsimulator11.0;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 11.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1348,7 +1490,23 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
+		C1A7C0000000000000000001 /* Build configuration list for PBXNativeTarget "YanLevinWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C1A7C0000000000000000002 /* Debug */,
+				C1A7C0000000000000000003 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		11A7C0000000000000000001 /* XCLocalSwiftPackageReference "ThinkingOrbsKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ThinkingOrbsKit;
+		};
+/* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
 		18C178DA3D94F5ED2C35D329 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */ = {
@@ -1357,14 +1515,6 @@
 			requirement = {
 				kind = upToNextMajorVersion;
 				minimumVersion = 8.0.0;
-			};
-		};
-		C7E8D1010EB5BDE6885CB0E4 /* XCRemoteSwiftPackageReference "Libraries.dev" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/Jakubantalik/Libraries.dev";
-			requirement = {
-				kind = revision;
-				revision = bad63221ebafa08d830586aa1721ecbd4ea02fcb;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
@@ -1377,7 +1527,12 @@
 		};
 		C709C6BD023A6B8E7C0C82A4 /* ThinkingOrbsKit */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = C7E8D1010EB5BDE6885CB0E4 /* XCRemoteSwiftPackageReference "Libraries.dev" */;
+			package = 11A7C0000000000000000001 /* XCLocalSwiftPackageReference "ThinkingOrbsKit" */;
+			productName = ThinkingOrbsKit;
+		};
+		D2A7C0000000000000000001 /* ThinkingOrbsKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 11A7C0000000000000000001 /* XCLocalSwiftPackageReference "ThinkingOrbsKit" */;
 			productName = ThinkingOrbsKit;
 		};
 /* End XCSwiftPackageProductDependency section */
