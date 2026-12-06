@@ -20,6 +20,7 @@
 		B1A7C0000000000000000005 /* BrandPalette.generated.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6610FE3E29D6F593B1DC26FC /* BrandPalette.generated.swift */; };
 		B1A7C0000000000000000006 /* ThinkingOrbsKit in Frameworks */ = {isa = PBXBuildFile; productRef = D2A7C0000000000000000001 /* ThinkingOrbsKit */; };
 		B1A7C0000000000000000007 /* YanLevinWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = F1A7C0000000000000000004 /* YanLevinWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A7C0E1000000000000000002 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = A7C0E1000000000000000001 /* AppIcon.icon */; };
 		016EA89B8F227C0DDEED8851 /* ChatSendFlight.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA73E841EE806831FD0F0861 /* ChatSendFlight.swift */; };
 		0176F9C055AC87C95524E633 /* ChatWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0293C4406F9D69D94DEF0AF /* ChatWidgets.swift */; };
 		02E4B0AB334E7E786B92BAFF /* AuthStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D468F5B66C3D9BB130D39AAA /* AuthStore.swift */; };
@@ -231,6 +232,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A7C0E1000000000000000001 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		F1A7C0000000000000000001 /* WatchVoiceApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchVoiceApp.swift; sourceTree = "<group>"; };
 		F1A7C0000000000000000002 /* WatchVoiceScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchVoiceScreen.swift; sourceTree = "<group>"; };
 		F3A7C0000000000000000001 /* WatchVoiceLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchVoiceLink.swift; sourceTree = "<group>"; };
@@ -738,6 +740,7 @@
 		A1A7C0000000000000000001 /* YanLevinWatch */ = {
 			isa = PBXGroup;
 			children = (
+				A7C0E1000000000000000001 /* AppIcon.icon */,
 				F1A7C0000000000000000001 /* WatchVoiceApp.swift */,
 				F1A7C0000000000000000002 /* WatchVoiceScreen.swift */,
 				F3A7C0000000000000000001 /* WatchVoiceLink.swift */,
@@ -835,6 +838,7 @@
 			buildConfigurationList = C1A7C0000000000000000001 /* Build configuration list for PBXNativeTarget "YanLevinWatch" */;
 			buildPhases = (
 				C2A7C0000000000000000001 /* Sources */,
+				A7C0E1000000000000000003 /* Resources */,
 				C2A7C0000000000000000002 /* Frameworks */,
 			);
 			buildRules = (
@@ -946,6 +950,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				EDBCEE776FEEB42A93437629 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A7C0E1000000000000000003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A7C0E1000000000000000002 /* AppIcon.icon in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1423,7 +1435,7 @@
 		C1A7C0000000000000000002 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = "";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = YOUR_TEAM_ID;
 				INFOPLIST_FILE = YanLevinWatch/Info.plist;
@@ -1446,7 +1458,7 @@
 		C1A7C0000000000000000003 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = "";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = YOUR_TEAM_ID;
 				INFOPLIST_FILE = YanLevinWatch/Info.plist;

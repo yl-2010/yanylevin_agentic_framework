@@ -33,8 +33,11 @@
 // when the theme changes.
 // `npm run brand` copies the merged colors into home/styles.css, the personal sites
 // that keep their own token block (2026-27-electives, prasham-schedule-options), the iOS
-// theme (ios/YanLevin/YanLevin/Design/BrandPalette.generated.swift), and the object-html
-// skill. Never hand-edit those generated blocks.
+// theme (ios/YanLevin/YanLevin/Design/BrandPalette.generated.swift), the watch icon
+// (ios/YanLevin/YanLevinWatch/AppIcon.icon/icon.json), and the object-html skill.
+// Never hand-edit those generated blocks. The watch icon keeps the iOS liquid-glass
+// mark. Its background is the personal accent's light color, and the glass tint is
+// the agent accent.
 
 import original from "./themes/original.mjs";
 

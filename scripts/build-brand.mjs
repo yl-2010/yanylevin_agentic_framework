@@ -8,9 +8,11 @@
  * CSS files get the text between `/* brand:start *\/` and `/* brand:end *\/`.
  * The object-html skill gets its --accent / --ok lines inside
  * `<!-- brand:<name> -->` ... `<!-- brand:end -->`.
+ * The watch icon document gets its background and glass tint from the palette.
+ * The mark SVG is copied from the iOS icon.
  */
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import palette from "../brand/palette.mjs";
@@ -25,6 +27,9 @@ const CSS_TARGETS = [
 ];
 const SWIFT_FILE = "ios/YanLevin/YanLevin/Design/BrandPalette.generated.swift";
 const SKILL_FILE = ".cursor/skills/object-html/SKILL.md";
+const WATCH_ICON = "ios/YanLevin/YanLevinWatch/AppIcon.icon/icon.json";
+const WATCH_SVG_SRC = "ios/YanLevin/YanLevin/My Logo.icon/Assets/Monochrome Logo Final.svg";
+const WATCH_SVG = "ios/YanLevin/YanLevinWatch/AppIcon.icon/Assets/Monochrome Logo Final.svg";
 const SKILL_REGIONS = { "object-html-personal": "personal", "object-html-jype": "jype" };
 
 const HEX = /^#[0-9a-f]{6}$/;
@@ -158,6 +163,61 @@ function replaceSkillRegions(text) {
   return text;
 }
 
+function accentHex(brand, mode) {
+  const ios = palette[brand].ios || {};
+  const override = ios[`accent${mode[0].toUpperCase()}${mode.slice(1)}`];
+  const v = (typeof override === "string" && override) || palette[brand].accent[mode];
+  if (!HEX.test(v)) throw new Error(`${brand}.accent.${mode} must be #rrggbb for the watch icon, got ${v}`);
+  return v;
+}
+
+function iconSrgb(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const c = (b) => (b / 255).toFixed(5);
+  return `extended-srgb:${c((n >> 16) & 255)},${c((n >> 8) & 255)},${c(n & 255)},1.00000`;
+}
+
+// Same liquid-glass stack as ios/YanLevin/YanLevin/My Logo.icon.
+// Background is the personal accent's light color. The glass tint is the agent accent.
+function watchIconJson() {
+  const glassLight = iconSrgb(accentHex("agent", "light"));
+  const glassDark = iconSrgb(accentHex("agent", "dark"));
+  const icon = {
+    fill: { "automatic-gradient": iconSrgb(accentHex("personal", "light")) },
+    groups: [
+      {
+        "blur-material": null,
+        layers: [
+          {
+            "fill-specializations": [
+              { value: { solid: glassLight } },
+              { appearance: "dark", value: { solid: glassDark } },
+              { appearance: "tinted", value: { solid: glassLight } },
+            ],
+            "image-name": "Monochrome Logo Final.svg",
+            name: "Monochrome Logo Final",
+            position: {
+              scale: 0.95,
+              "translation-in-points": [-196.5, 34.2],
+            },
+          },
+        ],
+        shadow: { kind: "neutral", opacity: 0.5 },
+        translucency: { enabled: true, value: 0.5 },
+      },
+    ],
+    "supported-platforms": {
+      circles: ["watchOS"],
+      squares: "shared",
+    },
+  };
+  return `${JSON.stringify(icon, null, 2)}\n`;
+}
+
+function watchSvgText() {
+  return readFileSync(join(ROOT, WATCH_SVG_SRC));
+}
+
 const outputs = [];
 for (const { file, brands } of CSS_TARGETS) {
   const abs = join(ROOT, file);
@@ -178,14 +238,40 @@ for (const { file, brands } of CSS_TARGETS) {
   const before = readFileSync(join(ROOT, SKILL_FILE), "utf8");
   outputs.push([SKILL_FILE, before, replaceSkillRegions(before)]);
 }
+{
+  let before = "";
+  try {
+    before = readFileSync(join(ROOT, WATCH_ICON), "utf8");
+  } catch {}
+  outputs.push([WATCH_ICON, before, watchIconJson()]);
+}
+{
+  let before = Buffer.alloc(0);
+  try {
+    before = readFileSync(join(ROOT, WATCH_SVG));
+  } catch {}
+  const after = watchSvgText();
+  outputs.push([WATCH_SVG, before, after]);
+}
+
+function sameBytes(before, after) {
+  if (Buffer.isBuffer(before) || Buffer.isBuffer(after)) {
+    const a = Buffer.isBuffer(before) ? before : Buffer.from(before);
+    const b = Buffer.isBuffer(after) ? after : Buffer.from(after);
+    return a.equals(b);
+  }
+  return before === after;
+}
 
 let stale = 0;
 for (const [file, before, after] of outputs) {
-  if (before === after) continue;
+  if (sameBytes(before, after)) continue;
   stale++;
   if (CHECK) console.log(`stale: ${file}`);
   else {
-    writeFileSync(join(ROOT, file), after);
+    const abs = join(ROOT, file);
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, after);
     console.log(`wrote ${file}`);
   }
 }

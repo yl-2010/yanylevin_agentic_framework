@@ -1,7 +1,8 @@
-# Xcode / SPM
-ios/YanLevin/**/xcuserdata/
-ios/YanLevin/**/DerivedData/
-ios/YanLevin/*.xcworkspace/xcuserdata/
-ios/YanLevin/YanLevin.xcodeproj/project.xcworkspace/xcuserdata/
-ios/YanLevin/YanLevin.xcodeproj/xcuserdata/
+# Xcode / SPM. Paths are relative to ios/, not the repo root.
+YanLevin/**/xcuserdata/
+YanLevin/**/DerivedData/
+YanLevin/*.xcworkspace/xcuserdata/
+YanLevin/YanLevin.xcodeproj/project.xcworkspace/xcuserdata/
+YanLevin/YanLevin.xcodeproj/xcuserdata/
 *.xcuserstate
+.swiftpm/

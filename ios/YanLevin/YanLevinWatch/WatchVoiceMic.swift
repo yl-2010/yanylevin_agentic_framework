@@ -92,6 +92,12 @@ final class WatchVoiceMic {
         let input: AVAudioFormat
         do {
             input = try await speaker.activateMic()
+        } catch WatchMicError.superseded {
+            guard mine == token else { return }
+            wants = false
+            setOpen(false)
+            close()
+            return
         } catch {
             guard mine == token else { return }
             wants = false
@@ -109,7 +115,7 @@ final class WatchVoiceMic {
             take = file
             box.set(file)
             let box = box
-            speaker.installTap { buffer in
+            try speaker.installTap(format: input) { buffer in
                 box.write(buffer)
             }
         } catch {
@@ -151,7 +157,9 @@ final class WatchVoiceMic {
 final class WatchVoiceSpeaker: NSObject, AVAudioPlayerDelegate {
     var onFinished: (() -> Void)?
 
-    private let engine = AVAudioEngine()
+    /// Built after the session is play-and-record. An engine created at launch
+    /// has no input, and `start` aborts on watchOS.
+    private var engine: AVAudioEngine?
     private var tapInstalled = false
     private var player: AVAudioPlayer?
     private var playToken = 0
@@ -202,39 +210,55 @@ final class WatchVoiceSpeaker: NSObject, AVAudioPlayerDelegate {
 
     func activateMic() async throws -> AVAudioFormat {
         try await WatchAudioSession.activate(record: true)
-        if engine.isRunning { engine.stop() }
+        if engine?.isRunning == true { engine?.stop() }
+        engine = nil
+        let engine = AVAudioEngine()
         engine.prepare()
-        try engine.start()
         let format = engine.inputNode.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else {
             throw WatchMicError.noInput
         }
+        self.engine = engine
         return format
     }
 
-    func installTap(_ handler: @escaping @Sendable (AVAudioPCMBuffer) -> Void) {
+    /// Tap first, then start. Installing a tap on an already running watch engine aborts.
+    func installTap(
+        format: AVAudioFormat,
+        _ handler: @escaping @Sendable (AVAudioPCMBuffer) -> Void
+    ) throws {
+        guard let engine else { throw WatchMicError.noInput }
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            throw WatchMicError.noInput
+        }
         let input = engine.inputNode
         if tapInstalled {
             input.removeTap(onBus: 0)
             tapInstalled = false
         }
-        let format = input.outputFormat(forBus: 0)
+        if engine.isRunning { engine.stop() }
         input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in
             guard let copy = WatchPCM.copy(buffer) else { return }
             handler(copy)
         }
         tapInstalled = true
+        engine.prepare()
+        try engine.start()
     }
 
     func removeTap() {
-        guard tapInstalled else { return }
+        guard tapInstalled, let engine else {
+            tapInstalled = false
+            return
+        }
         engine.inputNode.removeTap(onBus: 0)
         tapInstalled = false
     }
 
     func stopEngine() {
         removeTap()
-        if engine.isRunning { engine.stop() }
+        if engine?.isRunning == true { engine?.stop() }
+        engine = nil
         WatchAudioSession.deactivate()
     }
 
@@ -250,31 +274,81 @@ final class WatchVoiceSpeaker: NSObject, AVAudioPlayerDelegate {
 
 private enum WatchMicError: Error {
     case noInput
+    /// A newer session change replaced this one before it ran.
+    case superseded
 }
 
+/// Category and `setActive` share one queue. A tap used to deactivate on one
+/// queue and activate on another, and AVAudioEngine aborts when those overlap.
 private enum WatchAudioSession {
+    private static let work = Work()
+
     static func activate(record: Bool) async throws {
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            DispatchQueue.global(qos: .userInitiated).async {
-                do {
-                    let session = AVAudioSession.sharedInstance()
-                    if record {
-                        try session.setCategory(.playAndRecord, mode: .default)
-                    } else {
-                        try session.setCategory(.playback, mode: .default)
-                    }
-                    try session.setActive(true)
-                    cont.resume()
-                } catch {
-                    cont.resume(throwing: error)
-                }
-            }
-        }
+        try await work.activate(record: record)
     }
 
     static func deactivate() {
-        DispatchQueue.global(qos: .userInitiated).async {
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        work.deactivate()
+    }
+
+    private final class Work: @unchecked Sendable {
+        private let queue = DispatchQueue(label: "yl.watch.audio-session")
+        private let lock = NSLock()
+        private var ticket = 0
+
+        func activate(record: Bool) async throws {
+            let mine = bump()
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                queue.async {
+                    guard self.isCurrent(mine) else {
+                        cont.resume(throwing: WatchMicError.superseded)
+                        return
+                    }
+                    do {
+                        try self.apply(record: record, active: true)
+                        cont.resume()
+                    } catch {
+                        cont.resume(throwing: error)
+                    }
+                }
+            }
+        }
+
+        func deactivate() {
+            let mine = bump()
+            queue.async {
+                guard self.isCurrent(mine) else { return }
+                try? self.apply(record: false, active: false)
+            }
+        }
+
+        private func bump() -> Int {
+            lock.lock()
+            ticket += 1
+            let mine = ticket
+            lock.unlock()
+            return mine
+        }
+
+        private func isCurrent(_ mine: Int) -> Bool {
+            lock.lock()
+            let current = ticket == mine
+            lock.unlock()
+            return current
+        }
+
+        private func apply(record: Bool, active: Bool) throws {
+            let session = AVAudioSession.sharedInstance()
+            if !active {
+                try session.setActive(false, options: .notifyOthersOnDeactivation)
+                return
+            }
+            if record {
+                try session.setCategory(.playAndRecord, mode: .default)
+            } else {
+                try session.setCategory(.playback, mode: .default)
+            }
+            try session.setActive(true)
         }
     }
 }
