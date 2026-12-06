@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -669,5 +670,13 @@ describe("morning video", () => {
     assert.equal(shouldStartApStudyVideo({ ok: true, date }), false);
     assert.equal(shouldStartApStudyVideo(null), false);
     assert.equal(shouldStartApStudyVideo(undefined), false);
+  });
+
+  it("keeps Final Cut off the morning video", () => {
+    const src = readFileSync(new URL("./ap-study-video.js", import.meta.url), "utf8");
+    assert.doesNotMatch(src, /Final Cut/);
+    assert.match(src, /palette\.mjs/);
+    assert.match(src, /bm_daniel|AP_STUDY_VIDEO_VOICE_ID/);
+    assert.match(src, /unslop/);
   });
 });

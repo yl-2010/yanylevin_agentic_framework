@@ -1259,6 +1259,7 @@ const USAGE = `node server/ap-study.js <command> [--date YYYY-MM-DD] [--force]
   grade       read Write ink, grade, update model, type red notes beside his work (--no-marks skips them)
   mark        type the red notes from grade.json; --note q3-b="1/2 | comment" adds or replaces one box
   run         nightly job for a date (default today)
+  video       same video agent the 04:00 job starts (--force makes another cut)
   pace        Sunday pace check on a Write page
   adopt       link imported pages to the old todos and drop Write-app test ink
   status      summary JSON
@@ -1289,6 +1290,10 @@ export async function runCli(argv) {
       return markDay(date, a.notes);
     case "run":
       return runDay({ date, force: a.force });
+    case "video": {
+      const { runApStudyVideo } = await import("./ap-study-video.js");
+      return runApStudyVideo(date, { force: a.force });
+    }
     case "pace":
       return publishPace(date);
     case "adopt":

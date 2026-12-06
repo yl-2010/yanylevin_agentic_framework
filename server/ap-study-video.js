@@ -48,19 +48,33 @@ function previousDate(date) {
 /**
  * @param {string} date
  */
-async function studyPaths(date) {
+async function studyPaths(date, opts = {}) {
   const { apPaths } = await import("./ap-study.js");
   const P = apPaths();
   const day = join(P.days, date);
+  let work = join(day, "video");
+  let previousUrl = "";
+  if (opts.force) {
+    try {
+      const prev = JSON.parse(await readFile(join(day, "video.json"), "utf8"));
+      if (prev?.youtubeUrl) {
+        previousUrl = String(prev.youtubeUrl);
+        work = join(day, "video", "recut");
+      }
+    } catch {
+      /* first cut */
+    }
+  }
   return {
     root: P.root,
     day,
     videoJson: join(day, "video.json"),
     playlist: join(P.root, "video-playlist.json"),
-    work: join(day, "video"),
+    work,
     keep: join(day, "keep-video-files"),
     packet: join(day, "packet.json"),
     yesterday: previousDate(date),
+    previousUrl,
   };
 }
 
@@ -92,42 +106,48 @@ async function uploadAlreadyDone(videoJson, date) {
 }
 
 /**
- * @param {{ date: string, root: string, voiceId: string, yesterday: string, packet: string, playlist: string, videoJson: string, work: string, keep: string }} p
+ * @param {{ date: string, root: string, voiceId: string, yesterday: string, packet: string, playlist: string, videoJson: string, work: string, keep: string, previousUrl: string }} p
  */
 function buildVideoPrompt(p) {
   const yday = p.yesterday ? join(p.root, "days", p.yesterday) : "";
   const yPacket = yday ? join(yday, "packet.json") : "yesterday's packet.json";
   const yGrade = yday ? join(yday, "grade.json") : "yesterday's grade.json";
-  return [
-    `You are making the AP study video for ${p.date}.`,
-    `Opus already made today's PDF and graded yesterday. Do not redo the packet or the red notes.`,
-    `The video has two parts. First, review yesterday's packet completely, including the grading in ${yGrade}. The packet is ${yPacket}. Second, teach the Learn section of today's packet. That is the learn cards in ${p.packet}. Teach them. Do not read the PDF aloud.`,
-    `The data root is ${p.root}, the ap-study folder from apPaths. Today's folder is ${join(p.root, "days", p.date)}.`,
-    `Edit in Final Cut Pro on this Mac. Use the shell for files, the voice render, and exports. Use computer use when a command cannot drive the window.`,
-    `The voiceover is local Orpheus, model orpheus-3b-0.1-ft, on this Mac. The voice id is ${p.voiceId}. That is British Orpheus Dan. It is the prompt prefix "${p.voiceId}: " before the text, and the JSON field voice. The id is exported as AP_STUDY_VIDEO_VOICE_ID from server/ap-study-video-voice.js. Use ${p.voiceId}. Do not hunt for a different voice.`,
-    `You run on this Mac. Do not start a cloud agent. Parallel subagents are allowed. Use Grok 4.7 high, or another first-party Cursor model. Not fast mode. Not Claude, Opus, or any third-party model. Subagents that edit, speak, or upload run on this Mac too. A cloud subagent is only for a read that needs no Mac app.`,
-    `Make it well edited. Voiceover plus visuals and animation.`,
+  const lines = [
+    `You are the AP study video agent for ${p.date}. You are running on this Mac, the same way the 04:00 job starts you. Stay here. Do not start a cloud agent.`,
+    `Opus already made today's PDF and graded yesterday. Do not redo the packet or the red notes. Do not explain what this video is, or why it exists. Open on the review.`,
+    `The video has two parts and nothing else. First, review yesterday's packet completely, including the grading in ${yGrade}. The packet is ${yPacket}. Second, teach the Learn section of today's packet. That is the learn cards in ${p.packet}. Teach them. Do not read the PDF aloud.`,
+    `Script. Read /Users/you/.cursor/skills/unslop/SKILL.md and follow it. Cut anything that is not the review or the lesson. No intro about the packet, the channel, or the day as a format. Shorter than a first draft. Say the correction, then the next one.`,
+    `Colors. Read brand/palette.mjs in this repo, including ACTIVE_THEME and the personal brand after the theme merge. Use personal colors only. Not agent, not JYPE, not debate. Do not invent a palette. As of the last read, ACTIVE_THEME is fall and the personal accent is #d9620b in light and #f28c38 in dark. Read the file. It wins if those values moved.`,
+    `Visuals. Graphics, motion, and animation, especially in the Learn half. Not a video of text cards. Show the idea. For character, show what is said outright, what the person notices, and what they want. For setting, show place, time, weather, and the social world, then the gap with the character. The review can carry the score and the correction on screen, but the lesson has to move.`,
+    `Voice. The id is ${p.voiceId}, exported as AP_STUDY_VIDEO_VOICE_ID from server/ap-study-video-voice.js. That file is the only place to change the speaker. Kokoro 82M, British, lang_code b. Weights at ~/Library/Application Support/yanylevin/voice-models/kokoro/kokoro-v1_0.pth and voices/${p.voiceId}.pt. Interpreter: ~/Library/Application Support/yanylevin/voice-speech-venv/bin/python. from kokoro import KPipeline. KPipeline(lang_code="b"), then pipeline(text, voice="${p.voiceId}"). Use that same id on every line. Do not use Orpheus. Orpheus skipped words and the accent changed between clips. After you render, spot-check several lines against the script. If a word is missing, render that line again.`,
+    `You are on this Mac. Fan out parallel local subagents for the script, the visuals, and the voice. Grok 4.7 high, or another first-party Cursor model. Not fast mode. Not Claude, Opus, or any third-party model. Not a cloud agent. Subagents that render, assemble, or upload stay on this Mac.`,
+    `Assemble the picture and the voice yourself. ffmpeg is at /opt/homebrew/bin/ffmpeg. Do not open a video editor. Do not drive one with computer use.`,
+    `The data root is ${p.root}. Today's folder is ${join(p.root, "days", p.date)}.`,
     `The playlist id is in ${p.playlist}. Reuse it. Do not create a second playlist.`,
-    `Upload with computer use as an unlisted video on Yan's YouTube channel @yanylevin, into that playlist.`,
-    `Read .cursor/skills/personal-browser/SKILL.md before any browser. Logged-in pages start in Ardia. Do not use the IDE browser. Do not print or type passwords. On 2FA, wait about 30 seconds for a phone tap, otherwise use SMS or email. Never trigger password recovery.`,
-    `Put working files under ${p.work} so a later delete is that one folder. Record the Final Cut library path in ${p.videoJson} as libraryPath, so the delete is not a guess.`,
-    `After a successful upload, write youtubeUrl, playlistId, and videoId into ${p.videoJson} before you delete anything. Then delete the local Final Cut project, the exported video, downloaded images, and the other video working files.`,
-    `If ${p.keep} exists, do not delete those files.`,
-    `If ${p.videoJson} already has a youtubeUrl, stop.`,
-  ].join("\n\n");
+    `Upload with computer use as an unlisted video on Yan's YouTube channel @yanylevin, into that playlist. Read .cursor/skills/personal-browser/SKILL.md before any browser. Logged-in pages start in Ardia. Do not use the IDE browser. Do not print or type passwords. On 2FA, wait about 30 seconds for a phone tap, otherwise use SMS or email. Never trigger password recovery.`,
+    `Put this cut's working files under ${p.work}. Do not overwrite or delete files outside that folder.`,
+    `After a successful upload, write youtubeUrl, playlistId, and videoId into ${p.videoJson}. Also write exportPath for the file you uploaded.`,
+    `If ${p.keep} exists, do not delete those files. Otherwise delete only ${p.work}.`,
+  ];
+  if (p.previousUrl) {
+    lines.push(
+      `A video is already on YouTube at ${p.previousUrl}. Leave it up. Do not delete it, unlist it, or replace it. Upload a new unlisted video. In ${p.videoJson}, set previousYoutubeUrl to that old url and youtubeUrl to the new one.`
+    );
+  }
+  return lines.join("\n\n");
 }
 
 /**
  * @param {string} date
  */
-async function launch(date) {
+async function launch(date, opts = {}) {
   let agent = null;
   /** @type {typeof import("./cursor-sdk-auth.js")|null} */
   let sdk = null;
   let held = false;
   try {
-    const paths = await studyPaths(date);
-    if (await uploadAlreadyDone(paths.videoJson, date)) return;
+    const paths = await studyPaths(date, opts);
+    if (!opts.force && (await uploadAlreadyDone(paths.videoJson, date))) return { ok: true, skipped: true };
     sdk = await import("./cursor-sdk-auth.js");
     sdk.beginScheduledCursorWork();
     held = true;
@@ -148,6 +168,7 @@ async function launch(date) {
         videoJson: paths.videoJson,
         work: paths.work,
         keep: paths.keep,
+        previousUrl: paths.previousUrl,
       }),
       sendOpts: { model: AP_STUDY_VIDEO_MODEL },
       agentId: String(agent?.agentId || ""),
@@ -166,11 +187,13 @@ async function launch(date) {
     const status = String(result?.status || "").toLowerCase();
     if (status === "error") {
       console.error(`[ap-study-video] ${date} failed`, result?.error || result?.result || status);
-    } else {
-      console.log(`[ap-study-video] ${date} finished status=${result?.status || "unknown"}`);
+      return { ok: false, date };
     }
+    console.log(`[ap-study-video] ${date} finished status=${result?.status || "unknown"}`);
+    return { ok: true, date };
   } catch (err) {
     console.error(`[ap-study-video] ${date}`, err instanceof Error ? err.message : err);
+    return { ok: false, date, error: err instanceof Error ? err.message : String(err) };
   } finally {
     if (agent && sdk) {
       await sdk.disposeCursorAgent(agent).catch((err) => {
@@ -185,8 +208,9 @@ async function launch(date) {
  * Kick the video agent and return. A second call for the same date does nothing while the first is in flight.
  * Errors are logged. This does not throw into the scheduler.
  * @param {string} date
+ * @param {{ force?: boolean }} [opts]
  */
-export function startApStudyVideoAgent(date) {
+export function startApStudyVideoAgent(date, opts = {}) {
   const key = String(date || "").trim();
   if (!key) return;
   if (inflight.has(key)) {
@@ -194,11 +218,36 @@ export function startApStudyVideoAgent(date) {
     return;
   }
   inflight.add(key);
-  void launch(key)
+  void launch(key, opts)
     .catch((err) => {
       console.error(`[ap-study-video] ${key}`, err instanceof Error ? err.message : err);
     })
     .finally(() => {
       inflight.delete(key);
     });
+}
+
+/**
+ * Same launch the morning job uses, but this waits until the agent finishes.
+ * Pass force to make another cut when a youtubeUrl is already stored.
+ * @param {string} date
+ * @param {{ force?: boolean }} [opts]
+ */
+export async function runApStudyVideo(date, opts = {}) {
+  const result = await launch(date, opts);
+  const paths = await studyPaths(date, opts);
+  let record = null;
+  try {
+    record = JSON.parse(await readFile(paths.videoJson, "utf8"));
+  } catch {
+    record = null;
+  }
+  return {
+    ok: Boolean(record?.youtubeUrl) && result?.ok !== false,
+    date,
+    skipped: Boolean(result?.skipped),
+    youtubeUrl: record?.youtubeUrl || "",
+    previousYoutubeUrl: record?.previousYoutubeUrl || "",
+    exportPath: record?.exportPath || "",
+  };
 }
