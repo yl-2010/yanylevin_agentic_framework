@@ -196,9 +196,12 @@ function watchIconJson() {
             ],
             "image-name": "Monochrome Logo Final.svg",
             name: "Monochrome Logo Final",
+            // The drawing is 6300pt wide, so the iOS file's 0.95 scale only
+            // shows a slice of the letter. 0.234 frames the whole Y at the
+            // same size as the iOS app icon. The translation centers it.
             position: {
-              scale: 0.95,
-              "translation-in-points": [-196.5, 34.2],
+              scale: 0.234,
+              "translation-in-points": [-1.72, 37.71],
             },
           },
         ],

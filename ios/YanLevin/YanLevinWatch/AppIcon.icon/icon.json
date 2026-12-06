@@ -29,10 +29,10 @@
           "image-name": "Monochrome Logo Final.svg",
           "name": "Monochrome Logo Final",
           "position": {
-            "scale": 0.95,
+            "scale": 0.234,
             "translation-in-points": [
-              -196.5,
-              34.2
+              -1.72,
+              37.71
             ]
           }
         }
