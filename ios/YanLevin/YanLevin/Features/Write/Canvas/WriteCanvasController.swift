@@ -288,6 +288,12 @@ final class WriteCanvasController: ObservableObject {
         host?.recenterOnContent()
     }
 
+    /// Erased and faded agentic ink cannot hold the Ask button.
+    private func agenticInkVisible(_ id: String) -> Bool {
+        guard let o = session?.cache.object(id) else { return false }
+        return !o.isDeleted && o.faded != true
+    }
+
     private func refreshRecenter() {
         let next = host.flatMap { $0.isLostInBlank ? $0.recenterButtonCenter : nil }
         if next != recenterCenter { recenterCenter = next }
@@ -295,9 +301,8 @@ final class WriteCanvasController: ObservableObject {
 
     private func refreshOverlays() {
         guard let host else { return }
-        if agentic.isOpen {
-            let r = agentic.bounds
-            askAgentAnchor = host.viewPoint(page: CGPoint(x: r.maxX, y: r.minY))
+        if let page = agentic.anchor(drawOrder: host.strokeDrawOrder(), isVisible: { self.agenticInkVisible($0) }) {
+            askAgentAnchor = host.viewPoint(page: page)
         } else if askAgentAnchor != nil {
             askAgentAnchor = nil
         }

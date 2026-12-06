@@ -105,11 +105,51 @@ function isoOrNow(raw) {
 }
 
 /**
+ * Sentence appended to a spoken turn so the worker can open the file.
+ * The prompt keeps it. Chat files and the thread do not.
+ * @param {unknown} audioPath
+ */
+export function voiceRecordingLine(audioPath) {
+  const path = String(audioPath || "").trim();
+  if (!path) return "";
+  return `The recording is at ${path}. It is kept for 24 hours. If the transcript looks wrong, listen to that file.`;
+}
+
+const VOICE_RECORDING_NOTE_RE =
+  /(?:\n{2}|\n)?The recording is at [\s\S]*?\. It is kept for 24 hours\. If the transcript looks wrong, listen to that file\.\s*$/;
+
+/**
+ * Drop the recording sentence from text Yan can read.
+ * @param {unknown} content
+ */
+export function stripVoiceRecordingNote(content) {
+  return String(content || "")
+    .replace(VOICE_RECORDING_NOTE_RE, "")
+    .trim();
+}
+
+/**
+ * Add the recording sentence from `source` onto `body` when `body` does not
+ * already end with it. Channel text without that sentence is unchanged.
+ * @param {unknown} body
+ * @param {unknown} source
+ */
+export function withVoiceRecordingNote(body, source) {
+  const match = String(source || "").match(VOICE_RECORDING_NOTE_RE);
+  if (!match) return String(body || "").trim();
+  const note = match[0].replace(/^\n+/, "").trim();
+  const base = stripVoiceRecordingNote(body);
+  if (!base) return note;
+  if (base.endsWith(note)) return base;
+  return `${base}\n\n${note}`;
+}
+
+/**
  * @param {unknown} content
  * @returns {string}
  */
 function messageBody(content) {
-  const text = String(content || "").trim();
+  const text = stripVoiceRecordingNote(content);
   return text || "(empty)";
 }
 
@@ -1031,7 +1071,7 @@ export function parseChatHistoryMeta(markdown) {
     const chunk = (nextHeading >= 0 ? body.slice(0, nextHeading) : body).trim();
     const mailed = takeMailFrom(chunk);
     const shown = splitChatMessageFiles(mailed.body.trim());
-    preview = (shown.content || shown.files[0]?.name || "")
+    preview = stripVoiceRecordingNote(shown.content || shown.files[0]?.name || "")
       .replace(/\s+/g, " ")
       .slice(0, PREVIEW_MAX);
   }
@@ -1094,8 +1134,10 @@ export function parseChatHistoryMessages(markdown) {
       /** @type {{ role: 'user'|'assistant', content: string, at: string, widgets?: object[] }} */
       const row = {
         role,
-        content: stripAgentSentFooter(
-          parsed.content || (parsed.widgets.length ? "" : body || "(empty)")
+        content: stripVoiceRecordingNote(
+          stripAgentSentFooter(
+            parsed.content || (parsed.widgets.length ? "" : body || "(empty)")
+          )
         ),
         at,
       };
@@ -1106,7 +1148,9 @@ export function parseChatHistoryMessages(markdown) {
       /** @type {{ role: 'user'|'assistant', content: string, at: string, files?: { name: string, mimeType: string }[], mailFrom?: string }} */
       const row = {
         role,
-        content: shown.content || (shown.files.length ? "" : "(empty)"),
+        content:
+          stripVoiceRecordingNote(shown.content) ||
+          (shown.files.length ? "" : "(empty)"),
         at,
       };
       if (mailed.mailFrom) row.mailFrom = mailed.mailFrom;

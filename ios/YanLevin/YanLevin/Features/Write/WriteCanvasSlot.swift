@@ -49,7 +49,7 @@ struct WriteCanvasSlot: View {
             if controller.showsAskAgent, let a = controller.askAgentAnchor {
                 askAgentButton
                     .fixedSize()
-                    .position(x: a.x + 30, y: max(a.y - 30, context.safeArea.top + 28))
+                    .position(x: max(a.x - 30, context.safeArea.leading + 28), y: max(a.y - 30, context.safeArea.top + 28))
                     .transition(.opacity)
             }
             ForEach(controller.undoChips) { chip in

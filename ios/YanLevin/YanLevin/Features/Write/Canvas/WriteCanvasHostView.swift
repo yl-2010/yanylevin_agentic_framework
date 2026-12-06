@@ -260,6 +260,11 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
         WriteCanvasGeometry.viewPoint(page: p, origin: contentOrigin, zoom: zoom, contentOffset: canvas.contentOffset)
     }
 
+    /// Ink still on the canvas, first stroke first. A partly erased stroke's visible run stays where that stroke was.
+    func strokeDrawOrder() -> [String] {
+        canvas.drawing.strokes.compactMap { table.id(for: $0) }
+    }
+
     func pagePoint(view p: CGPoint) -> CGPoint {
         let c = CGPoint(x: (p.x + canvas.contentOffset.x) / zoom, y: (p.y + canvas.contentOffset.y) / zoom)
         return WriteCanvasGeometry.pagePoint(canvas: c, origin: contentOrigin)

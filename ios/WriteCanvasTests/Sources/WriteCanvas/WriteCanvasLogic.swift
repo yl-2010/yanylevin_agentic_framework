@@ -202,6 +202,28 @@ struct WriteAgenticTracker: Equatable {
         strokeIds.reduce(CGRect.null) { $0.union(boxes[$1] ?? .null) }
     }
 
+    /// Top-left of the earliest stroke in this batch that is still visible.
+    /// `drawOrder` is the canvas ink, first stroke first, so a later stroke that
+    /// reaches further left or higher does not move the corner. An erased stroke
+    /// is missing from `drawOrder`. A faded stroke fails `isVisible`. The next
+    /// earliest stroke that is still drawn takes the corner.
+    func anchor(drawOrder: [String], isVisible: (String) -> Bool) -> CGPoint? {
+        let live = Set(strokeIds)
+        for id in drawOrder where live.contains(id) && isVisible(id) {
+            if let corner = topLeft(id) { return corner }
+        }
+        // The stroke can be in the batch before the canvas lists its id.
+        for id in strokeIds where isVisible(id) {
+            if let corner = topLeft(id) { return corner }
+        }
+        return nil
+    }
+
+    private func topLeft(_ id: String) -> CGPoint? {
+        guard let box = boxes[id], !box.isNull else { return nil }
+        return CGPoint(x: box.minX, y: box.minY)
+    }
+
     /// The batch id new agentic strokes join, opening one if needed.
     mutating func batchForNewStroke(makeId: () -> String) -> String {
         if let batch { return batch }

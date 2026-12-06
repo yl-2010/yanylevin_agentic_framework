@@ -57,6 +57,9 @@ import {
   orchestratorTitleOrigin,
   withRoleTitlePrefix,
   withVoiceTitlePrefix,
+  stripVoiceRecordingNote,
+  voiceRecordingLine,
+  withVoiceRecordingNote,
   EPHEMERAL_HIDE_MS,
 } from "./home-chat-history.js";
 import { enqueueChatTitle, isStubChatTitle } from "./chat-title.js";
@@ -636,9 +639,10 @@ setInterval(pruneSessions, 5 * 60 * 1000).unref?.();
  */
 function wireMessage(m, extra) {
   const isUser = m?.role !== "assistant";
+  const raw = stripVoiceRecordingNote(m?.content ?? "");
   const shown = isUser
-    ? splitChatMessageFiles(m?.content ?? "")
-    : { content: String(m?.content || ""), files: [] };
+    ? splitChatMessageFiles(raw)
+    : { content: raw, files: [] };
   const files = isUser && normalizeChatFiles(m?.files).length
     ? normalizeChatFiles(m.files)
     : shown.files;
@@ -2532,7 +2536,11 @@ async function routeOrchestratorMention(sid, session, choice) {
   try {
     if (create) {
       const childId = await createSubagentSession(sid, session, mention);
-      const sent = await deliverMentionForward(sid, childId, mention);
+      const sent = await deliverMentionForward(
+        sid,
+        childId,
+        withVoiceRecordingNote(mention, forward)
+      );
       if (!sent || sent.ok === false) {
         session.mentionRouted = false;
         return String(sent?.error || "forward failed");
@@ -7091,9 +7099,8 @@ export async function speakVoiceTranscript(email, info = {}) {
   session.ephemeralPinned = false;
   session.teamsDeliverFinal = false;
   session.imessageDeliverFinal = false;
-  const forward = audioPath
-    ? `${transcript}\n\nThe recording is at ${audioPath}. It is kept for 24 hours. If the transcript looks wrong, listen to that file.`
-    : transcript;
+  const line = voiceRecordingLine(audioPath);
+  const forward = line ? `${transcript}\n\n${line}` : transcript;
   const before = new Set(Array.isArray(session.childSessionIds) ? session.childSessionIds : []);
   await messageAgent(
     sid,

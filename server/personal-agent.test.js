@@ -1806,6 +1806,30 @@ describe("queued turn promote", () => {
     assert.equal(snap[1].content, "later");
   });
 
+  it("hides the recording path from the thread and keeps it in the model replay", () => {
+    const path = "/tmp/voice/clip.wav";
+    const spoken = `what is due tomorrow\n\nThe recording is at ${path}. It is kept for 24 hours. If the transcript looks wrong, listen to that file.`;
+    const snap = snapshotMessages({
+      messages: [stampMessage("user", spoken), stampMessage("assistant", "Calc is due Friday")],
+      turnQueue: [{ bubble: spoken, queueId: "q-voice" }],
+    });
+    assert.equal(snap[0].content, "what is due tomorrow");
+    assert.equal(snap[1].content, "Calc is due Friday");
+    assert.equal(snap[2].content, "what is due tomorrow");
+    assert.equal(snap.some((row) => row.content.includes(path)), false);
+    const replay = formatVisibleTranscript(
+      {
+        messages: [
+          stampMessage("user", spoken),
+          stampMessage("assistant", "Calc is due Friday"),
+        ],
+      },
+      ""
+    );
+    assert.match(replay, /The recording is at \/tmp\/voice\/clip\.wav/);
+    assert.match(replay, /listen to that file/);
+  });
+
   it("puts attached files on the message and drops the inline tag", () => {
     const snap = snapshotMessages({
       messages: [

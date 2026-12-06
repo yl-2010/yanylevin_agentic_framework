@@ -232,6 +232,41 @@ final class WriteCanvasLogicTests: XCTestCase {
         XCTAssertEqual(tracker.bounds, .null)
     }
 
+    func testAskButtonAnchorsOnTheFirstVisibleStroke() {
+        func open(_ boxes: [(String, CGRect)]) -> WriteAgenticTracker {
+            var tracker = WriteAgenticTracker()
+            _ = tracker.batchForNewStroke { "b" }
+            for (id, box) in boxes { tracker.add(strokeId: id, batch: "b", bbox: box) }
+            return tracker
+        }
+        let first = CGRect(x: 100, y: 80, width: 40, height: 20)
+        let later = CGRect(x: 40, y: 20, width: 30, height: 10)
+        var tracker = open([("first", first), ("later", later)])
+        let all: (String) -> Bool = { _ in true }
+        let firstCorner = CGPoint(x: first.minX, y: first.minY)
+        let laterCorner = CGPoint(x: later.minX, y: later.minY)
+
+        XCTAssertEqual(tracker.anchor(drawOrder: ["first", "later"], isVisible: all), firstCorner)
+        XCTAssertEqual(tracker.anchor(drawOrder: [], isVisible: all), firstCorner, "write order holds when the canvas has not listed ids yet")
+        XCTAssertNotEqual(firstCorner, laterCorner)
+
+        let faded: (String) -> Bool = { $0 != "first" }
+        XCTAssertEqual(tracker.anchor(drawOrder: ["first", "later"], isVisible: faded), laterCorner, "a faded first stroke lets go of the button")
+        XCTAssertEqual(tracker.anchor(drawOrder: [], isVisible: faded), laterCorner)
+
+        tracker.remove(strokeId: "first")
+        XCTAssertEqual(tracker.anchor(drawOrder: ["later"], isVisible: all), laterCorner, "an erased first stroke lets go of the button")
+
+        let remainder = CGRect(x: 110, y: 84, width: 20, height: 12)
+        let split = open([("later", later), ("remainder", remainder)])
+        XCTAssertEqual(
+            split.anchor(drawOrder: ["remainder", "later"], isVisible: all),
+            CGPoint(x: remainder.minX, y: remainder.minY),
+            "the visible run of the first stroke keeps the corner, not the stroke saved after it"
+        )
+        XCTAssertNil(split.anchor(drawOrder: ["remainder", "later"], isVisible: { _ in false }))
+    }
+
     // MARK: Live trail
 
     /// A letter: `count` samples along a short arc starting at `origin`. A fast

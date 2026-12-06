@@ -26,6 +26,9 @@ import {
   parseChatHistoryMessages,
   parseChatHistoryMeta,
   splitChatMessageFiles,
+  stripVoiceRecordingNote,
+  voiceRecordingLine,
+  withVoiceRecordingNote,
   patchChatHistoryDeferHide,
   patchChatHistoryTitle,
   patchChatHistoryVisibility,
@@ -170,6 +173,46 @@ describe("format/parse markdown", () => {
     assert.doesNotMatch(md, /^ephemeral:/m);
     assert.match(md, /## User — 2026-08-15T18:00:00.000Z/);
     assert.match(md, /Added HW due Fri\./);
+  });
+
+  it("keeps the recording path out of the chat file and the preview", () => {
+    const path = "/tmp/voice/clip.wav";
+    const line = voiceRecordingLine(path);
+    const spoken = `what is due tomorrow\n\n${line}`;
+    assert.match(line, /The recording is at \/tmp\/voice\/clip\.wav\./);
+    assert.equal(stripVoiceRecordingNote(spoken), "what is due tomorrow");
+    assert.equal(
+      withVoiceRecordingNote("what is due tomorrow", spoken),
+      spoken
+    );
+    assert.equal(withVoiceRecordingNote("From Yan on Teams:\n\nhello", "hello"), "From Yan on Teams:\n\nhello");
+    const md = formatChatHistoryMarkdown({
+      email: EMAIL,
+      sessionId: SID,
+      startedAt: "2026-08-15T18:00:00.000Z",
+      updatedAt: "2026-08-15T18:05:00.000Z",
+      messages: [
+        { role: "user", content: spoken, at: "2026-08-15T18:00:00.000Z" },
+        { role: "assistant", content: `Heard.\n\n${line}`, at: "2026-08-15T18:00:12.000Z" },
+      ],
+    });
+    assert.equal(md.includes(path), false);
+    assert.equal(md.includes("listen to that file"), false);
+    assert.match(md, /what is due tomorrow/);
+    assert.match(md, /Heard\./);
+    const meta = parseChatHistoryMeta(md);
+    assert.equal(meta.preview, "what is due tomorrow");
+    const stale = parseChatHistoryMeta(
+      `# Personal Agent chat\nsession: ${SID}\nemail: ${EMAIL}\nstarted: 2026-08-15T18:00:00.000Z\nupdated: 2026-08-15T18:05:00.000Z\nvisibility: showing\n\n## User — 2026-08-15T18:00:00.000Z\n${spoken}\n`
+    );
+    assert.equal(stale.preview, "what is due tomorrow");
+    assert.equal(stale.preview.includes(path), false);
+    const parsed = parseChatHistoryMessages(
+      `## User — 2026-08-15T18:00:00.000Z\n${spoken}\n\n## Assistant — 2026-08-15T18:00:12.000Z\nHeard.\n\n${line}\n`
+    );
+    assert.equal(parsed[0].content, "what is due tomorrow");
+    assert.equal(parsed[1].content, "Heard.");
+    assert.equal(parsed.some((row) => row.content.includes(path)), false);
   });
 
   it("stores attached files as tiles data, not inline text", () => {
