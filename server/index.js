@@ -80,20 +80,18 @@ import {
   resumeAgent,
   markAgentChatRead,
   resolveChatUploadFile,
-  startVoiceSession,
-  voiceUtterance,
+  postVoiceRecording,
   voiceState,
   voiceAudio,
-  voiceDormant,
-  voiceReset,
-  voiceResume,
-  voiceHeartbeat,
+  voicePlayed,
+  voiceDismiss,
   ensureAgentWorker,
   startAgentWorkerBridge,
   startAgentWorkerWatchdog,
   startInProcessAgentSchedulers,
 } from "./agent-worker-client.js";
 import { agentWorkerInProcess } from "./agent-worker-protocol.js";
+import { recordingPayload } from "./voice-agent.js";
 import {
   listUpcomingFutureAgents,
   publicFutureAgentEntry,
@@ -1108,127 +1106,87 @@ app.post("/api/home/agent/start", requireHomeUser, async (req, res) => {
   }
 });
 
-app.post("/api/home/agent/voice/start", requireHomeUser, async (req, res) => {
-  try {
-    const result = await startVoiceSession(req.user.email, { device: req.body?.device });
-    res.setHeader("Cache-Control", "no-store");
-    res.json(result);
-  } catch (err) {
-    console.error("[/api/home/agent/voice/start]", err);
-    res.status(err.status || 500).json({
-      ok: false,
-      error: err.message || "voice start failed",
-    });
-  }
-});
+function sendVoiceError(res, err, label) {
+  console.error(label, err);
+  const status = Number(err.status) || 500;
+  res.status(status).json({
+    ok: false,
+    error: status === 409 ? "busy" : err.message || "voice failed",
+  });
+}
 
-app.post("/api/home/agent/voice/utterance", requireHomeUser, async (req, res) => {
+async function sendVoiceAudio(req, res, id) {
   try {
-    const result = await voiceUtterance(req.user.email, req.body || {});
-    res.setHeader("Cache-Control", "no-store");
-    res.status(202).json(result);
-  } catch (err) {
-    console.error("[/api/home/agent/voice/utterance]", err);
-    res.status(err.status || 500).json({
-      ok: false,
-      error: err.message || "voice utterance failed",
-    });
-  }
-});
-
-app.get("/api/home/agent/voice/state", requireHomeUser, async (req, res) => {
-  try {
-    const result = await voiceState(req.user.email, {
-      sessionId: req.query?.sessionId,
-      after: req.query?.after,
-    });
-    res.setHeader("Cache-Control", "no-store");
-    res.json(result);
-  } catch (err) {
-    console.error("[/api/home/agent/voice/state]", err);
-    res.status(err.status || 500).json({
-      ok: false,
-      error: err.message || "voice state failed",
-    });
-  }
-});
-
-app.get("/api/home/agent/voice/audio", requireHomeUser, async (req, res) => {
-  try {
-    const result = await voiceAudio(req.user.email, {
-      sessionId: req.query?.sessionId,
-      chunkId: req.query?.chunkId,
-    });
-    if (!result?.audioBase64) {
+    const result = await voiceAudio(req.user.email, id);
+    if (!result?.bytes?.length) {
       res.status(404).json({ ok: false, error: "audio not found" });
       return;
     }
-    res.setHeader("Content-Type", result.mime || "audio/pcm");
-    if (result.sampleRate) res.setHeader("X-Sample-Rate", String(result.sampleRate));
+    res.setHeader("Content-Type", "audio/wav");
+    res.setHeader("X-Sample-Rate", String(result.sampleRate || 24000));
     res.setHeader("Cache-Control", "no-store");
-    res.send(Buffer.from(result.audioBase64, "base64"));
+    res.send(result.bytes);
   } catch (err) {
-    console.error("[/api/home/agent/voice/audio]", err);
-    res.status(err.status || 500).json({
-      ok: false,
-      error: err.message || "voice audio failed",
-    });
+    sendVoiceError(res, err, "[/api/home/agent/voice/audio]");
   }
-});
+}
 
-app.post("/api/home/agent/voice/dormant", requireHomeUser, async (req, res) => {
+app.post(
+  "/api/home/agent/voice/recording",
+  requireHomeUser,
+  express.raw({ type: () => true, limit: "20mb" }),
+  async (req, res) => {
+    try {
+      const payload = recordingPayload(req.body, req.headers["content-type"]);
+      const result = await postVoiceRecording(
+        req.user.email,
+        payload.bytes.toString("base64"),
+        payload.mime,
+        req.headers["x-sample-rate"]
+      );
+      res.setHeader("Cache-Control", "no-store");
+      res.status(202).json(result);
+    } catch (err) {
+      sendVoiceError(res, err, "[/api/home/agent/voice/recording]");
+    }
+  }
+);
+
+app.get("/api/home/agent/voice/state", requireHomeUser, async (req, res) => {
   try {
-    const result = await voiceDormant(req.user.email, req.body || {});
+    const result = await voiceState(req.user.email);
     res.setHeader("Cache-Control", "no-store");
     res.json(result);
   } catch (err) {
-    console.error("[/api/home/agent/voice/dormant]", err);
-    res.status(err.status || 500).json({
-      ok: false,
-      error: err.message || "voice dormant failed",
-    });
+    sendVoiceError(res, err, "[/api/home/agent/voice/state]");
   }
 });
 
-app.post("/api/home/agent/voice/reset", requireHomeUser, async (req, res) => {
+app.get("/api/home/agent/voice/audio/:id", requireHomeUser, async (req, res) => {
+  await sendVoiceAudio(req, res, req.params.id);
+});
+
+app.get("/api/home/agent/voice/audio", requireHomeUser, async (req, res) => {
+  await sendVoiceAudio(req, res, req.query?.id);
+});
+
+app.post("/api/home/agent/voice/replies/:id/played", requireHomeUser, async (req, res) => {
   try {
-    const result = await voiceReset(req.user.email, req.body || {});
+    const result = await voicePlayed(req.user.email, req.params.id);
     res.setHeader("Cache-Control", "no-store");
     res.json(result);
   } catch (err) {
-    console.error("[/api/home/agent/voice/reset]", err);
-    res.status(err.status || 500).json({
-      ok: false,
-      error: err.message || "voice reset failed",
-    });
+    sendVoiceError(res, err, "[/api/home/agent/voice/played]");
   }
 });
 
-app.post("/api/home/agent/voice/resume", requireHomeUser, async (req, res) => {
+app.post("/api/home/agent/voice/replies/:id/dismiss", requireHomeUser, async (req, res) => {
   try {
-    const result = await voiceResume(req.user.email, req.body || {});
+    const result = await voiceDismiss(req.user.email, req.params.id);
     res.setHeader("Cache-Control", "no-store");
     res.json(result);
   } catch (err) {
-    console.error("[/api/home/agent/voice/resume]", err);
-    res.status(err.status || 500).json({
-      ok: false,
-      error: err.message || "voice resume failed",
-    });
-  }
-});
-
-app.post("/api/home/agent/voice/heartbeat", requireHomeUser, async (req, res) => {
-  try {
-    const result = await voiceHeartbeat(req.user.email, req.body || {});
-    res.setHeader("Cache-Control", "no-store");
-    res.json(result);
-  } catch (err) {
-    console.error("[/api/home/agent/voice/heartbeat]", err);
-    res.status(err.status || 500).json({
-      ok: false,
-      error: err.message || "voice heartbeat failed",
-    });
+    sendVoiceError(res, err, "[/api/home/agent/voice/dismiss]");
   }
 });
 

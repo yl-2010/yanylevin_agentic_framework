@@ -46,6 +46,7 @@ struct VoiceView: View {
         let onVoice = nav.selectedTab == .voice
         session.isForeground = onVoice && scenePhase != .background
         session.micEnabled = auth.hasFullAccess
+        if onVoice { VoiceCapture.shared.prepare() }
         session.bind(token: auth.session?.token)
     }
 }
@@ -61,7 +62,6 @@ struct VoiceStage: View {
     var onOrbTap: (() -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isPad: Bool {
         prefersPadLayout ?? AdaptiveLayout.isPad
@@ -76,6 +76,11 @@ struct VoiceStage: View {
 
     private var circlePoints: CGFloat {
         orbPoints * 60 / 48
+    }
+
+    /// Preview taps do not open the mic, so the capture flags stay closed.
+    private var previewRecording: Bool {
+        onOrbTap != nil && session.recording
     }
 
     var body: some View {
@@ -161,14 +166,11 @@ struct VoiceStage: View {
         return session.orbAccessibilityLabel
     }
 
-    /// Idle is the working dots, frozen and with the color pulled out.
-    /// Recording is those same dots, in the chat tint, moving.
-    /// The breathing ring stays off this screen.
+    /// Rest is `.breathing`. The orb paints that as gray still dots until the
+    /// mic is open. A preview tap uses `.listening` so the colored motion shows
+    /// without a file.
     private var orbGlass: some View {
-        YLTintedOrb(state: .working, size: orbPoints)
-            .saturation(session.recording ? 1 : 0)
-            .colorMultiply(session.recording ? Color.white : Color(white: 0.55))
-            .environment(\.accessibilityReduceMotion, session.recording ? reduceMotion : true)
+        YLTintedOrb(state: previewRecording ? .listening : .breathing, size: orbPoints)
             .frame(width: circlePoints, height: circlePoints)
             .ylGlassRounded(
                 cornerRadius: circlePoints / 2,

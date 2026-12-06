@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// Which phone holds the mic file. Sent as `device` on the recording post.
@@ -43,7 +44,11 @@ final class VoiceSession: ObservableObject {
     @Published private(set) var replies: [VoiceReply] = []
     @Published private(set) var playingReplyID: String?
 
-    private var recordGeneration = 0
+    /// The second tap asked to post the file `goDormant` just closed.
+    private var postNextFile = false
+    /// State browser. Capture must not pull the preview orb back to idle.
+    private var previewing = false
+    private var capturePull: AnyCancellable?
 
     init(micEnabled: Bool = false, thisDevice: VoiceDeviceKind = .current) {
         self.micEnabled = micEnabled
@@ -51,6 +56,11 @@ final class VoiceSession: ObservableObject {
         VoiceCapture.shared.speaker.onReplyFinished = { [weak self] in
             guard let self, self.playingReplyID != nil else { return }
             self.playingReplyID = nil
+        }
+        capturePull = VoiceCapture.shared.objectWillChange.sink { [weak self] _ in
+            Task { @MainActor in
+                self?.noteCapture()
+            }
         }
     }
 
@@ -82,26 +92,26 @@ final class VoiceSession: ObservableObject {
         }
     }
 
-    /// Testing control. Drops a local file without posting it, and stops playback.
+    /// Testing control. Closes the take and does not post it.
     func resetCall() {
         guard micEnabled else { return }
-        recordGeneration += 1
+        postNextFile = false
+        VoiceCapture.shared.goDormant()
+        discardFinishedFile()
         recording = false
         playingReplyID = nil
-        VoiceCapture.shared.speaker.cancelFileRecording()
         VoiceStore.shared.stopPlayback()
-        VoiceCapture.shared.goDormant()
         VoiceStore.shared.refresh()
     }
 
     /// Leave the tab, leave the app, or lose the mic. Does not post the file.
     func goDormant() {
-        recordGeneration += 1
+        postNextFile = false
+        VoiceCapture.shared.goDormant()
+        discardFinishedFile()
         recording = false
         playingReplyID = nil
-        VoiceCapture.shared.speaker.cancelFileRecording()
         VoiceStore.shared.stopPlayback()
-        VoiceCapture.shared.goDormant()
     }
 
     func playReply(_ reply: VoiceReply) {
@@ -115,7 +125,7 @@ final class VoiceSession: ObservableObject {
             playingReplyID = nil
             VoiceStore.shared.stopPlayback()
         }
-        VoiceStore.shared.dismiss(id)
+        VoiceStore.shared.dismiss(id: id)
     }
 
     func showReplies(_ next: [VoiceReply]) {
@@ -137,32 +147,46 @@ final class VoiceSession: ObservableObject {
 
     /// Preview. Sets the orb and the cards without opening the mic.
     func preview(recording: Bool, replies: [VoiceReply]) {
+        previewing = true
         self.recording = recording
         self.replies = replies
     }
 
     private func beginRecording() {
-        recordGeneration += 1
-        let generation = recordGeneration
-        recording = true
         playingReplyID = nil
         VoiceStore.shared.stopPlayback()
-        YLHaptics.tap()
-        Task {
-            let opened = await VoiceCapture.shared.speaker.beginFileRecording()
-            // A newer tap owns the recorder. Cancelling here would cut that file.
-            guard generation == recordGeneration else { return }
-            if !opened {
-                recording = false
-            }
-        }
+        VoiceCapture.shared.startListening()
+        let capture = VoiceCapture.shared
+        recording = capture.wantsMic || capture.isListening
     }
 
+    /// `goDormant` publishes the WAV before it returns. One consume, then the post.
     private func sendRecording() {
-        recordGeneration += 1
+        postNextFile = true
+        VoiceCapture.shared.goDormant()
         recording = false
-        YLHaptics.tap()
-        guard let file = VoiceCapture.shared.speaker.endFileRecording() else { return }
+        guard let file = VoiceCapture.shared.consumeFinishedRecording() else {
+            postNextFile = false
+            return
+        }
+        postNextFile = false
         VoiceStore.shared.upload(file: file)
+    }
+
+    /// A stop that was not the send tap. The file must not sit around for a later post.
+    private func discardFinishedFile() {
+        guard let url = VoiceCapture.shared.consumeFinishedRecording() else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    /// Capture closed the mic on its own, background or an interruption.
+    /// The send tap consumes the file itself, before this runs.
+    private func noteCapture() {
+        guard !previewing else { return }
+        let capture = VoiceCapture.shared
+        let open = capture.wantsMic || capture.isListening
+        if recording != open { recording = open }
+        guard !postNextFile, capture.finishedRecordingURL != nil else { return }
+        discardFinishedFile()
     }
 }

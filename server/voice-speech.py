@@ -266,6 +266,12 @@ class FakeLoop(FrameLoop):
         self.reply_left = 0
         super().close()
 
+    def speak(self, text: str) -> bytes:
+        words = " ".join(str(text or "").split())
+        if not words:
+            raise SpeechError("empty-text")
+        return floats_to_s16le([0.2] * FRAME_SAMPLES)
+
     def step_frame(self, samples: list[float], user_rms: float) -> dict:
         loud = user_rms >= SPEAK_FLOOR
         if loud and self.was_speaking:
@@ -351,6 +357,46 @@ class RealLoop(FrameLoop):
         text = getattr(frame, "text", "") or ""
         return self.note(audio, text, user_rms)
 
+    def speak(self, text: str) -> bytes:
+        words = " ".join(str(text or "").split())
+        if not words:
+            raise SpeechError("empty-text")
+        if len(words) > 4000:
+            words = words[:4000]
+        import numpy as np
+
+        self.reset_buffer()
+        self.session = self.DuplexSession(
+            self.model,
+            system_prompt="Say these words, then stop. Do not add anything else. " + words,
+            reference=self.reference,
+            config=self.DuplexConfig(seed=1, speak_first=True, max_frames=160, temperature=0.4),
+        )
+        chunks: list[bytes] = []
+        spoke = False
+        quiet = 0
+
+        def take(frame: dict) -> None:
+            nonlocal spoke, quiet
+            if frame.get("speaking") and frame.get("audio"):
+                chunks.append(base64.b64decode(frame["audio"]))
+                spoke = True
+                quiet = 0
+            elif spoke:
+                quiet += 1
+
+        take(self._from_model(self.session.start(), 0.0))
+        silence = np.zeros(FRAME_SAMPLES, dtype=np.float32)
+        for _ in range(160):
+            if spoke and quiet >= 3:
+                break
+            take(self.step_frame(silence.tolist(), 0.0))
+        self.session = None
+        self.reset_buffer()
+        if not chunks:
+            raise SpeechError("no-audio")
+        return b"".join(chunks)
+
 
 class Mouth:
     """One MLX thread owns the session. HTTP handlers only enqueue."""
@@ -421,6 +467,15 @@ class Mouth:
 
         def run():
             return self._loop.push(pcm, sample_rate)
+
+        return self.call(run)
+
+    def speak(self, text: str) -> bytes:
+        if not self.ready or self._loop is None:
+            raise SpeechError(self.error or "haru-not-loaded")
+
+        def run():
+            return self._loop.speak(text)
 
         return self.call(run)
 
@@ -529,6 +584,9 @@ def make_handler(mouth: Mouth, bound: dict):
             if path == "/mouth/close":
                 self._close()
                 return
+            if path == "/speak":
+                self._speak()
+                return
             self._send_json(404, {"error": "not-found"})
 
         def _open(self) -> None:
@@ -571,6 +629,35 @@ def make_handler(mouth: Mouth, bound: dict):
                 self._send_json(500, {"error": "haru-failed"})
                 return
             self._send_json(200, {"ok": True, "frames": frames})
+
+        def _speak(self) -> None:
+            data = self._read_body(64_000)
+            if data is None:
+                return
+            try:
+                payload = json.loads(data.decode("utf-8"))
+            except (UnicodeError, json.JSONDecodeError):
+                self._send_json(400, {"error": "bad-json"})
+                return
+            text = payload.get("text") if isinstance(payload, dict) else ""
+            try:
+                pcm = mouth.speak(str(text or ""))
+            except SpeechError as exc:
+                status = 400 if exc.code == "empty-text" else 503
+                self._send_json(status, {"error": exc.code})
+                return
+            except Exception:
+                traceback.print_exc()
+                self._send_json(500, {"error": "haru-failed"})
+                return
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "sampleRate": SAMPLE_RATE,
+                    "audio": base64.b64encode(pcm).decode("ascii"),
+                },
+            )
 
         def _close(self) -> None:
             if self._read_body(0) is None:

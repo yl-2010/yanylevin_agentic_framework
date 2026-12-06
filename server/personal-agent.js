@@ -937,7 +937,10 @@ export function stampMessage(role, content, widgets, extra) {
 
 /** Voice calls stay off the website's focused chat. */
 export function claimsChatFocus(session) {
-  return !session?.voiceMode;
+  if (session?.voiceMode) return false;
+  const voice = String(session?.voiceHistory || "");
+  if (voice === "orchestrator" || voice === "transcript" || voice === "subagent") return false;
+  return true;
 }
 
 /**
@@ -1286,6 +1289,34 @@ function keepVoiceChatTool(sid, session) {
         session.ephemeralPinned = true;
         clearEphemeralHideTimer(sid);
         return "stays in history";
+      },
+    },
+  };
+}
+
+/**
+ * Spoken line plus the one-line glass card. Voice workers only.
+ * @param {string} sid
+ * @param {Session} session
+ */
+function voiceCardTool(sid, session) {
+  return {
+    voice_card: {
+      description:
+        "Save what he hears and the one-line glass card. spoken is short sentences with no markdown and no stage directions. summary is one line. Call once at the end.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          spoken: { type: "string" },
+          summary: { type: "string" },
+        },
+        required: ["spoken", "summary"],
+      },
+      execute({ spoken, summary } = {}) {
+        if (!sessions.has(sid) || sessions.get(sid) !== session) return "session gone";
+        session.voiceSpoken = String(spoken || "").trim();
+        session.voiceSummary = String(summary || "").replace(/\s+/g, " ").trim().slice(0, 160);
+        return "saved";
       },
     },
   };
@@ -2282,7 +2313,17 @@ async function workerRosterLines(session) {
 async function createSubagentSession(parentSid, parent, text) {
   const workspace = sessionWorkspace(parent);
   const email = parent.email;
-  const agent = await createPersonalCursorAgent(modelLockCreateOpts(parent.modelLock));
+  const pickingVoice =
+    parent.voiceMode === true ||
+    parent.voiceHistory === "orchestrator" ||
+    parent.voiceHistory === "transcript";
+  const voiceSpec = pickingVoice
+    ? copyModelSpec(parent.voiceNextModel || VOICE_LIVE_MODEL_SPEC)
+    : null;
+  if (pickingVoice) parent.voiceNextModel = null;
+  const agent = await createPersonalCursorAgent(
+    voiceSpec ? { model: voiceSpec } : modelLockCreateOpts(parent.modelLock)
+  );
   const id =
     typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
       ? crypto.randomUUID()
@@ -2342,6 +2383,10 @@ async function createSubagentSession(parentSid, parent, text) {
       : withRoleTitlePrefix("subagent", fallbackChatTitle(text)),
     forceListTitle: true,
   });
+  if (voiceSpec) {
+    const created = sessions.get(id);
+    if (created) created.voiceModelSpec = voiceSpec;
+  }
   if (!Array.isArray(parent.childSessionIds)) parent.childSessionIds = [];
   parent.childSessionIds.push(id);
   await persistSessionHistory(parentSid, parent);
@@ -2376,6 +2421,13 @@ async function deliverMentionForward(fromSid, targetSid, bubble) {
       target.imessageDeliverFinal = false;
     } else {
       armWorkerDelivery(target);
+    }
+    if (sender.voiceHistory === "orchestrator" || sender.voiceHistory === "transcript") {
+      target.voiceHistory = target.voiceHistory || "subagent";
+      target.voiceMode = false;
+      target.teamsDeliverFinal = false;
+      target.imessageDeliverFinal = false;
+      if (!target.voiceModelSpec) target.voiceModelSpec = copyModelSpec(VOICE_LIVE_MODEL_SPEC);
     }
     const interrupt = agentMailInterrupts(
       { role: "orchestrator", sessionId: fromSid },
@@ -2556,7 +2608,34 @@ function sessionCustomTools(sid, session) {
   if (session.role === "subagent") {
     delete mail.start_subagent;
   }
-  if (session.role === "orchestrator") return mail;
+  if (session.role === "orchestrator") {
+    if (session.voiceHistory === "orchestrator" || session.voiceHistory === "transcript") {
+      const start = mail.start_subagent;
+      if (start) {
+        mail.start_subagent = {
+          ...start,
+          inputSchema: {
+            type: "object",
+            properties: {
+              hard: {
+                type: "boolean",
+                description:
+                  "True for harder work. False for a simple question. Simple stays on Composer.",
+              },
+            },
+          },
+          async execute(input) {
+            session.voiceNextModel =
+              input?.hard === true
+                ? copyModelSpec(VOICE_HARD_MODEL_SPEC)
+                : copyModelSpec(VOICE_LIVE_MODEL_SPEC);
+            return start.execute(input || {});
+          },
+        };
+      }
+    }
+    return mail;
+  }
   return {
     ...sendChatMessageTool(sid, session),
     ...mail,
@@ -2565,6 +2644,7 @@ function sessionCustomTools(sid, session) {
     ...openHomePageTool(sid, session),
     ...hideChatSoonTool(sid, session),
     ...(session.voiceHistory === "subagent" ? keepVoiceChatTool(sid, session) : {}),
+    ...(session.voiceHistory === "subagent" ? voiceCardTool(sid, session) : {}),
     ...setChatListTool(sid, session),
     ...(sessionMayUseBrowser(session) ? browserCustomTools(session) : {}),
     ...(session.origin === "write" ? writeCanvasTools(sid, session) : {}),
@@ -4386,6 +4466,7 @@ function modelLockCreateOpts(modelLock) {
 
 export function guestTurnModelSpec(session, hasSessionFiles) {
   if (isWriteSession(session)) return copyModelSpec(WRITE_MODEL_SPEC);
+  if (session.voiceModelSpec?.id) return copyModelSpec(session.voiceModelSpec);
   if (session.voiceMode) return copyModelSpec(VOICE_LIVE_MODEL_SPEC);
   if (session.modelLock === "grok") return copyModelSpec(GUEST_GROK_SPEC);
   if (session.modelLock === "composer") return copyModelSpec(GUEST_COMPOSER_SPEC);
@@ -4499,6 +4580,8 @@ export async function startAgent(email, opts = {}) {
     createOpts.model = copyModelSpec(WRITE_MODEL_SPEC);
   } else if (opts.voice) {
     Object.assign(createOpts, voiceCursorCreateOpts());
+  } else if (opts.voiceDesk) {
+    createOpts.model = copyModelSpec(VOICE_LIVE_MODEL_SPEC);
   } else if (workspace === "jype") {
     createOpts.model = opts.model || copyModelSpec(DEFAULT_MODEL_SPEC);
   }
@@ -5638,6 +5721,9 @@ export async function messageAgent(
     const client = String(uiContext?.client || "");
     const fromApp = client === "web" || client === "ios";
     session.mentionPostsToChannel = !fromApp || channelReplyStillOwed(session);
+    if (session.voiceHistory === "orchestrator" || session.voiceHistory === "transcript") {
+      session.mentionPostsToChannel = false;
+    }
   }
   if (mailEffects.pin) pinEphemeralChatIfUiClient(session, uiContext, sid);
   noteDelegatedAppMessage(session, uiContext, mail);
@@ -5828,6 +5914,20 @@ export async function messageAgent(
   if (session.voiceHistory === "subagent") {
     promptParts.push(
       "This is a voice worker. At the end, choose the chat list. Important work stays. That is a new object, a page, a file, research, mail, or a multi-step job. Call keep_voice_chat. Minor work hides 10 minutes after the reply. That is a short answer, a lookup, or a one-field edit. Call hide_chat_soon. Do not mention the choice.",
+      ""
+    );
+    promptParts.push(
+      "Write short spoken sentences. No markdown. No stage directions. The final text is what he hears. Call voice_card once with that spoken text and a one-line summary. The user message names the recording file. If the transcript looks wrong, listen to that file.",
+      ""
+    );
+  }
+  if (
+    session.role === "orchestrator" &&
+    (session.voiceHistory === "orchestrator" || session.voiceHistory === "transcript") &&
+    !mail
+  ) {
+    promptParts.push(
+      "This is a spoken recording. Do not answer. Route it. For a new worker call start_subagent. Pass hard true for harder work and hard false for a simple question. Simple stays on Composer.",
       ""
     );
   }
@@ -6864,6 +6964,86 @@ export async function cancelVoiceAgentTurn(sid, email) {
   return { cancelled: true };
 }
 
+function lastVoiceAssistant(session) {
+  const rows = Array.isArray(session?.messages) ? session.messages : [];
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    if (rows[i]?.role !== "assistant") continue;
+    const text = String(rows[i].content || "").trim();
+    if (text) return text;
+  }
+  return "";
+}
+
+/**
+ * Hand a transcript to the voice orchestrator and wait for the worker.
+ * Does not take the website's open chat. The orchestrator only routes.
+ * @param {string} email
+ * @param {{ transcript?: string, audioPath?: string, orchestratorId?: string }} info
+ */
+export async function speakVoiceTranscript(email, info = {}) {
+  const normalized = canonicalizeEmail(email);
+  const transcript = String(info.transcript || "").trim();
+  const audioPath = String(info.audioPath || "").trim();
+  if (!transcript) return { spoken: "", summary: "", orchestratorId: "" };
+  let sid = String(info.orchestratorId || "").trim();
+  let session = sid ? sessions.get(sid) : null;
+  if (!session && sid) {
+    session = await hydrateAgentSession(sid, normalized, { workspace: "" });
+  }
+  if (!session || session.email !== normalized) {
+    const started = await startAgent(normalized, { skipFocus: true, voiceDesk: true });
+    sid = started.sessionId;
+    session = sessions.get(sid);
+  }
+  if (!session) {
+    const err = new Error("voice orchestrator missing");
+    err.status = 500;
+    throw err;
+  }
+  session.role = "orchestrator";
+  session.voiceHistory = "orchestrator";
+  session.voiceMode = false;
+  session.voiceModelSpec = copyModelSpec(VOICE_LIVE_MODEL_SPEC);
+  session.ephemeralPinned = false;
+  session.teamsDeliverFinal = false;
+  session.imessageDeliverFinal = false;
+  const forward = audioPath
+    ? `${transcript}\n\nThe recording is at ${audioPath}. It is kept for 24 hours. If the transcript looks wrong, listen to that file.`
+    : transcript;
+  const before = new Set(Array.isArray(session.childSessionIds) ? session.childSessionIds : []);
+  await messageAgent(
+    sid,
+    normalized,
+    transcript,
+    [],
+    { client: "voice", view: "voice" },
+    session.status === "running",
+    { mentionForwardText: forward }
+  );
+  if (session.runPromise) await session.runPromise.catch(() => {});
+  let child = null;
+  for (const id of session.childSessionIds || []) {
+    if (!before.has(id)) child = sessions.get(id) || child;
+  }
+  if (!child) {
+    let best = 0;
+    for (const id of session.childSessionIds || []) {
+      const row = sessions.get(id);
+      const at = Number(row?.lastUsedAt) || 0;
+      if (row && at >= best) {
+        best = at;
+        child = row;
+      }
+    }
+  }
+  if (child?.runPromise) await child.runPromise.catch(() => {});
+  return {
+    spoken: String(child?.voiceSpoken || "").trim() || lastVoiceAssistant(child),
+    summary: String(child?.voiceSummary || "").trim(),
+    orchestratorId: sid,
+  };
+}
+
 /** @param {string} id @param {Session} session */
 export function installAgentSessionForTests(id, session) {
   sessions.set(id, session);
@@ -6887,12 +7067,9 @@ export function persistSessionHistoryForTests(sid, opts = {}) {
 }
 
 export {
-  startVoiceSession,
-  voiceUtterance,
+  postVoiceRecording,
   voiceState,
   voiceAudio,
-  voiceDormant,
-  voiceReset,
-  voiceResume,
-  voiceHeartbeat,
+  voicePlayed,
+  voiceDismiss,
 } from "./voice-agent.js";

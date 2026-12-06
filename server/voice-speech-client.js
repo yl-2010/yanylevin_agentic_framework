@@ -148,6 +148,27 @@ export async function closeMouth({ signal } = {}) {
   }
 }
 
+/**
+ * Ask Haru to say one finished line. Returns 24 kHz mono s16le.
+ * @param {string} text
+ */
+export async function speakText(text, { signal } = {}) {
+  const words = String(text || "").trim();
+  if (!words) throw speechError("empty-text");
+  const body = Buffer.from(JSON.stringify({ text: words }));
+  const res = await fetch(`${speechUrl()}/speak`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Content-Length": String(body.length) },
+    body,
+    signal: withTimeout(signal, STEP_MS),
+  }).catch((error) => {
+    throw asMouthError(error);
+  });
+  const data = await readJson(res);
+  if (!res.ok || !data.audio) throw speechError(data.error || "haru-down");
+  return { pcm: Buffer.from(data.audio, "base64"), sampleRate: data.sampleRate || MOUTH_RATE };
+}
+
 export async function speechHealth({ signal } = {}) {
   const res = await fetch(`${speechUrl()}/health`, {
     signal: withTimeout(signal, 1500),

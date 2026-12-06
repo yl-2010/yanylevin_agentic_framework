@@ -12,12 +12,6 @@ extension VoiceReply: Decodable {
         case id, summary, audioUrl
     }
 
-    init(id: String, summary: String, audioUrl: String) {
-        self.id = id
-        self.summary = summary
-        self.audioUrl = audioUrl
-    }
-
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
@@ -128,7 +122,7 @@ final class VoiceStore {
                 guard generation == self.playGeneration else { return }
                 guard self.surface?.recording == false else { return }
                 guard (200..<300).contains(http.statusCode), !data.isEmpty else { return }
-                let rate = Double(http.value(forHTTPHeaderField: "X-Sample-Rate") ?? "")
+                let rate = Double(http.value(forHTTPHeaderField: "X-Sample-Rate") ?? "") ?? 0
                 let mime = http.value(forHTTPHeaderField: "Content-Type")
                 let started = await VoiceCapture.shared.speaker.playReply(
                     data: data,

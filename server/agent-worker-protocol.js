@@ -21,14 +21,11 @@ export const AGENT_WORKER_METHODS = Object.freeze([
   "resolveChatUploadFile",
   "scheduleFutureAgentLive",
   "cancelFutureAgentLive",
-  "startVoiceSession",
-  "voiceUtterance",
+  "postVoiceRecording",
   "voiceState",
   "voiceAudio",
-  "voiceDormant",
-  "voiceReset",
-  "voiceResume",
-  "voiceHeartbeat",
+  "voicePlayed",
+  "voiceDismiss",
 ]);
 
 export function agentWorkerBaseUrl() {

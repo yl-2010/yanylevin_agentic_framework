@@ -12,9 +12,8 @@ enum VoicePlaybackRole: Equatable {
     case answer
 }
 
-/// Records one push-to-talk file, and plays the Mac's reply file.
+/// Plays the Mac's reply file. The capture file owns the mic and the WAV.
 /// Session category changes stay on `AudioSessionWork`, off the main thread.
-/// The engine methods below stay so the capture file can still open a mic tap.
 @MainActor
 final class VoiceSpeaker: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var spokenLine = ""
@@ -28,15 +27,11 @@ final class VoiceSpeaker: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private enum AudioIntent {
         case idle
-        case record
         case play
     }
 
     private var audioIntent: AudioIntent = .idle
-    private var fileGeneration = 0
     private var playToken = 0
-    private var recorder: AVAudioRecorder?
-    private var recordingURL: URL?
     private var replyPlayer: AVAudioPlayer?
     private var replyFile: URL?
 
@@ -82,11 +77,6 @@ final class VoiceSpeaker: NSObject, ObservableObject, AVAudioPlayerDelegate {
         super.init()
     }
 
-    /// True while a push-to-talk file is open. Reply playback refuses this.
-    var isFileRecording: Bool {
-        recorder?.isRecording == true || audioIntent == .record
-    }
-
     /// True when Mac audio is playing or queued. Waiting on a clip is silence.
     var isAudible: Bool {
         isSpeaking || playingBuffer || !queued.isEmpty
@@ -97,97 +87,12 @@ final class VoiceSpeaker: NSObject, ObservableObject, AVAudioPlayerDelegate {
         holdingCut = false
     }
 
-    // MARK: Push-to-talk file
-
-    /// Opens the mic and writes 16 kHz mono PCM to a wav file. No timers.
-    /// Returns false when permission is denied or a newer tap already won.
-    func beginFileRecording() async -> Bool {
-        audioIntent = .record
-        fileGeneration += 1
-        let gen = fileGeneration
-        stopReply()
-        stopPlayback()
-        stopEngine()
-        let allowed = await AVAudioApplication.requestRecordPermission()
-        guard gen == fileGeneration, audioIntent == .record else { return false }
-        guard allowed else {
-            audioIntent = .idle
-            return false
-        }
-        do {
-            try await sessionWork.activateFileRecord()
-        } catch {
-            guard gen == fileGeneration, audioIntent == .record else { return false }
-            audioIntent = .idle
-            return false
-        }
-        guard gen == fileGeneration, audioIntent == .record else { return false }
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("yl-voice-\(UUID().uuidString).wav")
-        do {
-            let recorder = try Self.makeRecorder(url)
-            guard recorder.prepareToRecord(), recorder.record() else {
-                sessionWork.deactivate()
-                audioIntent = .idle
-                return false
-            }
-            guard gen == fileGeneration, audioIntent == .record else {
-                recorder.stop()
-                try? FileManager.default.removeItem(at: recorder.url)
-                return false
-            }
-            self.recorder = recorder
-            recordingURL = recorder.url
-            return true
-        } catch {
-            sessionWork.deactivate()
-            audioIntent = .idle
-            return false
-        }
-    }
-
-    /// Stops the file and returns it when there is more than a header.
-    func endFileRecording() -> URL? {
-        fileGeneration += 1
-        let recorder = self.recorder
-        recorder?.stop()
-        let url = recorder?.url ?? recordingURL
-        self.recorder = nil
-        recordingURL = nil
-        if audioIntent == .record {
-            audioIntent = .idle
-            sessionWork.deactivate()
-        }
-        guard let url else { return nil }
-        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
-        // A header with no samples is not a recording.
-        guard size > 44 else {
-            try? FileManager.default.removeItem(at: url)
-            return nil
-        }
-        return url
-    }
-
-    /// Drops the open file. Does not upload it.
-    func cancelFileRecording() {
-        fileGeneration += 1
-        let url = recorder?.url ?? recordingURL
-        recorder?.stop()
-        recorder = nil
-        recordingURL = nil
-        if audioIntent == .record {
-            audioIntent = .idle
-            sessionWork.deactivate()
-        }
-        if let url {
-            try? FileManager.default.removeItem(at: url)
-        }
-    }
+    // MARK: Reply file
 
     /// Plays one reply file from the Mac. The haptic fires when `play` starts,
     /// not when the bytes are requested. A recording tap wins and this returns false.
     func playReply(data: Data, mime: String?, sampleRate: Double?) async -> Bool {
-        guard audioIntent != .record, recorder == nil else { return false }
+        guard !VoiceCapture.shared.wantsMic, !VoiceCapture.shared.isListening else { return false }
         guard !data.isEmpty else { return false }
         stopReply()
         audioIntent = .play
@@ -204,7 +109,8 @@ final class VoiceSpeaker: NSObject, ObservableObject, AVAudioPlayerDelegate {
             if audioIntent == .play, token == playToken { audioIntent = .idle }
             return false
         }
-        guard token == playToken, audioIntent == .play, recorder == nil else {
+        guard token == playToken, audioIntent == .play,
+              !VoiceCapture.shared.wantsMic, !VoiceCapture.shared.isListening else {
             try? FileManager.default.removeItem(at: file)
             return false
         }
@@ -260,28 +166,6 @@ final class VoiceSpeaker: NSObject, ObservableObject, AVAudioPlayerDelegate {
         Task { @MainActor in
             self.finishReply(player)
         }
-    }
-
-    private static func makeRecorder(_ url: URL) throws -> AVAudioRecorder {
-        let wav: [String: Any] = [
-            AVFormatIDKey: Int(kAudioFormatLinearPCM),
-            AVSampleRateKey: 16_000,
-            AVNumberOfChannelsKey: 1,
-            AVLinearPCMBitDepthKey: 16,
-            AVLinearPCMIsBigEndianKey: false,
-            AVLinearPCMIsFloatKey: false,
-        ]
-        if let recorder = try? AVAudioRecorder(url: url, settings: wav) {
-            return recorder
-        }
-        let m4a = url.deletingPathExtension().appendingPathExtension("m4a")
-        let aac: [String: Any] = [
-            AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-            AVSampleRateKey: 16_000,
-            AVNumberOfChannelsKey: 1,
-            AVEncoderBitRateKey: 64_000,
-        ]
-        return try AVAudioRecorder(url: m4a, settings: aac)
     }
 
     private static func writePlayable(_ data: Data, mime: String?, sampleRate: Double?) -> URL? {
@@ -748,25 +632,6 @@ private final class AudioSessionWork: @unchecked Sendable {
         }
     }
 
-    /// File capture. Measurement mode, so the clip is the mic and not a voice-chat mix.
-    func activateFileRecord() async throws {
-        let mine = bump()
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            queue.async {
-                guard self.isCurrent(mine) else {
-                    cont.resume(throwing: VoiceAudioError.superseded)
-                    return
-                }
-                do {
-                    try self.applyFileRecord()
-                    cont.resume()
-                } catch {
-                    cont.resume(throwing: error)
-                }
-            }
-        }
-    }
-
     func deactivate() {
         let mine = bump()
         queue.async {
@@ -807,18 +672,6 @@ private final class AudioSessionWork: @unchecked Sendable {
         } else {
             try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
         }
-        try session.setActive(true)
-    }
-
-    private func applyFileRecord() throws {
-        let session = AVAudioSession.sharedInstance()
-        try? session.setPreferredSampleRate(16_000)
-        try? session.setPreferredIOBufferDuration(0.02)
-        try session.setCategory(
-            .playAndRecord,
-            mode: .measurement,
-            options: [.defaultToSpeaker, .allowBluetoothHFP]
-        )
         try session.setActive(true)
     }
 }

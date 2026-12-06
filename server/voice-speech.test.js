@@ -260,8 +260,15 @@ describe("voice-speech.py", () => {
       assert.equal(cut[0].speaking, false);
       assert.equal(cut[0].pcm.length, 0);
 
-      const missing = await fetch(`${url}/speak`, { method: "POST" });
-      assert.equal(missing.status, 404);
+      const spoken = await fetch(`${url}/speak`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "hello there" }),
+      });
+      assert.equal(spoken.status, 200);
+      const spokenBody = await spoken.json();
+      assert.equal(spokenBody.ok, true);
+      assert.ok(spokenBody.audio);
       const transcribe = await fetch(`${url}/transcribe`, { method: "POST" });
       assert.equal(transcribe.status, 404);
     } finally {
