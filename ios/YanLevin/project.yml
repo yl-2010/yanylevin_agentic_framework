@@ -3,7 +3,7 @@ options:
   bundleIdPrefix: com.example
   deploymentTarget:
     iOS: "18.0"
-    watchOS: "11.0"
+    watchOS: "26.0"
   xcodeVersion: "16.0"
   createIntermediateGroups: true
 settings:
@@ -112,8 +112,8 @@ targets:
         product: ThinkingOrbsKit
       - target: YanLevinWidgets
         embed: true
-      # The watch target is not a dependency. Xcode 27 has no watchos11.0 SDK,
-      # and embedding it makes the iPhone scheme look that SDK up.
+      - target: YanLevinWatch
+        embed: true
   YanLevinWatch:
     type: application
     platform: watchOS
@@ -132,19 +132,18 @@ targets:
         CFBundleDisplayName: Yan Levin
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
-        MinimumOSVersion: "11.0"
+        MinimumOSVersion: "26.0"
         WKCompanionAppBundleIdentifier: com.example.personalagent
         NSMicrophoneUsageDescription: "Yan Levin uses the microphone so you can talk to the Personal Agent. Audio goes to your Mac and is not sent to a speech service."
         YanApiBaseURL: https://api.yanylevin.com
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.personalagent.watchkitapp
-        # Series 8 is arm64_32 and stops at watchOS 11. `SDKROOT = watchos` is the
-        # watchOS 27 SDK, which does not contain that device.
-        SDKROOT: watchos11.0
-        "SDKROOT[sdk=watchsimulator*]": watchsimulator11.0
+        # Xcode 27's installed watchOS SDK. Unversioned `watchos` is watchOS 27.
+        # Deployment 26.0 plus arm64_32 is the Series 8 slice in that SDK.
+        SDKROOT: watchos
         SUPPORTED_PLATFORMS: "watchos watchsimulator"
-        WATCHOS_DEPLOYMENT_TARGET: "11.0"
+        WATCHOS_DEPLOYMENT_TARGET: "26.0"
         ONLY_ACTIVE_ARCH: NO
         "ARCHS[sdk=watchos*]": arm64_32
         "ARCHS[sdk=watchsimulator*]": arm64
@@ -244,6 +243,7 @@ schemes:
       targets:
         YanLevin: all
         YanLevinWidgets: all
+        YanLevinWatch: all
     run:
       config: Debug
     test:

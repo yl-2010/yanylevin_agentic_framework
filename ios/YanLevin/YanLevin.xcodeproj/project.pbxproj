@@ -19,6 +19,7 @@
 		B1A7C0000000000000000004 /* VoiceOrbDrawing.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A7C0000000000000000003 /* VoiceOrbDrawing.swift */; };
 		B1A7C0000000000000000005 /* BrandPalette.generated.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6610FE3E29D6F593B1DC26FC /* BrandPalette.generated.swift */; };
 		B1A7C0000000000000000006 /* ThinkingOrbsKit in Frameworks */ = {isa = PBXBuildFile; productRef = D2A7C0000000000000000001 /* ThinkingOrbsKit */; };
+		B1A7C0000000000000000007 /* YanLevinWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = F1A7C0000000000000000004 /* YanLevinWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		016EA89B8F227C0DDEED8851 /* ChatSendFlight.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA73E841EE806831FD0F0861 /* ChatSendFlight.swift */; };
 		0176F9C055AC87C95524E633 /* ChatWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0293C4406F9D69D94DEF0AF /* ChatWidgets.swift */; };
 		02E4B0AB334E7E786B92BAFF /* AuthStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D468F5B66C3D9BB130D39AAA /* AuthStore.swift */; };
@@ -195,6 +196,13 @@
 			remoteGlobalIDString = EC58E0DD739B869051D8D28B;
 			remoteInfo = YanLevin;
 		};
+		F2A7C0000000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 22701243CA336BA565088C91 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E2A7C0000000000000000001;
+			remoteInfo = YanLevinWatch;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -207,6 +215,17 @@
 				1D0BBCD7B923BB7B323938D2 /* YanLevinWidgets.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C2A7C0000000000000000003 /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				B1A7C0000000000000000007 /* YanLevinWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
@@ -794,11 +813,13 @@
 				BD774E77A1B95772A38BF988 /* Resources */,
 				D7ED04E1834772E9A920971D /* Frameworks */,
 				22D274311CEDEF3F04A8B21C /* Embed Foundation Extensions */,
+				C2A7C0000000000000000003 /* Embed Watch Content */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				9FDCAB9E8CD85641004EE428 /* PBXTargetDependency */,
+				D1A7C0000000000000000001 /* PBXTargetDependency */,
 			);
 			name = YanLevin;
 			packageProductDependencies = (
@@ -1118,6 +1139,11 @@
 			target = 258E3907C6B36740B61E8D73 /* YanLevinWidgets */;
 			targetProxy = 23CDDDEE1C3222CC521A1E84 /* PBXContainerItemProxy */;
 		};
+		D1A7C0000000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E2A7C0000000000000000001 /* YanLevinWatch */;
+			targetProxy = F2A7C0000000000000000001 /* PBXContainerItemProxy */;
+		};
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -1409,12 +1435,11 @@
 				"ARCHS[sdk=watchsimulator*]" = arm64;
 				ONLY_ACTIVE_ARCH = NO;
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.personalagent.watchkitapp;
-				SDKROOT = watchos11.0;
-				"SDKROOT[sdk=watchsimulator*]" = watchsimulator11.0;
+				SDKROOT = watchos;
 				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "watchos watchsimulator";
 				TARGETED_DEVICE_FAMILY = 4;
-				WATCHOS_DEPLOYMENT_TARGET = 11.0;
+				WATCHOS_DEPLOYMENT_TARGET = 26.0;
 			};
 			name = Debug;
 		};
@@ -1433,12 +1458,11 @@
 				"ARCHS[sdk=watchsimulator*]" = arm64;
 				ONLY_ACTIVE_ARCH = NO;
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.personalagent.watchkitapp;
-				SDKROOT = watchos11.0;
-				"SDKROOT[sdk=watchsimulator*]" = watchsimulator11.0;
+				SDKROOT = watchos;
 				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "watchos watchsimulator";
 				TARGETED_DEVICE_FAMILY = 4;
-				WATCHOS_DEPLOYMENT_TARGET = 11.0;
+				WATCHOS_DEPLOYMENT_TARGET = 26.0;
 			};
 			name = Release;
 		};

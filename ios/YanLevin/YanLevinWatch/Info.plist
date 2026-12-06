@@ -21,7 +21,7 @@
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>MinimumOSVersion</key>
-	<string>11.0</string>
+	<string>26.0</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Yan Levin uses the microphone so you can talk to the Personal Agent. Audio goes to your Mac and is not sent to a speech service.</string>
 	<key>UIDeviceFamily</key>

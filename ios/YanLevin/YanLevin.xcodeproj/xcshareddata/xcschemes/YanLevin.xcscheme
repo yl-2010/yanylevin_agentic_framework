@@ -35,6 +35,20 @@
                ReferencedContainer = "container:YanLevin.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "E2A7C0000000000000000001"
+               BuildableName = "YanLevinWatch.app"
+               BlueprintName = "YanLevinWatch"
+               ReferencedContainer = "container:YanLevin.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction

@@ -24,7 +24,7 @@ open YanLevin.xcodeproj
 
 ## Watch
 
-`YanLevinWatch` is a watchOS 11 companion, bundle `com.example.personalagent.watchkitapp`, signed with the free team. Layout is the 41mm Series 8, 176 by 215 points. Its base SDK stays `watchos11.0`, deployment stays 11.0, and the device slice stays `arm64_32`. Xcode 27 only ships the watchOS 27 SDK, so the YanLevin scheme does not build or embed that target. The `YanLevinWatch` scheme is the one that needs `watchos11.0`. The screen is the Voice orb, push to talk, and the purple reply cards. The phone sends the session token over WatchConnectivity. Agents do not install it on the watch. The free profile lasts 7 days, same rebuild as the iPhone.
+`YanLevinWatch` is a watchOS 26 companion, bundle `com.example.personalagent.watchkitapp`, signed with the free team. Layout is the 41mm Series 8, 176 by 215 points. `SDKROOT` is `watchos`, the watchOS 27 SDK installed with Xcode 27. `WATCHOS_DEPLOYMENT_TARGET` is 26.0, and the device slice includes `arm64_32`. The YanLevin scheme builds and embeds that target, so a normal iPhone run can install it onto the paired Series 8. The screen is the Voice orb, push to talk, and the purple reply cards. The phone sends the session token over WatchConnectivity. Agents do not install it on the watch. The free profile lasts 7 days, same rebuild as the iPhone.
 
 ## Features
 
