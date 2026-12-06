@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 import {
   DAILY_MINUTES,
@@ -37,7 +39,7 @@ import {
   parseJsonLoose,
 } from "./ap-study-agents.js";
 import { SCHOOL_CLASSES, apStudyBriefingCapsule, buildStudyTodo, captureSyllabi, fallbackAlign, insertApStudyCapsule, looksLikeTest, mergeStudyTodo, runDay, shouldRecoverMissed, shortDate, statusPageUrl } from "./ap-study.js";
-import { shouldStartApStudyVideo } from "./ap-study-video.js";
+import { installShellCwdGuard, shouldStartApStudyVideo } from "./ap-study-video.js";
 import { fittedMarkBox, mapWriteStrokes, markToText, packetSection, studyNotebook, writeMonthSectionName } from "./ap-study-write.js";
 import * as studyOnenote from "./ap-study-onenote.js";
 import { buildPrintoutPageHtml, stablePageId } from "./ap-study-onenote.js";
@@ -682,5 +684,22 @@ describe("morning video", () => {
     assert.match(src, /Google Images/);
     assert.match(src, /parallel local subagents/);
     assert.match(src, /earlierYoutubeUrls/);
+  });
+
+  it("runs zsh when the shell cwd was deleted", async () => {
+    installShellCwdGuard();
+    const gone = await mkdtemp(join(tmpdir(), "ap-study-cwd-"));
+    await rm(gone, { recursive: true });
+    const { spawn } = createRequire(import.meta.url)("node:child_process");
+    const pwd = await new Promise((resolve, reject) => {
+      const child = spawn("/bin/zsh", ["-c", "pwd"], { cwd: gone });
+      let out = "";
+      child.stdout.on("data", (chunk) => {
+        out += chunk;
+      });
+      child.on("error", reject);
+      child.on("exit", (code) => (code === 0 ? resolve(out.trim()) : reject(new Error(`exit ${code}`))));
+    });
+    assert.equal(realpathSync(pwd), realpathSync(fileURLToPath(new URL("..", import.meta.url))));
   });
 });

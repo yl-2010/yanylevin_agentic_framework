@@ -7,6 +7,7 @@
 
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AP_STUDY_VIDEO_VOICE_ID } from "./ap-study-video-voice.js";
@@ -24,6 +25,40 @@ export const AP_STUDY_VIDEO_MODEL = {
 
 /** @type {Set<string>} */
 const inflight = new Set();
+
+const require = createRequire(import.meta.url);
+let shellCwdGuardInstalled = false;
+
+/**
+ * Node reports a missing cwd as `spawn /bin/zsh ENOENT`. The shell tool turns
+ * that into an unhandled rejection, and Node's default is to exit. Sunday's
+ * upload deleted its working directory and the next command took the API down.
+ * Point that spawn at a directory that exists.
+ */
+export function installShellCwdGuard() {
+  if (shellCwdGuardInstalled) return;
+  shellCwdGuardInstalled = true;
+  const childProcess = require("node:child_process");
+  const orig = childProcess.spawn;
+  childProcess.spawn = function spawn(file, args, opts) {
+    let argv = args;
+    let options = opts;
+    if (args && typeof args === "object" && !Array.isArray(args)) {
+      options = args;
+      argv = undefined;
+    }
+    const fileStr = String(file || "");
+    const zsh = fileStr === "/bin/zsh" || fileStr.endsWith("/zsh");
+    if (zsh && options && typeof options.cwd === "string" && options.cwd && !existsSync(options.cwd)) {
+      const fallback = [REPO_ROOT, process.cwd(), "/"].find((dir) => dir && existsSync(dir));
+      console.error(`[ap-study-video] shell cwd does not exist (${options.cwd}), using ${fallback}`);
+      options = { ...options, cwd: fallback };
+      if (argv === undefined) return orig.call(this, file, options);
+      return orig.call(this, file, argv, options);
+    }
+    return orig.apply(this, arguments);
+  };
+}
 
 /**
  * True only after a packet run that has a page to teach.
@@ -157,6 +192,7 @@ function buildVideoPrompt(p) {
  * @param {string} date
  */
 async function launch(date, opts = {}) {
+  installShellCwdGuard();
   let agent = null;
   /** @type {typeof import("./cursor-sdk-auth.js")|null} */
   let sdk = null;
