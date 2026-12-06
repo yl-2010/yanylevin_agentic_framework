@@ -66,10 +66,29 @@ export async function callAgentWorker(method, args, opts = {}) {
   } catch {
     throw unavailable(new Error(`bad worker response ${res.status}`));
   }
-  if (body?.ok) return body.result;
+  if (body?.ok) return reviveNodeBuffers(body.result);
   const err = new Error(body?.error || "agent worker call failed");
   /** @type {any} */ (err).status = Number(body?.status) || (res.status >= 400 ? res.status : 500);
   throw err;
+}
+
+/**
+ * `JSON.stringify` turns a Buffer into `{ type: "Buffer", data: [...] }`.
+ * `voiceAudio` returns the Mac wav that way. The object has no `length`, so
+ * `GET /api/home/agent/voice/audio` answers 404 and the phone never plays.
+ * @param {unknown} value
+ */
+function reviveNodeBuffers(value) {
+  if (Array.isArray(value)) return value.map(reviveNodeBuffers);
+  if (!value || typeof value !== "object") return value;
+  const row = /** @type {{ type?: unknown, data?: unknown }} */ (value);
+  if (row.type === "Buffer" && Array.isArray(row.data)) {
+    return Buffer.from(row.data);
+  }
+  /** @type {Record<string, unknown>} */
+  const out = {};
+  for (const key of Object.keys(value)) out[key] = reviveNodeBuffers(value[key]);
+  return out;
 }
 
 /** @param {string} name */

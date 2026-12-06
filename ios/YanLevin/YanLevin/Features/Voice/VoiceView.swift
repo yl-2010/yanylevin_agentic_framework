@@ -1,9 +1,11 @@
 import SwiftUI
+import ThinkingOrbsKit
 import UIKit
 
 /// Signed-out Voice is the Account sign-in cards. Signed-in Voice is the dots.
-/// Idle is gray and still. A tap records. The next tap sends the file.
-/// Reply cards sit at the top. A tap plays the Mac file. A swipe dismisses one.
+/// Connecting is the moving colored web. Idle is the still gray rubik and wave blend.
+/// A tap records. The next tap sends the file.
+/// Reply cards sit at the top. A tap plays the Mac file. A swipe up or sideways dismisses one.
 struct VoiceView: View {
     @EnvironmentObject private var auth: AuthStore
     @EnvironmentObject private var nav: AppNavigationStore
@@ -125,23 +127,45 @@ struct VoiceStage: View {
             .accessibilityAddTraits(session.orbIsControl || onOrbTap != nil ? .isButton : [])
     }
 
-    /// Same working dots as the chat bubble. Idle holds a gray frame.
-    /// The open mic tints them and lets them move. The desk, mic closed, moves
-    /// them in gray. Playback holds a tinted frame.
+    /// Web while the first poll is out. Idle holds rubik and wave, still and gray.
+    /// The open mic is the moving colored wave. Sending, or a running turn, fades
+    /// into the moving colored rubik. Playback fades into the moving colored braid.
     private var orbGlass: some View {
-        YLTintedOrb(state: .working, size: orbPoints, tinted: session.orbTinted, moving: session.orbMoving)
-            .frame(width: circlePoints, height: circlePoints)
-            .ylGlassRounded(
-                cornerRadius: circlePoints / 2,
-                interactive: session.orbIsControl || onOrbTap != nil,
-                clear: true
-            )
+        YLTintedOrb(
+            state: voiceDrawing.state,
+            companion: voiceDrawing.companion,
+            size: orbPoints,
+            tinted: voiceDrawing.tinted,
+            moving: voiceDrawing.moving
+        )
+        .frame(width: circlePoints, height: circlePoints)
+        .ylGlassRounded(
+            cornerRadius: circlePoints / 2,
+            interactive: session.orbIsControl || onOrbTap != nil,
+            clear: true
+        )
+    }
+
+    /// One view for every phase, so the fade keeps its previous drawing.
+    private var voiceDrawing: (state: OrbState, companion: OrbState?, tinted: Bool, moving: Bool) {
+        switch session.orbPhase {
+        case .connecting:
+            return (.connecting, nil, true, true)
+        case .idle:
+            return (.listening, .solving, false, false)
+        case .listening:
+            return (.listening, nil, true, true)
+        case .working:
+            return (.solving, nil, true, true)
+        case .speaking:
+            return (.weaving, nil, true, true)
+        }
     }
 }
 
 /// Interactive liquid glass card. The plate draws the summary and takes the
-/// touch. While it sits, the glass breathes. A tap plays the whole Mac file
-/// while the mic is closed. A sideways swipe dismisses the card.
+/// touch. A tap plays the whole Mac file while the mic is closed. A swipe
+/// up or to either side dismisses the card.
 private struct VoiceReplyCard: View {
     let reply: VoiceReply
     let canPlay: Bool
@@ -149,7 +173,7 @@ private struct VoiceReplyCard: View {
     let onDismiss: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
-    @State private var offset: CGFloat = 0
+    @State private var drag = CGSize.zero
 
     var body: some View {
         VoiceReplyPlate(
@@ -157,14 +181,12 @@ private struct VoiceReplyCard: View {
             textColor: UIColor(YLTheme.fg(colorScheme)),
             tint: UIColor(YLTheme.chatSend(colorScheme, palette: .standard).opacity(0.34)),
             onTap: { play() },
-            onMove: { dx in
-                offset = dx
-            },
-            onFinish: { dx, velocity, spring in
-                finishDrag(dx, velocityX: velocity, spring: spring)
+            onMove: { drag = $0 },
+            onFinish: { translation, velocity, spring in
+                finishDrag(translation, velocity: velocity, spring: spring)
             }
         )
-        .offset(x: offset)
+        .offset(drag)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(reply.summary)
         .accessibilityHint(canPlay ? "Plays the spoken reply" : "Recording")
@@ -181,19 +203,37 @@ private struct VoiceReplyCard: View {
     }
 
     /// `spring` means the touch was cut off. The card returns. It does not leave.
-    private func finishDrag(_ dx: CGFloat, velocityX: CGFloat, spring: Bool) {
-        let predicted = dx + velocityX * 0.22
-        let far = !spring && (abs(dx) > 72 || abs(predicted) > 180)
+    /// Up uses the same 72 point travel and 180 point flick as a sideways swipe.
+    private func finishDrag(_ translation: CGSize, velocity: CGSize, spring: Bool) {
+        let horizontal = abs(translation.width) >= abs(translation.height)
+        if horizontal {
+            let predicted = translation.width + velocity.width * 0.22
+            let far = !spring && (abs(translation.width) > 72 || abs(predicted) > 180)
+            if far {
+                let direction: CGFloat = (abs(translation.width) >= 8 ? translation.width : velocity.width) >= 0 ? 1 : -1
+                withAnimation(.easeIn(duration: 0.16)) {
+                    drag = CGSize(width: direction * 520, height: 0)
+                } completion: {
+                    onDismiss()
+                }
+            } else {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                    drag = .zero
+                }
+            }
+            return
+        }
+        let predicted = translation.height + velocity.height * 0.22
+        let far = !spring && (translation.height < -72 || predicted < -180)
         if far {
-            let direction: CGFloat = (abs(dx) >= 8 ? dx : velocityX) >= 0 ? 1 : -1
             withAnimation(.easeIn(duration: 0.16)) {
-                offset = direction * 520
+                drag = CGSize(width: 0, height: -520)
             } completion: {
                 onDismiss()
             }
         } else {
             withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                offset = 0
+                drag = .zero
             }
         }
     }
@@ -205,8 +245,8 @@ private struct VoiceReplyPlate: UIViewRepresentable {
     var textColor: UIColor
     var tint: UIColor
     var onTap: () -> Void
-    var onMove: (CGFloat) -> Void
-    var onFinish: (CGFloat, CGFloat, Bool) -> Void
+    var onMove: (CGSize) -> Void
+    var onFinish: (CGSize, CGSize, Bool) -> Void
 
     func sizeThatFits(
         _ proposal: ProposedViewSize,
@@ -235,77 +275,43 @@ private struct VoiceReplyPlate: UIViewRepresentable {
     }
 }
 
-/// The frame stays still, so the tap and the sideways swipe keep the touch.
-/// The glass inside breathes with the site's rectangle squish: scaleX and
-/// scaleY, corners staying square. A finger settles it. Audio session changes stay in
-/// `VoiceSpeaker`.
-private final class VoiceReplyPlateView: UIView, UIGestureRecognizerDelegate {
+/// The glass view is the control. Interactive liquid glass highlights it and
+/// shifts with the finger. A lift before a swipe plays the file. Audio session
+/// changes stay in `VoiceSpeaker`.
+private final class VoiceReplyPlateView: UIVisualEffectView, UIGestureRecognizerDelegate {
     var onTap: () -> Void = {}
-    var onMove: (CGFloat) -> Void = { _ in }
-    var onFinish: (CGFloat, CGFloat, Bool) -> Void = { _, _, _ in }
+    var onMove: (CGSize) -> Void = { _ in }
+    var onFinish: (CGSize, CGSize, Bool) -> Void = { _, _, _ in }
 
-    private let glass = UIVisualEffectView(effect: nil)
     private let summary = UILabel()
     private let touch = VoiceReplyTouchRecognizer()
     private var appliedTint: UIColor?
     private var appliedText: String?
     private var appliedTextColor: UIColor?
-    private var link: CADisplayLink?
-    private var holding = false
-    private var ramp: CGFloat = 1
-    private let phase = Double.random(in: 0...(2 * .pi))
-    private var motionObserver: NSObjectProtocol?
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+    override init(effect: UIVisualEffect?) {
+        super.init(effect: effect)
         isUserInteractionEnabled = true
         isAccessibilityElement = false
-        clipsToBounds = false
         backgroundColor = .clear
-        glass.clipsToBounds = false
-        glass.isUserInteractionEnabled = false
-        glass.backgroundColor = .clear
-        addSubview(glass)
         summary.numberOfLines = 0
         summary.textAlignment = .left
         summary.lineBreakMode = .byWordWrapping
         summary.isAccessibilityElement = false
         summary.backgroundColor = .clear
-        glass.contentView.addSubview(summary)
-        glass.contentView.isUserInteractionEnabled = false
+        contentView.addSubview(summary)
+        contentView.isUserInteractionEnabled = false
         touch.cancelsTouchesInView = false
         touch.delaysTouchesBegan = false
         touch.delaysTouchesEnded = false
         touch.delegate = self
         touch.onTap = { [weak self] in self?.onTap() }
-        touch.onMove = { [weak self] dx in self?.onMove(dx) }
-        touch.onFinish = { [weak self] dx, velocity, spring in
-            self?.onFinish(dx, velocity, spring)
-        }
-        touch.onHold = { [weak self] held in
-            self?.setHeld(held)
+        touch.onMove = { [weak self] translation in self?.onMove(translation) }
+        touch.onFinish = { [weak self] translation, velocity, spring in
+            self?.onFinish(translation, velocity, spring)
         }
         addGestureRecognizer(touch)
         applyShape()
-        motionObserver = NotificationCenter.default.addObserver(
-            forName: UIAccessibility.reduceMotionStatusDidChangeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            self?.syncWiggle()
-        }
-    }
-
-    deinit {
-        link?.invalidate()
-        if let motionObserver {
-            NotificationCenter.default.removeObserver(motionObserver)
-        }
-    }
-
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        syncWiggle()
     }
 
     @available(*, unavailable)
@@ -333,17 +339,17 @@ private final class VoiceReplyPlateView: UIView, UIGestureRecognizerDelegate {
             appliedTextColor = textColor
             summary.textColor = textColor
         }
-        guard appliedTint?.isEqual(tint) != true || glass.effect == nil else { return }
+        guard appliedTint?.isEqual(tint) != true || effect == nil else { return }
         appliedTint = tint
         if #available(iOS 26, *) {
-            glass.effect = Self.makeGlass(tint: tint)
-            glass.layer.borderWidth = 0
-            glass.backgroundColor = .clear
+            effect = Self.makeGlass(tint: tint)
+            layer.borderWidth = 0
+            backgroundColor = .clear
         } else {
-            glass.effect = UIBlurEffect(style: .systemUltraThinMaterial)
-            glass.backgroundColor = tint
-            glass.layer.borderWidth = 0.5
-            glass.layer.borderColor = UIColor.white.withAlphaComponent(0.22).cgColor
+            effect = UIBlurEffect(style: .systemUltraThinMaterial)
+            backgroundColor = tint
+            layer.borderWidth = 0.5
+            layer.borderColor = UIColor.white.withAlphaComponent(0.22).cgColor
         }
     }
 
@@ -361,81 +367,7 @@ private final class VoiceReplyPlateView: UIView, UIGestureRecognizerDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        glass.bounds = bounds
-        glass.center = CGPoint(x: bounds.midX, y: bounds.midY)
-        summary.frame = glass.contentView.bounds.insetBy(dx: 16, dy: 14)
-    }
-
-    /// A finger owns the card. The glass returns to rest so the swipe offset
-    /// is the only motion. Lift starts the breath again from still.
-    private func setHeld(_ held: Bool) {
-        if held {
-            holding = true
-            ramp = 0
-            UIView.animate(
-                withDuration: 0.16,
-                delay: 0,
-                options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]
-            ) { [weak self] in
-                self?.glass.transform = .identity
-            }
-        } else {
-            holding = false
-            ramp = 0
-            glass.layer.removeAllAnimations()
-            glass.transform = .identity
-        }
-    }
-
-    private func syncWiggle() {
-        let allow = window != nil && !UIAccessibility.isReduceMotionEnabled
-        if allow {
-            startLink()
-        } else {
-            stopLink()
-            glass.transform = .identity
-        }
-    }
-
-    private func startLink() {
-        guard link == nil else { return }
-        let next = CADisplayLink(target: self, selector: #selector(tick))
-        next.preferredFramesPerSecond = 30
-        next.add(to: .main, forMode: .common)
-        link = next
-    }
-
-    private func stopLink() {
-        link?.invalidate()
-        link = nil
-    }
-
-    @objc private func tick() {
-        if UIAccessibility.isReduceMotionEnabled || holding {
-            return
-        }
-        ramp = min(1, ramp + 0.045)
-        let t = CACurrentMediaTime() + phase
-        let width = max(bounds.width, 1)
-        let height = max(bounds.height, 1)
-        let sx = Self.cappedScale(1 + 0.06 * CGFloat(sin(t * 1.35)), size: width)
-        let sy = Self.cappedScale(1 + 0.08 * CGFloat(sin(t * 1.35 + .pi / 2)), size: height)
-        let tx = 4.5 * CGFloat(sin(t * 0.9))
-        let ty = 3.2 * CGFloat(sin(t * 0.66 + 1.2))
-        let amp = ramp
-        var transform = CGAffineTransform.identity
-        transform = transform.translatedBy(x: tx * amp, y: ty * amp)
-        transform = transform.scaledBy(x: 1 + (sx - 1) * amp, y: 1 + (sy - 1) * amp)
-        glass.transform = transform
-    }
-
-    /// Pixel cap from the site's rectangle squish, so a wide card does not balloon.
-    private static func cappedScale(_ scale: CGFloat, size: CGFloat) -> CGFloat {
-        let maxGrow: CGFloat = 5
-        let grow = abs(scale - 1) * size * 0.5
-        if grow <= maxGrow { return scale }
-        let delta = (2 * maxGrow) / max(size, 1)
-        return scale >= 1 ? 1 + delta : 1 - delta
+        summary.frame = contentView.bounds.insetBy(dx: 16, dy: 14)
     }
 
     func gestureRecognizer(
@@ -448,13 +380,13 @@ private final class VoiceReplyPlateView: UIView, UIGestureRecognizerDelegate {
     private func applyShape() {
         let selector = NSSelectorFromString("setCornerConfiguration:")
         if #available(iOS 26, *), UIVisualEffectView.instancesRespond(to: selector) {
-            glass.cornerConfiguration = .corners(radius: 22)
-            glass.clipsToBounds = false
-            glass.layer.cornerRadius = 0
+            cornerConfiguration = .corners(radius: 22)
+            clipsToBounds = false
+            layer.cornerRadius = 0
         } else {
-            glass.layer.cornerCurve = .continuous
-            glass.layer.cornerRadius = 22
-            glass.clipsToBounds = true
+            layer.cornerCurve = .continuous
+            layer.cornerRadius = 22
+            clipsToBounds = true
         }
     }
 
@@ -478,22 +410,28 @@ private final class VoiceReplyPlateView: UIView, UIGestureRecognizerDelegate {
 }
 
 /// Tracks the finger in window coordinates. The glass keeps receiving the
-/// touch. A lift before a sideways swipe plays the file. A parent recognizer
-/// leaves this one running.
+/// touch. A lift before a swipe plays the file. A parent recognizer leaves
+/// this one running.
 private final class VoiceReplyTouchRecognizer: UIGestureRecognizer {
     var onTap: () -> Void = {}
-    var onMove: (CGFloat) -> Void = { _ in }
-    var onFinish: (CGFloat, CGFloat, Bool) -> Void = { _, _, _ in }
-    var onHold: ((Bool) -> Void)?
+    var onMove: (CGSize) -> Void = { _ in }
+    var onFinish: (CGSize, CGSize, Bool) -> Void = { _, _, _ in }
+
+    private enum Axis {
+        case side
+        case up
+    }
 
     private var origin = CGPoint.zero
     private var last = CGPoint.zero
     private var lastTime: TimeInterval = 0
     private var velocityX: CGFloat = 0
+    private var velocityY: CGFloat = 0
     private var tracking = false
     private var swiping = false
     private var abandoned = false
     private var delivered = false
+    private var axis: Axis = .side
 
     override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
 
@@ -507,11 +445,12 @@ private final class VoiceReplyTouchRecognizer: UIGestureRecognizer {
         last = point
         lastTime = touch.timestamp
         velocityX = 0
+        velocityY = 0
         tracking = true
         swiping = false
         abandoned = false
         delivered = false
-        onHold?(true)
+        axis = .side
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -521,6 +460,7 @@ private final class VoiceReplyTouchRecognizer: UIGestureRecognizer {
         let dt = touch.timestamp - lastTime
         if dt > 0.0001 {
             velocityX = (point.x - last.x) / CGFloat(dt)
+            velocityY = (point.y - last.y) / CGFloat(dt)
         }
         last = point
         lastTime = touch.timestamp
@@ -529,17 +469,22 @@ private final class VoiceReplyTouchRecognizer: UIGestureRecognizer {
         if !swiping && !abandoned {
             if hypot(dx, dy) < 28 { return }
             if abs(dy) > abs(dx) {
-                abandoned = true
-                return
+                if dy >= 0 {
+                    abandoned = true
+                    return
+                }
+                axis = .up
+            } else {
+                axis = .side
             }
             swiping = true
             state = .began
-            onMove(dx)
+            onMove(translation(dx: dx, dy: dy))
             return
         }
         guard swiping else { return }
         state = .changed
-        onMove(dx)
+        onMove(translation(dx: dx, dy: dy))
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -574,7 +519,9 @@ private final class VoiceReplyTouchRecognizer: UIGestureRecognizer {
         if swiping {
             if !delivered {
                 delivered = true
-                onFinish(point.x - origin.x, velocityX, spring)
+                let dx = point.x - origin.x
+                let dy = point.y - origin.y
+                onFinish(translation(dx: dx, dy: dy), velocity(), spring)
             }
             state = spring ? .cancelled : .ended
         } else if !abandoned {
@@ -593,11 +540,29 @@ private final class VoiceReplyTouchRecognizer: UIGestureRecognizer {
     }
 
     private func clear() {
-        let wasTracking = tracking
         tracking = false
         swiping = false
         abandoned = false
-        if wasTracking { onHold?(false) }
+        axis = .side
+    }
+
+    /// Sideways motion stays on x. An upward push stays on y.
+    private func translation(dx: CGFloat, dy: CGFloat) -> CGSize {
+        switch axis {
+        case .side:
+            return CGSize(width: dx, height: 0)
+        case .up:
+            return CGSize(width: 0, height: dy)
+        }
+    }
+
+    private func velocity() -> CGSize {
+        switch axis {
+        case .side:
+            return CGSize(width: velocityX, height: 0)
+        case .up:
+            return CGSize(width: 0, height: velocityY)
+        }
     }
 
     private static func location(_ touch: UITouch) -> CGPoint {
@@ -627,19 +592,19 @@ private final class VoiceReplyTouchRecognizer: UIGestureRecognizer {
 }
 
 private struct VoicePreviewHost: View {
-    @StateObject private var session = VoiceSession(micEnabled: true)
+    @StateObject private var session = VoiceSession(micEnabled: true, connected: true)
 
     var body: some View {
         VoiceStage(session: session)
     }
 }
 
-/// Tap the orb to switch the still gray dots and the moving colored ones.
+/// Tap the orb to switch the still gray blend and the moving colored wave.
 /// No mic. A sample card shows the glass reply while the dots are gray.
 private struct VoiceStateBrowser: View {
     var prefersPadLayout: Bool? = nil
 
-    @StateObject private var session = VoiceSession(micEnabled: true)
+    @StateObject private var session = VoiceSession(micEnabled: true, connected: true)
     @State private var recording = false
 
     private var sample: VoiceReply {

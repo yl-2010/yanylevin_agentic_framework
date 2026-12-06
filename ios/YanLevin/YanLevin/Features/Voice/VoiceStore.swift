@@ -20,8 +20,8 @@ extension VoiceReply: Decodable {
     }
 }
 
-/// Push-to-talk client. Posts one finished recording, polls reply cards, and
-/// plays a reply file with the same bearer as `POST api/home/agent/message`.
+/// Push-to-talk client. Posts one finished recording and polls the desk.
+/// The wav goes into Caches before the card appears. A tap plays that file.
 /// The phone does not stream frames and does not speak with the system voice.
 @MainActor
 final class VoiceStore {
@@ -35,7 +35,12 @@ final class VoiceStore {
     private var foreground = true
     private var dismissed = Set<String>()
     private var playGeneration = 0
+    private var cacheGeneration = 0
     private var pollTask: Task<Void, Never>?
+    private var deskStatus: String?
+    private var latestReplies: [VoiceReply] = []
+    private var localFiles: [String: URL] = [:]
+    private var downloading = Set<String>()
 
     var hasToken: Bool {
         guard let token else { return false }
@@ -48,7 +53,11 @@ final class VoiceStore {
         self.surface = surface
         self.device = device
         let trimmed = token?.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.token = (trimmed?.isEmpty == false) ? trimmed : nil
+        let next = (trimmed?.isEmpty == false) ? trimmed : nil
+        if next != self.token {
+            self.token = next
+            clearCachedAudio()
+        }
         if self.token == nil {
             pollTask?.cancel()
             pollTask = nil
@@ -72,8 +81,12 @@ final class VoiceStore {
     func upload(file: URL) {
         let token = self.token
         let device = self.device.rawValue
+        let surface = self.surface
         Task { [weak self] in
-            defer { try? FileManager.default.removeItem(at: file) }
+            defer {
+                try? FileManager.default.removeItem(at: file)
+                surface?.noteUploadSettled()
+            }
             guard let self, let token, !token.isEmpty else { return }
             do {
                 let (body, contentType) = try Self.multipart(file: file, device: device)
@@ -84,7 +97,7 @@ final class VoiceStore {
                     bearer: token
                 )
             } catch {
-                // The orb is already gray. The next poll picks up a reply if the Mac took the file.
+                // The next poll picks up a reply if the Mac took the file.
             }
             await self.pollOnce()
         }
@@ -95,6 +108,7 @@ final class VoiceStore {
         let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         dismissed.insert(trimmed)
+        forgetFile(trimmed)
         if playingReply == trimmed {
             stopPlayback()
         }
@@ -102,39 +116,43 @@ final class VoiceStore {
         Task { await self.postDismiss(trimmed, token: token) }
     }
 
-    /// Tap on a card. Refuses while the orb is recording. The haptic is the
-    /// speaker's, when the file actually starts.
+    /// Tap on a card. Plays the wav already in Caches. Refuses while the orb
+    /// is recording. The haptic is the speaker's, when that file starts.
     func play(_ reply: VoiceReply) {
         guard surface?.recording == false else { return }
-        let audioUrl = reply.audioUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !audioUrl.isEmpty, let token, !token.isEmpty else { return }
+        guard let url = localFiles[reply.id] else { return }
         playGeneration += 1
         let generation = playGeneration
         let id = reply.id
         Task { [weak self] in
             guard let self else { return }
+            let data: Data
             do {
-                let (data, http) = try await self.loadAudio(audioUrl, token: token)
-                guard generation == self.playGeneration else { return }
-                guard self.surface?.recording == false else { return }
-                guard (200..<300).contains(http.statusCode), !data.isEmpty else { return }
-                let rate = Double(http.value(forHTTPHeaderField: "X-Sample-Rate") ?? "") ?? 0
-                let mime = http.value(forHTTPHeaderField: "Content-Type")
-                let started = await VoiceCapture.shared.speaker.playReply(
-                    data: data,
-                    mime: mime,
-                    sampleRate: rate > 0 ? rate : nil
-                )
-                guard generation == self.playGeneration else {
-                    if started { VoiceCapture.shared.speaker.stopReply() }
-                    return
-                }
-                if started {
-                    self.playingReply = id
-                    self.surface?.notePlayback(id)
-                }
+                data = try Data(contentsOf: url)
             } catch {
+                self.forgetFile(id)
+                self.publishDesk()
                 return
+            }
+            guard generation == self.playGeneration else { return }
+            guard self.surface?.recording == false else { return }
+            guard data.starts(with: Data("RIFF".utf8)) else {
+                self.forgetFile(id)
+                self.publishDesk()
+                return
+            }
+            let started = await VoiceCapture.shared.speaker.playReply(
+                data: data,
+                mime: "audio/wav",
+                sampleRate: Self.wavSampleRate(data)
+            )
+            guard generation == self.playGeneration else {
+                if started { VoiceCapture.shared.speaker.stopReply() }
+                return
+            }
+            if started {
+                self.playingReply = id
+                self.surface?.notePlayback(id)
             }
         }
     }
@@ -186,13 +204,115 @@ final class VoiceStore {
                 "api/home/agent/voice/state",
                 bearer: token
             )
-            let rows = (state.replies ?? []).filter { reply in
+            guard !Task.isCancelled, self.token == token else { return }
+            deskStatus = state.status
+            latestReplies = (state.replies ?? []).filter { reply in
                 !reply.id.isEmpty && !dismissed.contains(reply.id)
             }
-            surface?.applyDesk(status: state.status, replies: rows)
+            pruneCache(keeping: Set(latestReplies.map(\.id)))
+            publishDesk()
+            for reply in latestReplies where localFiles[reply.id] == nil {
+                startDownload(reply)
+            }
         } catch {
             return
         }
+    }
+
+    /// Hands the session only replies whose wav is already in Caches.
+    private func publishDesk() {
+        let ready = latestReplies.filter { localFiles[$0.id] != nil }
+        surface?.applyDesk(status: deskStatus, replies: ready)
+    }
+
+    private func startDownload(_ reply: VoiceReply) {
+        let id = reply.id
+        guard !dismissed.contains(id), localFiles[id] == nil, downloading.insert(id).inserted else { return }
+        let audioUrl = reply.audioUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !audioUrl.isEmpty, let token, !token.isEmpty else {
+            downloading.remove(id)
+            return
+        }
+        let generation = cacheGeneration
+        Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.cacheGeneration == generation {
+                    self.downloading.remove(id)
+                }
+            }
+            do {
+                let (data, http) = try await self.loadAudio(audioUrl, token: token)
+                guard self.cacheGeneration == generation, self.token == token else { return }
+                guard !self.dismissed.contains(id) else { return }
+                guard self.latestReplies.contains(where: { $0.id == id }) else { return }
+                guard (200..<300).contains(http.statusCode), data.starts(with: Data("RIFF".utf8)) else {
+                    return
+                }
+                let url = try self.writeReplyFile(id: id, data: data)
+                guard self.cacheGeneration == generation, !self.dismissed.contains(id) else {
+                    try? FileManager.default.removeItem(at: url)
+                    return
+                }
+                self.localFiles[id] = url
+                self.publishDesk()
+            } catch {
+                return
+            }
+        }
+    }
+
+    private func writeReplyFile(id: String, data: Data) throws -> URL {
+        let name = id.filter { $0.isLetter || $0.isNumber || $0 == "-" }
+        guard !name.isEmpty else { throw APIError.offline("Bad reply") }
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("yl-voice-replies", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("\(name).wav")
+        try data.write(to: url, options: .atomic)
+        let stored = try Data(contentsOf: url)
+        guard stored == data, stored.starts(with: Data("RIFF".utf8)) else {
+            try? FileManager.default.removeItem(at: url)
+            throw APIError.decoding
+        }
+        return url
+    }
+
+    private func forgetFile(_ id: String) {
+        guard let url = localFiles.removeValue(forKey: id) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    private func pruneCache(keeping ids: Set<String>) {
+        for id in Array(localFiles.keys) where !ids.contains(id) {
+            forgetFile(id)
+        }
+    }
+
+    private func clearCachedAudio() {
+        let wipeDesk = deskStatus != nil || !latestReplies.isEmpty || !localFiles.isEmpty
+        cacheGeneration += 1
+        downloading.removeAll()
+        latestReplies = []
+        deskStatus = nil
+        for id in Array(localFiles.keys) {
+            forgetFile(id)
+        }
+        if wipeDesk {
+            publishDesk()
+        }
+    }
+
+    /// Sample rate from a PCM wav header. Dan's files are 24 kHz.
+    private static func wavSampleRate(_ data: Data) -> Double? {
+        guard data.count >= 28 else { return nil }
+        let bytes = [UInt8](data.subdata(in: 24..<28))
+        let rate = UInt32(bytes[0])
+            | (UInt32(bytes[1]) << 8)
+            | (UInt32(bytes[2]) << 16)
+            | (UInt32(bytes[3]) << 24)
+        guard rate > 0 else { return nil }
+        return Double(rate)
     }
 
     private func postDismiss(_ id: String, token: String) async {

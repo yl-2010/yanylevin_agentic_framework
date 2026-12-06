@@ -241,6 +241,47 @@ export function packetRules(path = PACKET_RULES_PATH) {
 /**
  * @param {{ date: string, planFile: string, contextFile: string, rules?: string }} o
  */
+/**
+ * Spoken script and outline for the morning video. Opus writes this. The video agent does not.
+ * @param {{ date: string, packet: string, yesterdayPacket: string, yesterdayGrade: string, yesterdayPages: string, yesterdayInk: string }} o
+ */
+export function buildVideoPlanPrompt(o) {
+  return `You write the spoken script and the outline for Yan's AP study video on ${o.date}. You do not make the video, the pictures, or the voice.
+
+Read ${o.packet}. Teach its Learn section. Do not read the PDF aloud. Read ${o.yesterdayPacket} and ${o.yesterdayGrade}. Part 1 is a full review of that packet, including the grade. The page pictures are in ${o.yesterdayPages}. His writing is in ${o.yesterdayInk}.
+
+Write video-plan.json in this folder and nothing else. Schema:
+
+{
+  "script": [
+    { "id": "open", "say": "one sentence a person would say", "pauseAfter": 0.4 }
+  ],
+  "outline": [
+    { "id": "open", "kind": "card", "title": "What to expect", "lines": ["Yesterday", "Today"], "visual": "" }
+  ]
+}
+
+script is the words he hears, in order. outline is what is on screen for that same id.
+
+How it should sound:
+- You are talking to Yan. Short sentences. A person at the table, not a worksheet.
+- "Now on the fur, you circled B, and that was the point." Not "Question 1. One out of one."
+- Do not read a run of decimals. Say the number the way you would say it out loud, once, then say what it means. "Forty newtons is under the friction, about sixty, so the crate stays put." Not "40 is less than 58.8 because 12 times 9.8 times 0.5 equals 58.8."
+- A spoken line contains no two decimal numerals. Write numbers as words.
+- pauseAfter is seconds of silence after that line, only where a person would actually stop. After a score, before the correction. Between subjects. Between the review and the lesson. Use 0 when the next line should follow.
+- No em dashes. Straight quotes. No "welcome to today's lesson." Do not explain what the video is.
+- Read /Users/you/.cursor/skills/unslop/SKILL.md and follow it.
+
+Outline kinds are card, review, model, photo, hold.
+- card: real text. title and lines. One card opens the video and lists what to expect. One card sits between the review and the lesson. One card sits between each subject. The voice on a card is still a person talking. "History next" is the shape, not a line to copy.
+- review: name the page png and the ink png. The frame shows that page with his writing. visual says what graphic explains the solution, on top of the page, not instead of it.
+- model: math and physics. A graphic model. When an equation is worked, lines lists each step. No stock photo.
+- photo: only a real person or a real place, such as history. visual names who or where. The photo is not full screen. The words stay on screen beside it.
+- hold: the same frame, while the voice pauses.
+
+Every outline id matches a script id. Do not add a beat the voice does not say.`;
+}
+
 export function buildWritePrompt(o) {
   const rules = o.rules ?? packetRules();
   return `You write Yan's daily AP study packet for ${o.date}. He prints nothing. The PDF goes on a Write page and he writes on it with a stylus, so every answer needs blank space on the page. Do not plan ruled lines.

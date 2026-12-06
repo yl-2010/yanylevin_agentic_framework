@@ -7,6 +7,7 @@ import {
   drainSseBuffer,
   startAgentWorkerBridge,
 } from "./agent-worker-client.js";
+import { wavFromPcm } from "./voice-agent.js";
 
 /** Fake worker: sessions live here, like personal-agent.js does in the real one. */
 function fakeWorker() {
@@ -88,6 +89,41 @@ describe("agent worker rpc", () => {
 
   it("rejects methods outside the allowlist", async () => {
     await assert.rejects(callAgentWorker("disposeSession", []), /not allowed/);
+  });
+
+  it("returns the 24 kHz voice wav as bytes the audio route can send", async () => {
+    const pcm = Buffer.alloc(480);
+    for (let i = 0; i < pcm.length; i += 2) {
+      pcm.writeInt16LE((i * 17) % 2000 - 1000, i);
+    }
+    const wav = wavFromPcm(pcm, 24000);
+    const { server } = createAgentWorkerServer({
+      handlers: {
+        voiceAudio: async () => ({
+          ok: true,
+          mime: "audio/wav",
+          sampleRate: 24000,
+          bytes: wav,
+        }),
+      },
+      onNotify: () => () => {},
+    });
+    const baseUrl = await listen(server);
+    try {
+      const result = await callAgentWorker("voiceAudio", ["yan@x.com", "reply-1"], {
+        baseUrl,
+        fetchImpl: fetch,
+      });
+      assert.equal(Buffer.isBuffer(result.bytes), true);
+      assert.equal(result.bytes.equals(wav), true);
+      assert.equal(result.bytes.readUInt32LE(24), 24000);
+      assert.equal(result.sampleRate, 24000);
+      assert.equal(result.mime, "audio/wav");
+      // Same check as sendVoiceAudio. A JSON Buffer shell has no length and 404s.
+      assert.ok(result.bytes.length > 44);
+    } finally {
+      server.close();
+    }
   });
 });
 

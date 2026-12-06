@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -38,7 +39,7 @@ import {
   packetRules,
   parseJsonLoose,
 } from "./ap-study-agents.js";
-import { SCHOOL_CLASSES, apStudyBriefingCapsule, buildStudyTodo, captureSyllabi, fallbackAlign, insertApStudyCapsule, looksLikeTest, mergeStudyTodo, runDay, shouldRecoverMissed, shortDate, statusPageUrl, withStudyVideo } from "./ap-study.js";
+import { SCHOOL_CLASSES, apStudyBriefingCapsule, buildStudyTodo, captureSyllabi, fallbackAlign, insertApStudyCapsule, looksLikeTest, mergeStudyTodo, runDay, shouldRecoverMissed, shortDate, statusPageUrl, videoPlanOk, withStudyVideo } from "./ap-study.js";
 import { installShellCwdGuard, shouldStartApStudyVideo } from "./ap-study-video.js";
 import { fittedMarkBox, mapWriteStrokes, markToText, packetSection, studyNotebook, writeMonthSectionName } from "./ap-study-write.js";
 import * as studyOnenote from "./ap-study-onenote.js";
@@ -679,15 +680,36 @@ describe("morning video", () => {
     assert.doesNotMatch(src, /Final Cut/);
     assert.match(src, /palette\.mjs/);
     assert.match(src, /bm_daniel|AP_STUDY_VIDEO_VOICE_ID/);
-    assert.match(src, /unslop/);
-    assert.match(src, /Now on question four, you got zero out of one/);
+    assert.match(src, /video-plan\.json|p\.plan/);
+    assert.match(src, /draw_text/);
+    assert.match(src, /encode_clip/);
+    assert.match(src, /ap_study_video_speak\.py/);
+    assert.match(src, /Do not rewrite them/);
     assert.match(src, /Never a full-screen stock image/);
     assert.match(src, /title card/i);
     assert.match(src, /show each step/);
-    assert.match(src, /short silences/);
     assert.match(src, /parallel local subagents/);
     assert.match(src, /earlierYoutubeUrls/);
     assert.match(src, /linkUploadedVideo/);
+  });
+
+  it("rejects a spoken line that reads out two decimals", () => {
+    const ok = {
+      script: [{ id: "a", say: "Forty newtons is under the friction, so the crate stays put.", pauseAfter: 0.4 }],
+      outline: [{ id: "a", kind: "model", title: "", lines: [] }],
+    };
+    assert.equal(videoPlanOk(ok), true);
+    assert.equal(videoPlanOk({
+      script: [{ id: "a", say: "12.5 times 9.8 is 122.5 and then 0.5." }],
+      outline: [{ id: "a", kind: "model" }],
+    }), false);
+    assert.equal(videoPlanOk({ script: [], outline: [{ id: "a", kind: "card" }] }), false);
+  });
+
+  it("draws the period on the baseline", () => {
+    const py = fileURLToPath(new URL("./ap_study_video_draw.py", import.meta.url));
+    const out = execFileSync("python3", [py, "check"], { encoding: "utf8" });
+    assert.match(out, /ok/);
   });
 
   it("puts the video under the day's todo and replaces an older one", () => {

@@ -122,6 +122,7 @@ async function studyPaths(date, opts = {}) {
     work,
     keep: join(day, "keep-video-files"),
     packet: join(day, "packet.json"),
+    plan: join(day, "video-plan.json"),
     yesterday: previousDate(date),
     previousUrls,
   };
@@ -155,7 +156,7 @@ async function uploadAlreadyDone(videoJson, date) {
 }
 
 /**
- * @param {{ date: string, root: string, voiceId: string, yesterday: string, packet: string, playlist: string, videoJson: string, work: string, keep: string, previousUrls: string[] }} p
+ * @param {{ date: string, root: string, voiceId: string, yesterday: string, packet: string, plan: string, playlist: string, videoJson: string, work: string, keep: string, previousUrls: string[] }} p
  */
 function buildVideoPrompt(p) {
   const yday = p.yesterday ? join(p.root, "days", p.yesterday) : "";
@@ -163,15 +164,14 @@ function buildVideoPrompt(p) {
   const yGrade = yday ? join(yday, "grade.json") : "yesterday's grade.json";
   const lines = [
     `You are the AP study video agent for ${p.date}. You are running on this Mac, the same way the 04:00 job starts you. Stay here. Do not start a cloud agent.`,
-    `Before you write the script, the pictures, or the voice in this thread, fan out parallel local subagents. One for the script, one for the pictures, one for the voice. Grok 4.7 high, or another first-party Cursor model. Not fast. Not Claude, not Opus, not any third-party model. Not a cloud agent. Subagents that render, assemble, or upload stay on this Mac. Do not do those three jobs yourself in this one thread.`,
-    `Opus already made today's PDF and graded yesterday. Do not redo the packet or the red notes. Do not explain what this video is, or why it exists. The first frame is the contents card. Then the review.`,
-    `The video has two parts and nothing else. Part 1 reviews yesterday's packet completely, including the grading in ${yGrade}. The packet is ${yPacket}. The printed pages are ${yday}/pages/page-1.png and the rest, plus work.pdf. His writing is ${yday}/ink/ink-page-1.png and the rest. Show the problem as that page with his writing on it. Part 2 teaches the Learn section of today's packet. That is the learn cards in ${p.packet}. Teach them. Do not read the PDF aloud.`,
-    `Title cards stay, and they are real text. Open with one that is a table of contents of what to expect. Put one between the review and the lesson, and one between each subject. The pictures sit with those cards. They do not replace the words. The voice stays a person talking. "Now let's pivot to history" is the shape of a turn, not a line to copy.`,
-    `Speech. Talk to Yan, out loud. Write lines a person would say. "Now on question four, you got zero out of one." Not "Question four. Zero out of one." No labels. No score stubs. Read /Users/you/.cursor/skills/unslop/SKILL.md and follow it. Do not re-explain the video, the packet, or the channel. Cut anything that is not the review or the lesson. Leave a pause where a person would pause. After a score, before the correction. Between subjects. Between the review and the lesson. Render those as short silences. Not one pace from the first word to the last.`,
+    `Opus already wrote the spoken script and the outline in ${p.plan}. Read that file. Say the script lines, in order. Do not rewrite them. Follow the outline for what is on screen. Do not redo the packet or the red notes.`,
+    `Before you make the pictures or the voice in this thread, fan out parallel local subagents. One for the pictures, one for the voice. Grok 4.7 high, or another first-party Cursor model. Not fast. Not Claude, not Opus, not any third-party model. Not a cloud agent. Subagents that render, assemble, or upload stay on this Mac. Do not do those jobs yourself in this one thread. Do not start a subagent to rewrite the script.`,
+    `The video has two parts and nothing else. Part 1 reviews yesterday, including the grade in ${yGrade}. The packet is ${yPacket}. The printed pages are ${yday}/pages. His writing is ${yday}/ink. Show the problem as that page with his writing on it. Part 2 teaches the Learn section of today's packet, ${p.packet}. Teach it. Do not read the PDF aloud. Do not explain what this video is.`,
+    `Text. Every word on screen goes through draw_text or text_block in server/ap_study_video_draw.py. One string, one call, one baseline. Do not draw one character at a time. Do not line letters up by their tops. The last cut did that, and the periods sat up at the cap height and looked like apostrophes. A rule goes under the text box, with a gap, and never through the letters. Orange type uses that module too, so the stroke survives the encode.`,
+    `Pictures. Title cards and the words stay. Pictures sit with them. They do not replace the words. When you review a problem, show the page with his writing, and draw the solution on top of that. Stock photos and real photos are for a real person or a real place, such as history, where a drawn person is worse than a picture of that person. You draw the rest. Never a full-screen stock image. Math and physics never use a stock image. Those are a graphic model on the screen. When an equation is being worked, show the equation, and show each step.`,
     `Colors. Read brand/palette.mjs in this repo, including ACTIVE_THEME and the personal brand after the theme merge. Use personal colors only. Not agent, not JYPE, not debate. Do not invent a palette. As of the last read, ACTIVE_THEME is fall and the personal accent is #d9620b in light and #f28c38 in dark. Read the file. It wins if those values moved.`,
-    `Pictures. When you review one of yesterday's problems, show that page with his writing on it. On top of that, draw what explains the solution. Stock photos and real photos are for a real person or a real place, such as history, where a drawn person is worse than a picture of that person. You draw the rest. Never a full-screen stock image. Math and physics never use a stock image. Those are a graphic model on the screen. When an equation is being worked, show the equation, and show each step.`,
-    `Voice. The id is ${p.voiceId}, exported as AP_STUDY_VIDEO_VOICE_ID from server/ap-study-video-voice.js. That file is the only place to change the speaker. Kokoro 82M, British, lang_code b. Weights at ~/Library/Application Support/yanylevin/voice-models/kokoro/kokoro-v1_0.pth and voices/${p.voiceId}.pt. Interpreter: ~/Library/Application Support/yanylevin/voice-speech-venv/bin/python. from kokoro import KPipeline. KPipeline(lang_code="b"), then pipeline(text, voice="${p.voiceId}"). Use that same id on every line. Do not use Orpheus. Orpheus skipped words and the accent changed between clips. After you render, spot-check several lines against the script. If a word is missing, render that line again.`,
-    `Assemble the picture and the voice yourself. ffmpeg is at /opt/homebrew/bin/ffmpeg. Do not open a video editor. Do not drive one with computer use.`,
+    `Voice. Render every spoken line with server/ap_study_video_speak.py. It reads AP_STUDY_VIDEO_VOICE_ID from server/ap-study-video-voice.js and refuses any other voice. Right now that id is ${p.voiceId}. Do not load a second speaker. Do not call Kokoro yourself. The interpreter is ~/Library/Application Support/yanylevin/voice-speech-venv/bin/python. After you render, spot-check several lines against the script. If a word is missing, render that line again with the same script.`,
+    `Assemble with encode_clip and concat_clips in server/ap_study_video_draw.py. Do not write your own ffmpeg line. Do not open a video editor. Do not drive one with computer use. ffmpeg is at /opt/homebrew/bin/ffmpeg.`,
     `The data root is ${p.root}. Today's folder is ${join(p.root, "days", p.date)}.`,
     `The playlist id is in ${p.playlist}. Reuse it. Do not create a second playlist.`,
     `Upload with computer use as an unlisted video on Yan's YouTube channel @yanylevin, into that playlist. Read .cursor/skills/personal-browser/SKILL.md before any browser. Logged-in pages start in Ardia. Do not use the IDE browser. Do not print or type passwords. On 2FA, wait about 30 seconds for a phone tap, otherwise use SMS or email. Never trigger password recovery.`,
@@ -204,6 +204,17 @@ async function launch(date, opts = {}) {
       await linkUploadedVideo(date, paths.videoJson);
       return { ok: true, skipped: true };
     }
+    const { videoPlanOk } = await import("./ap-study.js");
+    let plan = null;
+    try {
+      plan = JSON.parse(await readFile(paths.plan, "utf8"));
+    } catch {
+      plan = null;
+    }
+    if (!videoPlanOk(plan)) {
+      console.error(`[ap-study-video] ${date} missing a usable video-plan.json`);
+      return { ok: false, date, error: "missing video plan" };
+    }
     sdk = await import("./cursor-sdk-auth.js");
     sdk.beginScheduledCursorWork();
     held = true;
@@ -220,6 +231,7 @@ async function launch(date, opts = {}) {
         voiceId: AP_STUDY_VIDEO_VOICE_ID,
         yesterday: paths.yesterday,
         packet: paths.packet,
+        plan: paths.plan,
         playlist: paths.playlist,
         videoJson: paths.videoJson,
         work: paths.work,

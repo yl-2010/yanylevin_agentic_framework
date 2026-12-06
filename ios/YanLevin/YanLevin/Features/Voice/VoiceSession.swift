@@ -11,8 +11,8 @@ enum VoiceDeviceKind: String, Equatable {
     }
 }
 
-/// Push-to-talk. The dots are gray and still until a tap starts a file.
-/// The second tap stops the file and posts it. A reply card plays the Mac
+/// Push-to-talk. Idle is the gray still rubik and wave blend until a tap
+/// opens the mic. The second tap sends the file. A reply card plays the Mac
 /// file only while the mic is closed.
 @MainActor
 final class VoiceSession: ObservableObject {
@@ -45,16 +45,23 @@ final class VoiceSession: ObservableObject {
     @Published private(set) var playingReplyID: String?
     /// The voice desk is still inside the orchestrator or a subagent.
     @Published private(set) var agentRunning = false
+    /// First voice state poll has landed. Until then the orb is the web.
+    @Published private(set) var serverReached = false
+    /// The recording file is still posting.
+    @Published private(set) var sending = false
 
-    /// The second tap asked to post the file `goDormant` just closed.
+    /// The second tap asked to post the file capture just closed.
     private var postNextFile = false
+    /// True from the send tap until that post and its follow-up poll finish.
+    private var uploadOutstanding = false
     /// State browser. Capture must not pull the preview orb back to idle.
     private var previewing = false
     private var capturePull: AnyCancellable?
 
-    init(micEnabled: Bool = false, thisDevice: VoiceDeviceKind = .current) {
+    init(micEnabled: Bool = false, thisDevice: VoiceDeviceKind = .current, connected: Bool = false) {
         self.micEnabled = micEnabled
         self.thisDevice = thisDevice
+        self.serverReached = connected
         VoiceCapture.shared.speaker.onReplyFinished = { [weak self] in
             guard let self, self.playingReplyID != nil else { return }
             self.playingReplyID = nil
@@ -69,9 +76,11 @@ final class VoiceSession: ObservableObject {
     /// The orb is the control when this device may record.
     var orbIsControl: Bool { micEnabled }
 
-    /// Listening is the open mic. Speaking is the Mac file actually playing.
-    /// Working is the desk while the mic is closed. Otherwise the dots sit still.
+    /// Connecting is the web until the first poll. Idle is the rubik and wave
+    /// blend, still and gray. Listening is the wave. Working is rubik while
+    /// the file posts or the desk is in a turn. Speaking is the braid.
     enum OrbPhase: Equatable {
+        case connecting
         case idle
         case listening
         case working
@@ -81,24 +90,9 @@ final class VoiceSession: ObservableObject {
     var orbPhase: OrbPhase {
         if recording { return .listening }
         if playingReplyID != nil { return .speaking }
-        if agentRunning { return .working }
+        if sending || agentRunning { return .working }
+        if !serverReached { return .connecting }
         return .idle
-    }
-
-    /// Colored for the open mic and for playback. Gray the rest of the time.
-    var orbTinted: Bool {
-        switch orbPhase {
-        case .listening, .speaking: return true
-        case .idle, .working: return false
-        }
-    }
-
-    /// Still while idle and while the file plays. Moving while listening or while the desk runs.
-    var orbMoving: Bool {
-        switch orbPhase {
-        case .listening, .working: return true
-        case .idle, .speaking: return false
-        }
     }
 
     var orbAccessibilityLabel: String {
@@ -146,10 +140,19 @@ final class VoiceSession: ObservableObject {
     }
 
     /// Poll. `busy` means the orchestrator or a subagent is still in the turn.
+    /// `replies` are the cards whose wav is already in Caches.
     func applyDesk(status: String?, replies next: [VoiceReply]) {
+        if !serverReached { serverReached = true }
         let running = status == "busy"
         if agentRunning != running { agentRunning = running }
+        if !running && !uploadOutstanding && sending { sending = false }
         showReplies(next)
+    }
+
+    /// The recording post finished, including the poll that followed it.
+    func noteUploadSettled() {
+        uploadOutstanding = false
+        if !agentRunning && sending { sending = false }
     }
 
     func showReplies(_ next: [VoiceReply]) {
@@ -172,6 +175,11 @@ final class VoiceSession: ObservableObject {
     /// Preview. Sets the orb and the cards without opening the mic.
     func preview(recording: Bool, replies: [VoiceReply]) {
         previewing = true
+        serverReached = true
+        uploadOutstanding = false
+        sending = false
+        agentRunning = false
+        playingReplyID = nil
         self.recording = recording
         self.replies = replies
     }
@@ -184,7 +192,7 @@ final class VoiceSession: ObservableObject {
         recording = capture.wantsMic || capture.isListening
     }
 
-    /// `goDormant` publishes the WAV before it returns. One consume, then the post.
+    /// Capture publishes the file before it returns. One consume, then the post.
     private func sendRecording() {
         postNextFile = true
         VoiceCapture.shared.goDormant()
@@ -194,6 +202,8 @@ final class VoiceSession: ObservableObject {
             return
         }
         postNextFile = false
+        uploadOutstanding = true
+        sending = true
         VoiceStore.shared.upload(file: file)
     }
 

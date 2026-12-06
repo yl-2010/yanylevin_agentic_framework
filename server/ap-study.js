@@ -50,6 +50,7 @@ import {
   buildAlignPrompt,
   buildGradePrompt,
   buildRevisePrompt,
+  buildVideoPlanPrompt,
   buildWritePrompt,
   checkPacketAgainstPlan,
   lintPacket,
@@ -1093,6 +1094,66 @@ export async function statusReport(date = todayKey()) {
   };
 }
 
+/**
+ * A spoken line may not carry two decimals. That is the monotone number run.
+ * @param {any} plan
+ */
+export function videoPlanOk(plan) {
+  if (!plan || !Array.isArray(plan.script) || !plan.script.length) return false;
+  if (!Array.isArray(plan.outline) || !plan.outline.length) return false;
+  const ids = new Set();
+  for (const line of plan.script) {
+    const say = String(line?.say || "").trim();
+    if (!line?.id || !say) return false;
+    if (say.includes("\u2014")) return false;
+    const decimals = say.match(/\d+\.\d+/g);
+    if (decimals && decimals.length >= 2) return false;
+    ids.add(String(line.id));
+  }
+  for (const beat of plan.outline) {
+    if (!beat?.id || !beat?.kind) return false;
+    if (!ids.has(String(beat.id))) return false;
+  }
+  return true;
+}
+
+/**
+ * Opus writes the script and the outline. The video agent speaks this file.
+ * @param {string} date
+ * @param {{ force?: boolean }} [opts]
+ */
+export async function writeVideoPlan(date, opts = {}) {
+  const S = await loadState();
+  const dayDir = join(S.P.days, date);
+  const path = join(dayDir, "video-plan.json");
+  if (!opts.force) {
+    const prev = await readJson(path);
+    if (videoPlanOk(prev)) return { ok: true, skipped: true, path };
+  }
+  const yesterday = addDays(date, -1);
+  const yday = join(S.P.days, yesterday);
+  const { raw } = await runJsonAgent({
+    prefix: `ap-study video plan ${date}`,
+    cwd: dayDir,
+    prompt: buildVideoPlanPrompt({
+      date,
+      packet: join(dayDir, "packet.json"),
+      yesterdayPacket: join(yday, "packet.json"),
+      yesterdayGrade: join(yday, "grade.json"),
+      yesterdayPages: join(yday, "pages"),
+      yesterdayInk: join(yday, "ink"),
+    }),
+    outFile: "video-plan.json",
+  });
+  if (!videoPlanOk(raw)) {
+    const err = new Error(`ap-study video plan ${date}: script or outline is not usable`);
+    err.transient = false;
+    throw err;
+  }
+  await writeJson(path, raw);
+  return { ok: true, path, lines: raw.script.length };
+}
+
 // ---------------------------------------------------------------- scheduler
 
 /** @type {ReturnType<typeof setTimeout>|null} */
@@ -1141,7 +1202,11 @@ async function runScheduled() {
   }
   try {
     const { shouldStartApStudyVideo, startApStudyVideoAgent } = await import("./ap-study-video.js");
-    if (shouldStartApStudyVideo(last)) startApStudyVideoAgent(last.date);
+    if (shouldStartApStudyVideo(last)) {
+      const plan = await writeVideoPlan(last.date);
+      if (plan?.ok) startApStudyVideoAgent(last.date);
+      else console.error(`[ap-study] ${last.date} video skipped, no plan`);
+    }
   } catch (err) {
     console.error("[ap-study] video start failed", err instanceof Error ? err.message : err);
   }
@@ -1289,6 +1354,7 @@ const USAGE = `node server/ap-study.js <command> [--date YYYY-MM-DD] [--force]
   grade       read Write ink, grade, update model, type red notes beside his work (--no-marks skips them)
   mark        type the red notes from grade.json; --note q3-b="1/2 | comment" adds or replaces one box
   run         nightly job for a date (default today)
+  video-plan  Opus writes the spoken script and the outline (--force rewrites them)
   video       same video agent the 04:00 job starts (--force makes another cut)
   pace        write the Sunday pace check for the agents. Not a notebook page
   adopt       link imported pages to the old todos and drop Write-app test ink
@@ -1320,6 +1386,8 @@ export async function runCli(argv) {
       return markDay(date, a.notes);
     case "run":
       return runDay({ date, force: a.force });
+    case "video-plan":
+      return writeVideoPlan(date, { force: a.force });
     case "video": {
       const { runApStudyVideo } = await import("./ap-study-video.js");
       return runApStudyVideo(date, { force: a.force });
