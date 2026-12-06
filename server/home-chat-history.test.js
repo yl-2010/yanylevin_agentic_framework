@@ -41,6 +41,7 @@ import {
   SUBAGENT_TITLE_PREFIX,
   ORCHESTRATOR_GROK_MARK,
   orchestratorListTitle,
+  orchestratorTitleOrigin,
   withRoleTitlePrefix,
   withVoiceTitlePrefix,
   VOICE_TITLE_PREFIX,
@@ -1379,6 +1380,47 @@ describe("titles", () => {
     assert.ok(grokLong.endsWith(" (iMessage)"));
     assert.ok(grokLong.slice("Orchestrator: ".length).length <= 40);
     assert.equal(sanitizeChatTitle(grokLong), grokLong);
+  });
+
+  it("replaces a DM phone number with a person label", () => {
+    const phone = {
+      chat: "+15555550100",
+      chatId: "+15555550100",
+      to: "+15555550100",
+      handle: "+15555550100",
+      chatGuid: "any;-;+15555550100",
+    };
+    const titled = orchestratorTitleOrigin("imessage", phone, "Alex");
+    assert.equal(titled.chat, "+15555550100");
+    assert.equal(titled.to, "+15555550100");
+    assert.equal(titled.titleName, "Alex");
+    assert.equal(
+      orchestratorListTitle("imessage", titled),
+      "Orchestrator: Alex (iMessage)"
+    );
+    assert.equal(
+      orchestratorListTitle(
+        "imessage",
+        orchestratorTitleOrigin("imessage", phone, "Some Oracle"),
+        "agentg"
+      ),
+      "Orchestrator: [grok] Some Oracle (iMessage)"
+    );
+    assert.equal(orchestratorTitleOrigin("imessage", phone, ""), phone);
+    assert.equal(
+      orchestratorListTitle("imessage", phone),
+      "Orchestrator: +15555550100 (iMessage)"
+    );
+    const group = { chat: "+15555550100", chatGuid: "any;+;chat1" };
+    assert.equal(orchestratorTitleOrigin("imessage", group, "Alex"), group);
+    const named = { chat: "Nikita", chatGuid: "any;-;+12065550100" };
+    assert.equal(orchestratorTitleOrigin("imessage", named, "Nikita"), named);
+    const teams = {
+      chat: "Alex Rivera",
+      chatId:
+        "19:1a7f4ac6-5273-47eb-8101-1a26d6d3a236_4e03777e-4fc0-4313-bbd4-158aff3fbcee@unq.gbl.spaces",
+    };
+    assert.equal(orchestratorTitleOrigin("teams", teams, "Alex"), teams);
   });
 
   it("treats only explicit true as ephemeral", () => {

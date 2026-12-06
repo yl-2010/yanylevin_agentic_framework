@@ -29,6 +29,7 @@ import {
   isUnlimitedComposerGuest,
   knownGuestSlug,
   hourlyLimitForSlug,
+  personLabelForHandle,
   phonesMatch,
   platformLabel,
   quotaKeyFor,
@@ -127,6 +128,46 @@ describe("guest-agent helpers", () => {
       "example-friend"
     );
     assert.equal(resolvePerson(PEOPLE, { name: "Nobody" }), null);
+  });
+
+  it("names a phone DM from the person card", () => {
+    assert.equal(personLabelForHandle(PEOPLE, "+15555550111"), "Alex");
+    assert.equal(personLabelForHandle(PEOPLE, "555-555-0111"), "Alex");
+    assert.equal(
+      personLabelForHandle(
+        [
+          {
+            id: "people/some-oracle-contact",
+            name: "Some Oracle",
+            fields: { aliases: ["Some Oracle"], phones: ["+14256586756"] },
+          },
+        ],
+        "+14256586756"
+      ),
+      "Some Oracle"
+    );
+    assert.equal(
+      personLabelForHandle(
+        [{ name: "Rajasi Saha", fields: { phones: ["+14252695798"] } }],
+        "+14252695798"
+      ),
+      "Rajasi"
+    );
+    assert.equal(
+      personLabelForHandle(
+        [
+          PRASHAM,
+          {
+            id: "people/other",
+            name: "Other Person",
+            fields: { aliases: ["Other"], phones: ["+15555550111"] },
+          },
+        ],
+        "+15555550111"
+      ),
+      ""
+    );
+    assert.equal(personLabelForHandle(PEOPLE, "Nikita"), "");
   });
 
   it("uses the given name for the From line", () => {

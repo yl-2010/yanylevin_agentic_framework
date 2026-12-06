@@ -52,7 +52,9 @@ import {
   normalizeChatFiles,
   splitChatMessageFiles,
   safeChatFileName,
+  channelOriginIsGroup,
   orchestratorListTitle,
+  orchestratorTitleOrigin,
   withRoleTitlePrefix,
   withVoiceTitlePrefix,
   EPHEMERAL_HIDE_MS,
@@ -119,7 +121,9 @@ import {
   formatGuestUserBubble,
   GUEST_COMPOSER_SPEC,
   GUEST_GROK_SPEC,
+  getCachedPeople,
   guestRunModels,
+  personLabelForHandle,
   platformLabel,
   withoutFast,
 } from "./guest-agent.js";
@@ -4774,7 +4778,15 @@ async function routeChannelMention(platform, message) {
     if (key) session.orchestratorKey = key;
     await ensureCursorAgent(session, guestTurnModelSpec(session, false));
   }
-  session.listTitle = orchestratorListTitle(platform, origin, kind);
+  const personLabel =
+    channelOriginIsGroup(platform, origin) === false
+      ? personLabelForHandle(getCachedPeople(), origin.chat || origin.to || "")
+      : "";
+  session.listTitle = orchestratorListTitle(
+    platform,
+    orchestratorTitleOrigin(platform, origin, personLabel),
+    kind
+  );
   session.forceListTitle = true;
 
   if (teams) session.teamsOrigin = origin;

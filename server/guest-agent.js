@@ -449,6 +449,29 @@ export function resolvePerson(people, ids) {
   return null;
 }
 
+/**
+ * List label for a DM whose chat id is a phone number.
+ * Uses the given name when that name is how the card is aliased.
+ * A card whose aliases are only the full name keeps the full name,
+ * so "Some Oracle" does not become "Some".
+ * No unique person returns "".
+ * @param {object[]|null|undefined} people
+ * @param {unknown} handle
+ */
+export function personLabelForHandle(people, handle) {
+  const raw = String(handle || "").trim();
+  const digits = phoneDigits(raw);
+  if (!raw || raw.includes("@") || digits.length < 10) return "";
+  const person = resolvePerson(people, { handle: raw });
+  if (!person) return "";
+  const name = String(person.name || "").replace(/\s+/g, " ").trim();
+  if (!name) return "";
+  const given = givenNameOf(name);
+  const aliases = aliasesOf(person);
+  if (!aliases.length || aliases.includes(given.toLowerCase())) return given;
+  return name;
+}
+
 export function displayGivenName({ person, contact, fromName }) {
   if (person?.name) return givenNameOf(person.name) || "someone";
   const first = String(contact?.first || "").trim();
@@ -716,7 +739,7 @@ async function getCachedContacts(deps = {}) {
   return listRows;
 }
 
-function getCachedPeople(deps = {}) {
+export function getCachedPeople(deps = {}) {
   if (Array.isArray(deps.people)) return deps.people;
   const now = Date.now();
   if (peopleCache.rows && now - peopleCache.at < PEOPLE_TTL_MS) {

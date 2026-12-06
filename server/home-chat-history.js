@@ -333,7 +333,18 @@ export function channelOriginIsGroup(platform, origin) {
 }
 
 /**
+ * A DM whose chat label is still a phone number, not a person's name.
+ * @param {unknown} raw
+ */
+export function isPhoneChatLabel(raw) {
+  const name = String(raw || "").replace(/\s+/g, " ").trim();
+  return /^\+?\d[\d\s().-]{6,}$/.test(name);
+}
+
+/**
  * DM titles use the person's first name. Group titles use the chat name.
+ * A phone number stays a phone number. The caller replaces it with a
+ * person label before the title is built.
  * @param {unknown} chatName
  * @param {boolean|null} group
  */
@@ -341,12 +352,30 @@ export function orchestratorChatName(chatName, group) {
   const name = String(chatName || "").replace(/\s+/g, " ").trim();
   if (!name) return "Chat";
   if (group !== false) return name;
-  if (/^\+?\d[\d\s().-]{6,}$/.test(name)) return name;
+  if (isPhoneChatLabel(name)) return name;
   const parts = name.split(" ");
   if (parts.length >= 2 && !/\b(and|&|of|family|group|class|chat|team)\b/i.test(name)) {
     return parts[0];
   }
   return name;
+}
+
+/**
+ * Copy of a DM origin whose title should use a person label instead of
+ * the phone number. Groups and named chats are left alone. The phone
+ * stays on `to` and `chatId`.
+ * @param {unknown} platform
+ * @param {object|null|undefined} origin
+ * @param {unknown} label
+ */
+export function orchestratorTitleOrigin(platform, origin, label) {
+  if (!origin || typeof origin !== "object") return origin;
+  if (channelOriginIsGroup(platform, origin) !== false) return origin;
+  const chat = String(origin.chat || origin.to || "").trim();
+  if (!isPhoneChatLabel(chat)) return origin;
+  const name = String(label || "").replace(/\s+/g, " ").trim();
+  if (!name || isPhoneChatLabel(name)) return origin;
+  return { ...origin, titleName: name };
 }
 
 /** Marks an @agentg orchestrator. Sits in the title body, before the chat name. */
@@ -357,7 +386,7 @@ export const ORCHESTRATOR_GROK_MARK = "[grok] ";
  * even when the chat name is long. agentg and grok insert [grok] so that
  * thread is not the same line as the @agent orchestrator for the same chat.
  * @param {unknown} platform
- * @param {{ chat?: string, chatId?: string, to?: string, chatGuid?: string }|null|undefined} origin
+ * @param {{ chat?: string, chatId?: string, to?: string, chatGuid?: string, titleName?: string }|null|undefined} origin
  * @param {unknown} [kind]
  */
 export function orchestratorListTitle(platform, origin, kind) {
@@ -367,9 +396,10 @@ export function orchestratorListTitle(platform, origin, kind) {
   const rawKind = String(kind || "").trim().toLowerCase();
   const mark = rawKind === "agentg" || rawKind === "grok" ? ORCHESTRATOR_GROK_MARK : "";
   const group = channelOriginIsGroup(plat, origin);
-  const named = normalizeChatTitle(
-    orchestratorChatName(origin?.chat || origin?.to || "", group)
-  );
+  const pinned = normalizeChatTitle(origin?.titleName || "");
+  const named =
+    pinned ||
+    normalizeChatTitle(orchestratorChatName(origin?.chat || origin?.to || "", group));
   const room = Math.max(1, TITLE_MAX - suffix.length - mark.length);
   const bare = clampChatTitle(named, room) || "Chat";
   return `${ORCHESTRATOR_TITLE_PREFIX}${mark}${bare}${suffix}`;
