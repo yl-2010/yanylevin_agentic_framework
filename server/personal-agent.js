@@ -2458,6 +2458,49 @@ async function deliverMentionForward(fromSid, targetSid, bubble) {
   }
 }
 
+/** History line after a voice orchestrator hands the clip to a worker. */
+export const VOICE_ORCHESTRATOR_ROUTE_REPLY = "Sent the message to a subagent";
+
+/**
+ * Teams and iMessage orchestrators say they sent the mention on.
+ * A voice orchestrator stores that same line instead of answering the clip.
+ * @param {Session|null|undefined} session
+ * @returns {string}
+ */
+export function rememberVoiceOrchestratorRoute(session) {
+  const voice = String(session?.voiceHistory || "");
+  if (!session || session.role !== "orchestrator") return "";
+  if (voice !== "orchestrator" && voice !== "transcript") return "";
+  session.voiceRouteReply = VOICE_ORCHESTRATOR_ROUTE_REPLY;
+  return session.voiceRouteReply;
+}
+
+/**
+ * Replace a normal answer on the voice orchestrator with the route line.
+ * Does not add a user message.
+ * @param {Session|null|undefined} session
+ * @returns {boolean} true when the transcript changed
+ */
+export function applyVoiceOrchestratorHistoryReply(session) {
+  const line = String(session?.voiceRouteReply || "").trim();
+  if (!line || session?.role !== "orchestrator") return false;
+  const voice = String(session.voiceHistory || "");
+  if (voice !== "orchestrator" && voice !== "transcript") return false;
+  if (!Array.isArray(session.messages)) session.messages = [];
+  const last = session.messages[session.messages.length - 1];
+  if (last && last.role === "assistant") {
+    if (String(last.content || "").trim() === line && !(last.widgets || []).length) {
+      return false;
+    }
+    last.content = line;
+    delete last.widgets;
+    last.endOfTurn = true;
+    return true;
+  }
+  session.messages.push(stampMessage("assistant", line, undefined, { endOfTurn: true }));
+  return true;
+}
+
 /**
  * First start_subagent or message_agent in this mention wins.
  * The model text is ignored. The server sends the stashed mention.
@@ -2494,6 +2537,7 @@ async function routeOrchestratorMention(sid, session, choice) {
         session.mentionRouted = false;
         return String(sent?.error || "forward failed");
       }
+      rememberVoiceOrchestratorRoute(session);
       return childId;
     }
     const sent = await deliverMentionForward(sid, choice.targetId || "", forward);
@@ -2501,6 +2545,7 @@ async function routeOrchestratorMention(sid, session, choice) {
       session.mentionRouted = false;
       return String(sent?.error || "forward failed");
     }
+    rememberVoiceOrchestratorRoute(session);
     return "forwarded";
   } catch (err) {
     session.mentionRouted = false;
@@ -2729,9 +2774,22 @@ async function cancelActiveRun(session) {
 function voiceListTitle(session, snap) {
   const voice = String(session?.voiceHistory || "");
   if (voice !== "orchestrator" && voice !== "transcript" && voice !== "subagent") return;
-  if (session.listTitle) return;
+  const orchestrator = voice === "orchestrator" || voice === "transcript";
+  const current = String(session.listTitle || "");
+  if (current) {
+    if (!orchestrator) return;
+    const next = withVoiceTitlePrefix(current, voice);
+    if (next !== current) {
+      session.listTitle = next;
+      session.forceListTitle = true;
+    }
+    return;
+  }
   const first = (snap || []).find((row) => row.role === "user");
-  session.listTitle = withVoiceTitlePrefix(fallbackChatTitle(first?.content || ""));
+  session.listTitle = withVoiceTitlePrefix(
+    fallbackChatTitle(first?.content || ""),
+    orchestrator ? voice : ""
+  );
   session.forceListTitle = true;
 }
 
@@ -5495,12 +5553,17 @@ async function executeAgentTurn(sid, session, opts) {
       parsed.content || (parsed.widgets.length ? "" : EMPTY_TURN_REPLY)
     );
     if (!content && !parsed.widgets.length) content = EMPTY_TURN_REPLY;
-    if (shouldAppendEndOfTurn(session.messages, content, parsed.widgets)) {
+    const routeLine = String(session.voiceRouteReply || "").trim();
+    const historyContent = routeLine || content;
+    const historyWidgets = routeLine ? undefined : parsed.widgets;
+    if (shouldAppendEndOfTurn(session.messages, historyContent, historyWidgets)) {
       session.messages.push(
-        stampMessage("assistant", content, parsed.widgets, {
+        stampMessage("assistant", historyContent, historyWidgets, {
           endOfTurn: true,
         })
       );
+    } else if (routeLine) {
+      applyVoiceOrchestratorHistoryReply(session);
     } else {
       const last = session.messages[session.messages.length - 1];
       if (last && last.role === "assistant") last.endOfTurn = true;
@@ -5531,11 +5594,16 @@ async function executeAgentTurn(sid, session, opts) {
       return;
     }
     await ensureOrchestratorRouted(sid, session);
+    if (applyVoiceOrchestratorHistoryReply(session)) {
+      await persistSessionHistory(sid, session);
+    }
+    const heard = content;
+    if (session.voiceRouteReply) content = session.voiceRouteReply;
     if (opts.voiceUtteranceId) {
       onVoiceGrokFinished({
         sessionId: sid,
         utteranceId: opts.voiceUtteranceId,
-        content,
+        content: heard,
       });
     }
     releaseTurnRun(session);
@@ -5610,12 +5678,16 @@ async function executeAgentTurn(sid, session, opts) {
         console.error("[future-agents] status", statusErr);
       });
     }
-    const fallback = PA_ERROR_REPLY;
-    session.messages.push(
-      stampMessage("assistant", fallback, undefined, {
-        endOfTurn: true,
-      })
-    );
+    const fallback = session.voiceRouteReply || PA_ERROR_REPLY;
+    if (session.voiceRouteReply) {
+      applyVoiceOrchestratorHistoryReply(session);
+    } else {
+      session.messages.push(
+        stampMessage("assistant", fallback, undefined, {
+          endOfTurn: true,
+        })
+      );
+    }
     await persistSessionHistory(sid, session);
     session.lastUsedAt = Date.now();
     releaseTurnRun(session);
@@ -6925,7 +6997,7 @@ export async function commitVoiceSummary(sid, email, bubbles) {
       messages: rows,
       ephemeral: true,
       voice: "orchestrator",
-      title: withVoiceTitlePrefix(fallbackChatTitle(first?.content || "")),
+      title: withVoiceTitlePrefix(fallbackChatTitle(first?.content || ""), "orchestrator"),
     });
     return { ok: true, rebuilt: true };
   }

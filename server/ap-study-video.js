@@ -5,6 +5,7 @@
  * Agent.prompt does not pass that agent. There is no Auto, Claude, or Opus fallback.
  */
 
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -53,13 +54,26 @@ async function studyPaths(date, opts = {}) {
   const P = apPaths();
   const day = join(P.days, date);
   let work = join(day, "video");
-  let previousUrl = "";
+  /** @type {string[]} */
+  let previousUrls = [];
   if (opts.force) {
     try {
       const prev = JSON.parse(await readFile(join(day, "video.json"), "utf8"));
-      if (prev?.youtubeUrl) {
-        previousUrl = String(prev.youtubeUrl);
+      const urls = [
+        prev?.youtubeUrl,
+        prev?.previousYoutubeUrl,
+        ...(Array.isArray(prev?.earlierYoutubeUrls) ? prev.earlierYoutubeUrls : []),
+      ]
+        .map((url) => String(url || "").trim())
+        .filter(Boolean);
+      previousUrls = [...new Set(urls)];
+      if (previousUrls.length) {
+        let n = 1;
         work = join(day, "video", "recut");
+        while (existsSync(work)) {
+          n += 1;
+          work = join(day, "video", `recut-${n}`);
+        }
       }
     } catch {
       /* first cut */
@@ -74,7 +88,7 @@ async function studyPaths(date, opts = {}) {
     keep: join(day, "keep-video-files"),
     packet: join(day, "packet.json"),
     yesterday: previousDate(date),
-    previousUrl,
+    previousUrls,
   };
 }
 
@@ -106,7 +120,7 @@ async function uploadAlreadyDone(videoJson, date) {
 }
 
 /**
- * @param {{ date: string, root: string, voiceId: string, yesterday: string, packet: string, playlist: string, videoJson: string, work: string, keep: string, previousUrl: string }} p
+ * @param {{ date: string, root: string, voiceId: string, yesterday: string, packet: string, playlist: string, videoJson: string, work: string, keep: string, previousUrls: string[] }} p
  */
 function buildVideoPrompt(p) {
   const yday = p.yesterday ? join(p.root, "days", p.yesterday) : "";
@@ -114,13 +128,13 @@ function buildVideoPrompt(p) {
   const yGrade = yday ? join(yday, "grade.json") : "yesterday's grade.json";
   const lines = [
     `You are the AP study video agent for ${p.date}. You are running on this Mac, the same way the 04:00 job starts you. Stay here. Do not start a cloud agent.`,
+    `Before you write the script, the pictures, or the voice in this thread, fan out parallel local subagents. One for the script, one for the pictures, one for the voice. Grok 4.7 high, or another first-party Cursor model. Not fast. Not Claude, not Opus, not any third-party model. Not a cloud agent. Subagents that render, assemble, or upload stay on this Mac. Do not do those three jobs yourself in this one thread.`,
     `Opus already made today's PDF and graded yesterday. Do not redo the packet or the red notes. Do not explain what this video is, or why it exists. Open on the review.`,
     `The video has two parts and nothing else. First, review yesterday's packet completely, including the grading in ${yGrade}. The packet is ${yPacket}. Second, teach the Learn section of today's packet. That is the learn cards in ${p.packet}. Teach them. Do not read the PDF aloud.`,
-    `Script. Read /Users/you/.cursor/skills/unslop/SKILL.md and follow it. Cut anything that is not the review or the lesson. No intro about the packet, the channel, or the day as a format. Shorter than a first draft. Say the correction, then the next one.`,
+    `Speech. Talk to Yan, out loud. Write lines a person would say. "Now on question four, you got zero out of one." Not "Question four. Zero out of one." No labels. No score stubs. Read /Users/you/.cursor/skills/unslop/SKILL.md and follow it. Do not re-explain the video, the packet, or the channel. Cut anything that is not the review or the lesson.`,
     `Colors. Read brand/palette.mjs in this repo, including ACTIVE_THEME and the personal brand after the theme merge. Use personal colors only. Not agent, not JYPE, not debate. Do not invent a palette. As of the last read, ACTIVE_THEME is fall and the personal accent is #d9620b in light and #f28c38 in dark. Read the file. It wins if those values moved.`,
-    `Visuals. Graphics, motion, and animation, especially in the Learn half. Not a video of text cards. Show the idea. For character, show what is said outright, what the person notices, and what they want. For setting, show place, time, weather, and the social world, then the gap with the character. The review can carry the score and the correction on screen, but the lesson has to move.`,
+    `Pictures. Download stock photos, Google Images, and similar, and use those in the frames. Do not build the video out of SVG animations. A few simple shapes are fine. The Learn half needs real pictures. Still not a wall of text. For character, show what is said outright, what the person notices, and what they want. For setting, show place, time, weather, and the social world, then the gap with the character.`,
     `Voice. The id is ${p.voiceId}, exported as AP_STUDY_VIDEO_VOICE_ID from server/ap-study-video-voice.js. That file is the only place to change the speaker. Kokoro 82M, British, lang_code b. Weights at ~/Library/Application Support/yanylevin/voice-models/kokoro/kokoro-v1_0.pth and voices/${p.voiceId}.pt. Interpreter: ~/Library/Application Support/yanylevin/voice-speech-venv/bin/python. from kokoro import KPipeline. KPipeline(lang_code="b"), then pipeline(text, voice="${p.voiceId}"). Use that same id on every line. Do not use Orpheus. Orpheus skipped words and the accent changed between clips. After you render, spot-check several lines against the script. If a word is missing, render that line again.`,
-    `You are on this Mac. Fan out parallel local subagents for the script, the visuals, and the voice. Grok 4.7 high, or another first-party Cursor model. Not fast mode. Not Claude, Opus, or any third-party model. Not a cloud agent. Subagents that render, assemble, or upload stay on this Mac.`,
     `Assemble the picture and the voice yourself. ffmpeg is at /opt/homebrew/bin/ffmpeg. Do not open a video editor. Do not drive one with computer use.`,
     `The data root is ${p.root}. Today's folder is ${join(p.root, "days", p.date)}.`,
     `The playlist id is in ${p.playlist}. Reuse it. Do not create a second playlist.`,
@@ -129,9 +143,11 @@ function buildVideoPrompt(p) {
     `After a successful upload, write youtubeUrl, playlistId, and videoId into ${p.videoJson}. Also write exportPath for the file you uploaded.`,
     `If ${p.keep} exists, do not delete those files. Otherwise delete only ${p.work}.`,
   ];
-  if (p.previousUrl) {
+  if (p.previousUrls?.length) {
+    const latest = p.previousUrls[0];
+    const older = JSON.stringify(p.previousUrls.slice(1));
     lines.push(
-      `A video is already on YouTube at ${p.previousUrl}. Leave it up. Do not delete it, unlist it, or replace it. Upload a new unlisted video. In ${p.videoJson}, set previousYoutubeUrl to that old url and youtubeUrl to the new one.`
+      `Videos already on YouTube. Leave every one up. Do not delete, unlist, or replace any of them. ${p.previousUrls.join(" ")} Upload a new unlisted video. In ${p.videoJson}, set youtubeUrl to the new url, previousYoutubeUrl to ${latest}, and earlierYoutubeUrls to ${older}.`
     );
   }
   return lines.join("\n\n");
@@ -168,7 +184,7 @@ async function launch(date, opts = {}) {
         videoJson: paths.videoJson,
         work: paths.work,
         keep: paths.keep,
-        previousUrl: paths.previousUrl,
+        previousUrls: paths.previousUrls,
       }),
       sendOpts: { model: AP_STUDY_VIDEO_MODEL },
       agentId: String(agent?.agentId || ""),

@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// Signed-out Voice is the Account sign-in cards. Signed-in Voice is the orb.
-/// Idle is gray and still. A tap records. The next tap sends the file and the
-/// orb goes gray again. Reply cards sit at the top.
+/// Signed-out Voice is the Account sign-in cards. Signed-in Voice is the dots.
+/// Idle is gray and still. A tap records. The next tap sends the file.
+/// Reply cards sit at the top. A tap plays the Mac file. A swipe dismisses one.
 struct VoiceView: View {
     @EnvironmentObject private var auth: AuthStore
     @EnvironmentObject private var nav: AppNavigationStore
@@ -51,9 +51,8 @@ struct VoiceView: View {
     }
 }
 
-/// Glass circle and the orb. Personal palette. iPhone landscape stays one
-/// column. iPad uses a larger circle. Reply cards pin to the top. A temporary
-/// state line and Reset sit under the orb.
+/// Glass circle and the working dots. Personal palette. iPhone landscape stays
+/// one column. iPad uses a larger circle. Reply cards pin to the top.
 struct VoiceStage: View {
     @ObservedObject var session: VoiceSession
     /// Preview-only. Nil follows the real device.
@@ -78,21 +77,12 @@ struct VoiceStage: View {
         orbPoints * 60 / 48
     }
 
-    /// Preview taps do not open the mic, so the capture flags stay closed.
-    private var previewRecording: Bool {
-        onOrbTap != nil && session.recording
-    }
-
     var body: some View {
         orbControl
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .top) {
                 replyStack
                     .fixedSize(horizontal: false, vertical: true)
-            }
-            .safeAreaInset(edge: .bottom, spacing: 16) {
-                testingControls
-                    .frame(maxWidth: .infinity)
             }
             .background {
                 YLTheme.pageFill(colorScheme, palette: .standard)
@@ -118,33 +108,6 @@ struct VoiceStage: View {
         .animation(.spring(response: 0.35, dampingFraction: 0.86), value: session.replies.map(\.id))
     }
 
-    /// Temporary. Recording or Idle, in gray, and a button that drops the
-    /// local file without sending it.
-    private var testingControls: some View {
-        VStack(spacing: 12) {
-            Text(session.debugStateLine)
-                .font(.subheadline)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .foregroundStyle(YLTheme.muted(colorScheme))
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(
-                    .ultraThinMaterial,
-                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                )
-            Button("Reset") {
-                session.resetCall()
-            }
-            .buttonStyle(.bordered)
-            .disabled(onOrbTap != nil || !session.micEnabled)
-        }
-        .padding(.horizontal, 24)
-        .padding(.bottom, 8)
-        .frame(maxWidth: 420)
-    }
-
     private var orbControl: some View {
         orbGlass
             .contentShape(Circle())
@@ -157,20 +120,15 @@ struct VoiceStage: View {
                 }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(orbAccessibility)
+            .accessibilityLabel(session.orbAccessibilityLabel)
             .accessibilityAddTraits(session.orbIsControl || onOrbTap != nil ? .isButton : [])
     }
 
-    private var orbAccessibility: String {
-        if onOrbTap != nil { return session.debugStateLine }
-        return session.orbAccessibilityLabel
-    }
-
-    /// Rest is `.breathing`. The orb paints that as gray still dots until the
-    /// mic is open. A preview tap uses `.listening` so the colored motion shows
-    /// without a file.
+    /// Same working dots as the chat bubble. Idle holds a gray frame.
+    /// The open mic tints them and lets them move. The desk, mic closed, moves
+    /// them in gray. Playback holds a tinted frame.
     private var orbGlass: some View {
-        YLTintedOrb(state: previewRecording ? .listening : .breathing, size: orbPoints)
+        YLTintedOrb(state: .working, size: orbPoints, tinted: session.orbTinted, moving: session.orbMoving)
             .frame(width: circlePoints, height: circlePoints)
             .ylGlassRounded(
                 cornerRadius: circlePoints / 2,
@@ -180,8 +138,8 @@ struct VoiceStage: View {
     }
 }
 
-/// Tinted liquid glass card. Tap plays while the orb is gray. Swipe either
-/// way dismisses it, the way a notification leaves.
+/// Tinted liquid glass card. A tap plays the whole Mac file while the mic is
+/// closed. A sideways swipe dismisses it, the way a notification leaves.
 private struct VoiceReplyCard: View {
     let reply: VoiceReply
     let canPlay: Bool
@@ -190,46 +148,57 @@ private struct VoiceReplyCard: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var offset: CGFloat = 0
+    /// A swipe claimed this touch. The button must not also start playback.
+    @State private var swipeOwnsTouch = false
 
     var body: some View {
-        Text(reply.summary)
-            .font(.subheadline)
-            .foregroundStyle(YLTheme.fg(colorScheme))
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .ylGlassRounded(
-                cornerRadius: 22,
-                tint: YLTheme.chatSend(colorScheme, palette: .standard).opacity(0.34),
-                interactive: false,
-                clear: true
-            )
-            .offset(x: offset)
-            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .highPriorityGesture(drag)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(reply.summary)
-            .accessibilityAddTraits(canPlay ? .isButton : [])
-            .accessibilityHint(canPlay ? "Plays the spoken reply" : "Recording")
-            .accessibilityAction(named: "Dismiss") {
-                onDismiss()
-            }
+        Button(action: tapped) {
+            Text(reply.summary)
+                .font(.subheadline)
+                .foregroundStyle(YLTheme.fg(colorScheme))
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .ylGlassRounded(
+                    cornerRadius: 22,
+                    tint: YLTheme.chatSend(colorScheme, palette: .standard).opacity(0.34),
+                    interactive: false,
+                    clear: true
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .offset(x: offset)
+        .simultaneousGesture(drag)
+        .accessibilityLabel(reply.summary)
+        .accessibilityHint(canPlay ? "Plays the spoken reply" : "Recording")
+        .accessibilityAction(named: "Dismiss") {
+            onDismiss()
+        }
+    }
+
+    private func tapped() {
+        if swipeOwnsTouch || abs(offset) > 18 {
+            swipeOwnsTouch = false
+            return
+        }
+        guard canPlay else { return }
+        onPlay()
     }
 
     private var drag: some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .local)
+        DragGesture(minimumDistance: 28, coordinateSpace: .local)
             .onChanged { value in
-                offset = value.translation.width
+                swipeOwnsTouch = true
+                let dx = value.translation.width
+                let dy = value.translation.height
+                guard abs(dx) >= abs(dy) else { return }
+                offset = dx
             }
             .onEnded { value in
                 let dx = value.translation.width
                 let dy = value.translation.height
-                if abs(dx) < 12 && abs(dy) < 12 {
-                    offset = 0
-                    if canPlay { onPlay() }
-                    return
-                }
                 let predicted = value.predictedEndTranslation.width
                 let horizontal = abs(dx) >= abs(dy)
                 let far = abs(dx) > 72 || abs(predicted) > 180
@@ -244,6 +213,9 @@ private struct VoiceReplyCard: View {
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
                         offset = 0
                     }
+                }
+                Task { @MainActor in
+                    swipeOwnsTouch = false
                 }
             }
     }
@@ -278,8 +250,8 @@ private struct VoicePreviewHost: View {
     }
 }
 
-/// Tap the orb to switch Idle and Recording. No mic. A sample card shows
-/// the glass reply while the orb is gray.
+/// Tap the orb to switch the still gray dots and the moving colored ones.
+/// No mic. A sample card shows the glass reply while the dots are gray.
 private struct VoiceStateBrowser: View {
     var prefersPadLayout: Bool? = nil
 

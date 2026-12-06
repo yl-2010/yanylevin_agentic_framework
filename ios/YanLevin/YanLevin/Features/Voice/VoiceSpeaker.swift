@@ -89,8 +89,9 @@ final class VoiceSpeaker: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     // MARK: Reply file
 
-    /// Plays one reply file from the Mac. The haptic fires when `play` starts,
-    /// not when the bytes are requested. A recording tap wins and this returns false.
+    /// Plays the whole Mac reply file, once, from the start. This player is the
+    /// only voice. A recording tap wins and this returns false. The session
+    /// change runs on `AudioSessionWork`, off the main thread.
     func playReply(data: Data, mime: String?, sampleRate: Double?) async -> Bool {
         guard !VoiceCapture.shared.wantsMic, !VoiceCapture.shared.isListening else { return false }
         guard !data.isEmpty else { return false }
@@ -117,6 +118,9 @@ final class VoiceSpeaker: NSObject, ObservableObject, AVAudioPlayerDelegate {
         do {
             let player = try AVAudioPlayer(contentsOf: file)
             player.delegate = self
+            player.numberOfLoops = 0
+            player.volume = 1
+            player.currentTime = 0
             player.prepareToPlay()
             guard player.play() else {
                 try? FileManager.default.removeItem(at: file)

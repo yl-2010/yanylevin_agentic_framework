@@ -90,10 +90,6 @@ final class VoiceStore {
         }
     }
 
-    func refresh() {
-        Task { await pollOnce() }
-    }
-
     /// Swipe. The card is already gone locally. Tell the Mac.
     func dismiss(id: String) {
         let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -193,7 +189,7 @@ final class VoiceStore {
             let rows = (state.replies ?? []).filter { reply in
                 !reply.id.isEmpty && !dismissed.contains(reply.id)
             }
-            surface?.showReplies(rows)
+            surface?.applyDesk(status: state.status, replies: rows)
         } catch {
             return
         }
@@ -267,6 +263,7 @@ private final class PollHandle {
 }
 
 private struct VoicePushState: Decodable {
+    var status: String?
     var replies: [VoiceReply]?
 }
 

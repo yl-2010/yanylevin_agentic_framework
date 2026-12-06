@@ -35,13 +35,16 @@ export const SCHEDULED_TITLE_PREFIX = "Scheduled: ";
 export const ORCHESTRATOR_TITLE_PREFIX = "Orchestrator: ";
 /** Subagent thread titles. The prefix sits outside TITLE_MAX. */
 export const SUBAGENT_TITLE_PREFIX = "Subagent: ";
-/** Voice thread titles. The prefix sits outside TITLE_MAX. Never Subagent. */
+/** Voice worker titles. The prefix sits outside TITLE_MAX. Never Subagent. */
 export const VOICE_TITLE_PREFIX = "Voice: ";
+/** Voice orchestrator titles. Longer than Voice:, so it is matched first. */
+export const VOICE_ORCHESTRATOR_TITLE_PREFIX = "Voice orchestrator: ";
 
 const TITLE_ROLE_PREFIXES = [
   SCHEDULED_TITLE_PREFIX,
   ORCHESTRATOR_TITLE_PREFIX,
   SUBAGENT_TITLE_PREFIX,
+  VOICE_ORCHESTRATOR_TITLE_PREFIX,
   VOICE_TITLE_PREFIX,
 ];
 const PREVIEW_MAX = 80;
@@ -290,11 +293,13 @@ export function withRoleTitlePrefix(role, title) {
 }
 
 /**
- * Voice: on a thread title. Strips Scheduled, Orchestrator, Subagent, and
- * Voice first so they do not stack. A voice worker never keeps Subagent.
+ * Voice: or Voice orchestrator: on a thread title. Strips Scheduled,
+ * Orchestrator, Subagent, and Voice first so they do not stack.
+ * orchestrator and transcript use Voice orchestrator. A worker stays Voice:.
  * @param {unknown} title
+ * @param {unknown} [kind]
  */
-export function withVoiceTitlePrefix(title) {
+export function withVoiceTitlePrefix(title, kind) {
   let s = normalizeChatTitle(title);
   for (let i = 0; i < TITLE_ROLE_PREFIXES.length + 1; i++) {
     const next = stripLeadingRoleTitlePrefix(s);
@@ -302,7 +307,12 @@ export function withVoiceTitlePrefix(title) {
     s = next;
   }
   const bare = clampChatTitle(s, TITLE_MAX) || "Chat";
-  return `${VOICE_TITLE_PREFIX}${bare}`;
+  const which = String(kind || "").trim().toLowerCase();
+  const prefix =
+    which === "orchestrator" || which === "transcript"
+      ? VOICE_ORCHESTRATOR_TITLE_PREFIX
+      : VOICE_TITLE_PREFIX;
+  return `${prefix}${bare}`;
 }
 
 const ORCHESTRATOR_PLATFORM_LABEL = {
@@ -523,6 +533,7 @@ export function applyChatTitleStarter(title, opts = {}) {
     t.startsWith(SCHEDULED_TITLE_PREFIX) ||
     t.startsWith(ORCHESTRATOR_TITLE_PREFIX) ||
     t.startsWith(SUBAGENT_TITLE_PREFIX) ||
+    t.startsWith(VOICE_ORCHESTRATOR_TITLE_PREFIX) ||
     t.startsWith(VOICE_TITLE_PREFIX)
   ) {
     return t;

@@ -11,9 +11,9 @@ enum VoiceDeviceKind: String, Equatable {
     }
 }
 
-/// Push-to-talk. The orb is gray and still until a tap starts a file.
-/// The second tap stops the file, posts it, and the orb goes gray again.
-/// A reply card plays only while that orb is gray.
+/// Push-to-talk. The dots are gray and still until a tap starts a file.
+/// The second tap stops the file and posts it. A reply card plays the Mac
+/// file only while the mic is closed.
 @MainActor
 final class VoiceSession: ObservableObject {
     let thisDevice: VoiceDeviceKind
@@ -43,6 +43,8 @@ final class VoiceSession: ObservableObject {
     @Published private(set) var recording = false
     @Published private(set) var replies: [VoiceReply] = []
     @Published private(set) var playingReplyID: String?
+    /// The voice desk is still inside the orchestrator or a subagent.
+    @Published private(set) var agentRunning = false
 
     /// The second tap asked to post the file `goDormant` just closed.
     private var postNextFile = false
@@ -67,9 +69,36 @@ final class VoiceSession: ObservableObject {
     /// The orb is the control when this device may record.
     var orbIsControl: Bool { micEnabled }
 
-    /// Temporary test readout. Recording while the file is open, otherwise Idle.
-    var debugStateLine: String {
-        recording ? "Recording" : "Idle"
+    /// Listening is the open mic. Speaking is the Mac file actually playing.
+    /// Working is the desk while the mic is closed. Otherwise the dots sit still.
+    enum OrbPhase: Equatable {
+        case idle
+        case listening
+        case working
+        case speaking
+    }
+
+    var orbPhase: OrbPhase {
+        if recording { return .listening }
+        if playingReplyID != nil { return .speaking }
+        if agentRunning { return .working }
+        return .idle
+    }
+
+    /// Colored for the open mic and for playback. Gray the rest of the time.
+    var orbTinted: Bool {
+        switch orbPhase {
+        case .listening, .speaking: return true
+        case .idle, .working: return false
+        }
+    }
+
+    /// Still while idle and while the file plays. Moving while listening or while the desk runs.
+    var orbMoving: Bool {
+        switch orbPhase {
+        case .listening, .working: return true
+        case .idle, .speaking: return false
+        }
     }
 
     var orbAccessibilityLabel: String {
@@ -82,7 +111,7 @@ final class VoiceSession: ObservableObject {
         VoiceStore.shared.setForeground(isForeground)
     }
 
-    /// First tap records. Second tap sends the file and returns the orb to gray.
+    /// First tap records. Second tap sends the file.
     func tapOrb() {
         guard orbIsControl else { return }
         if recording {
@@ -90,18 +119,6 @@ final class VoiceSession: ObservableObject {
         } else {
             beginRecording()
         }
-    }
-
-    /// Testing control. Closes the take and does not post it.
-    func resetCall() {
-        guard micEnabled else { return }
-        postNextFile = false
-        VoiceCapture.shared.goDormant()
-        discardFinishedFile()
-        recording = false
-        playingReplyID = nil
-        VoiceStore.shared.stopPlayback()
-        VoiceStore.shared.refresh()
     }
 
     /// Leave the tab, leave the app, or lose the mic. Does not post the file.
@@ -126,6 +143,13 @@ final class VoiceSession: ObservableObject {
             VoiceStore.shared.stopPlayback()
         }
         VoiceStore.shared.dismiss(id: id)
+    }
+
+    /// Poll. `busy` means the orchestrator or a subagent is still in the turn.
+    func applyDesk(status: String?, replies next: [VoiceReply]) {
+        let running = status == "busy"
+        if agentRunning != running { agentRunning = running }
+        showReplies(next)
     }
 
     func showReplies(_ next: [VoiceReply]) {

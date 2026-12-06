@@ -678,5 +678,9 @@ describe("morning video", () => {
     assert.match(src, /palette\.mjs/);
     assert.match(src, /bm_daniel|AP_STUDY_VIDEO_VOICE_ID/);
     assert.match(src, /unslop/);
+    assert.match(src, /Now on question four, you got zero out of one/);
+    assert.match(src, /Google Images/);
+    assert.match(src, /parallel local subagents/);
+    assert.match(src, /earlierYoutubeUrls/);
   });
 });

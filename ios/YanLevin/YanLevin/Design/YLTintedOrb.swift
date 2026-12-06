@@ -2,15 +2,17 @@ import SwiftUI
 import ThinkingOrbsKit
 import UIKit
 
-/// ThinkingOrbsKit orb.
-/// Chat leaves the state at `.working`, so that bubble stays tinted and moving.
-/// Voice rest is `.breathing` while the mic is closed. That pass is gray still dots.
-/// Asking for the mic, or any other state, uses the chat tint and moves.
+/// ThinkingOrbs working dots, the same cloud the chat bubble draws.
+/// Chat leaves the defaults, so that bubble stays tinted and moving.
+/// `tinted` false is flat gray. `moving` false holds one frame of those dots.
+/// Breathing with the mic closed stays gray and still.
 /// A new state has to hold still briefly, then the old dots fade into the new ones.
 /// Leaving the gray rest skips that wait. A one-frame state never gets a frame of its own.
 struct YLTintedOrb: View {
     var state: OrbState = .working
     let size: CGFloat
+    var tinted: Bool = true
+    var moving: Bool = true
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.ylPalette) private var palette
@@ -21,41 +23,42 @@ struct YLTintedOrb: View {
     private static let tuned: OrbSize = .px64
     /// ThinkingOrbsKit's reduced-motion instant (`OrbSpec.reducedMotionT`, internal).
     private static let reducedMotionT: Double = 0.6
-    /// Frozen breathing frame. The ring is dots, and this time is not a blank phase.
-    private static let restFrame: TimeInterval = 0.6
 
-    init(state: OrbState = .working, size: CGFloat) {
+    init(state: OrbState = .working, size: CGFloat, tinted: Bool = true, moving: Bool = true) {
         self.state = state
         self.size = size
+        self.tinted = tinted
+        self.moving = moving
         _capture = ObservedObject(wrappedValue: VoiceCapture.shared)
         _mix = State(initialValue: OrbMix(state: state))
     }
 
+    /// The face-on ring. Voice does not ask for this. A leftover rest state stays frozen.
     private var resting: Bool {
         state == .breathing && !capture.wantsMic && !capture.isListening
     }
 
+    private var paintGray: Bool {
+        resting || !tinted
+    }
+
+    private var paintStill: Bool {
+        resting || reduceMotion || !moving
+    }
+
     var body: some View {
         let dark = colorScheme == .dark
+        let tint = Self.rgb(YLTheme.chatSend(colorScheme, palette: palette))
         Group {
-            if resting {
+            if paintStill {
                 canvas(
-                    layers: [(.breathing, 1)],
-                    now: Self.restFrame,
-                    tint: (0, 0, 0),
-                    dark: dark,
-                    asleep: true
-                )
-            } else if reduceMotion {
-                canvas(
-                    layers: [(state, 1)],
+                    layers: [(resting ? .breathing : state, 1)],
                     now: Self.reducedMotionT,
-                    tint: Self.rgb(YLTheme.chatSend(colorScheme, palette: palette)),
+                    tint: tint,
                     dark: dark,
-                    asleep: false
+                    asleep: paintGray
                 )
             } else {
-                let tint = Self.rgb(YLTheme.chatSend(colorScheme, palette: palette))
                 TimelineView(.animation) { timeline in
                     let now = timeline.date.timeIntervalSinceReferenceDate
                     canvas(
@@ -63,7 +66,7 @@ struct YLTintedOrb: View {
                         now: now,
                         tint: tint,
                         dark: dark,
-                        asleep: false
+                        asleep: paintGray
                     )
                 }
             }

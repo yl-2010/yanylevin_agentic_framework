@@ -90,6 +90,9 @@ import {
   installAgentSessionForTests,
   discardAgentSessionForTests,
   persistSessionHistoryForTests,
+  rememberVoiceOrchestratorRoute,
+  applyVoiceOrchestratorHistoryReply,
+  VOICE_ORCHESTRATOR_ROUTE_REPLY,
   hideChatNow,
   setChatListVisibility,
 } from "./personal-agent.js";
@@ -2569,12 +2572,78 @@ describe("voice scratch and focus", () => {
       assert.equal(transcriptMeta.voice, "orchestrator");
       assert.match(transcript, /what is due tomorrow/);
       assert.match(transcript, /Calc homework is due Friday/);
-      assert.match(transcript, /^title: Voice: /m);
+      assert.match(transcript, /^title: Voice orchestrator: /m);
       assert.equal(transcript.includes("Subagent:"), false);
       assert.equal(workMeta.ephemeral, false);
       assert.equal(workMeta.voice, "subagent");
       assert.equal(workMeta.title, "Voice: Calc homework");
       assert.equal(work.includes("Subagent:"), false);
+    } finally {
+      discardAgentSessionForTests(sid);
+      discardAgentSessionForTests(workerId);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("stores the voice orchestrator route line and keeps the worker reply", async () => {
+    const root = await mkdtemp(join(tmpdir(), "voice-route-"));
+    const sid = "voice-orch-00000000-4000-8000-000000000002";
+    const workerId = "voice-work-00000000-4000-8000-000000000002";
+    const teams = { role: "orchestrator", voiceHistory: "" };
+    assert.equal(rememberVoiceOrchestratorRoute(teams), "");
+    assert.equal(teams.voiceRouteReply, undefined);
+    const session = {
+      email: YAN,
+      role: "orchestrator",
+      voiceHistory: "orchestrator",
+      ephemeralPinned: false,
+      status: "idle",
+      listTitle: "Voice: hi",
+      messages: [
+        stampMessage("user", "hi"),
+        stampMessage("assistant", "Hey, what do you need"),
+      ],
+      turnQueue: [],
+      uploads: [],
+    };
+    installAgentSessionForTests(sid, session);
+    installAgentSessionForTests(workerId, {
+      email: YAN,
+      role: "subagent",
+      voiceHistory: "subagent",
+      listTitle: "Voice: hi",
+      forceListTitle: true,
+      status: "idle",
+      messages: [
+        stampMessage("user", "hi"),
+        stampMessage("assistant", "Hey"),
+      ],
+      turnQueue: [],
+      uploads: [],
+    });
+    try {
+      assert.equal(rememberVoiceOrchestratorRoute(session), VOICE_ORCHESTRATOR_ROUTE_REPLY);
+      assert.equal(applyVoiceOrchestratorHistoryReply(session), true);
+      assert.equal(session.messages.filter((row) => row.role === "user").length, 1);
+      assert.equal(session.messages.at(-1).content, VOICE_ORCHESTRATOR_ROUTE_REPLY);
+      assert.equal(applyVoiceOrchestratorHistoryReply(session), false);
+      await persistSessionHistoryForTests(sid, { root });
+      await persistSessionHistoryForTests(workerId, { root });
+      const transcript = await readFile(
+        join(root, "home", YAN, ".chat-history", `${sid}.md`),
+        "utf8"
+      );
+      const work = await readFile(
+        join(root, "home", YAN, ".chat-history", `${workerId}.md`),
+        "utf8"
+      );
+      assert.equal(transcript.match(/^## User\b/gm).length, 1);
+      assert.match(transcript, /^title: Voice orchestrator: /m);
+      assert.match(transcript, /Sent the message to a subagent/);
+      assert.equal(transcript.includes("Hey, what do you need"), false);
+      assert.match(work, /^title: Voice: /m);
+      assert.match(work, /^## Assistant[\s\S]*Hey$/m);
+      assert.equal(work.includes("Sent the message to a subagent"), false);
     } finally {
       discardAgentSessionForTests(sid);
       discardAgentSessionForTests(workerId);

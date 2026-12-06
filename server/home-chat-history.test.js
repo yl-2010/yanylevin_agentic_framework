@@ -45,6 +45,7 @@ import {
   withRoleTitlePrefix,
   withVoiceTitlePrefix,
   VOICE_TITLE_PREFIX,
+  VOICE_ORCHESTRATOR_TITLE_PREFIX,
   sanitizeChatEphemeral,
   chatHistoryIsEphemeralHidden,
   EPHEMERAL_HIDE_MS,
@@ -1283,10 +1284,23 @@ describe("titles", () => {
 
   it("prefixes a voice title and drops Subagent", () => {
     assert.equal(VOICE_TITLE_PREFIX, "Voice: ");
+    assert.equal(VOICE_ORCHESTRATOR_TITLE_PREFIX, "Voice orchestrator: ");
     assert.equal(withVoiceTitlePrefix("Cafe hunt"), "Voice: Cafe hunt");
     assert.equal(withVoiceTitlePrefix("Subagent: Cafe hunt"), "Voice: Cafe hunt");
     assert.equal(withVoiceTitlePrefix("Orchestrator: Cafe hunt"), "Voice: Cafe hunt");
     assert.equal(withVoiceTitlePrefix("Voice: Subagent: Cafe hunt"), "Voice: Cafe hunt");
+    assert.equal(
+      withVoiceTitlePrefix("Cafe hunt", "orchestrator"),
+      "Voice orchestrator: Cafe hunt"
+    );
+    assert.equal(
+      withVoiceTitlePrefix("Voice: Cafe hunt", "orchestrator"),
+      "Voice orchestrator: Cafe hunt"
+    );
+    assert.equal(
+      withVoiceTitlePrefix("Voice orchestrator: Cafe hunt"),
+      "Voice: Cafe hunt"
+    );
     assert.equal(
       applyChatTitleStarter("Voice: Cafe hunt", {
         email: EMAIL,
@@ -1295,6 +1309,20 @@ describe("titles", () => {
       }),
       "Voice: Cafe hunt"
     );
+    assert.equal(
+      applyChatTitleStarter("Voice orchestrator: Cafe hunt", {
+        email: EMAIL,
+        workspace: "jype",
+        starter: "Alex",
+      }),
+      "Voice orchestrator: Cafe hunt"
+    );
+    const long = "spanish mastery assessment link for the group chat";
+    const titled = sanitizeChatTitle(
+      `Voice orchestrator: ${long} extra words that should fall off the end`
+    );
+    assert.ok(titled.startsWith(VOICE_ORCHESTRATOR_TITLE_PREFIX));
+    assert.ok(titled.slice(VOICE_ORCHESTRATOR_TITLE_PREFIX.length).length <= 40);
     assert.equal(withRoleTitlePrefix("subagent", "Cafe hunt"), "Subagent: Cafe hunt");
   });
 
