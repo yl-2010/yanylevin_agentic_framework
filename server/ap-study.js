@@ -1095,17 +1095,27 @@ async function armTimer() {
   }, wait.delay);
 }
 
-/** Retries a transient model failure twice, 20 then 60 minutes later. */
+/** Retries a transient model failure twice, 20 then 60 minutes later. Then starts the video without waiting. */
 async function runScheduled() {
   const { briefingNow } = await import("./daily-briefing-agent.js");
   const meta = await schedulerMeta();
   const date = briefingNow(meta).dateKey;
+  let last = null;
   for (const waitMin of [0, 20, 60]) {
     if (waitMin) await new Promise((r) => setTimeout(r, waitMin * 60000));
     const r = await runDay({ date }).catch((err) => ({ ok: false, transient: false, error: String(err) }));
-    if (r.ok || !r.transient) return r;
+    if (r.ok || !r.transient) {
+      last = r;
+      break;
+    }
   }
-  return null;
+  try {
+    const { shouldStartApStudyVideo, startApStudyVideoAgent } = await import("./ap-study-video.js");
+    if (shouldStartApStudyVideo(last)) startApStudyVideoAgent(last.date);
+  } catch (err) {
+    console.error("[ap-study] video start failed", err instanceof Error ? err.message : err);
+  }
+  return last;
 }
 
 async function maybeRunMissed() {

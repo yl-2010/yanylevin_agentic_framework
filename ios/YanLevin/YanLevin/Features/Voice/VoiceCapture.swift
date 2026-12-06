@@ -1,48 +1,23 @@
 import AVFoundation
 import Foundation
-import Speech
 import SwiftUI
 import UIKit
 
-/// Phrase end and noise. The phone does not decide whether a line starts the Personal Agent.
+/// Text compare for a caption the store already has. The mic does not use this to end a take.
 enum VoicePhrase {
-    static let silence: TimeInterval = 0.7
-    /// A volatile result that never finalizes cannot sit in front of the first sound.
-    /// 700 ms plus this cap stays under a couple of seconds from the end of the phrase.
-    static let revisionCap: TimeInterval = 0.8
-    static let revisionSettle: TimeInterval = 0.2
-    static let sampleRate: Double = 16_000
-
-    /// A lone breath is not an utterance. It is not a route.
-    static let fillers: Set<String> = [
-        "uh", "um", "uhm", "hmm", "hm", "ah", "er", "eh", "huh",
-        "mm", "mmm", "mhm", "mmhmm", "uhh", "ahh",
-    ]
-
     static func normalize(_ text: String) -> String {
         let raw = text.lowercased().unicodeScalars.map { scalar -> Character in
             CharacterSet.alphanumerics.contains(scalar) ? Character(scalar) : " "
         }
         return String(raw).split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
-
-    /// Empty audio is dropped. A one-word noise blip is dropped. A real word is not a blip.
-    static func shouldDrop(text: String, speechSeconds: Double) -> Bool {
-        if speechSeconds <= 0 { return true }
-        let norm = normalize(text)
-        let count = norm.isEmpty ? 0 : norm.split(separator: " ").count
-        if count <= 1 && speechSeconds < 0.12 { return true }
-        if count == 1 && fillers.contains(norm) { return true }
-        return false
-    }
 }
 
 struct VoiceUtterance: Identifiable, Equatable {
     let id: String
     var text: String
-    /// 16 kHz mono little-endian Int16. About 32 KB a second. Kept so the Mac can run Parakeet.
+    /// Kept so the store still compiles. Takes are files now, and this stays empty.
     let pcm16kMono: Data
-    /// Speech started over the speaker, or over a turn the store marked live.
     let interruptsLiveTurn: Bool
 }
 
@@ -53,59 +28,9 @@ enum VoiceCaptureReadiness: Equatable {
     case unavailable(String)
 }
 
-/// 700 ms of silence after the last speech, and not while the recognizer is still revising.
-struct VoiceUtteranceGate {
-    private(set) var speaking = false
-    private var lastSpeechAt: Date?
-    private var lastRevisionAt: Date?
-    private var revising = false
-    private var lastText = ""
-
-    var collecting: Bool { speaking || lastSpeechAt != nil }
-
-    mutating func beginSpeech() {
-        speaking = true
-    }
-
-    mutating func endSpeech(now: Date) {
-        guard speaking else { return }
-        speaking = false
-        lastSpeechAt = now
-    }
-
-    mutating func noteResult(now: Date, text: String, revising: Bool) {
-        if text != lastText || revising != self.revising {
-            lastRevisionAt = now
-            lastText = text
-        }
-        self.revising = revising
-    }
-
-    func shouldCommit(now: Date) -> Bool {
-        guard !speaking, let lastSpeechAt else { return false }
-        let sinceSpeech = now.timeIntervalSince(lastSpeechAt)
-        guard sinceSpeech >= VoicePhrase.silence else { return false }
-        if sinceSpeech >= VoicePhrase.silence + VoicePhrase.revisionCap { return true }
-        if revising, let revisedAt = lastRevisionAt, now.timeIntervalSince(revisedAt) < VoicePhrase.revisionSettle {
-            return false
-        }
-        return true
-    }
-
-    mutating func reset() {
-        speaking = false
-        lastSpeechAt = nil
-        lastRevisionAt = nil
-        revising = false
-        lastText = ""
-    }
-}
-
-/// On-device listen. SpeechTranscriber on iOS 26, on-device SFSpeechRecognizer before that.
-/// `prepare` when Voice appears. `readiness == .installing` is the connecting orb.
-/// `orbTapped` starts the mic or goes dormant. Leaving the Voice tab calls `goDormant`.
-/// A long silence does not. `captionVolatile` is the muted partial.
-/// While `isSpeaking`, `spokenLine` is the sentence being spoken.
+/// Push to talk. The mic stays closed until a tap. That tap writes one 16 kHz WAV.
+/// Nothing here waits for silence, and nothing here streams a partial.
+/// `AVAudioSession` changes go through `VoiceSpeaker`, which runs them off the main thread.
 @MainActor
 final class VoiceCapture: ObservableObject {
     static let shared = VoiceCapture()
@@ -119,45 +44,32 @@ final class VoiceCapture: ObservableObject {
     @Published private(set) var isSpeaking = false
     @Published private(set) var otherDeviceIsLive = false
     @Published private(set) var statusNote = ""
+    /// Always empty. A take is `finishedRecordingURL`, not a streamed clip.
     @Published private(set) var utterances: [VoiceUtterance] = []
+    /// 16 kHz mono 16-bit WAV from the take that just stopped.
+    /// Nil until that stop, then left set so the session can send it.
+    /// The next finished take replaces it. `consumeFinishedRecording()` takes it once.
+    @Published private(set) var finishedRecordingURL: URL?
 
     /// Store sets this while a Grok turn from this session is running.
     var liveTurnRunning = false
 
     let speaker = VoiceSpeaker()
 
-    private let feed = VoiceFeed()
-    private let legacyBox = LegacyBox()
-    private let captureBox = CaptureBox()
-    private var gate = VoiceUtteranceGate()
-    private var utterancePCM = Data()
-    private var speechSamples = 0
-    private var finalizedText = ""
-    private var volatileText = ""
-    private var useSegments = false
-    private var dropUntilSpeech = false
-    private var ignoreNextIdenticalFinal = false
-    private var lastCommitted = ""
-    private var bargeFired = false
-    private var currentInterrupts = false
+    @Published private(set) var wantsMic = false
+
+    private let takeBox = TakeBox()
+    private var take: TakeFile?
+    private var openTask: Task<Void, Never>?
+    private var micToken = 0
+    /// `activateMic` has started the engine. `closeTake` is the only place that stops it.
+    private var engineUp = false
     /// True once the Personal Agent's answer has taken the speaker.
     private var answerOwnsSpeaker = false
-    @Published private(set) var wantsMic = false
-    private var analyzerReady = false
-    private var openTask: Task<Void, Never>?
-    private var prepareTask: Task<Void, Never>?
-    private var recognizer: SFSpeechRecognizer?
-    private var legacyTask: SFSpeechRecognitionTask?
-    private var analyzerResultTask: Task<Void, Never>?
-    private var analyzerHold: Any?
     private var backgroundObserver: NSObjectProtocol?
     private var interruptionObserver: NSObjectProtocol?
 
-    private static let speechOn: Float = 0.02
-    private static let speechOff: Float = 0.012
-
     private init() {
-        captureBox.capture = self
         speaker.onLineStarted = { [weak self] line, _ in
             self?.lineDidStart(line)
         }
@@ -195,13 +107,15 @@ final class VoiceCapture: ObservableObject {
         }
     }
 
-    /// First open of Voice. Downloads the SpeechTranscriber asset when it is missing.
-    /// Does not open the mic.
+    /// Voice appeared. Does not open the mic and does not download a speech model.
     func prepare() {
-        Task { await ensurePrepared() }
+        if case .unavailable = readiness { return }
+        if readiness == .idle {
+            readiness = .ready
+        }
     }
 
-    /// Orb tap. Starts the mic, or goes dormant if it is already up.
+    /// Orb tap. Starts a file, or closes the one that is open.
     func orbTapped() {
         if isListening || wantsMic {
             goDormant()
@@ -216,30 +130,27 @@ final class VoiceCapture: ObservableObject {
             return
         }
         guard !isListening else { return }
+        speaker.stopPlayback()
+        answerOwnsSpeaker = false
+        micToken += 1
+        let token = micToken
         wantsMic = true
         openTask?.cancel()
-        openTask = Task { await openMic() }
+        openTask = Task { await openMic(token: token) }
     }
 
-    /// Orb, leaving the Voice tab, leaving the app, or the audio session getting taken.
-    /// Stops the mic. A long silence must not call this.
+    /// Second tap, leaving Voice, leaving the app, or the audio session getting taken.
+    /// Closes the file and publishes `finishedRecordingURL` when the take has audio.
+    /// A pause does not call this.
     func goDormant() {
-        let was = isListening || wantsMic
-        openTask?.cancel()
-        closeMic()
-        speaker.stopPlayback()
-        if was {
-            YLHaptics.medium()
-        }
+        endTake(playHaptic: true)
     }
 
     /// The session listens on one device. The other one keeps the mic closed.
     func setOtherDeviceLive(_ live: Bool) {
         otherDeviceIsLive = live
         if live {
-            openTask?.cancel()
-            closeMic()
-            speaker.stopPlayback()
+            endTake(playHaptic: false)
             statusNote = "Voice is still on your other device."
         } else if statusNote == "Voice is still on your other device." {
             statusNote = ""
@@ -248,7 +159,7 @@ final class VoiceCapture: ObservableObject {
 
     /// Status line while the mic is down. Empty clears it.
     func showIdleLine(_ text: String) {
-        guard !isListening, !isHearing else { return }
+        guard !isListening, !wantsMic else { return }
         captionFinal = text.trimmingCharacters(in: .whitespacesAndNewlines)
         captionVolatile = ""
         if captionFinal.isEmpty {
@@ -259,7 +170,7 @@ final class VoiceCapture: ObservableObject {
     /// Parakeet's line, once the holding sentence is done. Does not cover a live partial.
     func noteServerCaption(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !isHearing, !isSpeaking else { return }
+        guard !trimmed.isEmpty, !isSpeaking else { return }
         guard captionFinal != trimmed else { return }
         captionFinal = trimmed
         captionVolatile = ""
@@ -272,7 +183,7 @@ final class VoiceCapture: ObservableObject {
         guard let index = utterances.firstIndex(where: { $0.id == id }) else { return }
         guard utterances[index].text != trimmed else { return }
         utterances[index].text = trimmed
-        if !isSpeaking && !isHearing {
+        if !isSpeaking {
             captionFinal = trimmed
             captionVolatile = ""
         }
@@ -283,15 +194,20 @@ final class VoiceCapture: ObservableObject {
         return utterances.remove(at: index)
     }
 
+    /// Hands the session the file from the last take and clears it.
+    func consumeFinishedRecording() -> URL? {
+        let url = finishedRecordingURL
+        finishedRecordingURL = nil
+        return url
+    }
+
     /// The voice model's sentence. The caption can show now. Audio waits for the Mac clip.
     func speakModelLine(id _: String, text: String, opening: Bool) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !answerOwnsSpeaker, !trimmed.isEmpty else { return }
-        if !isHearing {
-            captionFinal = trimmed
-            captionVolatile = ""
-            spokenLine = trimmed
-        }
+        captionFinal = trimmed
+        captionVolatile = ""
+        spokenLine = trimmed
         if opening {
             speaker.allowHoldingLine()
         }
@@ -304,11 +220,9 @@ final class VoiceCapture: ObservableObject {
         guard !trimmed.isEmpty else { return }
         answerOwnsSpeaker = true
         speaker.stopPlayback()
-        if !isHearing {
-            captionFinal = trimmed
-            captionVolatile = ""
-            spokenLine = trimmed
-        }
+        captionFinal = trimmed
+        captionVolatile = ""
+        spokenLine = trimmed
     }
 
     func playReturnedAudio(
@@ -319,7 +233,7 @@ final class VoiceCapture: ObservableObject {
         role: VoicePlaybackRole,
         line: String
     ) async {
-        if (role == .answer || role == .company) && !line.isEmpty && !isHearing && (role == .answer || !answerOwnsSpeaker) {
+        if (role == .answer || role == .company) && !line.isEmpty && (role == .answer || !answerOwnsSpeaker) {
             captionFinal = line
             captionVolatile = ""
             spokenLine = line
@@ -346,550 +260,233 @@ final class VoiceCapture: ObservableObject {
 
     // MARK: Open and close
 
-    private func ensurePrepared() async {
-        if readiness == .ready { return }
-        if let prepareTask {
-            await prepareTask.value
-            if readiness == .ready { return }
-        }
-        let task = Task { @MainActor in
-            await self.prepareBody()
-        }
-        prepareTask = task
-        await task.value
-        prepareTask = nil
-    }
-
-    private func prepareBody() async {
-        if readiness == .ready { return }
-        var analyzer = false
-        if #available(iOS 26.0, *) {
-            analyzer = await prepareAnalyzerAssets()
-        }
-        analyzerReady = analyzer
-        if analyzerReady || legacyCanRun() {
-            readiness = .ready
-        } else {
-            readiness = .unavailable("On-device speech isn't available on this \(Self.deviceWord), so the mic stays off.")
+    private func endTake(playHaptic: Bool) {
+        let was = isListening || wantsMic
+        wantsMic = false
+        isListening = false
+        isHearing = false
+        openTask?.cancel()
+        closeAndPublish()
+        speaker.stopPlayback()
+        if playHaptic && was {
+            YLHaptics.medium()
         }
     }
 
-    private func openMic() async {
-        await ensurePrepared()
-        guard wantsMic, !Task.isCancelled else { return }
-        guard !otherDeviceIsLive else {
-            wantsMic = false
-            statusNote = "Voice is still on your other device."
-            return
-        }
-        guard await requestSpeech() else {
-            wantsMic = false
-            readiness = .unavailable("Speech recognition is turned off for Yan Levin, so the mic stays off.")
-            return
-        }
-        guard wantsMic, !Task.isCancelled else { return }
-        let micOK = await AVAudioApplication.requestRecordPermission()
-        guard wantsMic, !Task.isCancelled else { return }
-        guard micOK else {
+    private func openMic(token: Int) async {
+        guard token == micToken, wantsMic, !Task.isCancelled else { return }
+        let allowed = await AVAudioApplication.requestRecordPermission()
+        guard token == micToken, wantsMic, !Task.isCancelled else { return }
+        guard allowed else {
             wantsMic = false
             readiness = .unavailable("The microphone is turned off for Yan Levin, so the mic stays off.")
             return
         }
-        guard analyzerReady || legacyCanRun() else {
-            wantsMic = false
-            readiness = .unavailable("On-device speech isn't available on this \(Self.deviceWord), so the mic stays off.")
-            return
-        }
 
-        var opened: AVAudioFormat?
+        var input: AVAudioFormat?
         var attempts = 0
-        while opened == nil {
+        while input == nil {
             attempts += 1
             do {
-                opened = try await speaker.activateMic()
+                input = try await speaker.activateMic()
             } catch VoiceAudioError.superseded {
-                if !wantsMic || Task.isCancelled || attempts >= 4 { return }
+                if token == micToken, wantsMic, !Task.isCancelled, attempts < 4 { continue }
+                if token == micToken, wantsMic {
+                    wantsMic = false
+                    readiness = .unavailable("The microphone didn't start, so the mic stays off.")
+                }
+                closeAndPublish()
+                return
             } catch {
-                closeMic()
-                readiness = .unavailable("On-device speech isn't available on this \(Self.deviceWord), so the mic stays off.")
+                guard token == micToken else { return }
+                wantsMic = false
+                readiness = .unavailable("The microphone didn't start, so the mic stays off.")
+                closeAndPublish()
                 return
             }
         }
-        guard let input = opened else { return }
+        guard let input else { return }
+        engineUp = true
+        guard token == micToken, wantsMic, !Task.isCancelled else {
+            closeAndPublish()
+            return
+        }
         do {
-            var analyzerFormat: AVAudioFormat?
-            var analyzerYield: (@Sendable (AVAudioPCMBuffer) -> Void)?
-            if analyzerReady {
-                if #available(iOS 26.0, *) {
-                    if let started = try? await startAnalyzer() {
-                        analyzerFormat = started.format
-                        analyzerYield = started.yield
-                        useSegments = true
-                    }
-                }
+            let file = try TakeFile(input: input)
+            take = file
+            takeBox.set(file)
+            let box = takeBox
+            speaker.installTap { buffer in
+                box.write(buffer)
             }
-            guard wantsMic, !Task.isCancelled else {
-                closeMic()
-                return
-            }
-            if analyzerYield == nil {
-                useSegments = false
-                guard legacyCanRun() else {
-                    closeMic()
-                    readiness = .unavailable("On-device speech isn't available on this \(Self.deviceWord), so the mic stays off.")
-                    return
-                }
-                try openLegacyRequest()
-            }
-            guard wantsMic, !Task.isCancelled else {
-                closeMic()
-                return
-            }
-            let clip = Self.clipFormat()
-            let box = captureBox
-            let legacy = analyzerYield == nil ? legacyBox : nil
-            feed.configure(
-                input: input,
-                clip: clip,
-                onPCM: { rms, pcm in box.ingest(rms: rms, pcm: pcm) },
-                legacy: legacy,
-                analyzerFormat: analyzerFormat,
-                analyzerYield: analyzerYield
-            )
-            speaker.installTap { [feed] buffer in
-                feed.handle(buffer)
-            }
-            isListening = true
-            statusNote = ""
-            YLHaptics.tap()
         } catch {
-            closeMic()
-            readiness = .unavailable("On-device speech isn't available on this \(Self.deviceWord), so the mic stays off.")
+            closeAndPublish()
+            guard token == micToken else { return }
+            wantsMic = false
+            readiness = .unavailable("The microphone didn't start, so the mic stays off.")
+            return
+        }
+        guard token == micToken, wantsMic, !Task.isCancelled else {
+            closeAndPublish()
+            return
+        }
+        isListening = true
+        readiness = .ready
+        statusNote = ""
+        YLHaptics.tap()
+    }
+
+    /// Closes the WAV and, if this take started the engine, stops it.
+    /// `stopEngine` deactivates the session off the main thread.
+    private func closeAndPublish() {
+        if let url = closeTake() {
+            finishedRecordingURL = url
         }
     }
 
-    private func closeMic() {
-        wantsMic = false
-        isListening = false
-        isHearing = false
-        gate.reset()
-        utterancePCM.removeAll(keepingCapacity: false)
-        speechSamples = 0
-        feed.stop()
-        legacyBox.set(nil)
-        legacyTask?.cancel()
-        legacyTask = nil
-        stopAnalyzer()
+    private func closeTake() -> URL? {
         speaker.removeTap()
-        speaker.stopEngine()
-    }
-
-    private func requestSpeech() async -> Bool {
-        let status = SFSpeechRecognizer.authorizationStatus()
-        if status == .authorized { return true }
-        if status == .denied || status == .restricted { return false }
-        return await withCheckedContinuation { continuation in
-            SFSpeechRecognizer.requestAuthorization { newStatus in
-                continuation.resume(returning: newStatus == .authorized)
-            }
+        takeBox.set(nil)
+        let url = take?.finish()
+        take = nil
+        if engineUp {
+            engineUp = false
+            speaker.stopEngine()
         }
-    }
-
-    private func legacyCanRun() -> Bool {
-        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")) else { return false }
-        return recognizer.isAvailable && recognizer.supportsOnDeviceRecognition
-    }
-
-    private func openLegacyRequest() throws {
-        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
-              recognizer.isAvailable,
-              recognizer.supportsOnDeviceRecognition else {
-            throw VoiceListenError.unavailable
-        }
-        self.recognizer = recognizer
-        legacyTask?.cancel()
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.shouldReportPartialResults = true
-        request.requiresOnDeviceRecognition = true
-        request.addsPunctuation = true
-        legacyBox.set(request)
-        legacyTask = recognizer.recognitionTask(with: request) { [weak self] result, _ in
-            guard let result else { return }
-            let text = result.bestTranscription.formattedString
-            let isFinal = result.isFinal
-            Task { @MainActor in
-                self?.applyHypothesis(text: text, isFinal: isFinal, segments: false)
-            }
-        }
-    }
-
-    private func stopAnalyzer() {
-        analyzerResultTask?.cancel()
-        analyzerResultTask = nil
-        if #available(iOS 26.0, *) {
-            finishAnalyzerHold()
-        }
-    }
-
-    // MARK: Samples and commit
-
-    fileprivate func ingest(rms: Float, pcm: Data) {
-        guard isListening, !pcm.isEmpty else { return }
-        let now = Date()
-        let voiced = rms >= (gate.speaking ? Self.speechOff : Self.speechOn)
-        if voiced {
-            let fresh = !gate.speaking && utterancePCM.isEmpty
-            if !gate.speaking {
-                gate.beginSpeech()
-                dropUntilSpeech = false
-            }
-            if fresh {
-                finalizedText = ""
-                volatileText = ""
-                captionFinal = ""
-                captionVolatile = ""
-                bargeFired = false
-                currentInterrupts = false
-            }
-            speechSamples += pcm.count / MemoryLayout<Int16>.size
-            maybeBargeIn()
-        } else if gate.speaking {
-            gate.endSpeech(now: now)
-        }
-        // Quiet frames after speech stay in the clip. They do not end the session.
-        if gate.collecting {
-            utterancePCM.append(pcm)
-        }
-        if isHearing != gate.speaking {
-            isHearing = gate.speaking
-        }
-        if gate.shouldCommit(now: now) {
-            commit()
-        }
-    }
-
-    private func maybeBargeIn() {
-        guard !bargeFired else { return }
-        guard Double(speechSamples) / VoicePhrase.sampleRate >= 0.12 else { return }
-        guard speaker.isAudible || liveTurnRunning else { return }
-        bargeFired = true
-        currentInterrupts = true
-        speaker.stopPlayback()
-        YLHaptics.interrupt()
-    }
-
-    private func applyHypothesis(text: String, isFinal: Bool, segments: Bool) {
-        guard !dropUntilSpeech else { return }
-        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if ignoreNextIdenticalFinal && isFinal && VoicePhrase.normalize(cleaned) == VoicePhrase.normalize(lastCommitted) {
-            ignoreNextIdenticalFinal = false
-            return
-        }
-        if ignoreNextIdenticalFinal && VoicePhrase.normalize(cleaned) != VoicePhrase.normalize(lastCommitted) {
-            ignoreNextIdenticalFinal = false
-        }
-        if segments {
-            if isFinal {
-                finalizedText = join(finalizedText, cleaned)
-                volatileText = ""
-            } else {
-                volatileText = cleaned
-            }
-        } else if isFinal {
-            finalizedText = cleaned
-            volatileText = ""
-        } else {
-            finalizedText = ""
-            volatileText = cleaned
-        }
-        captionFinal = finalizedText
-        captionVolatile = volatileText
-        gate.noteResult(now: Date(), text: joinedCaption(), revising: !isFinal)
-        if gate.shouldCommit(now: Date()) {
-            commit()
-        }
-    }
-
-    private func commit() {
-        let text = joinedCaption()
-        let seconds = Double(speechSamples) / VoicePhrase.sampleRate
-        let pcm = utterancePCM
-        let interrupts = currentInterrupts
-        utterancePCM.removeAll(keepingCapacity: true)
-        speechSamples = 0
-        finalizedText = ""
-        volatileText = ""
-        bargeFired = false
-        currentInterrupts = false
-        gate.reset()
-        dropUntilSpeech = true
-        lastCommitted = text
-        ignoreNextIdenticalFinal = true
-        if !useSegments {
-            try? openLegacyRequest()
-        }
-        guard !VoicePhrase.shouldDrop(text: text, speechSeconds: seconds) else {
-            captionFinal = ""
-            captionVolatile = ""
-            return
-        }
-        let id = UUID().uuidString
-        answerOwnsSpeaker = false
-        if speaker.isAudible {
-            speaker.stopPlayback()
-        }
-        utterances.append(
-            VoiceUtterance(
-                id: id,
-                text: text,
-                pcm16kMono: pcm,
-                interruptsLiveTurn: interrupts
-            )
-        )
-        // His words stay on screen until the voice model has a sentence.
-        // The phone does not pick a line, and it does not start audio here.
+        return url
     }
 
     private func lineDidStart(_ line: String) {
-        guard !gate.speaking else { return }
         guard !line.isEmpty else { return }
         spokenLine = line
         captionFinal = line
         captionVolatile = ""
     }
+}
 
-    private func joinedCaption() -> String {
-        join(finalizedText, volatileText)
-    }
+private enum MicFileError: Error {
+    case failed
+}
 
-    private func join(_ left: String, _ right: String) -> String {
-        let a = left.trimmingCharacters(in: .whitespacesAndNewlines)
-        let b = right.trimmingCharacters(in: .whitespacesAndNewlines)
-        if a.isEmpty { return b }
-        if b.isEmpty { return a }
-        return a + " " + b
-    }
+/// One WAV. The audio thread only appends. The file URL is published after `finish`.
+private final class TakeFile: @unchecked Sendable {
+    private let lock = NSLock()
+    private var file: AVAudioFile?
+    private var converter: AVAudioConverter?
+    private let format: AVAudioFormat
+    private let url: URL
+    private var frames: AVAudioFramePosition = 0
 
-    private static var deviceWord: String {
-        UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
-    }
-
-    private static func clipFormat() -> AVAudioFormat {
-        if let format = AVAudioFormat(
+    init(input: AVAudioFormat) throws {
+        guard let format = AVAudioFormat(
             commonFormat: .pcmFormatInt16,
-            sampleRate: VoicePhrase.sampleRate,
+            sampleRate: 16_000,
             channels: 1,
             interleaved: true
-        ) {
-            return format
+        ) else {
+            throw MicFileError.failed
         }
-        return AVAudioFormat(
-            commonFormat: .pcmFormatFloat32,
-            sampleRate: VoicePhrase.sampleRate,
-            channels: 1,
-            interleaved: false
-        )!
-    }
-}
-
-private enum VoiceListenError: Error {
-    case unavailable
-}
-
-// MARK: - iOS 26 SpeechAnalyzer
-
-@available(iOS 26.0, *)
-private extension VoiceCapture {
-    func prepareAnalyzerAssets() async -> Bool {
-        guard SpeechTranscriber.isAvailable else { return false }
-        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en-US")) else {
-            return false
+        guard let converter = AVAudioConverter(from: input, to: format) else {
+            throw MicFileError.failed
         }
-        do {
-            _ = try await AssetInventory.reserve(locale: locale)
-        } catch {
-            // The locale may already be reserved. The install request is the real check.
-        }
-        let transcriber = makeTranscriber(locale)
-        do {
-            if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
-                readiness = .installing
-                try await request.downloadAndInstall()
-            }
-            return true
-        } catch {
-            return false
-        }
-    }
-
-    func startAnalyzer() async throws -> (format: AVAudioFormat, yield: @Sendable (AVAudioPCMBuffer) -> Void) {
-        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en-US")) else {
-            throw VoiceListenError.unavailable
-        }
-        let transcriber = makeTranscriber(locale)
-        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
-            throw VoiceListenError.unavailable
-        }
-        let analyzer = SpeechAnalyzer(modules: [transcriber])
-        let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
-        try await analyzer.start(inputSequence: stream)
-        let box = AnalyzerYieldBox(continuation)
-        let hold = VoiceAnalyzerHold(analyzer: analyzer, box: box)
-        analyzerHold = hold
-        analyzerResultTask = Task { @MainActor [weak self] in
-            do {
-                for try await result in transcriber.results {
-                    guard !Task.isCancelled else { return }
-                    self?.applyAnalyzer(result)
-                }
-            } catch {
-                // The mic closed, or the stream finished.
-            }
-        }
-        return (format, { buffer in box.yield(buffer) })
-    }
-
-    func finishAnalyzerHold() {
-        (analyzerHold as? VoiceAnalyzerHold)?.finish()
-        analyzerHold = nil
-    }
-
-    func applyAnalyzer(_ result: SpeechTranscriber.Result) {
-        applyHypothesis(text: String(result.text.characters), isFinal: result.isFinal, segments: true)
-    }
-
-    func makeTranscriber(_ locale: Locale) -> SpeechTranscriber {
-        SpeechTranscriber(
-            locale: locale,
-            transcriptionOptions: [],
-            reportingOptions: [.volatileResults],
-            attributeOptions: [.audioTimeRange]
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("yl-voice", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent("take-\(UUID().uuidString).wav")
+        self.format = format
+        self.url = url
+        self.converter = converter
+        let settings: [String: Any] = [
+            AVFormatIDKey: Int(kAudioFormatLinearPCM),
+            AVSampleRateKey: 16_000,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ]
+        self.file = try AVAudioFile(
+            forWriting: url,
+            settings: settings,
+            commonFormat: .pcmFormatInt16,
+            interleaved: true
         )
     }
-}
 
-@available(iOS 26.0, *)
-private final class VoiceAnalyzerHold {
-    let analyzer: SpeechAnalyzer
-    let box: AnalyzerYieldBox
-
-    init(analyzer: SpeechAnalyzer, box: AnalyzerYieldBox) {
-        self.analyzer = analyzer
-        self.box = box
-    }
-
-    func finish() {
-        box.finish()
-    }
-}
-
-@available(iOS 26.0, *)
-private final class AnalyzerYieldBox: @unchecked Sendable {
-    private let continuation: AsyncStream<AnalyzerInput>.Continuation
-
-    init(_ continuation: AsyncStream<AnalyzerInput>.Continuation) {
-        self.continuation = continuation
-    }
-
-    func yield(_ buffer: AVAudioPCMBuffer) {
-        continuation.yield(AnalyzerInput(buffer: buffer))
-    }
-
-    func finish() {
-        continuation.finish()
-    }
-}
-
-// MARK: - Audio thread
-
-private final class CaptureBox: @unchecked Sendable {
-    weak var capture: VoiceCapture?
-
-    func ingest(rms: Float, pcm: Data) {
-        let capture = capture
-        Task { @MainActor in
-            capture?.ingest(rms: rms, pcm: pcm)
+    func write(_ buffer: AVAudioPCMBuffer) {
+        lock.lock()
+        let file = self.file
+        let converter = self.converter
+        lock.unlock()
+        guard let file, let converter, let clip = Self.convert(buffer, using: converter, to: format) else { return }
+        do {
+            try file.write(from: clip)
+            lock.lock()
+            frames += AVAudioFramePosition(clip.frameLength)
+            lock.unlock()
+        } catch {
+            // A bad buffer does not end the take.
         }
     }
+
+    /// Closes the WAV. Nil when the take never got a sample.
+    func finish() -> URL? {
+        lock.lock()
+        let open = file
+        file = nil
+        converter = nil
+        let frames = self.frames
+        let url = self.url
+        lock.unlock()
+        // Releasing `open` closes the file and writes the WAV header.
+        _ = open
+        guard frames > 0 else {
+            try? FileManager.default.removeItem(at: url)
+            return nil
+        }
+        return url
+    }
+
+    /// Keeps the converter's resampler state. Resetting every buffer clicks the file.
+    private static func convert(
+        _ input: AVAudioPCMBuffer,
+        using converter: AVAudioConverter,
+        to format: AVAudioFormat
+    ) -> AVAudioPCMBuffer? {
+        let ratio = format.sampleRate / max(input.format.sampleRate, 1)
+        let capacity = AVAudioFrameCount((Double(input.frameLength) * ratio).rounded(.up)) + 32
+        guard let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: max(capacity, 1)) else {
+            return nil
+        }
+        var error: NSError?
+        var fed = false
+        converter.convert(to: output, error: &error) { _, status in
+            if fed {
+                status.pointee = .noDataNow
+                return nil
+            }
+            fed = true
+            status.pointee = .haveData
+            return input
+        }
+        if error != nil || output.frameLength == 0 { return nil }
+        return output
+    }
 }
 
-private final class LegacyBox: @unchecked Sendable {
+private final class TakeBox: @unchecked Sendable {
     private let lock = NSLock()
-    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var take: TakeFile?
 
-    func set(_ request: SFSpeechAudioBufferRecognitionRequest?) {
+    func set(_ take: TakeFile?) {
         lock.lock()
-        self.request = request
+        self.take = take
         lock.unlock()
     }
 
-    func append(_ buffer: AVAudioPCMBuffer) {
+    func write(_ buffer: AVAudioPCMBuffer) {
         lock.lock()
-        let request = self.request
+        let take = self.take
         lock.unlock()
-        request?.append(buffer)
-    }
-}
-
-private final class VoiceFeed: @unchecked Sendable {
-    private let lock = NSLock()
-    private var onPCM: (@Sendable (Float, Data) -> Void)?
-    private var legacy: LegacyBox?
-    private var clipConverter: AVAudioConverter?
-    private var clipFormat: AVAudioFormat?
-    private var analyzerConverter: AVAudioConverter?
-    private var analyzerFormat: AVAudioFormat?
-    private var analyzerYield: (@Sendable (AVAudioPCMBuffer) -> Void)?
-
-    func configure(
-        input: AVAudioFormat,
-        clip: AVAudioFormat,
-        onPCM: @escaping @Sendable (Float, Data) -> Void,
-        legacy: LegacyBox?,
-        analyzerFormat: AVAudioFormat?,
-        analyzerYield: (@Sendable (AVAudioPCMBuffer) -> Void)?
-    ) {
-        lock.lock()
-        self.onPCM = onPCM
-        self.legacy = legacy
-        self.clipFormat = clip
-        self.clipConverter = AVAudioConverter(from: input, to: clip)
-        self.analyzerFormat = analyzerFormat
-        if let analyzerFormat {
-            self.analyzerConverter = AVAudioConverter(from: input, to: analyzerFormat)
-        } else {
-            self.analyzerConverter = nil
-        }
-        self.analyzerYield = analyzerYield
-        lock.unlock()
-    }
-
-    func handle(_ buffer: AVAudioPCMBuffer) {
-        lock.lock()
-        let onPCM = self.onPCM
-        let legacy = self.legacy
-        let clipConverter = self.clipConverter
-        let clipFormat = self.clipFormat
-        let analyzerConverter = self.analyzerConverter
-        let analyzerFormat = self.analyzerFormat
-        let analyzerYield = self.analyzerYield
-        lock.unlock()
-
-        legacy?.append(buffer)
-        if let analyzerConverter, let analyzerFormat,
-           let converted = VoicePCM.convert(buffer, using: analyzerConverter, to: analyzerFormat) {
-            analyzerYield?(converted)
-        }
-        guard let clipConverter, let clipFormat,
-              let clip = VoicePCM.convert(buffer, using: clipConverter, to: clipFormat) else { return }
-        onPCM?(VoicePCM.rms(clip), VoicePCM.pcm16(clip))
-    }
-
-    func stop() {
-        lock.lock()
-        onPCM = nil
-        analyzerYield = nil
-        legacy = nil
-        lock.unlock()
+        take?.write(buffer)
     }
 }

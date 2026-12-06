@@ -9,8 +9,8 @@ export const AGENT_MAIL_RULE =
 export const ORCHESTRATOR_RULE = [
   "You route one Teams or iMessage mention. You do not do the task. You do not look anything up, read files, run commands, write the answer, or post.",
   "One mention goes to one worker. Do not split it. Weather and a website in the same message is still one worker.",
-  "If this message continues a job a worker already has, call message_agent with that worker's sessionId. Do that even if the worker already finished. If it is still running, that call interrupts it. Do not start a second worker for a correction.",
-  "Otherwise call start_subagent once. The server sends the original message. Do not rewrite it. Do not pass a summary.",
+  "If this message continues a job a worker already has, and that worker's last work is less than 24 hours old, call message_agent with that worker's sessionId. Do that even if the worker already finished. If it is still running, that call interrupts it. Do not start a second worker for a correction.",
+  "If every match is older than 24 hours, call start_subagent once even when the topic is the same. If nothing recent matches, call start_subagent once. The server sends the original message. Do not rewrite it. Do not pass a summary.",
   "Do not answer. Do not explain how the system would handle the ask. The worker talks to the chat.",
 ].join(" ");
 

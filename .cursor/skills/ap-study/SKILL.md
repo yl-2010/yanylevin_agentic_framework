@@ -25,6 +25,10 @@ The job does not read or write the OneNote notebook named AP Study 2026-27. Olde
 
 Do not generate a week of packets ahead. Tomorrow's packet is supposed to see today's ink.
 
+## Morning video
+
+The video is an addition. It does not replace the PDF Learn section or the red notes. Opus still runs first. When that run finishes, `startApStudyVideoAgent` starts a Grok 4.7 high agent, Fast off, on this Mac. The call is in `runScheduled`, after the packet run returns, and it does not wait on the video. A recovered morning goes through `runScheduled` too. The voice id lives in `server/ap-study-video-voice.js`. The playlist id lives in `video-playlist.json` in the ap-study data folder. The agent edits in Final Cut, speaks with local Orpheus, and uploads with Ardia. It does not run as a cloud agent. Subagents that edit, speak, or upload stay on this Mac. Future uploads delete the local video files unless `days/<date>/keep-video-files` exists.
+
 Once the Write page exists, the job writes a College Prep todo for that day (`College Prep/todos/ap-study-<date>/todo.json`). The file tile is the Write page, `{ write: "page", pageId, url: "https://yanylevin.com/write/?page=<id>" }`. No todo before the page exists. Do not create that todo by hand. A day that already has a todo gets the Write link on that todo.
 
 ## What a packet looks like

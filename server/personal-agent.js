@@ -54,6 +54,7 @@ import {
   safeChatFileName,
   orchestratorListTitle,
   withRoleTitlePrefix,
+  withVoiceTitlePrefix,
   EPHEMERAL_HIDE_MS,
 } from "./home-chat-history.js";
 import { enqueueChatTitle, isStubChatTitle } from "./chat-title.js";
@@ -239,6 +240,9 @@ const PA_ERROR_REPLY =
  *   lastMailFromSessionId?: string,
  *   listTitle?: string,
  *   forceListTitle?: boolean,
+ *   voiceMode?: boolean,
+ *   voiceHistory?: ''|'orchestrator'|'transcript'|'subagent',
+ *   voiceKeep?: boolean,
  *   orchestratorRelay?: boolean,
  *   orchestratorMailBody?: string,
  *   orchestratorPosted?: boolean,
@@ -1264,6 +1268,29 @@ function openHomePageTool(sid, session) {
  * @param {string} sid
  * @param {Session} session
  */
+/**
+ * A voice worker keeps important work in the list. Minor work uses hide_chat_soon.
+ * @param {string} sid
+ * @param {Session} session
+ */
+function keepVoiceChatTool(sid, session) {
+  return {
+    keep_voice_chat: {
+      description:
+        "Keep this voice worker in the chat list. Call at the end when the work should stay. Important work is a new object, a page, a file, research, mail, or a multi-step job. Do not mention this in the reply.",
+      inputSchema: { type: "object", properties: {} },
+      execute() {
+        if (!sessions.has(sid) || sessions.get(sid) !== session) return "session gone";
+        session.voiceKeep = true;
+        session.agentDeferHide = false;
+        session.ephemeralPinned = true;
+        clearEphemeralHideTimer(sid);
+        return "stays in history";
+      },
+    },
+  };
+}
+
 function hideChatSoonTool(sid, session) {
   return {
     hide_chat_soon: {
@@ -1290,6 +1317,10 @@ function hideChatSoonTool(sid, session) {
             return "a later message is already waiting";
           }
           session.agentDeferHide = true;
+          if (session.voiceHistory === "subagent") {
+            session.voiceKeep = false;
+            session.ephemeralPinned = false;
+          }
           return "hides 10 minutes after this reply";
         }
         const workspace = sessionWorkspace(session);
@@ -1312,6 +1343,10 @@ function hideChatSoonTool(sid, session) {
           sessionWorkspace(live) === workspace
         ) {
           live.agentDeferHide = true;
+          if (live.voiceHistory === "subagent") {
+            live.voiceKeep = false;
+            live.ephemeralPinned = false;
+          }
         }
         armEphemeralListRefresh(session.email, target, EPHEMERAL_HIDE_MS);
         return "that thread hides in 10 minutes";
@@ -2170,15 +2205,57 @@ export async function resumeUnansweredChannelWorkers(opts = {}) {
   return started;
 }
 
+/** Reuse a topic match only when that worker's last work is under a day. */
+export const SUBAGENT_REUSE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * When this worker last did something. A running or queued worker counts as now.
+ * @param {object|null|undefined} session
+ * @param {number} nowMs
+ */
+export function subagentLastWorkMs(session, nowMs) {
+  if (!session) return NaN;
+  const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+  if (session.status === "running") return now;
+  if (Array.isArray(session.turnQueue) && session.turnQueue.length > 0) return now;
+  const messages = Array.isArray(session.messages) ? session.messages : [];
+  let latest = NaN;
+  for (const message of messages) {
+    const at = Date.parse(message?.at || "");
+    if (Number.isFinite(at) && !(at <= latest)) latest = at;
+  }
+  return latest;
+}
+
+/**
+ * True when the last work is less than 24 hours old.
+ * Exactly 24 hours is too old, and a missing time is too old.
+ * @param {object|null|undefined} session
+ * @param {number} [nowMs]
+ * @param {number} [maxAgeMs]
+ */
+export function subagentWorkIsRecent(
+  session,
+  nowMs = Date.now(),
+  maxAgeMs = SUBAGENT_REUSE_MAX_AGE_MS
+) {
+  if (!Number.isFinite(nowMs) || !Number.isFinite(maxAgeMs)) return false;
+  const last = subagentLastWorkMs(session, nowMs);
+  if (!Number.isFinite(last)) return false;
+  return nowMs - last < maxAgeMs;
+}
+
 /**
  * Titles the orchestrator uses to tell a correction from a new topic.
  * Loads a worker that is only on disk after a restart.
+ * Workers whose last work is 24 hours old or older are left off.
  * @param {Session} session
  */
 async function workerRosterLines(session) {
   /** @type {string[]} */
   const lines = [];
   const ids = Array.isArray(session?.childSessionIds) ? session.childSessionIds : [];
+  const nowMs = Date.now();
   for (const id of ids) {
     let child = sessions.get(id);
     if (!child) {
@@ -2186,7 +2263,8 @@ async function workerRosterLines(session) {
         workspace: sessionWorkspace(session),
       });
     }
-    const title = String(child?.listTitle || id).replace(/^(Subagent|Orchestrator):\s*/i, "");
+    if (!subagentWorkIsRecent(child, nowMs)) continue;
+    const title = String(child?.listTitle || id).replace(/^(Subagent|Orchestrator|Voice):\s*/i, "");
     const state = child?.status || "idle";
     lines.push(`- ${id}: ${title} (${state})`);
   }
@@ -2215,6 +2293,10 @@ async function createSubagentSession(parentSid, parent, text) {
     starter: parent.starter,
     guest: parent.guestCaller,
   });
+  const voiceParent =
+    parent.voiceMode === true ||
+    parent.voiceHistory === "orchestrator" ||
+    parent.voiceHistory === "transcript";
   sessions.set(id, {
     agent,
     email,
@@ -2252,7 +2334,12 @@ async function createSubagentSession(parentSid, parent, text) {
       const relay = channelOriginForSchedule(parent, (id) => sessions.get(id));
       return relay.kind ? relay : null;
     })(),
-    listTitle: withRoleTitlePrefix("subagent", fallbackChatTitle(text)),
+    voiceHistory: voiceParent ? "subagent" : "",
+    voiceKeep: false,
+    voiceMode: false,
+    listTitle: voiceParent
+      ? withVoiceTitlePrefix(fallbackChatTitle(text))
+      : withRoleTitlePrefix("subagent", fallbackChatTitle(text)),
     forceListTitle: true,
   });
   if (!Array.isArray(parent.childSessionIds)) parent.childSessionIds = [];
@@ -2329,8 +2416,22 @@ async function routeOrchestratorMention(sid, session, choice) {
   if (session.mentionRouted) return "already routed";
   session.mentionRouted = true;
   const forward = String(session.pendingForward || mention).trim() || mention;
+  let create = choice.create === true;
+  if (!create) {
+    const targetId = sanitizeSessionId(choice.targetId || "");
+    const workspace = sessionWorkspace(session);
+    const target = targetId
+      ? await hydrateAgentSession(targetId, session.email, { workspace })
+      : null;
+    const owned =
+      target &&
+      target.role === "subagent" &&
+      String(target.parentSessionId) === String(sid);
+    // The model picked this topic, but the worker is too old. Start another.
+    if (owned && !subagentWorkIsRecent(target)) create = true;
+  }
   try {
-    if (choice.create) {
+    if (create) {
       const childId = await createSubagentSession(sid, session, mention);
       const sent = await deliverMentionForward(sid, childId, mention);
       if (!sent || sent.ok === false) {
@@ -2392,7 +2493,7 @@ function agentMailTools(sid, session) {
   return {
     message_agent: {
       description: orchestrator
-        ? "Pass sessionId when this mention continues a job that worker already has. The server sends the original message. text is ignored."
+        ? "Pass sessionId when this mention continues a job that worker already has and that worker's last work is less than 24 hours old. The server sends the original message. text is ignored. A match older than 24 hours needs start_subagent."
         : "Mail another thread. Pass sessionId and text.",
       inputSchema: {
         type: "object",
@@ -2434,7 +2535,7 @@ function agentMailTools(sid, session) {
     },
     start_subagent: {
       description:
-        "Open one new worker for this mention. The server sends the original message. A follow-up to a job you already started is message_agent, not this.",
+        "Open one new worker for this mention. The server sends the original message. A follow-up to a job you already started is message_agent when that worker's last work is less than 24 hours old. A match older than 24 hours is this tool, even when the topic is the same.",
       inputSchema: {
         type: "object",
         properties: {},
@@ -2463,6 +2564,7 @@ function sessionCustomTools(sid, session) {
     ...gradeWatchTools(sid, session),
     ...openHomePageTool(sid, session),
     ...hideChatSoonTool(sid, session),
+    ...(session.voiceHistory === "subagent" ? keepVoiceChatTool(sid, session) : {}),
     ...setChatListTool(sid, session),
     ...(sessionMayUseBrowser(session) ? browserCustomTools(session) : {}),
     ...(session.origin === "write" ? writeCanvasTools(sid, session) : {}),
@@ -2508,11 +2610,7 @@ function sendChatMessageTool(sid, session) {
           parsed.content || (parsed.widgets.length ? "" : raw);
         if (!content && !parsed.widgets.length) return "ignored empty";
         if (!Array.isArray(session.messages)) session.messages = [];
-        session.messages.push(
-          stampMessage("assistant", content, parsed.widgets, {
-            scratch: session.voiceMode === true,
-          })
-        );
+        session.messages.push(stampMessage("assistant", content, parsed.widgets));
         persistSessionHistory(sid, session);
         notifyHomeClients(session.email, "change", {
           source: "agent",
@@ -2544,9 +2642,18 @@ async function cancelActiveRun(session) {
   }
 }
 
+function voiceListTitle(session, snap) {
+  const voice = String(session?.voiceHistory || "");
+  if (voice !== "orchestrator" && voice !== "transcript" && voice !== "subagent") return;
+  if (session.listTitle) return;
+  const first = (snap || []).find((row) => row.role === "user");
+  session.listTitle = withVoiceTitlePrefix(fallbackChatTitle(first?.content || ""));
+  session.forceListTitle = true;
+}
+
 function persistSessionHistory(sid, session) {
-  if (session?.voiceMode) return Promise.resolve();
   const snap = snapshotMessages(session);
+  voiceListTitle(session, snap);
   const userTurns = snap.filter((m) => m.role === "user").length;
   const hasAssistant = snap.some((m) => m.role === "assistant");
   const ephemeral = shouldPersistChatEphemeral(session);
@@ -2590,6 +2697,7 @@ function persistSessionHistory(sid, session) {
   }
   opts.orchestratorKey = session.orchestratorKey || "";
   opts.children = Array.isArray(session.childSessionIds) ? session.childSessionIds : [];
+  if (session.voiceHistory) opts.voice = session.voiceHistory;
   const channelOrigin = channelOriginRecord(session);
   if (channelOrigin) opts.channelOrigin = channelOrigin;
   if (session.forceListTitle) {
@@ -3112,6 +3220,15 @@ function delegatedAppSpokeFromHistory(loaded) {
  */
 export function shouldPersistChatEphemeral(session) {
   if (!session) return null;
+  const voice = String(session.voiceHistory || "");
+  if (voice === "orchestrator" || voice === "transcript") {
+    return session.ephemeralPinned ? false : true;
+  }
+  if (voice === "subagent") {
+    if (session.ephemeralPinned && !session.agentDeferHide) return false;
+    if (session.voiceKeep === true && !session.agentDeferHide) return false;
+    return true;
+  }
   if (session.role === "orchestrator" || session.role === "subagent") {
     return session.ephemeralPinned ? false : true;
   }
@@ -3130,6 +3247,7 @@ export function shouldPersistChatEphemeral(session) {
  */
 export function pinEphemeralChatIfUiClient(session, uiContext, sessionId) {
   if (!session || !isUiChatClient(uiContext)) return false;
+  if (String(uiContext?.view || "") === "voice") return false;
   session.ephemeralPinned = true;
   session.agentDeferHide = false;
   const sid = String(sessionId || "").trim();
@@ -3163,7 +3281,7 @@ function appendPromotedUserMessage(session, turn) {
   /** @type {{ files: { name: string, mimeType: string }[], scratch?: boolean, mailFrom?: string }} */
   const extra = {
     files,
-    scratch: session.voiceMode === true || turn?.scratch === true,
+    scratch: turn?.scratch === true,
   };
   if (turn?.mailFrom) extra.mailFrom = turn.mailFrom;
   const row = stampMessage("user", content, null, extra);
@@ -4430,8 +4548,9 @@ export async function startAgent(email, opts = {}) {
     whatsappOrigin: null,
     whatsappDeliverFinal: false,
     guestCaller: null,
-    ephemeralPinned: workspace === "jype",
+    ephemeralPinned: opts.voice === true ? false : workspace === "jype",
     voiceMode: opts.voice === true,
+    voiceHistory: opts.voice === true ? "orchestrator" : "",
     ...(write
       ? {
           origin: "write",
@@ -5285,7 +5404,6 @@ async function executeAgentTurn(sid, session, opts) {
       session.messages.push(
         stampMessage("assistant", content, parsed.widgets, {
           endOfTurn: true,
-          scratch: session.voiceMode === true,
         })
       );
     } else {
@@ -5401,7 +5519,6 @@ async function executeAgentTurn(sid, session, opts) {
     session.messages.push(
       stampMessage("assistant", fallback, undefined, {
         endOfTurn: true,
-        scratch: session.voiceMode === true,
       })
     );
     await persistSessionHistory(sid, session);
@@ -5635,18 +5752,22 @@ export async function messageAgent(
     const client = String(uiContext?.client || "");
     promptParts.push(`The people are in ${chatName} on ${where}.`);
     const roster = await workerRosterLines(session);
-    promptParts.push(roster ? `Workers already on this chat:\n${roster}` : "No worker is on this chat yet.");
+    promptParts.push(
+      roster
+        ? `Workers on this chat whose last work is less than 24 hours old:\n${roster}`
+        : "No worker on this chat has worked in the last 24 hours."
+    );
     if (mail) {
       promptParts.push(
         "This is mail from another thread, not a new mention. Do not post it. Do not start a worker. Do not answer it."
       );
     } else if (client === "web" || client === "ios") {
       promptParts.push(
-        "This was typed in the app before the chat reply went out. If a worker already has this job, message_agent that worker. Otherwise start_subagent once. Do not answer. Do not post."
+        "This was typed in the app before the chat reply went out. If a worker already has this job and that worker's last work is less than 24 hours old, message_agent that worker. If every match is older than 24 hours, start_subagent once even when the topic is the same. If nothing recent matches, start_subagent once. Do not answer. Do not post."
       );
     } else {
       promptParts.push(
-        "This is a mention. If it continues a job a worker already has, message_agent that worker, even if that worker already finished. Otherwise start_subagent once. Do not answer. Do not post. Do not split this message."
+        "This is a mention. If it continues a job a worker already has, and that worker's last work is less than 24 hours old, message_agent that worker, even if that worker already finished. If every match is older than 24 hours, start_subagent once even when the topic is the same. If nothing recent matches, start_subagent once. Do not answer. Do not post. Do not split this message."
       );
     }
     promptParts.push("");
@@ -5691,7 +5812,7 @@ export async function messageAgent(
   }
   if (interrupting && orchestrator && !mail) {
     promptParts.push(
-      "This mention arrived while you were still routing. Route this message. If a worker already has the job, message_agent that worker. Otherwise start_subagent once. Do not answer it.",
+      "This mention arrived while you were still routing. Route this message. If a worker already has the job and that worker's last work is less than 24 hours old, message_agent that worker. If every match is older than 24 hours, start_subagent once even when the topic is the same. If nothing recent matches, start_subagent once. Do not answer it.",
       ""
     );
   } else if (interrupting && !mentionForward) {
@@ -5703,6 +5824,12 @@ export async function messageAgent(
   if (session.voiceMode) {
     // Composer is the voice on this call. It talks and does the work.
     promptParts.push(VOICE_TURN_NOTE, "");
+  }
+  if (session.voiceHistory === "subagent") {
+    promptParts.push(
+      "This is a voice worker. At the end, choose the chat list. Important work stays. That is a new object, a page, a file, research, mail, or a multi-step job. Call keep_voice_chat. Minor work hides 10 minutes after the reply. That is a short answer, a lookup, or a one-field edit. Call hide_chat_soon. Do not mention the choice.",
+      ""
+    );
   }
   promptParts.push("User:", text || "(no text — see attachments)");
 
@@ -5772,7 +5899,6 @@ export async function messageAgent(
     bubble,
     files,
     interrupted: interrupting,
-    scratch: session.voiceMode === true,
     voiceUtteranceId: uiContext?.voiceUtteranceId
       ? String(uiContext.voiceUtteranceId)
       : "",
@@ -5806,7 +5932,7 @@ export async function messageAgent(
     });
   } else {
     /** @type {{ files: { name: string, mimeType: string }[], scratch?: boolean, mailFrom?: string }} */
-    const stamped = { files, scratch: session.voiceMode === true };
+    const stamped = { files };
     if (mailFrom) stamped.mailFrom = mailFrom;
     if (!reuseLastUser) {
       const userRow = stampMessage(
@@ -6041,6 +6167,8 @@ async function hydrateAgentSession(sid, email, opts = {}) {
     childSessionIds: Array.isArray(loaded.children) ? [...loaded.children] : [],
     lastMailFromSessionId,
     listTitle: loaded.title || "",
+    voiceHistory: loaded.voice || "",
+    voiceKeep: loaded.voice === "subagent" ? loaded.ephemeral === false : false,
   };
   applyStoredWorkerChannel(session, loaded.channelOrigin);
   if (loaded.scheduled) {
@@ -6667,7 +6795,8 @@ export async function sendVoiceSummaryTurn(sid, email, prompt) {
 }
 
 /**
- * Replace scratch rows with the summary bubbles and write the chat file.
+ * Keep the spoken transcript on the 10-minute list. Summary bubbles are
+ * only a stand-in when the session has no transcript yet.
  * @param {string} sid
  * @param {string} email
  * @param {{ role: "user"|"assistant", text: string }[]} bubbles
@@ -6677,10 +6806,14 @@ export async function commitVoiceSummary(sid, email, bubbles) {
   const rows = (bubbles || []).map((b) => stampMessage(b.role, b.text));
   const session = sessions.get(sid);
   if (!session) {
+    const first = rows.find((row) => row.role === "user");
     await persistChatHistory({
       email: normalized,
       sessionId: sid,
       messages: rows,
+      ephemeral: true,
+      voice: "orchestrator",
+      title: withVoiceTitlePrefix(fallbackChatTitle(first?.content || "")),
     });
     return { ok: true, rebuilt: true };
   }
@@ -6689,7 +6822,12 @@ export async function commitVoiceSummary(sid, email, bubbles) {
     err.status = 403;
     throw err;
   }
-  session.messages = rows;
+  const kept = (session.messages || []).filter(
+    (row) => row && (row.role === "user" || row.role === "assistant")
+  );
+  for (const row of kept) delete row.scratch;
+  session.messages = kept.length ? kept : rows;
+  session.voiceHistory = session.voiceHistory || "orchestrator";
   session.voiceMode = false;
   session.replayUiTranscript = true;
   session.turnQueue = [];

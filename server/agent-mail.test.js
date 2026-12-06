@@ -290,6 +290,9 @@ describe("role prompts", () => {
     assert.match(ORCHESTRATOR_RULE, /One mention goes to one worker/);
     assert.match(ORCHESTRATOR_RULE, /Weather and a website in the same message is still one worker/);
     assert.match(ORCHESTRATOR_RULE, /message_agent with that worker's sessionId/);
+    assert.match(ORCHESTRATOR_RULE, /last work is less than 24 hours old/);
+    assert.match(ORCHESTRATOR_RULE, /every match is older than 24 hours/);
+    assert.match(ORCHESTRATOR_RULE, /even when the topic is the same/);
     assert.match(ORCHESTRATOR_RULE, /start_subagent once/);
     assert.match(ORCHESTRATOR_RULE, /The server sends the original message/);
     assert.match(ORCHESTRATOR_RULE, /or post/);

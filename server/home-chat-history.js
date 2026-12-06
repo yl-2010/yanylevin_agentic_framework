@@ -35,11 +35,14 @@ export const SCHEDULED_TITLE_PREFIX = "Scheduled: ";
 export const ORCHESTRATOR_TITLE_PREFIX = "Orchestrator: ";
 /** Subagent thread titles. The prefix sits outside TITLE_MAX. */
 export const SUBAGENT_TITLE_PREFIX = "Subagent: ";
+/** Voice thread titles. The prefix sits outside TITLE_MAX. Never Subagent. */
+export const VOICE_TITLE_PREFIX = "Voice: ";
 
 const TITLE_ROLE_PREFIXES = [
   SCHEDULED_TITLE_PREFIX,
   ORCHESTRATOR_TITLE_PREFIX,
   SUBAGENT_TITLE_PREFIX,
+  VOICE_TITLE_PREFIX,
 ];
 const PREVIEW_MAX = 80;
 const RECENT_LIMIT = 12;
@@ -217,7 +220,7 @@ function clampChatTitle(s, max) {
 }
 
 /**
- * Scheduled, Orchestrator, and Subagent sit outside TITLE_MAX.
+ * Scheduled, Orchestrator, Subagent, and Voice sit outside TITLE_MAX.
  * An empty tail after the prefix is not a title.
  * @param {string} s
  * @returns {string|null} null when s has none of those prefixes
@@ -251,7 +254,7 @@ export function withScheduledTitlePrefix(title) {
 }
 
 /**
- * Drop one leading Scheduled, Orchestrator, or Subagent prefix.
+ * Drop one leading Scheduled, Orchestrator, Subagent, or Voice prefix.
  * @param {string} title
  */
 function stripLeadingRoleTitlePrefix(title) {
@@ -284,6 +287,22 @@ export function withRoleTitlePrefix(role, title) {
       ? SUBAGENT_TITLE_PREFIX
       : ORCHESTRATOR_TITLE_PREFIX;
   return `${prefix}${bare}`;
+}
+
+/**
+ * Voice: on a thread title. Strips Scheduled, Orchestrator, Subagent, and
+ * Voice first so they do not stack. A voice worker never keeps Subagent.
+ * @param {unknown} title
+ */
+export function withVoiceTitlePrefix(title) {
+  let s = normalizeChatTitle(title);
+  for (let i = 0; i < TITLE_ROLE_PREFIXES.length + 1; i++) {
+    const next = stripLeadingRoleTitlePrefix(s);
+    if (next === s) break;
+    s = next;
+  }
+  const bare = clampChatTitle(s, TITLE_MAX) || "Chat";
+  return `${VOICE_TITLE_PREFIX}${bare}`;
 }
 
 const ORCHESTRATOR_PLATFORM_LABEL = {
@@ -473,7 +492,8 @@ export function applyChatTitleStarter(title, opts = {}) {
   if (
     t.startsWith(SCHEDULED_TITLE_PREFIX) ||
     t.startsWith(ORCHESTRATOR_TITLE_PREFIX) ||
-    t.startsWith(SUBAGENT_TITLE_PREFIX)
+    t.startsWith(SUBAGENT_TITLE_PREFIX) ||
+    t.startsWith(VOICE_TITLE_PREFIX)
   ) {
     return t;
   }
@@ -566,6 +586,18 @@ export function sanitizeChatEphemeralAt(raw) {
 function sanitizeChatRole(raw) {
   const s = String(raw || "").trim().toLowerCase();
   if (s === "orchestrator" || s === "subagent") return s;
+  return "";
+}
+
+/**
+ * Voice history kind. The orchestrator file is the spoken transcript and
+ * the routing turn. A subagent file is the worker that did the job.
+ * @param {unknown} raw
+ * @returns {'orchestrator'|'transcript'|'subagent'|''}
+ */
+export function sanitizeVoiceHistory(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  if (s === "orchestrator" || s === "transcript" || s === "subagent") return s;
   return "";
 }
 
@@ -867,6 +899,8 @@ export function formatChatHistoryMarkdown(opts) {
   const orchestratorKey = sanitizeOrchestratorKey(opts?.orchestratorKey);
   const children = sanitizeChildren(opts?.children);
   if (role) lines.push(`role: ${role}`);
+  const voice = sanitizeVoiceHistory(opts?.voice);
+  if (voice) lines.push(`voice: ${voice}`);
   if (appSpoke) lines.push("appSpoke: true");
   if (cursorAgent) lines.push(`cursorAgent: ${cursorAgent}`);
   if (parentSession) lines.push(`parentSession: ${parentSession}`);
@@ -976,6 +1010,7 @@ export function parseChatHistoryMeta(markdown) {
     scheduledRunAt: field("scheduledRunAt"),
     scheduledStatus: field("scheduledStatus"),
     role: sanitizeChatRole(field("role")),
+    voice: sanitizeVoiceHistory(field("voice")),
     appSpoke: field("appSpoke") === "true",
     cursorAgent: sanitizeHeaderToken(field("cursorAgent")),
     parentSession: sanitizeSessionId(field("parentSession")),
@@ -1396,6 +1431,7 @@ export async function persistChatHistory(opts) {
   const provided = (key) =>
     Boolean(opts && Object.prototype.hasOwnProperty.call(opts, key));
   let role = provided("role") ? sanitizeChatRole(opts.role) : null;
+  let voice = provided("voice") ? sanitizeVoiceHistory(opts.voice) : null;
   let appSpoke = provided("appSpoke") ? opts.appSpoke === true : null;
   let cursorAgent = provided("cursorAgent") ? sanitizeHeaderToken(opts.cursorAgent) : null;
   let parentSession = provided("parentSession") ? sanitizeSessionId(opts.parentSession) : null;
@@ -1430,6 +1466,7 @@ export async function persistChatHistory(opts) {
     if (!scheduledRunAt) scheduledRunAt = meta.scheduledRunAt;
     if (!scheduledStatus) scheduledStatus = meta.scheduledStatus;
     if (role == null) role = meta.role;
+    if (voice == null) voice = meta.voice;
     if (appSpoke == null) appSpoke = meta.appSpoke === true;
     else if (meta.appSpoke) appSpoke = true;
     if (cursorAgent == null) cursorAgent = meta.cursorAgent;
@@ -1447,6 +1484,7 @@ export async function persistChatHistory(opts) {
     isNew = true;
   }
   if (role == null) role = "";
+  if (voice == null) voice = "";
   if (appSpoke == null) appSpoke = false;
   if (cursorAgent == null) cursorAgent = "";
   if (parentSession == null) parentSession = "";
@@ -1533,6 +1571,7 @@ export async function persistChatHistory(opts) {
     scheduledRunAt,
     scheduledStatus,
     role,
+    voice,
     appSpoke,
     cursorAgent,
     parentSession,
@@ -1899,6 +1938,7 @@ export async function loadChatHistory(opts) {
     scheduledRunAt: meta.scheduledRunAt,
     scheduledStatus: meta.scheduledStatus,
     role: meta.role,
+    voice: meta.voice,
     appSpoke: meta.appSpoke === true,
     cursorAgent: meta.cursorAgent,
     parentSession: meta.parentSession,

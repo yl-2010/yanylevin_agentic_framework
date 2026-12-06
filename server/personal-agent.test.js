@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,6 +51,8 @@ import {
   claimChannelDelivery,
   handOffOwedChannel,
   orchestratorMentionUnrouted,
+  subagentWorkIsRecent,
+  SUBAGENT_REUSE_MAX_AGE_MS,
   channelTurnNeedsResume,
   findUnansweredChannelWorkers,
   UNANSWERED_CHANNEL_MAX_AGE_MS,
@@ -1454,9 +1456,107 @@ describe("ephemeral @agent chats", () => {
       true
     );
   });
+
+  it("keeps the voice transcript on the 10 minute window and lets the worker choose", () => {
+    assert.equal(
+      shouldPersistChatEphemeral({ voiceHistory: "orchestrator", ephemeralPinned: false }),
+      true
+    );
+    assert.equal(
+      shouldPersistChatEphemeral({ voiceHistory: "transcript", ephemeralPinned: false }),
+      true
+    );
+    assert.equal(
+      shouldPersistChatEphemeral({ voiceHistory: "orchestrator", ephemeralPinned: true }),
+      false
+    );
+    assert.equal(shouldPersistChatEphemeral({ voiceHistory: "subagent" }), true);
+    assert.equal(
+      shouldPersistChatEphemeral({ voiceHistory: "subagent", voiceKeep: true }),
+      false
+    );
+    assert.equal(
+      shouldPersistChatEphemeral({
+        voiceHistory: "subagent",
+        voiceKeep: true,
+        agentDeferHide: true,
+      }),
+      true
+    );
+    assert.equal(
+      shouldPersistChatEphemeral({
+        voiceHistory: "subagent",
+        role: "subagent",
+        ephemeralPinned: true,
+      }),
+      false
+    );
+    const spoken = { voiceHistory: "orchestrator", ephemeralPinned: false };
+    assert.equal(
+      pinEphemeralChatIfUiClient(spoken, { client: "ios", view: "voice" }, "sid"),
+      false
+    );
+    assert.equal(spoken.ephemeralPinned, false);
+    assert.equal(pinEphemeralChatIfUiClient(spoken, { client: "ios" }, "sid"), true);
+    assert.equal(spoken.ephemeralPinned, true);
+    const worker = { email: YAN, role: "subagent", voiceHistory: "subagent" };
+    assert.equal(sessionToolNames(worker).includes("keep_voice_chat"), true);
+    assert.equal(sessionToolNames({ email: YAN, role: "subagent" }).includes("keep_voice_chat"), false);
+  });
 });
 
 describe("orchestrator mention routing", () => {
+  it("reuses a subagent only when its last work is less than 24 hours old", () => {
+    const now = Date.parse("2026-12-05T20:00:00.000Z");
+    const at = (ms) => new Date(ms).toISOString();
+    assert.equal(
+      subagentWorkIsRecent(
+        { status: "idle", messages: [{ role: "assistant", at: at(now - 23 * 60 * 60 * 1000) }] },
+        now
+      ),
+      true
+    );
+    assert.equal(
+      subagentWorkIsRecent(
+        {
+          status: "idle",
+          messages: [{ role: "assistant", at: at(now - SUBAGENT_REUSE_MAX_AGE_MS + 1) }],
+        },
+        now
+      ),
+      true
+    );
+    assert.equal(
+      subagentWorkIsRecent(
+        { status: "idle", messages: [{ role: "assistant", at: at(now - SUBAGENT_REUSE_MAX_AGE_MS) }] },
+        now
+      ),
+      false
+    );
+    assert.equal(
+      subagentWorkIsRecent(
+        { status: "idle", messages: [{ role: "assistant", at: at(now - 30 * 60 * 60 * 1000) }] },
+        now
+      ),
+      false
+    );
+    assert.equal(
+      subagentWorkIsRecent(
+        {
+          status: "running",
+          messages: [{ role: "assistant", at: at(now - 72 * 60 * 60 * 1000) }],
+        },
+        now
+      ),
+      true
+    );
+    assert.equal(
+      subagentWorkIsRecent({ status: "idle", messages: [{ role: "user", content: "no time" }] }, now),
+      false
+    );
+    assert.equal(subagentWorkIsRecent(null, now), false);
+  });
+
   it("routes only an orchestrator mention the model never handed off", () => {
     assert.equal(
       orchestratorMentionUnrouted({
@@ -2419,22 +2519,66 @@ describe("voice scratch and focus", () => {
     }
   });
 
-  it("does not write a chat file while voiceMode is set", async () => {
-    const sid = "voice-no-history-file";
+  it("writes the spoken transcript as a Voice chat that hides after 10 minutes", async () => {
+    const root = await mkdtemp(join(tmpdir(), "voice-history-"));
+    const sid = "voice-history-00000000-4000-8000-000000000001";
     installAgentSessionForTests(sid, {
       email: YAN,
       voiceMode: true,
+      voiceHistory: "orchestrator",
+      ephemeralPinned: false,
       status: "idle",
-      messages: [stampMessage("user", "what is due tomorrow", null, { scratch: true })],
+      messages: [
+        stampMessage("user", "what is due tomorrow"),
+        stampMessage("assistant", "Calc homework is due Friday"),
+      ],
+      turnQueue: [],
+      uploads: [],
+    });
+    const workerId = "voice-worker-00000000-4000-8000-000000000001";
+    installAgentSessionForTests(workerId, {
+      email: YAN,
+      role: "subagent",
+      voiceHistory: "subagent",
+      voiceKeep: true,
+      ephemeralPinned: true,
+      listTitle: "Voice: Calc homework",
+      forceListTitle: true,
+      status: "idle",
+      messages: [
+        stampMessage("user", "what is due tomorrow"),
+        stampMessage("assistant", "Moved the calc homework"),
+      ],
       turnQueue: [],
       uploads: [],
     });
     try {
-      await persistSessionHistoryForTests(sid);
-      const file = join(chatHistoryAbsDir(YAN), `${sid}.md`);
-      await assert.rejects(access(file));
+      await persistSessionHistoryForTests(sid, { root });
+      await persistSessionHistoryForTests(workerId, { root });
+      const transcript = await readFile(
+        join(root, "home", YAN, ".chat-history", `${sid}.md`),
+        "utf8"
+      );
+      const work = await readFile(
+        join(root, "home", YAN, ".chat-history", `${workerId}.md`),
+        "utf8"
+      );
+      const transcriptMeta = parseChatHistoryMeta(transcript);
+      const workMeta = parseChatHistoryMeta(work);
+      assert.equal(transcriptMeta.ephemeral, true);
+      assert.equal(transcriptMeta.voice, "orchestrator");
+      assert.match(transcript, /what is due tomorrow/);
+      assert.match(transcript, /Calc homework is due Friday/);
+      assert.match(transcript, /^title: Voice: /m);
+      assert.equal(transcript.includes("Subagent:"), false);
+      assert.equal(workMeta.ephemeral, false);
+      assert.equal(workMeta.voice, "subagent");
+      assert.equal(workMeta.title, "Voice: Calc homework");
+      assert.equal(work.includes("Subagent:"), false);
     } finally {
       discardAgentSessionForTests(sid);
+      discardAgentSessionForTests(workerId);
+      await rm(root, { recursive: true, force: true });
     }
   });
 

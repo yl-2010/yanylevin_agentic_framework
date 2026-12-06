@@ -17,6 +17,7 @@ import {
   scheduledTaskFromUserMessage,
   withRoleTitlePrefix,
   withScheduledTitlePrefix,
+  withVoiceTitlePrefix,
 } from "./home-chat-history.js";
 
 const TITLE_TIMEOUT_MS = 40_000;
@@ -41,7 +42,7 @@ export const TITLE_PROMPT = `Reply with only a short chat list title for this fi
 ${CHAT_TITLE_STYLE}
 Do not prefix the title with a person's name or Name:. The server adds that when needed.
 Do not prefix the title with Scheduled:. The server adds that on a future agent thread.
-Do not prefix the title with Orchestrator: or Subagent:. The server adds those.
+Do not prefix the title with Orchestrator:, Subagent:, or Voice:. The server adds those.
 If this is a Teams or iMessage @agent ping, title the request, not the From Name on Teams/iMessage wrapper or the @agent mention.
 If the message starts with "Agent scheduled for", title the task under that line, not the date.
 If the task says to reply (no update) when nothing changed, title the thing being checked. Never use (no update) or (no response) as the title.
@@ -79,6 +80,10 @@ function isScheduledThread(loaded, firstUserMessage) {
 }
 
 function storeChatTitle(title, loaded, firstUserMessage, starterOpts) {
+  const voice = String(loaded?.voice || "").trim().toLowerCase();
+  if (voice === "orchestrator" || voice === "transcript" || voice === "subagent") {
+    return withVoiceTitlePrefix(title);
+  }
   const role = String(loaded?.role || "").trim().toLowerCase();
   if (role === "orchestrator" || role === "subagent") {
     return withRoleTitlePrefix(role, title);

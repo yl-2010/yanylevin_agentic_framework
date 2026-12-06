@@ -2,11 +2,12 @@ import SwiftUI
 import ThinkingOrbsKit
 import UIKit
 
-/// ThinkingOrbsKit orb painted in the chat tint instead of greys.
-/// Ink ramps toward black on dark and toward white on light, same as the web engine.
-/// `state` defaults to `.working` so the chat Working bubble stays on that mode.
+/// ThinkingOrbsKit orb.
+/// Chat leaves the state at `.working`, so that bubble stays tinted and moving.
+/// Voice rest is `.breathing` while the mic is closed. That pass is gray still dots.
+/// Asking for the mic, or any other state, uses the chat tint and moves.
 /// A new state has to hold still briefly, then the old dots fade into the new ones.
-/// A one-frame state never gets a frame of its own.
+/// Leaving the gray rest skips that wait. A one-frame state never gets a frame of its own.
 struct YLTintedOrb: View {
     var state: OrbState = .working
     let size: CGFloat
@@ -14,33 +15,56 @@ struct YLTintedOrb: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.ylPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var capture: VoiceCapture
     @State private var mix: OrbMix
 
     private static let tuned: OrbSize = .px64
     /// ThinkingOrbsKit's reduced-motion instant (`OrbSpec.reducedMotionT`, internal).
     private static let reducedMotionT: Double = 0.6
+    /// Frozen breathing frame. The ring is dots, and this time is not a blank phase.
+    private static let restFrame: TimeInterval = 0.6
 
     init(state: OrbState = .working, size: CGFloat) {
         self.state = state
         self.size = size
+        _capture = ObservedObject(wrappedValue: VoiceCapture.shared)
         _mix = State(initialValue: OrbMix(state: state))
     }
 
+    private var resting: Bool {
+        state == .breathing && !capture.wantsMic && !capture.isListening
+    }
+
     var body: some View {
-        let tint = Self.rgb(YLTheme.chatSend(colorScheme, palette: palette))
         let dark = colorScheme == .dark
         Group {
-            if reduceMotion {
+            if resting {
+                canvas(
+                    layers: [(.breathing, 1)],
+                    now: Self.restFrame,
+                    tint: (0, 0, 0),
+                    dark: dark,
+                    asleep: true
+                )
+            } else if reduceMotion {
                 canvas(
                     layers: [(state, 1)],
                     now: Self.reducedMotionT,
-                    tint: tint,
-                    dark: dark
+                    tint: Self.rgb(YLTheme.chatSend(colorScheme, palette: palette)),
+                    dark: dark,
+                    asleep: false
                 )
             } else {
+                let tint = Self.rgb(YLTheme.chatSend(colorScheme, palette: palette))
                 TimelineView(.animation) { timeline in
                     let now = timeline.date.timeIntervalSinceReferenceDate
-                    canvas(layers: mix.layers(toward: state, at: now), now: now, tint: tint, dark: dark)
+                    canvas(
+                        layers: mix.layers(toward: state, at: now),
+                        now: now,
+                        tint: tint,
+                        dark: dark,
+                        asleep: false
+                    )
                 }
             }
         }
@@ -52,7 +76,8 @@ struct YLTintedOrb: View {
         layers: [(OrbState, Double)],
         now: TimeInterval,
         tint: (r: Double, g: Double, b: Double),
-        dark: Bool
+        dark: Bool,
+        asleep: Bool
     ) -> some View {
         Canvas(rendersAsynchronously: false) { context, _ in
             var context = context
@@ -62,7 +87,7 @@ struct YLTintedOrb: View {
             for (orbState, gain) in layers {
                 let preset = resolvePreset(orbState, Self.tuned)
                 let frame = orbFrame(preset, size: base, t: now * preset.speed)
-                paint(frame, into: &context, tint: tint, dark: dark, gain: gain)
+                paint(frame, into: &context, tint: tint, dark: dark, gain: gain, asleep: asleep)
             }
         }
     }
@@ -72,26 +97,32 @@ struct YLTintedOrb: View {
         into context: inout GraphicsContext,
         tint: (r: Double, g: Double, b: Double),
         dark: Bool,
-        gain: Double
+        gain: Double,
+        asleep: Bool
     ) {
         guard gain > 0.004 else { return }
         for l in frame.lines {
             var path = Path()
             path.move(to: CGPoint(x: l.x1, y: l.y1))
             path.addLine(to: CGPoint(x: l.x2, y: l.y2))
-            context.stroke(
-                path,
-                with: .color(Self.ink(l.white, l.a * gain, tint: tint, dark: dark)),
-                lineWidth: l.w
-            )
+            let color = asleep
+                ? Self.grayInk(l.a * gain, dark: dark)
+                : Self.ink(l.white, l.a * gain, tint: tint, dark: dark)
+            context.stroke(path, with: .color(color), lineWidth: l.w)
         }
         for d in frame.dots {
             let rect = CGRect(x: d.x - d.r, y: d.y - d.r, width: d.r * 2, height: d.r * 2)
-            context.fill(
-                Path(ellipseIn: rect),
-                with: .color(Self.ink(d.white, d.a * gain, tint: tint, dark: dark))
-            )
+            let color = asleep
+                ? Self.grayInk(d.a * gain, dark: dark)
+                : Self.ink(d.white, d.a * gain, tint: tint, dark: dark)
+            context.fill(Path(ellipseIn: rect), with: .color(color))
         }
+    }
+
+    /// Flat gray, so rest does not look like the orange chat tint turned down.
+    private static func grayInk(_ alpha: Double, dark: Bool) -> Color {
+        let v = dark ? 0.72 : 0.38
+        return Color(.sRGB, red: v, green: v, blue: v, opacity: alpha)
     }
 
     private static func ink(
@@ -118,6 +149,7 @@ struct YLTintedOrb: View {
 /// Two orb drawings, faded by a clock the timeline already owns.
 /// The state has to sit still for a moment before it becomes the one on screen,
 /// so a single published frame cannot pop a different animation.
+/// Gray rest is not one of those drawings. The first live state replaces it outright.
 private final class OrbMix {
     private var previous: OrbState
     private var rendered: OrbState
@@ -137,8 +169,19 @@ private final class OrbMix {
 
     /// Steps the mix, then returns the drawings. The timeline cannot call `advance` itself. That call is Void, and ViewBuilder tries to treat it as a view.
     func layers(toward target: OrbState, at now: TimeInterval) -> [(OrbState, Double)] {
+        if rendered == .breathing, previous == .breathing, fadeStart == nil, target != .breathing {
+            snap(to: target)
+        }
         advance(toward: target, now: now)
         return layers(at: now)
+    }
+
+    func snap(to state: OrbState) {
+        previous = state
+        rendered = state
+        candidate = state
+        candidateSince = nil
+        fadeStart = nil
     }
 
     func advance(toward target: OrbState, now: TimeInterval) {

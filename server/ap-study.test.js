@@ -36,6 +36,7 @@ import {
   parseJsonLoose,
 } from "./ap-study-agents.js";
 import { SCHOOL_CLASSES, apStudyBriefingCapsule, buildStudyTodo, captureSyllabi, fallbackAlign, insertApStudyCapsule, looksLikeTest, mergeStudyTodo, runDay, shouldRecoverMissed, shortDate, statusPageUrl } from "./ap-study.js";
+import { shouldStartApStudyVideo } from "./ap-study-video.js";
 import { fittedMarkBox, mapWriteStrokes, markToText, packetSection, studyNotebook, writeMonthSectionName } from "./ap-study-write.js";
 import * as studyOnenote from "./ap-study-onenote.js";
 import { buildPrintoutPageHtml, stablePageId } from "./ap-study-onenote.js";
@@ -654,5 +655,19 @@ describe("overrides", () => {
       ["agent-recap", "ap-study", "story"]
     );
     assert.equal(todo.capsules[1].body, "new");
+  });
+});
+
+describe("morning video", () => {
+  it("starts only after a packet is published", () => {
+    const date = "2026-12-05";
+    assert.equal(shouldStartApStudyVideo({ ok: true, date, url: "https://yanylevin.com/write/?page=p" }), true);
+    assert.equal(shouldStartApStudyVideo({ ok: true, date, reason: "published" }), true);
+    assert.equal(shouldStartApStudyVideo({ ok: true, skipped: true, reason: "paused", date }), false);
+    assert.equal(shouldStartApStudyVideo({ ok: true, skipped: true, reason: "before start", date }), false);
+    assert.equal(shouldStartApStudyVideo({ ok: true, skipped: true, reason: "in-flight", date }), false);
+    assert.equal(shouldStartApStudyVideo({ ok: true, date }), false);
+    assert.equal(shouldStartApStudyVideo(null), false);
+    assert.equal(shouldStartApStudyVideo(undefined), false);
   });
 });

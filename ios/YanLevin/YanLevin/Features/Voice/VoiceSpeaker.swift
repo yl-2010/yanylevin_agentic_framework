@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import Foundation
 
 /// Which spoken line a buffer belongs to.
@@ -11,17 +12,33 @@ enum VoicePlaybackRole: Equatable {
     case answer
 }
 
-/// Plays Mac audio on an `AVAudioEngine`. A live call never starts
-/// `AVSpeechSynthesizer`. Each buffer is resampled to the session rate and
-/// queued before the one ahead of it finishes, so a sentence stays one piece.
+/// Records one push-to-talk file, and plays the Mac's reply file.
+/// Session category changes stay on `AudioSessionWork`, off the main thread.
+/// The engine methods below stay so the capture file can still open a mic tap.
 @MainActor
-final class VoiceSpeaker: ObservableObject {
+final class VoiceSpeaker: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var spokenLine = ""
     @Published private(set) var isSpeaking = false
 
     /// Fires when a line's first audible buffer is handed to the player.
     var onLineStarted: ((String, VoicePlaybackRole) -> Void)?
     var onSpeakingChange: ((Bool) -> Void)?
+    /// The reply file reached the end, or the player stopped on its own.
+    var onReplyFinished: (() -> Void)?
+
+    private enum AudioIntent {
+        case idle
+        case record
+        case play
+    }
+
+    private var audioIntent: AudioIntent = .idle
+    private var fileGeneration = 0
+    private var playToken = 0
+    private var recorder: AVAudioRecorder?
+    private var recordingURL: URL?
+    private var replyPlayer: AVAudioPlayer?
+    private var replyFile: URL?
 
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
@@ -60,8 +77,14 @@ final class VoiceSpeaker: ObservableObject {
         var firesStart: Bool
     }
 
-    init() {
+    override init() {
         playFormat = Self.floatFormat(48_000)
+        super.init()
+    }
+
+    /// True while a push-to-talk file is open. Reply playback refuses this.
+    var isFileRecording: Bool {
+        recorder?.isRecording == true || audioIntent == .record
     }
 
     /// True when Mac audio is playing or queued. Waiting on a clip is silence.
@@ -72,6 +95,270 @@ final class VoiceSpeaker: ObservableObject {
     /// A new holding line may play. `stopPlayback` had closed the previous one.
     func allowHoldingLine() {
         holdingCut = false
+    }
+
+    // MARK: Push-to-talk file
+
+    /// Opens the mic and writes 16 kHz mono PCM to a wav file. No timers.
+    /// Returns false when permission is denied or a newer tap already won.
+    func beginFileRecording() async -> Bool {
+        audioIntent = .record
+        fileGeneration += 1
+        let gen = fileGeneration
+        stopReply()
+        stopPlayback()
+        stopEngine()
+        let allowed = await AVAudioApplication.requestRecordPermission()
+        guard gen == fileGeneration, audioIntent == .record else { return false }
+        guard allowed else {
+            audioIntent = .idle
+            return false
+        }
+        do {
+            try await sessionWork.activateFileRecord()
+        } catch {
+            guard gen == fileGeneration, audioIntent == .record else { return false }
+            audioIntent = .idle
+            return false
+        }
+        guard gen == fileGeneration, audioIntent == .record else { return false }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("yl-voice-\(UUID().uuidString).wav")
+        do {
+            let recorder = try Self.makeRecorder(url)
+            guard recorder.prepareToRecord(), recorder.record() else {
+                sessionWork.deactivate()
+                audioIntent = .idle
+                return false
+            }
+            guard gen == fileGeneration, audioIntent == .record else {
+                recorder.stop()
+                try? FileManager.default.removeItem(at: recorder.url)
+                return false
+            }
+            self.recorder = recorder
+            recordingURL = recorder.url
+            return true
+        } catch {
+            sessionWork.deactivate()
+            audioIntent = .idle
+            return false
+        }
+    }
+
+    /// Stops the file and returns it when there is more than a header.
+    func endFileRecording() -> URL? {
+        fileGeneration += 1
+        let recorder = self.recorder
+        recorder?.stop()
+        let url = recorder?.url ?? recordingURL
+        self.recorder = nil
+        recordingURL = nil
+        if audioIntent == .record {
+            audioIntent = .idle
+            sessionWork.deactivate()
+        }
+        guard let url else { return nil }
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
+        // A header with no samples is not a recording.
+        guard size > 44 else {
+            try? FileManager.default.removeItem(at: url)
+            return nil
+        }
+        return url
+    }
+
+    /// Drops the open file. Does not upload it.
+    func cancelFileRecording() {
+        fileGeneration += 1
+        let url = recorder?.url ?? recordingURL
+        recorder?.stop()
+        recorder = nil
+        recordingURL = nil
+        if audioIntent == .record {
+            audioIntent = .idle
+            sessionWork.deactivate()
+        }
+        if let url {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    /// Plays one reply file from the Mac. The haptic fires when `play` starts,
+    /// not when the bytes are requested. A recording tap wins and this returns false.
+    func playReply(data: Data, mime: String?, sampleRate: Double?) async -> Bool {
+        guard audioIntent != .record, recorder == nil else { return false }
+        guard !data.isEmpty else { return false }
+        stopReply()
+        audioIntent = .play
+        playToken += 1
+        let token = playToken
+        guard let file = Self.writePlayable(data, mime: mime, sampleRate: sampleRate) else {
+            if audioIntent == .play, token == playToken { audioIntent = .idle }
+            return false
+        }
+        do {
+            try await sessionWork.activate(mic: false)
+        } catch {
+            try? FileManager.default.removeItem(at: file)
+            if audioIntent == .play, token == playToken { audioIntent = .idle }
+            return false
+        }
+        guard token == playToken, audioIntent == .play, recorder == nil else {
+            try? FileManager.default.removeItem(at: file)
+            return false
+        }
+        do {
+            let player = try AVAudioPlayer(contentsOf: file)
+            player.delegate = self
+            player.prepareToPlay()
+            guard player.play() else {
+                try? FileManager.default.removeItem(at: file)
+                if audioIntent == .play { audioIntent = .idle }
+                return false
+            }
+            replyPlayer = player
+            replyFile = file
+            YLHaptics.voiceFirstSound()
+            return true
+        } catch {
+            try? FileManager.default.removeItem(at: file)
+            if audioIntent == .play, token == playToken { audioIntent = .idle }
+            return false
+        }
+    }
+
+    func stopReply() {
+        playToken += 1
+        replyPlayer?.stop()
+        replyPlayer = nil
+        if let replyFile {
+            try? FileManager.default.removeItem(at: replyFile)
+            self.replyFile = nil
+        }
+        if audioIntent == .play {
+            audioIntent = .idle
+            sessionWork.deactivate()
+        }
+    }
+
+    fileprivate func finishReply(_ player: AVAudioPlayer) {
+        guard replyPlayer === player else { return }
+        replyPlayer = nil
+        if let replyFile {
+            try? FileManager.default.removeItem(at: replyFile)
+            self.replyFile = nil
+        }
+        if audioIntent == .play {
+            audioIntent = .idle
+            sessionWork.deactivate()
+        }
+        onReplyFinished?()
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully _: Bool) {
+        Task { @MainActor in
+            self.finishReply(player)
+        }
+    }
+
+    private static func makeRecorder(_ url: URL) throws -> AVAudioRecorder {
+        let wav: [String: Any] = [
+            AVFormatIDKey: Int(kAudioFormatLinearPCM),
+            AVSampleRateKey: 16_000,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsFloatKey: false,
+        ]
+        if let recorder = try? AVAudioRecorder(url: url, settings: wav) {
+            return recorder
+        }
+        let m4a = url.deletingPathExtension().appendingPathExtension("m4a")
+        let aac: [String: Any] = [
+            AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+            AVSampleRateKey: 16_000,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderBitRateKey: 64_000,
+        ]
+        return try AVAudioRecorder(url: m4a, settings: aac)
+    }
+
+    private static func writePlayable(_ data: Data, mime: String?, sampleRate: Double?) -> URL? {
+        let kind = (mime ?? "").lowercased()
+        let rate = Int(sampleRate ?? 0)
+        if kind.contains("pcm") || kind.contains("l16") || kind.contains("raw") {
+            let wav = wavWrapped(data, sampleRate: rate > 0 ? rate : 24_000)
+            return writeTemp(wav, ext: "wav")
+        }
+        if data.starts(with: Data("RIFF".utf8)) {
+            return writeTemp(data, ext: "wav")
+        }
+        if data.starts(with: Data("ID3".utf8)) || kind.contains("mpeg") || kind.contains("mp3") {
+            return writeTemp(data, ext: "mp3")
+        }
+        if isM4A(data) || kind.contains("mp4") || kind.contains("m4a") || kind.contains("aac") {
+            return writeTemp(data, ext: "m4a")
+        }
+        if kind.contains("caf") || data.starts(with: Data("caff".utf8)) {
+            return writeTemp(data, ext: "caf")
+        }
+        if kind.contains("wav") {
+            return writeTemp(data, ext: "wav")
+        }
+        let wav = wavWrapped(data, sampleRate: rate > 0 ? rate : 24_000)
+        return writeTemp(wav, ext: "wav")
+    }
+
+    private static func isM4A(_ data: Data) -> Bool {
+        guard data.count > 8 else { return false }
+        return data.subdata(in: 4..<8) == Data("ftyp".utf8)
+    }
+
+    private static func wavWrapped(_ pcm: Data, sampleRate: Int) -> Data {
+        let rate = sampleRate > 0 ? sampleRate : 24_000
+        let channels: UInt16 = 1
+        let bits: UInt16 = 16
+        let byteRate = UInt32(rate) * UInt32(channels) * UInt32(bits / 8)
+        let blockAlign = channels * (bits / 8)
+        var data = Data()
+        func ascii(_ text: String) {
+            data.append(Data(text.utf8))
+        }
+        func u32(_ value: UInt32) {
+            var le = value.littleEndian
+            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+        }
+        func u16(_ value: UInt16) {
+            var le = value.littleEndian
+            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+        }
+        ascii("RIFF")
+        u32(UInt32(36 + pcm.count))
+        ascii("WAVE")
+        ascii("fmt ")
+        u32(16)
+        u16(1)
+        u16(channels)
+        u32(UInt32(rate))
+        u32(byteRate)
+        u16(blockAlign)
+        u16(bits)
+        ascii("data")
+        u32(UInt32(pcm.count))
+        data.append(pcm)
+        return data
+    }
+
+    private static func writeTemp(_ data: Data, ext: String) -> URL? {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("yl-reply-\(UUID().uuidString).\(ext)")
+        do {
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
     }
 
     /// Little-endian Int16 mono from the Mac. Haru is 24 kHz, then resampled
@@ -461,6 +748,25 @@ private final class AudioSessionWork: @unchecked Sendable {
         }
     }
 
+    /// File capture. Measurement mode, so the clip is the mic and not a voice-chat mix.
+    func activateFileRecord() async throws {
+        let mine = bump()
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            queue.async {
+                guard self.isCurrent(mine) else {
+                    cont.resume(throwing: VoiceAudioError.superseded)
+                    return
+                }
+                do {
+                    try self.applyFileRecord()
+                    cont.resume()
+                } catch {
+                    cont.resume(throwing: error)
+                }
+            }
+        }
+    }
+
     func deactivate() {
         let mine = bump()
         queue.async {
@@ -501,6 +807,18 @@ private final class AudioSessionWork: @unchecked Sendable {
         } else {
             try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
         }
+        try session.setActive(true)
+    }
+
+    private func applyFileRecord() throws {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setPreferredSampleRate(16_000)
+        try? session.setPreferredIOBufferDuration(0.02)
+        try session.setCategory(
+            .playAndRecord,
+            mode: .measurement,
+            options: [.defaultToSpeaker, .allowBluetoothHFP]
+        )
         try session.setActive(true)
     }
 }

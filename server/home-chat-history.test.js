@@ -42,6 +42,8 @@ import {
   ORCHESTRATOR_GROK_MARK,
   orchestratorListTitle,
   withRoleTitlePrefix,
+  withVoiceTitlePrefix,
+  VOICE_TITLE_PREFIX,
   sanitizeChatEphemeral,
   chatHistoryIsEphemeralHidden,
   EPHEMERAL_HIDE_MS,
@@ -1276,6 +1278,23 @@ describe("titles", () => {
     );
     assert.equal(withRoleTitlePrefix("orchestrator", "Scheduled:"), "Orchestrator: Chat");
     assert.equal(withRoleTitlePrefix("other", ""), "Orchestrator: Chat");
+  });
+
+  it("prefixes a voice title and drops Subagent", () => {
+    assert.equal(VOICE_TITLE_PREFIX, "Voice: ");
+    assert.equal(withVoiceTitlePrefix("Cafe hunt"), "Voice: Cafe hunt");
+    assert.equal(withVoiceTitlePrefix("Subagent: Cafe hunt"), "Voice: Cafe hunt");
+    assert.equal(withVoiceTitlePrefix("Orchestrator: Cafe hunt"), "Voice: Cafe hunt");
+    assert.equal(withVoiceTitlePrefix("Voice: Subagent: Cafe hunt"), "Voice: Cafe hunt");
+    assert.equal(
+      applyChatTitleStarter("Voice: Cafe hunt", {
+        email: EMAIL,
+        workspace: "jype",
+        starter: "Alex",
+      }),
+      "Voice: Cafe hunt"
+    );
+    assert.equal(withRoleTitlePrefix("subagent", "Cafe hunt"), "Subagent: Cafe hunt");
   });
 
   it("names an orchestrator from the chat and the platform", () => {
