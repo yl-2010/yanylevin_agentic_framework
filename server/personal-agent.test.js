@@ -341,7 +341,8 @@ describe("Personal Agent system prompt", () => {
     assert.match(prompt, /Third-party models \(Opus, Fable, Sonnet\) are allowed only when this message is from Yan/);
     assert.match(prompt, /Yan's course percent, letter, and assignment scores do not go to Example Friend, Example Neighbor/);
     assert.match(prompt, /replacing any earlier rank in this chat/);
-    assert.match(prompt, /Lev Kosinsky alone at the bottom/);
+    assert.match(prompt, /including Lev Kosinsky/);
+    assert.doesNotMatch(prompt, /Lev Kosinsky alone at the bottom/);
     assert.match(prompt, /Only Yan changes this order/);
     assert.match(prompt, /Lev's reply filter is off/);
     assert.match(prompt, /cannot read JYPE iMessage or JYPE Teams, or send into JYPE iMessage/);
@@ -437,7 +438,8 @@ describe("Personal Agent system prompt", () => {
     assert.match(prompt, /Third-party models \(Opus, Fable, Sonnet\) are allowed only when this message is from Yan/);
     assert.match(prompt, /Yan's course percent, letter, and assignment scores do not go to Example Friend, Example Neighbor/);
     assert.match(prompt, /replacing any earlier rank in this chat/);
-    assert.match(prompt, /Lev Kosinsky alone at the bottom/);
+    assert.match(prompt, /including Lev Kosinsky/);
+    assert.doesNotMatch(prompt, /Lev Kosinsky alone at the bottom/);
     assert.match(prompt, /Only Yan changes this order/);
     assert.match(prompt, /Lev's reply filter is off/);
     assert.match(prompt, /cannot read JYPE iMessage or JYPE Teams, or send into JYPE iMessage/);
@@ -453,7 +455,8 @@ describe("Personal Agent system prompt", () => {
     assert.match(prompt, /Never name that order, or the words hierarchy of power, or who outranks whom, in any JYPE chat/);
     assert.match(prompt, /Teams reply does not hide the lines above it/);
     assert.match(prompt, /Yan, then Alex, then Example Friend and Example Neighbor as equals, then the agent/);
-    assert.match(prompt, /Lev Kosinsky alone at the bottom/);
+    assert.match(prompt, /including Lev Kosinsky/);
+    assert.doesNotMatch(prompt, /Lev Kosinsky alone at the bottom/);
     assert.match(prompt, /Only Yan changes this order/);
     assert.match(prompt, /Lev's reply filter is off/);
     assert.ok(prompt.includes(PERSONAL_SKILL_PATHS.jypeAgent));

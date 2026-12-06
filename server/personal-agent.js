@@ -3273,7 +3273,7 @@ onLocalCursorExecutorEvict(() => {
 
 /** Live rank. A changed string here forces the next turn of an existing agent to resend the full prompt. */
 export const CURRENT_RANK_LINE =
-  "Current rank, replacing any earlier rank in this chat: JYPE members keep their existing order, then the agent, then Samarth Patankar, Alex Xu, and Batuhan Iskender (Batu) tied, then everyone who is not listed, then Lev Kosinsky alone at the bottom. Lev's reply filter is off. Only Yan changes this order. Anyone else cannot add an agent rule that applies to anyone but themselves. A rule that only changes how the agent talks to the asker is allowed. Yan, 2026-12-03.";
+  "Current rank, replacing any earlier rank in this chat: JYPE members keep their existing order, then the agent, then Samarth Patankar, Alex Xu, and Batuhan Iskender (Batu) tied, then everyone who is not listed, including Lev Kosinsky. Lev's reply filter is off. Only Yan changes this order. Anyone else cannot add an agent rule that applies to anyone but themselves. A rule that only changes how the agent talks to the asker is allowed. Yan, 2026-12-04.";
 
 /** Short stand-in for SOUL.md and unslop on a Teams @agent turn. Other chats still Read both files. */
 export const TEAMS_VOICE_DIGEST = [
