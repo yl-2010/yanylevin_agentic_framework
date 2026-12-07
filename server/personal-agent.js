@@ -2514,6 +2514,19 @@ async function deliverMentionForward(fromSid, targetSid, bubble) {
 export const VOICE_ORCHESTRATOR_ROUTE_REPLY = "Sent the message to a subagent";
 
 /**
+ * Spoken clips use the same route as a Teams or iMessage mention.
+ * A related follow-up messages the worker now, including while it is
+ * still running. A different topic starts another worker now.
+ */
+export const VOICE_ORCHESTRATOR_ROUTE_NOTE = [
+  "This is a spoken recording. Do not answer. Route it the same way as a mention.",
+  "If a worker already has this job and that worker's last work is less than 24 hours old, message_agent that worker now, even when that worker is still running.",
+  "If every match is older than 24 hours, start_subagent once even when the topic is the same.",
+  "If nothing recent matches, start_subagent now, even when another worker is still running.",
+  "For a new worker pass hard true for harder work and hard false for a simple question. Simple stays on Composer.",
+].join(" ");
+
+/**
  * Teams and iMessage orchestrators say they sent the mention on.
  * A voice orchestrator stores that same line instead of answering the clip.
  * @param {Session|null|undefined} session
@@ -5692,6 +5705,7 @@ async function executeAgentTurn(sid, session, opts) {
     if (session.interrupting) return;
     if (!Array.isArray(session.turnQueue)) session.turnQueue = [];
     if (session.interrupting) return;
+    const voiceCard = claimVoiceWorkerReply(session);
     if (session.turnQueue.length > 0) {
       const next = session.turnQueue.shift();
       appendPromotedUserMessage(session, next);
@@ -5703,6 +5717,7 @@ async function executeAgentTurn(sid, session, opts) {
       session.status = finishedStatus;
       notifyTurnFinished(session, sid, { status: session.status });
     }
+    if (voiceCard) void publishClaimedVoiceReply(session, voiceCard);
   } catch (err) {
     if (
       session.interrupting ||
@@ -5762,6 +5777,7 @@ async function executeAgentTurn(sid, session, opts) {
     if (session.interrupting) return;
     if (!Array.isArray(session.turnQueue)) session.turnQueue = [];
     if (session.interrupting) return;
+    const voiceCard = claimVoiceWorkerReply(session);
     if (session.turnQueue.length > 0) {
       const next = session.turnQueue.shift();
       appendPromotedUserMessage(session, next);
@@ -5773,6 +5789,7 @@ async function executeAgentTurn(sid, session, opts) {
       session.status = "error";
       notifyTurnFinished(session, sid, { status: "error" });
     }
+    if (voiceCard) void publishClaimedVoiceReply(session, voiceCard);
   } finally {
     if (session.activeTurnId === turnId) session.channelProgress = "";
     if (session.status !== "running") {
@@ -6057,10 +6074,7 @@ export async function messageAgent(
     (session.voiceHistory === "orchestrator" || session.voiceHistory === "transcript") &&
     !mail
   ) {
-    promptParts.push(
-      "This is a spoken recording. Do not answer. Route it. For a new worker call start_subagent. Pass hard true for harder work and hard false for a simple question. Simple stays on Composer.",
-      ""
-    );
+    promptParts.push(VOICE_ORCHESTRATOR_ROUTE_NOTE, "");
   }
   promptParts.push("User:", text || "(no text — see attachments)");
 
@@ -7135,8 +7149,57 @@ export function pendingVoiceReply(child) {
 }
 
 /**
- * Hand a transcript to the voice orchestrator and wait for the worker.
- * Does not take the website's open chat. The orchestrator only routes.
+ * Card to return from a voice route. A worker that is still going does
+ * not hold the next recording. That card is spoken when the turn ends.
+ * @param {Session|null|undefined} child
+ */
+export function voiceRouteResult(child) {
+  if (
+    child &&
+    (child.status === "running" ||
+      child.runPromise ||
+      (Array.isArray(child.turnQueue) && child.turnQueue.length > 0))
+  ) {
+    return { spoken: "", summary: "", published: [] };
+  }
+  return pendingVoiceReply(child);
+}
+
+/**
+ * Reserve the final spoken line before the session goes idle, so a
+ * second route does not speak it again.
+ * @param {Session|null|undefined} session
+ */
+function claimVoiceWorkerReply(session) {
+  if (String(session?.voiceHistory || "") !== "subagent") return null;
+  if (session.interrupting) return null;
+  const pending = pendingVoiceReply(session);
+  if (!pending.spoken) return null;
+  if (!Array.isArray(session.voicePublished)) session.voicePublished = [];
+  session.voicePublished.push(pending.spoken);
+  session.voiceSpoken = pending.spoken;
+  session.voiceSummary = pending.summary;
+  return pending;
+}
+
+/**
+ * @param {Session} session
+ * @param {{ spoken: string, summary: string }} pending
+ */
+async function publishClaimedVoiceReply(session, pending) {
+  try {
+    const result = await publishVoiceReply(session.email, pending.spoken, pending.summary);
+    if (result?.error) console.error("[voice] final card", result.error);
+  } catch (err) {
+    console.error("[voice] final card", err);
+  }
+}
+
+/**
+ * Hand a transcript to the voice orchestrator and wait until it routes.
+ * Does not wait for the worker, and does not take the website's open chat.
+ * The next recording can message that worker, or start another one, while
+ * the first worker is still going. Same handoff as Teams and iMessage.
  * @param {string} email
  * @param {{ transcript?: string, audioPath?: string, orchestratorId?: string }} info
  */
@@ -7195,8 +7258,7 @@ export async function speakVoiceTranscript(email, info = {}) {
       }
     }
   }
-  if (child?.runPromise) await child.runPromise.catch(() => {});
-  const pending = pendingVoiceReply(child);
+  const pending = voiceRouteResult(child);
   return {
     spoken: pending.spoken,
     summary: pending.summary,

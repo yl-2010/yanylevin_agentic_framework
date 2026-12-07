@@ -94,6 +94,8 @@ import {
   applyVoiceOrchestratorHistoryReply,
   VOICE_ORCHESTRATOR_ROUTE_REPLY,
   pendingVoiceReply,
+  voiceRouteResult,
+  VOICE_ORCHESTRATOR_ROUTE_NOTE,
   voiceWorkerTurnLines,
   hideChatNow,
   setChatListVisibility,
@@ -1535,6 +1537,37 @@ describe("ephemeral @agent chats", () => {
     });
     assert.equal(onlyFinal.spoken, "Calc is Friday.");
     assert.equal(onlyFinal.summary, "Calc is Friday.");
+  });
+
+  it("does not hold the next recording for a worker that is still running", () => {
+    const running = voiceRouteResult({
+      status: "running",
+      runPromise: Promise.resolve(),
+      messages: [{ role: "assistant", content: "Still writing the paper." }],
+    });
+    assert.equal(running.spoken, "");
+    const queued = voiceRouteResult({
+      status: "idle",
+      turnQueue: [{ bubble: "next" }],
+      messages: [{ role: "assistant", content: "Still writing the paper." }],
+    });
+    assert.equal(queued.spoken, "");
+    const done = voiceRouteResult({
+      status: "idle",
+      messages: [{ role: "assistant", content: "Chip is JYPE." }],
+    });
+    assert.equal(done.spoken, "Chip is JYPE.");
+  });
+
+  it("routes a spoken follow-up like a mention, including a running worker", () => {
+    assert.match(VOICE_ORCHESTRATOR_ROUTE_NOTE, /message_agent that worker now/);
+    assert.match(VOICE_ORCHESTRATOR_ROUTE_NOTE, /even when that worker is still running/);
+    assert.match(VOICE_ORCHESTRATOR_ROUTE_NOTE, /less than 24 hours old/);
+    assert.match(VOICE_ORCHESTRATOR_ROUTE_NOTE, /older than 24 hours/);
+    assert.match(VOICE_ORCHESTRATOR_ROUTE_NOTE, /start_subagent now/);
+    assert.match(VOICE_ORCHESTRATOR_ROUTE_NOTE, /another worker is still running/);
+    assert.match(VOICE_ORCHESTRATOR_ROUTE_NOTE, /hard true/);
+    assert.equal(VOICE_ORCHESTRATOR_ROUTE_NOTE.includes("\u2014"), false);
   });
 });
 

@@ -555,6 +555,9 @@ export function createVoiceDesk(deps) {
           busy.set(who, Math.max(0, (busy.get(who) || 1) - 1));
         }
       };
+      // Orders transcription and the orchestrator handoff for this email.
+      // route() returns when the clip is handed off, not when the worker
+      // finishes, so the next recording is not stuck behind that turn.
       const prev = tails.get(who) || Promise.resolve();
       const next = prev.then(run, run);
       tails.set(who, next);

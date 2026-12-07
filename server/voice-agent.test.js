@@ -232,6 +232,49 @@ describe("voice recording desk", () => {
     assert.equal(state.replies[0].summary, "Page is up");
   });
 
+  it("routes the next recording after handoff, before any later worker reply", async () => {
+    const email = "steer-voice@example.com";
+    let calls = 0;
+    let secondAt = 0;
+    const desk = createVoiceDesk({
+      now: () => Date.now(),
+      async transcribe() {
+        return calls === 0 ? "write the paper about chip" : "I meant JYPE not Chip";
+      },
+      async route() {
+        calls += 1;
+        if (calls === 1) {
+          return { spoken: "", summary: "", orchestratorId: "orch-steer" };
+        }
+        secondAt = Date.now();
+        return { spoken: "Using JYPE.", summary: "Using JYPE.", orchestratorId: "orch-steer" };
+      },
+      async speak() {
+        return { pcm: Buffer.alloc(320, 4), sampleRate: 24000 };
+      },
+    });
+    const started = Date.now();
+    await desk.recording({ email, bytes: pcmWav(), mime: "audio/wav" });
+    for (let i = 0; i < 40 && calls < 1; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+    assert.equal(calls, 1);
+    await desk.recording({ email, bytes: pcmWav(), mime: "audio/wav" });
+    for (let i = 0; i < 40 && calls < 2; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+    assert.equal(calls, 2);
+    assert.ok(secondAt >= started);
+    let state = null;
+    for (let i = 0; i < 40; i += 1) {
+      state = await desk.state({ email });
+      if (state.status === "idle" && state.replies.length === 1) break;
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+    assert.equal(state.replies.length, 1);
+    assert.equal(state.replies[0].summary, "Using JYPE.");
+  });
+
   it("drops a recording older than 24 hours", async () => {
     const email = "old-voice@example.com";
     const dir = join(root, email);
