@@ -10,11 +10,11 @@ enum BrandPalette {
     static let personalLiveActivityLight = Color(red: 0x1A / 255, green: 0x45 / 255, blue: 0x7F / 255)
     static let personalLiveActivityDark = Color(red: 0x7A / 255, green: 0xAD / 255, blue: 0xEE / 255)
     // agent
-    static let agentAccentLight = Color(red: 0x9A / 255, green: 0x74 / 255, blue: 0x14 / 255)
-    static let agentAccentDark = Color(red: 0xE2 / 255, green: 0xBC / 255, blue: 0x5A / 255)
-    static let agentPulseLight = Color(red: 0xF0 / 255, green: 0xD9 / 255, blue: 0xA0 / 255)
-    static let agentPulseDark = Color(red: 0xF6 / 255, green: 0xEB / 255, blue: 0xC4 / 255)
-    static let agentLiveActivity = Color(hue: 43 / 360, saturation: 0.5, brightness: 0.86)
+    static let agentAccentLight = Color(red: 0xA8 / 255, green: 0x6B / 255, blue: 0x12 / 255)
+    static let agentAccentDark = Color(red: 0xF0 / 255, green: 0xB0 / 255, blue: 0x4A / 255)
+    static let agentPulseLight = Color(red: 0xF3 / 255, green: 0xD2 / 255, blue: 0xA4 / 255)
+    static let agentPulseDark = Color(red: 0xF6 / 255, green: 0xDC / 255, blue: 0xB4 / 255)
+    static let agentLiveActivity = Color(hue: 36 / 360, saturation: 0.55, brightness: 0.88)
     // jype
     static let jypeAccentLight = Color(red: 0xC2 / 255, green: 0x27 / 255, blue: 0x3A / 255)
     static let jypeAccentDark = Color(red: 0xE0 / 255, green: 0x7A / 255, blue: 0x82 / 255)
