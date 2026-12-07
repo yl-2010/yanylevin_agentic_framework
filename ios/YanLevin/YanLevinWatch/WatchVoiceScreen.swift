@@ -229,12 +229,10 @@ private struct WatchReplyCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .background {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill((colorScheme == .dark ? BrandPalette.agentAccentDark : BrandPalette.agentAccentLight).opacity(0.34))
-            }
+            .glassEffect(
+                .regular.tint((colorScheme == .dark ? BrandPalette.agentAccentDark : BrandPalette.agentAccentLight).opacity(0.34)),
+                in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+            )
             .offset(drag)
             .highPriorityGesture(
                 DragGesture(minimumDistance: 8)
