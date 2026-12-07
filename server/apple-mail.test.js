@@ -45,7 +45,7 @@ describe("apple-mail MIME extract", () => {
   it("pulls words from HTML-only mail (the AppleScript-blank case)", () => {
     const raw = wrapEmlx(
       rfc822({
-        from: "Rajasi Saha <rajasi@hotmail.com>",
+        from: "Rajasi Saha <mom@example.com>",
         to: "you@example.com",
         subject: "EPS orientation",
         contentType: "text/html; charset=utf-8",
@@ -165,7 +165,7 @@ describe("apple-mail dump helpers", () => {
       received: "2024-07-01T12:00:00.000Z",
       account: "Google",
       folder: "INBOX",
-      from: "rajasi@hotmail.com",
+      from: "mom@example.com",
       to: "you@example.com",
       subject: "Hello",
       body: "See you Tuesday",
@@ -186,7 +186,7 @@ describe("apple-mail dump end-to-end", () => {
 
     const html = wrapEmlx(
       rfc822({
-        from: "Rajasi Saha <rajasi@hotmail.com>",
+        from: "Rajasi Saha <mom@example.com>",
         to: "you@example.com",
         subject: "Bookstore",
         contentType: "text/html; charset=utf-8",
@@ -204,7 +204,7 @@ describe("apple-mail dump end-to-end", () => {
       CREATE TABLE addresses (ROWID INTEGER PRIMARY KEY, address TEXT);
       CREATE TABLE mailboxes (ROWID INTEGER PRIMARY KEY, url TEXT, name TEXT);
       CREATE TABLE recipients (message INTEGER, type INTEGER, address INTEGER);
-      INSERT INTO addresses VALUES (1, 'rajasi@hotmail.com');
+      INSERT INTO addresses VALUES (1, 'mom@example.com');
       INSERT INTO addresses VALUES (2, 'you@example.com');
       INSERT INTO subjects VALUES (1, 'Bookstore');
       INSERT INTO mailboxes VALUES (1, 'imap://yanylevin%40gmail.com@imap.gmail.com/INBOX', 'INBOX');
@@ -222,7 +222,7 @@ describe("apple-mail dump end-to-end", () => {
     const dumped = await readFile(join(outDir, "2024-09.txt"), "utf8");
     assert.match(dumped, /Costco run after school/);
     assert.match(dumped, /account=Google/);
-    assert.match(dumped, /from=rajasi@hotmail.com/);
+    assert.match(dumped, /from=mom@example.com/);
   });
 
   it("since uses unix seconds and the 2001 epoch, and skips mail before the cutoff", async () => {

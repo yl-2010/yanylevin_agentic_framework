@@ -108,22 +108,22 @@ describe("people source helpers", () => {
         first: "Rajasi",
         last: "Saha",
         organization: "",
-        emails: "rajasi@hotmail.com",
+        emails: "mom@example.com",
       }),
       false
     );
     assert.equal(looksLikeNoreplyAddress("no-reply@accounts.google.com"), true);
-    assert.equal(looksLikeNoreplyAddress("rajasi@hotmail.com"), false);
+    assert.equal(looksLikeNoreplyAddress("mom@example.com"), false);
     assert.equal(
       contactMatchesQuery(
-        { name: "Rajasi Saha", emails: "rajasi@hotmail.com", phones: "+1 (425) 555-0100" },
+        { name: "Rajasi Saha", emails: "mom@example.com", phones: "+1 (425) 555-0100" },
         "rajasi"
       ),
       true
     );
     assert.equal(
       contactMatchesQuery(
-        { name: "Rajasi Saha", emails: "rajasi@hotmail.com", phones: "+1 (425) 555-0100" },
+        { name: "Rajasi Saha", emails: "mom@example.com", phones: "+1 (425) 555-0100" },
         "4255550100"
       ),
       true
@@ -244,7 +244,7 @@ describe("local ipc people routes", () => {
       listContacts: async () => [{ name: "Rajasi Saha" }],
       listMailCorrespondents: async () => ({
         ok: true,
-        people: [{ name: "Rajasi Saha", address: "rajasi@hotmail.com" }],
+        people: [{ name: "Rajasi Saha", address: "mom@example.com" }],
       }),
       loadSchoolNames: async () => ({
         ok: true,
@@ -273,7 +273,7 @@ describe("local ipc people routes", () => {
 
     const mailRes = mockRes();
     await handler(mockReq("GET", "/mail/people"), mailRes);
-    assert.equal(mailRes.out.body.people[0].address, "rajasi@hotmail.com");
+    assert.equal(mailRes.out.body.people[0].address, "mom@example.com");
 
     const schoolRes = mockRes();
     await handler(mockReq("GET", "/school/names"), schoolRes);

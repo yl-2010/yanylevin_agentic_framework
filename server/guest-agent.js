@@ -35,9 +35,14 @@ export const HOURLY_LIMIT = 10;
 export const FRIEND_HOURLY_LIMIT = 20;
 /** @agentg turns per Pacific day for anyone who is not a JYPE member. */
 export const AGENTG_DAILY_LIMIT = 5;
-/** Adi Levin. @agentg per Pacific hour, per platform. Replaces the daily cap. */
+/** Adi, Rajasi, and Michael. @agentg per Pacific hour, per platform. Replaces the daily cap. */
 export const ADI_SLUG = "adi-levin";
 export const ADI_AGENTG_HOURLY = 10;
+const AGENTG_HOURLY_SLUGS = new Set([
+  "adi-levin",
+  "rajasi-saha",
+  "michael-levin",
+]);
 export const CONTACTS_TTL_MS = 60_000;
 export const PEOPLE_TTL_MS = 60_000;
 
@@ -69,7 +74,13 @@ const UNCAPPED_QUOTA_KEYS = new Set([
  * @agent is Composer with no hourly cap. @agentg does not use this.
  * Those turns still return before the counter when the caller is a JYPE member.
  */
-export const UNLIMITED_COMPOSER_SLUGS = new Set(["example-friend", "example-neighbor"]);
+export const UNLIMITED_COMPOSER_SLUGS = new Set([
+  "example-friend",
+  "example-neighbor",
+  "adi-levin",
+  "rajasi-saha",
+  "michael-levin",
+]);
 
 const UNLIMITED_COMPOSER_KEYS = new Set([
   "example-friend",
@@ -82,6 +93,28 @@ const UNLIMITED_COMPOSER_KEYS = new Set([
   "email:jxu28@school.example",
   "email:neighbor@example.com",
   "email:edeng@school.example",
+  "adi-levin",
+  "rajasi-saha",
+  "michael-levin",
+  "id:adi",
+  "id:adi levin",
+  "id:sunny",
+  "id:sunny boy",
+  "id:rajasi",
+  "id:rajasi saha",
+  "id:mama",
+  "id:michael",
+  "id:michael levin",
+  "email:kid@example.com",
+  "email:adi_levin@icloud.com",
+  "email:mom@example.com",
+  "email:mom@work.example",
+  "email:mom@fb.example",
+  "email:parent@example.com",
+  "email:dad@example.com",
+  "email:dad@icloud.com",
+  "email:dad@work.example",
+  "email:dad@other.example",
 ]);
 
 /** Display name or given name to slug. Teams often sends the name and no email. */
@@ -107,24 +140,52 @@ const KNOWN_DISPLAY_SLUGS = {
   sunny: "adi-levin",
   "sunny boy": "adi-levin",
   kid: "adi-levin",
+  rajasi: "rajasi-saha",
+  "rajasi saha": "rajasi-saha",
+  mama: "rajasi-saha",
+  michael: "michael-levin",
+  "michael levin": "michael-levin",
 };
 
-/** Emails that are Adi even when the people list has not loaded. */
+/** Emails that still resolve when the people list has not loaded. */
 const KNOWN_EMAIL_SLUGS = {
   "kid@example.com": "adi-levin",
   "adi_levin@icloud.com": "adi-levin",
+  "mom@example.com": "rajasi-saha",
+  "mom@work.example": "rajasi-saha",
+  "mom@fb.example": "rajasi-saha",
+  "parent@example.com": "rajasi-saha",
+  "dad@example.com": "michael-levin",
+  "dad@icloud.com": "michael-levin",
+  "dad@work.example": "michael-levin",
+  "dad@other.example": "michael-levin",
 };
 
 const ADI_QUOTA_KEYS = new Set([
   "adi-levin",
+  "rajasi-saha",
+  "michael-levin",
   "email:kid@example.com",
   "email:adi_levin@icloud.com",
+  "email:mom@example.com",
+  "email:mom@work.example",
+  "email:mom@fb.example",
+  "email:parent@example.com",
+  "email:dad@example.com",
+  "email:dad@icloud.com",
+  "email:dad@work.example",
+  "email:dad@other.example",
   "id:adi",
   "id:adi levin",
   "id:adi levin",
   "id:sunny",
   "id:sunny boy",
   "id:kid",
+  "id:rajasi",
+  "id:rajasi saha",
+  "id:mama",
+  "id:michael",
+  "id:michael levin",
 ]);
 
 export function isUncappedGuest(slug) {
@@ -171,14 +232,19 @@ export function hourlyLimitForSlug(slug) {
 
 /**
  * @agentg per Pacific hour for this person. 0 means the 5/day cap.
- * Adi's Grok count is its own bucket. Regular @agent still uses the hourly cap.
+ * Adi, Rajasi, and Michael have their own Grok bucket. Their @agent does not use it.
  * @param {string} [slug]
  * @param {string} [personKey]
  */
 export function agentgHourlyLimitFor(slug, personKey = "") {
   const s = String(slug || "").trim().toLowerCase();
   const k = String(personKey || "").trim().toLowerCase();
-  if (s === ADI_SLUG || ADI_QUOTA_KEYS.has(s) || ADI_QUOTA_KEYS.has(k)) {
+  if (
+    AGENTG_HOURLY_SLUGS.has(s) ||
+    AGENTG_HOURLY_SLUGS.has(k) ||
+    ADI_QUOTA_KEYS.has(s) ||
+    ADI_QUOTA_KEYS.has(k)
+  ) {
     return ADI_AGENTG_HOURLY;
   }
   return 0;

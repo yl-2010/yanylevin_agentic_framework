@@ -12,7 +12,7 @@ describe("brain-placement-lint", () => {
       [
         "# Identity",
         "- Closest: Alex Rivera `people/alex-rivera`. (JYPE; spelling is Example Friend only).",
-        "- Rajasi Saha (mom; never took Levin) `people/rajasi-saha`. Mail rajasi@hotmail.com.",
+        "- Rajasi Saha (mom; never took Levin) `people/rajasi-saha`. Mail mom@example.com.",
         "- Adi Levin, born 2015",
         "- Cell 425-555-0199",
       ].join("\n")

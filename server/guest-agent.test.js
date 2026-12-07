@@ -1317,6 +1317,81 @@ describe("evaluateGuestMention", () => {
     assert.equal(nextHour.caller.model.id, "grok-4.7");
   });
 
+  it("gives Sunny and Yan's parents unlimited Composer and 10 @agentg an hour", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "guest-family-composer-"));
+    const statePath = join(dir, "limits.json");
+    assert.equal(isUnlimitedComposerGuest("adi-levin"), true);
+    assert.equal(isUnlimitedComposerGuest("rajasi-saha"), true);
+    assert.equal(isUnlimitedComposerGuest("michael-levin"), true);
+    assert.equal(isUnlimitedComposerGuest("id:mama"), true);
+    assert.equal(agentgHourlyLimitFor("rajasi-saha"), 10);
+    assert.equal(agentgHourlyLimitFor("michael-levin"), 10);
+    assert.equal(agentgHourlyLimitFor("", "email:dad@example.com"), 10);
+    assert.equal(knownGuestSlug({ name: "Mama" }), "rajasi-saha");
+    assert.equal(knownGuestSlug({ name: "Michael Levin" }), "michael-levin");
+    assert.equal(knownGuestSlug({ email: "parent@example.com" }), "rajasi-saha");
+
+    for (let i = 0; i < HOURLY_LIMIT + 3; i += 1) {
+      const slot = await takeGuestSlot({
+        platform: "imessage",
+        personKey: "rajasi-saha",
+        slug: "rajasi-saha",
+        now: FIVE_PM,
+        statePath,
+      });
+      assert.equal(slot.overHourly, false);
+      assert.equal(slot.useGrok, false);
+    }
+
+    const grok = {
+      platform: "teams",
+      message: {
+        fromMe: false,
+        from: "Rajasi Saha",
+        fromEmail: "parent@example.com",
+        chatType: "oneOnOne",
+        text: "@agentg hi",
+      },
+      people: [],
+      now: FIVE_PM,
+      statePath,
+    };
+    for (let i = 0; i < ADI_AGENTG_HOURLY; i += 1) {
+      const decision = await evaluateGuestMention(grok);
+      assert.equal(decision.action, "start");
+      assert.equal(decision.caller.slug, "rajasi-saha");
+      assert.equal(decision.caller.model.id, "grok-4.7");
+    }
+    const blocked = await evaluateGuestMention(grok);
+    assert.equal(blocked.action, "rate-limit");
+    assert.equal(blocked.text, formatRateLimitMessage(formatRetryAt(FIVE_PM)));
+
+    const composer = await evaluateGuestMention({
+      ...grok,
+      message: { ...grok.message, text: "@agent hi" },
+    });
+    assert.equal(composer.action, "start");
+    assert.equal(composer.caller.model.id, "composer-2.5");
+
+    const dad = await evaluateGuestMention({
+      platform: "imessage",
+      message: {
+        fromMe: false,
+        handle: "dad@example.com",
+        chatId: "dad@example.com",
+        chat: "Michael",
+        text: "@agentg hi",
+      },
+      contacts: [contact("Michael", "", "dad@example.com")],
+      people: [],
+      now: FIVE_PM,
+      statePath,
+    });
+    assert.equal(dad.action, "start");
+    assert.equal(dad.caller.slug, "michael-levin");
+    assert.equal(dad.caller.model.id, "grok-4.7");
+  });
+
   it("gives everyone else 5 @agentg turns a day and still applies the hourly cap", async () => {
     const dir = await mkdtemp(join(tmpdir(), "guest-agentg-day-"));
     const statePath = join(dir, "limits.json");
