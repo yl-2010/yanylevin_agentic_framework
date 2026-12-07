@@ -138,7 +138,7 @@ final class WatchVoiceMic {
     }
 }
 
-/// Plays one reply WAV. The haptic fires when the player starts, matching the phone's first sound.
+/// Plays one reply WAV. The same click as starting a recording, once the player starts.
 @MainActor
 final class WatchVoiceSpeaker: NSObject, AVAudioPlayerDelegate {
     var onFinished: (() -> Void)?
@@ -175,7 +175,7 @@ final class WatchVoiceSpeaker: NSObject, AVAudioPlayerDelegate {
                 return false
             }
             self.player = player
-            WKInterfaceDevice.current().play(.retry)
+            WKInterfaceDevice.current().play(.click)
             return true
         } catch {
             try? FileManager.default.removeItem(at: url)

@@ -154,9 +154,20 @@ struct WatchVoiceScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.isLuminanceReduced) private var wristDown
     @StateObject private var model = WatchVoiceModel()
+    @State private var crown = OrbCrownSpin()
+    @State private var crownActive = false
+    @State private var crownValue = 0.0
+    @FocusState private var crownFocused: Bool
 
     private let orbPoints: CGFloat = 120
     private var circlePoints: CGFloat { orbPoints * 60 / 48 }
+
+    /// Low sensitivity. One binding unit is one full turn of the orb.
+    /// Rolling the crown up, toward 12 o'clock, is positive and carries the near side to the right.
+    /// Haptics are the crown's own small detents. They do not change this rate.
+    private static let radiansPerCrownUnit = Double.pi * 2
+    private static let crownBound = 1_000_000.0
+    private static let crownRateLimit = 80.0
 
     var body: some View {
         let drawing = model.phase.drawing
@@ -169,7 +180,9 @@ struct WatchVoiceScreen: View {
                 tinted: drawing.tinted,
                 moving: drawing.moving && !hold,
                 calm: drawing.calm,
-                tint: colorScheme == .dark ? BrandPalette.agentAccentDark : BrandPalette.agentAccentLight
+                tint: colorScheme == .dark ? BrandPalette.agentAccentDark : BrandPalette.agentAccentLight,
+                crown: crown,
+                crownActive: crownActive
             )
             .frame(width: circlePoints, height: circlePoints)
             .contentShape(Circle())
@@ -192,21 +205,56 @@ struct WatchVoiceScreen: View {
                     }
                 }
                 .scrollIndicators(.hidden)
+                .focusable(false)
                 Spacer(minLength: 0)
             }
         }
         .padding(.horizontal, 4)
         .padding(.top, 2)
+        .focusable()
+        .focused($crownFocused)
+        .defaultFocus($crownFocused, true)
+        .digitalCrownRotation(
+            $crownValue,
+            from: -Self.crownBound,
+            through: Self.crownBound,
+            sensitivity: .low,
+            isContinuous: true,
+            isHapticFeedbackEnabled: true,
+            onChange: { event in
+                noteCrown(event.velocity)
+            },
+            onIdle: {
+                crown.driving = false
+                crown.radiansPerSecond = 0
+                crownActive = false
+            }
+        )
         .onAppear {
+            crownFocused = true
             model.bindAccount()
             model.setActive(scenePhase == .active)
         }
         .onChange(of: scenePhase) { _, phase in
             model.setActive(phase == .active)
+            if phase == .active { crownFocused = true }
             if phase == .background {
+                crown.driving = false
+                crown.radiansPerSecond = 0
+                crownActive = false
                 model.backgrounded()
             }
         }
+    }
+
+    /// Positive velocity rolls the crown toward 12 o'clock.
+    private func noteCrown(_ velocity: Double) {
+        guard velocity.isFinite else { return }
+        let scaled = velocity * Self.radiansPerCrownUnit
+        crown.radiansPerSecond = min(Self.crownRateLimit, max(-Self.crownRateLimit, scaled))
+        crown.updatedAt = Date().timeIntervalSinceReferenceDate
+        crown.driving = true
+        if !crownActive { crownActive = true }
     }
 }
 
@@ -234,21 +282,38 @@ private struct WatchReplyCard: View {
                 in: RoundedRectangle(cornerRadius: 22, style: .continuous)
             )
             .offset(drag)
-            .highPriorityGesture(
-                DragGesture(minimumDistance: 8)
-                    .onChanged { value in
-                        drag = value.translation
-                    }
-                    .onEnded { value in
-                        finish(value.translation, predicted: value.predictedEndTranslation)
-                    }
-            )
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .highPriorityGesture(cardTouch)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(reply.summary)
             .accessibilityHint(canPlay ? "Plays the spoken reply" : "Recording")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { play() }
             .accessibilityAction(named: "Dismiss") { onDismiss() }
+    }
+
+    /// A drag with a minimum distance never ends on a lift, so the press is
+    /// what makes a tap play. The drag still owns the swipe.
+    private var cardTouch: some Gesture {
+        LongPressGesture(minimumDuration: 0, maximumDistance: 1_000)
+            .sequenced(before: DragGesture(minimumDistance: 0))
+            .onChanged { value in
+                guard case .second(true, let update?) = value else { return }
+                drag = update.translation
+            }
+            .onEnded { value in
+                switch value {
+                case .second(true, let update?):
+                    finish(update.translation, predicted: update.predictedEndTranslation)
+                case .first(true), .second(true, nil):
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                        drag = .zero
+                    }
+                    play()
+                default:
+                    break
+                }
+            }
     }
 
     private func play() {

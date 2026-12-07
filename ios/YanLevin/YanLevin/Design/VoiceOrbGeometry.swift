@@ -78,6 +78,15 @@ struct VoiceRearrange {
     var slots: [VSlot]
 }
 
+/// Crown yaw. A set `angle` replaces the projector yaw on every form.
+/// A nil angle with a nonzero `offset` adds that many radians to each form's own yaw,
+/// so the automatic speed continues from where the crown let go.
+/// Nil spin is the phone, and the watch until the crown moves.
+struct VoiceSpin {
+    var angle: Double?
+    var offset: Double
+}
+
 enum VoiceOrb {
     static let canvas: Double = 64
     /// Listening's preset speed. Calm multiplies this again.
@@ -85,6 +94,11 @@ enum VoiceOrb {
     static let rubikSpeed = 1.82
     static let webSpeed = 3.315
     static let braidSpeed = 1.625
+    /// Projector yaw per unit of each form's clock. The phone keeps these.
+    static let waveYaw = 0.18
+    static let rubikYaw = 0.55
+    static let webYaw = 0.12
+    static let braidYaw = 0.4
     static let frozenT = 0.6
     /// Idle clock versus the listening wave. About one crest every nine seconds.
     static let calmTime = 0.075
@@ -94,20 +108,60 @@ enum VoiceOrb {
     static let calmSpatial = 0.5
     static let rearrangeDuration = 0.62
 
-    static func cloud(_ form: VoiceForm, moving: Bool, now: TimeInterval) -> VoiceCloud {
+    /// Animation clock for one form. Calm is the listening wave slowed down.
+    static func clock(_ form: VoiceForm, moving: Bool, now: TimeInterval) -> Double {
         let sample = moving ? now : frozenT
         switch form {
-        case .calmWave:
-            return frameWave(canvas, sample * waveSpeed * calmTime, amp: calmAmp, spatial: calmSpatial)
-        case .wave:
-            return frameWave(canvas, sample * waveSpeed, amp: 1, spatial: 1)
-        case .rubik:
-            return frameRubik(canvas, sample * rubikSpeed)
-        case .web:
-            return frameWeb(canvas, sample * webSpeed)
-        case .braid:
-            return frameBraid(canvas, sample * braidSpeed)
+        case .calmWave: return sample * waveSpeed * calmTime
+        case .wave: return sample * waveSpeed
+        case .rubik: return sample * rubikSpeed
+        case .web: return sample * webSpeed
+        case .braid: return sample * braidSpeed
         }
+    }
+
+    static func yawRate(_ form: VoiceForm) -> Double {
+        switch form {
+        case .calmWave, .wave: return waveYaw
+        case .rubik: return rubikYaw
+        case .web: return webYaw
+        case .braid: return braidYaw
+        }
+    }
+
+    /// Yaw the form would use with no crown. Radians.
+    static func automaticYaw(_ form: VoiceForm, moving: Bool, now: TimeInterval) -> Double {
+        clock(form, moving: moving, now: now) * yawRate(form)
+    }
+
+    static func cloud(_ form: VoiceForm, moving: Bool, now: TimeInterval, spin: VoiceSpin? = nil) -> VoiceCloud {
+        let t = clock(form, moving: moving, now: now)
+        let yaw = appliedYaw(form, moving: moving, now: now, spin: spin)
+        switch form {
+        case .calmWave:
+            return frameWave(canvas, t, amp: calmAmp, spatial: calmSpatial, yaw: yaw)
+        case .wave:
+            return frameWave(canvas, t, amp: 1, spatial: 1, yaw: yaw)
+        case .rubik:
+            return frameRubik(canvas, t, yaw: yaw)
+        case .web:
+            return frameWeb(canvas, t, yaw: yaw)
+        case .braid:
+            return frameBraid(canvas, t, yaw: yaw)
+        }
+    }
+
+    /// Nil keeps `t * yawRate` inside the frame, which is the phone path.
+    private static func appliedYaw(
+        _ form: VoiceForm,
+        moving: Bool,
+        now: TimeInterval,
+        spin: VoiceSpin?
+    ) -> Double? {
+        guard let spin else { return nil }
+        if let angle = spin.angle { return angle }
+        if spin.offset == 0 { return nil }
+        return automaticYaw(form, moving: moving, now: now) + spin.offset
     }
 
     static func indexAligned(_ from: VoiceForm, _ to: VoiceForm, _ n: Int, _ m: Int) -> Bool {
@@ -179,11 +233,11 @@ enum VoiceOrb {
     }
 
     /// One cloud. Extra dots fade only when the two formations have different counts.
-    static func rearrange(_ plan: VoiceRearrange, ease: Double, now: TimeInterval) -> VoicePaint {
+    static func rearrange(_ plan: VoiceRearrange, ease: Double, now: TimeInterval, spin: VoiceSpin? = nil) -> VoicePaint {
         let e = min(1, max(0, ease))
         let fromCloud = plan.pinned.map { VoiceCloud(dots: $0, lines: [], sparks: []) }
-            ?? cloud(plan.fromForm, moving: plan.fromMoving, now: now)
-        let toCloud = cloud(plan.toForm, moving: plan.toMoving, now: now)
+            ?? cloud(plan.fromForm, moving: plan.fromMoving, now: now, spin: spin)
+        let toCloud = cloud(plan.toForm, moving: plan.toMoving, now: now, spin: spin)
         var dots: [VDot] = []
         dots.reserveCapacity(plan.slots.count + fromCloud.sparks.count + toCloud.sparks.count)
         var fromAt: [Int: VDot] = [:]
@@ -322,11 +376,11 @@ private struct Projector {
     }
 }
 
-private func frameWave(_ size: Double, _ t: Double, amp: Double, spatial: Double) -> VoiceCloud {
+private func frameWave(_ size: Double, _ t: Double, amp: Double, spatial: Double, yaw: Double? = nil) -> VoiceCloud {
     let cx = size / 2
     let cy = size / 2
     let r = (size / 2) * 0.874
-    let pt = Projector(yaw: t * 0.18, tilt: 0.38, cx: cx, cy: cy, scale: 1)
+    let pt = Projector(yaw: yaw ?? t * VoiceOrb.waveYaw, tilt: 0.38, cx: cx, cy: cy, scale: 1)
     let rs = radiusScale(size)
     var dots: [VDot] = []
     let rings = 9
@@ -432,11 +486,11 @@ private func makeMoves(_ count: Int) -> [Move] {
     return moves
 }
 
-private func frameRubik(_ size: Double, _ t: Double) -> VoiceCloud {
+private func frameRubik(_ size: Double, _ t: Double, yaw: Double? = nil) -> VoiceCloud {
     let cx = size / 2
     let cy = size / 2
     let r = (size / 2) * 0.82
-    let pt = Projector(yaw: t * 0.55, tilt: 0.35 + 0.1 * sin(t * 0.9), cx: cx, cy: cy, scale: r)
+    let pt = Projector(yaw: yaw ?? t * VoiceOrb.rubikYaw, tilt: 0.35 + 0.1 * sin(t * 0.9), cx: cx, cy: cy, scale: r)
     let rs = radiusScale(size)
     let moveCount = 14
     let moves = makeMoves(moveCount)
@@ -469,11 +523,11 @@ private func frameRubik(_ size: Double, _ t: Double) -> VoiceCloud {
     return VoiceCloud(dots: dots, lines: [], sparks: [])
 }
 
-private func frameWeb(_ size: Double, _ t: Double) -> VoiceCloud {
+private func frameWeb(_ size: Double, _ t: Double, yaw: Double? = nil) -> VoiceCloud {
     let cx = size / 2
     let cy = size / 2
     let r = (size / 2) * 0.8
-    let pt = Projector(yaw: t * 0.12, tilt: 0.32, cx: cx, cy: cy, scale: r)
+    let pt = Projector(yaw: yaw ?? t * VoiceOrb.webYaw, tilt: 0.32, cx: cx, cy: cy, scale: r)
     let rs = radiusScale(size)
     let nodeN = 41
     let thr = 0.72
@@ -542,11 +596,11 @@ private func frameWeb(_ size: Double, _ t: Double) -> VoiceCloud {
     return VoiceCloud(dots: dots, lines: lines, sparks: sparks)
 }
 
-private func frameBraid(_ size: Double, _ t: Double) -> VoiceCloud {
+private func frameBraid(_ size: Double, _ t: Double, yaw: Double? = nil) -> VoiceCloud {
     let cx = size / 2
     let cy = size / 2
     let r = (size / 2) * 0.76
-    let pt = Projector(yaw: t * 0.4, tilt: 0.3, cx: cx, cy: cy, scale: 1)
+    let pt = Projector(yaw: yaw ?? t * VoiceOrb.braidYaw, tilt: 0.3, cx: cx, cy: cy, scale: 1)
     let rs = radiusScale(size)
     var dots: [VDot] = []
     let ghostN = 75

@@ -38,6 +38,34 @@ enum VoiceOrbPhase: Equatable, CaseIterable {
     }
 }
 
+/// Watch crown, read each frame. The phone never makes one.
+/// `driving` is true from the first crown event until the crown settles.
+/// The rate is radians per second. A stale rate holds, then drops, so a missed idle
+/// callback still hands the yaw back to the form.
+final class OrbCrownSpin {
+    var radiansPerSecond: Double = 0
+    var updatedAt: TimeInterval = 0
+    var driving = false
+
+    func rate(at wall: TimeInterval) -> Double? {
+        guard driving else { return nil }
+        let age = wall - updatedAt
+        if age > 0.35 { return nil }
+        if age > 0.12 { return 0 }
+        return radiansPerSecond
+    }
+}
+
+/// Yaw while the crown is driving, then the offset that keeps that angle
+/// when the form's own spin takes over again.
+private final class YawDrive {
+    var engaged = false
+    var yaw = 0.0
+    var time = 0.0
+    var rate = 0.0
+    var offset = 0.0
+}
+
 /// ThinkingOrbs dots, shared by chat, Voice, and the Watch.
 /// Chat leaves the defaults, so that bubble stays the tinted moving working cloud.
 /// `calm` is idle. `tinted` false is flat gray. `moving` false holds one frame.
@@ -53,10 +81,15 @@ struct VoiceOrbDrawing: View {
     /// Idle only. Same dots as listening, a slower clock, and a gentler ripple.
     var calm: Bool = false
     var tint: Color
+    /// Watch crown. Nil on the phone. The drawing reads the rate each frame.
+    var crown: OrbCrownSpin? = nil
+    /// Turns the clock on while the crown is driving a held frame.
+    var crownActive: Bool = false
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var mix: OrbMix
+    @State private var yawDrive = YawDrive()
     /// Keeps the clock up while a fade lands on a still drawing.
     @State private var fadeClock = false
 
@@ -71,7 +104,9 @@ struct VoiceOrbDrawing: View {
         tinted: Bool = true,
         moving: Bool = true,
         calm: Bool = false,
-        tint: Color
+        tint: Color,
+        crown: OrbCrownSpin? = nil,
+        crownActive: Bool = false
     ) {
         self.state = state
         self.companion = companion
@@ -80,6 +115,8 @@ struct VoiceOrbDrawing: View {
         self.moving = moving
         self.calm = calm
         self.tint = tint
+        self.crown = crown
+        self.crownActive = crownActive
         _mix = State(initialValue: OrbMix(look: Self.look(
             state: state,
             companion: companion,
@@ -112,6 +149,7 @@ struct VoiceOrbDrawing: View {
     }
 
     private var showsTimeline: Bool {
+        if crownActive { return true }
         if reduceMotion { return false }
         if look.anyMoving || fadeClock { return true }
         return !mix.fadeDone || mix.rendered != look
@@ -125,21 +163,25 @@ struct VoiceOrbDrawing: View {
             if showsTimeline {
                 TimelineView(.animation) { timeline in
                     let now = timeline.date.timeIntervalSinceReferenceDate
-                    let parts = mix.parts(toward: current, at: now)
-                    drawing(parts, rearrange: mix.rearrangeFrame, now: now, tint: tint, dark: dark)
+                    let spin = yawNow(wall: now, paintedNow: now)
+                    let parts = mix.parts(toward: current, at: now, spin: spin)
+                    drawing(parts, rearrange: mix.rearrangeFrame, now: now, tint: tint, dark: dark, spin: spin)
                         .background {
-                            FadeClockStop(stop: fadeClock && !current.anyMoving && mix.fadeDone) {
+                            FadeClockStop(stop: fadeClock && !current.anyMoving && mix.fadeDone && !crownActive) {
                                 fadeClock = false
                             }
                         }
                 }
             } else {
+                let wall = Date().timeIntervalSinceReferenceDate
+                let spin = yawNow(wall: wall, paintedNow: Self.reducedMotionT)
                 drawing(
                     mix.settledParts(toward: current),
                     rearrange: nil,
                     now: Self.reducedMotionT,
                     tint: tint,
-                    dark: dark
+                    dark: dark,
+                    spin: spin
                 )
             }
         }
@@ -154,12 +196,51 @@ struct VoiceOrbDrawing: View {
         }
     }
 
+    /// Crown rate for this frame. Nil is the form's own yaw.
+    /// `paintedNow` is the clock the dots will actually sample, so letting go does not jump.
+    private func yawNow(wall: TimeInterval, paintedNow: TimeInterval) -> VoiceSpin? {
+        let rate = crown?.rate(at: wall)
+        if rate == nil, !yawDrive.engaged, yawDrive.offset == 0 { return nil }
+        let lead = Self.lead(look)
+        func auto() -> Double {
+            guard let lead else { return 0 }
+            return VoiceOrb.automaticYaw(lead.form, moving: lead.moving, now: paintedNow)
+        }
+        if let rate {
+            if !yawDrive.engaged || yawDrive.rate != rate {
+                let current = yawDrive.engaged
+                    ? yawDrive.yaw + yawDrive.rate * (wall - yawDrive.time)
+                    : auto() + yawDrive.offset
+                yawDrive.engaged = true
+                yawDrive.yaw = current
+                yawDrive.time = wall
+                yawDrive.rate = rate
+            }
+            return VoiceSpin(angle: yawDrive.yaw + yawDrive.rate * (wall - yawDrive.time), offset: 0)
+        }
+        if yawDrive.engaged {
+            let current = yawDrive.yaw + yawDrive.rate * (wall - yawDrive.time)
+            yawDrive.offset = current - auto()
+            yawDrive.engaged = false
+            yawDrive.rate = 0
+        }
+        if yawDrive.offset == 0 { return nil }
+        return VoiceSpin(angle: nil, offset: yawDrive.offset)
+    }
+
+    private static func lead(_ look: OrbLook) -> (form: VoiceForm, moving: Bool)? {
+        guard let part = look.parts.max(by: { $0.weight < $1.weight }),
+              let form = VoiceForm.from(state: part.state, calm: part.calm) else { return nil }
+        return (form, part.moving)
+    }
+
     private func drawing(
         _ parts: [PaintPart],
         rearrange: (paint: VoicePaint, color: Double)?,
         now: TimeInterval,
         tint: (r: Double, g: Double, b: Double),
-        dark: Bool
+        dark: Bool,
+        spin: VoiceSpin?
     ) -> some View {
         Canvas(rendersAsynchronously: false) { context, _ in
             var context = context
@@ -173,7 +254,7 @@ struct VoiceOrbDrawing: View {
             for part in parts {
                 guard part.gain > 0.004 else { continue }
                 if let form = VoiceForm.from(state: part.state, calm: part.calm) {
-                    let cloud = VoiceOrb.cloud(form, moving: part.moving, now: now)
+                    let cloud = VoiceOrb.cloud(form, moving: part.moving, now: now, spin: spin)
                     paint(cloud, into: &context, tint: tint, dark: dark, gain: part.gain, color: part.color)
                     continue
                 }
@@ -377,11 +458,11 @@ private final class OrbMix {
         candidate = look
     }
 
-    func parts(toward target: OrbLook, at now: TimeInterval) -> [PaintPart] {
+    func parts(toward target: OrbLook, at now: TimeInterval, spin: VoiceSpin? = nil) -> [PaintPart] {
         if rendered.isBreathingRest, previous.isBreathingRest, fadeStart == nil, !target.isBreathingRest {
             snap(to: target)
         }
-        advance(toward: target, now: now)
+        advance(toward: target, now: now, spin: spin)
         if let plan {
             let ease = progress(at: now)
             if ease >= 0.999 {
@@ -391,7 +472,7 @@ private final class OrbMix {
                 rearrangeFrame = nil
             } else {
                 let color = plan.fromColor + (plan.toColor - plan.fromColor) * ease
-                rearrangeFrame = (VoiceOrb.rearrange(plan, ease: ease, now: now), color)
+                rearrangeFrame = (VoiceOrb.rearrange(plan, ease: ease, now: now, spin: spin), color)
             }
         } else {
             rearrangeFrame = nil
@@ -417,7 +498,7 @@ private final class OrbMix {
         fadeDone = true
     }
 
-    func advance(toward target: OrbLook, now: TimeInterval) {
+    func advance(toward target: OrbLook, now: TimeInterval, spin: VoiceSpin?) {
         if target != candidate {
             candidate = target
             candidateSince = now
@@ -438,9 +519,9 @@ private final class OrbMix {
         rendered = target
         fadeStart = now
         if let leaving, easeNow < 0.999 {
-            plan = pin(leaving, ease: easeNow, now: now, toward: target)
+            plan = pin(leaving, ease: easeNow, now: now, toward: target, spin: spin)
         } else {
-            plan = makePlan(from: shown, to: target, now: now)
+            plan = makePlan(from: shown, to: target, now: now, spin: spin)
         }
     }
 
@@ -452,14 +533,14 @@ private final class OrbMix {
         return Set([a.state, b.state]) == [.listening, .solving]
     }
 
-    private func makePlan(from: OrbLook, to: OrbLook, now: TimeInterval) -> VoiceRearrange? {
+    private func makePlan(from: OrbLook, to: OrbLook, now: TimeInterval, spin: VoiceSpin?) -> VoiceRearrange? {
         guard from.parts.count == 1, to.parts.count == 1,
               let a = from.parts.first, let b = to.parts.first,
               let fromForm = VoiceForm.from(state: a.state, calm: a.calm),
               let toForm = VoiceForm.from(state: b.state, calm: b.calm) else { return nil }
         if Self.likedBlend(a, b) { return nil }
-        let fromCloud = VoiceOrb.cloud(fromForm, moving: a.moving, now: now)
-        let toCloud = VoiceOrb.cloud(toForm, moving: b.moving, now: now)
+        let fromCloud = VoiceOrb.cloud(fromForm, moving: a.moving, now: now, spin: spin)
+        let toCloud = VoiceOrb.cloud(toForm, moving: b.moving, now: now, spin: spin)
         let aligned = VoiceOrb.indexAligned(fromForm, toForm, fromCloud.dots.count, toCloud.dots.count)
         return VoiceRearrange(
             fromForm: fromForm,
@@ -474,11 +555,11 @@ private final class OrbMix {
     }
 
     /// A second change lands while dots are still traveling. Keep the dots on screen as the start.
-    private func pin(_ old: VoiceRearrange, ease: Double, now: TimeInterval, toward target: OrbLook) -> VoiceRearrange? {
+    private func pin(_ old: VoiceRearrange, ease: Double, now: TimeInterval, toward target: OrbLook, spin: VoiceSpin?) -> VoiceRearrange? {
         guard target.parts.count == 1, let part = target.parts.first,
               let toForm = VoiceForm.from(state: part.state, calm: part.calm) else { return nil }
-        let visual = VoiceOrb.rearrange(old, ease: ease, now: now)
-        let toCloud = VoiceOrb.cloud(toForm, moving: part.moving, now: now)
+        let visual = VoiceOrb.rearrange(old, ease: ease, now: now, spin: spin)
+        let toCloud = VoiceOrb.cloud(toForm, moving: part.moving, now: now, spin: spin)
         return VoiceRearrange(
             fromForm: old.toForm,
             toForm: toForm,
