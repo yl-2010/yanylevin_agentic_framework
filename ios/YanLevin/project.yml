@@ -16,6 +16,8 @@ settings:
     # Personal Team (Yan Levin) — swap for paid team when enabling Sign In with Apple
     DEVELOPMENT_TEAM: "YOUR_TEAM_ID"
     CODE_SIGN_STYLE: Automatic
+    # Same identity on the app, widget, and watch. A mismatch signs the widget ad hoc and the embed check fails.
+    CODE_SIGN_IDENTITY: "Apple Development"
 targets:
   YanLevin:
     type: application
@@ -151,6 +153,7 @@ targets:
         SKIP_INSTALL: YES
         DEVELOPMENT_TEAM: "YOUR_TEAM_ID"
         CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: "Apple Development"
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
     dependencies:
       - package: ThinkingOrbsKit
