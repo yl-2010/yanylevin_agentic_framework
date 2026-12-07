@@ -3,18 +3,18 @@ import SwiftUI
 
 enum BrandPalette {
     // personal
-    static let personalAccentLight = Color(red: 0xD9 / 255, green: 0x62 / 255, blue: 0x0B / 255)
-    static let personalAccentDark = Color(red: 0xF2 / 255, green: 0x8C / 255, blue: 0x38 / 255)
-    static let personalChipTintLight = Color(red: 0xD9 / 255, green: 0x62 / 255, blue: 0x0B / 255)
-    static let personalChipTintDark = Color(red: 0xF2 / 255, green: 0x8C / 255, blue: 0x38 / 255)
-    static let personalLiveActivityLight = Color(red: 0xA8 / 255, green: 0x5A / 255, blue: 0x22 / 255)
-    static let personalLiveActivityDark = Color(red: 0xE3 / 255, green: 0xA0 / 255, blue: 0x6A / 255)
+    static let personalAccentLight = Color(red: 0x5A / 255, green: 0x76 / 255, blue: 0x92 / 255)
+    static let personalAccentDark = Color(red: 0xA7 / 255, green: 0xC3 / 255, blue: 0xD9 / 255)
+    static let personalChipTintLight = Color(red: 0x5A / 255, green: 0x76 / 255, blue: 0x92 / 255)
+    static let personalChipTintDark = Color(red: 0xA7 / 255, green: 0xC3 / 255, blue: 0xD9 / 255)
+    static let personalLiveActivityLight = Color(red: 0x4C / 255, green: 0x62 / 255, blue: 0x78 / 255)
+    static let personalLiveActivityDark = Color(red: 0xB7 / 255, green: 0xCD / 255, blue: 0xE0 / 255)
     // agent
-    static let agentAccentLight = Color(red: 0x32 / 255, green: 0x24 / 255, blue: 0x5C / 255)
-    static let agentAccentDark = Color(red: 0xCB / 255, green: 0xB6 / 255, blue: 0xF0 / 255)
-    static let agentPulseLight = Color(red: 0xD4 / 255, green: 0xCC / 255, blue: 0xE6 / 255)
-    static let agentPulseDark = Color(red: 0xEB / 255, green: 0xE4 / 255, blue: 0xF8 / 255)
-    static let agentLiveActivity = Color(hue: 262 / 360, saturation: 0.3, brightness: 0.72)
+    static let agentAccentLight = Color(red: 0x9A / 255, green: 0x74 / 255, blue: 0x14 / 255)
+    static let agentAccentDark = Color(red: 0xE2 / 255, green: 0xBC / 255, blue: 0x5A / 255)
+    static let agentPulseLight = Color(red: 0xF0 / 255, green: 0xD9 / 255, blue: 0xA0 / 255)
+    static let agentPulseDark = Color(red: 0xF6 / 255, green: 0xEB / 255, blue: 0xC4 / 255)
+    static let agentLiveActivity = Color(hue: 43 / 360, saturation: 0.5, brightness: 0.86)
     // jype
     static let jypeAccentLight = Color(red: 0xC2 / 255, green: 0x27 / 255, blue: 0x3A / 255)
     static let jypeAccentDark = Color(red: 0xE0 / 255, green: 0x7A / 255, blue: 0x82 / 255)
@@ -24,8 +24,8 @@ enum BrandPalette {
     static let jypeBg1Dark = Color(red: 0x14 / 255, green: 0x0B / 255, blue: 0x0C / 255)
     static let jypeGlassTintLight = Color(red: 0xFF / 255, green: 0xFF / 255, blue: 0xFF / 255)
     static let jypeGlassTintDark = Color(red: 0x1E / 255, green: 0x10 / 255, blue: 0x12 / 255)
-    static let jypeChipTintLight = Color(red: 0xD9 / 255, green: 0x62 / 255, blue: 0x0B / 255)
-    static let jypeChipTintDark = Color(red: 0xF2 / 255, green: 0x8C / 255, blue: 0x38 / 255)
+    static let jypeChipTintLight = Color(red: 0x5A / 255, green: 0x76 / 255, blue: 0x92 / 255)
+    static let jypeChipTintDark = Color(red: 0xA7 / 255, green: 0xC3 / 255, blue: 0xD9 / 255)
     // debate
     static let debateAccentLight = Color(red: 0x5C / 255, green: 0x64 / 255, blue: 0x90 / 255)
     static let debateAccentDark = Color(red: 0x9A / 255, green: 0x9D / 255, blue: 0xB8 / 255)
@@ -35,6 +35,6 @@ enum BrandPalette {
     static let debateBg1Dark = Color(red: 0x0E / 255, green: 0x0E / 255, blue: 0x11 / 255)
     static let debateGlassTintLight = Color(red: 0xFF / 255, green: 0xFF / 255, blue: 0xFF / 255)
     static let debateGlassTintDark = Color(red: 0x16 / 255, green: 0x18 / 255, blue: 0x24 / 255)
-    static let debateChipTintLight = Color(red: 0xD9 / 255, green: 0x62 / 255, blue: 0x0B / 255)
-    static let debateChipTintDark = Color(red: 0xF2 / 255, green: 0x8C / 255, blue: 0x38 / 255)
+    static let debateChipTintLight = Color(red: 0x5A / 255, green: 0x76 / 255, blue: 0x92 / 255)
+    static let debateChipTintDark = Color(red: 0xA7 / 255, green: 0xC3 / 255, blue: 0xD9 / 255)
 }

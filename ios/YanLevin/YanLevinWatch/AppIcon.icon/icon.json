@@ -1,6 +1,6 @@
 {
   "fill": {
-    "automatic-gradient": "extended-srgb:0.85098,0.38431,0.04314,1.00000"
+    "automatic-gradient": "extended-srgb:0.35294,0.46275,0.57255,1.00000"
   },
   "groups": [
     {
@@ -10,19 +10,19 @@
           "fill-specializations": [
             {
               "value": {
-                "solid": "extended-srgb:0.19608,0.14118,0.36078,1.00000"
+                "solid": "extended-srgb:0.60392,0.45490,0.07843,1.00000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "extended-srgb:0.79608,0.71373,0.94118,1.00000"
+                "solid": "extended-srgb:0.88627,0.73725,0.35294,1.00000"
               }
             },
             {
               "appearance": "tinted",
               "value": {
-                "solid": "extended-srgb:0.19608,0.14118,0.36078,1.00000"
+                "solid": "extended-srgb:0.60392,0.45490,0.07843,1.00000"
               }
             }
           ],

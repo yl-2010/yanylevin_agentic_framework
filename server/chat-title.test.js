@@ -1,8 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   generateAndStoreChatTitle,
   isStubChatTitle,
@@ -12,7 +12,12 @@ import {
   titleSeedFromUserMessage,
   TITLE_PROMPT,
 } from "./chat-title.js";
-import { fallbackChatTitle, persistChatHistory } from "./home-chat-history.js";
+import {
+  chatHistoryFileRel,
+  fallbackChatTitle,
+  formatChatHistoryMarkdown,
+  persistChatHistory,
+} from "./home-chat-history.js";
 
 describe("titleFromAgentReply", () => {
   it("keeps a short title", () => {
@@ -156,6 +161,81 @@ describe("generateAndStoreChatTitle", () => {
         root,
       });
       assert.equal(title, "Orchestrator: JYPE (iMessage)");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("uses iMessage: and Teams: on workers and leaves Voice: alone", async () => {
+    const root = await mkdtemp(join(tmpdir(), "channel-title-"));
+    const email = "you@example.com";
+    const imessageId = "imessage-title-0000-4000-8000-000000000001";
+    const teamsId = "teams-title-000000-4000-8000-000000000001";
+    const voiceId = "voice-title-000000-4000-8000-000000000001";
+    const channel = (kind) => ({
+      kind,
+      origin: { chat: "Alex", chatId: "19:dm@thread.v2", to: "+15555550100" },
+      guest: null,
+    });
+    try {
+      await mkdir(dirname(join(root, chatHistoryFileRel(email, imessageId))), {
+        recursive: true,
+      });
+      await writeFile(
+        join(root, chatHistoryFileRel(email, imessageId)),
+        formatChatHistoryMarkdown({
+          email,
+          sessionId: imessageId,
+          role: "subagent",
+          title: "Subagent: Cafe hunt",
+          channelOrigin: channel("imessage"),
+          messages: [
+            { role: "user", content: "find a cafe" },
+            { role: "assistant", content: "Juanita" },
+          ],
+        })
+      );
+      await writeFile(
+        join(root, chatHistoryFileRel(email, teamsId)),
+        formatChatHistoryMarkdown({
+          email,
+          sessionId: teamsId,
+          role: "subagent",
+          title: "Subagent: Spanish link",
+          channelOrigin: channel("teams"),
+          messages: [
+            { role: "user", content: "send the link" },
+            { role: "assistant", content: "sent" },
+          ],
+        })
+      );
+      await writeFile(
+        join(root, chatHistoryFileRel(email, voiceId)),
+        formatChatHistoryMarkdown({
+          email,
+          sessionId: voiceId,
+          role: "subagent",
+          voice: "subagent",
+          title: "Voice: Calc homework",
+          channelOrigin: channel("imessage"),
+          messages: [
+            { role: "user", content: "what is due" },
+            { role: "assistant", content: "Friday" },
+          ],
+        })
+      );
+      assert.equal(
+        await generateAndStoreChatTitle({ email, sessionId: imessageId, root }),
+        "iMessage: Cafe hunt"
+      );
+      assert.equal(
+        await generateAndStoreChatTitle({ email, sessionId: teamsId, root }),
+        "Teams: Spanish link"
+      );
+      assert.equal(
+        await generateAndStoreChatTitle({ email, sessionId: voiceId, root }),
+        "Voice: Calc homework"
+      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }

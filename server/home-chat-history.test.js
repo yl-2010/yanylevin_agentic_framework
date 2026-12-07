@@ -42,6 +42,9 @@ import {
   sanitizeChatVisibility,
   ORCHESTRATOR_TITLE_PREFIX,
   SUBAGENT_TITLE_PREFIX,
+  IMESSAGE_TITLE_PREFIX,
+  TEAMS_TITLE_PREFIX,
+  historyHidesOrchestratorThread,
   ORCHESTRATOR_GROK_MARK,
   orchestratorListTitle,
   orchestratorTitleOrigin,
@@ -1144,7 +1147,10 @@ describe("persist/list", () => {
         email: EMAIL,
         now: new Date("2026-08-24T20:01:00.000Z"),
       });
-      assert.equal(hidden[0].unread, false);
+      assert.equal(hidden.some((row) => row.sessionId === SID), false);
+      const kept = await loadChatHistory({ root, email: EMAIL, sessionId: SID });
+      assert.equal(kept?.role, "orchestrator");
+      assert.equal(kept?.messages.length, 2);
       assert.equal(
         historySkipsDelegatedUnread({ role: "orchestrator", ephemeral: true }),
         true
@@ -1164,7 +1170,7 @@ describe("persist/list", () => {
         ],
       });
       const spoke = await listChatHistory({ root, email: EMAIL });
-      assert.equal(spoke[0].unread, true);
+      assert.equal(spoke.some((row) => row.sessionId === SID), false);
       assert.equal(
         (await loadChatHistory({ root, email: EMAIL, sessionId: SID }))?.appSpoke,
         true
@@ -1210,6 +1216,184 @@ describe("persist/list", () => {
       const sub = pinned.find((row) => row.sessionId === subId);
       assert.equal(sub.unread, true);
       assert.equal(historySkipsDelegatedUnread({ role: "subagent", ephemeral: false }), false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("omits orchestrators from the chat list and retitles channel workers", async () => {
+    const root = await mkdtemp(join(tmpdir(), "home-chat-orch-hide-"));
+    const voiceId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const teamsOrch = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff";
+    const imessageWorker = "cccccccc-dddd-4eee-8fff-aaaaaaaaaaaa";
+    const teamsWorker = "dddddddd-eeee-4fff-8aaa-bbbbbbbbbbbb";
+    const voiceWorker = "eeeeeeee-ffff-4aaa-8bbb-cccccccccccc";
+    const staleWorker = "aaaabbbb-cccc-4ddd-8eee-ffffaaaabbbb";
+    const homeId = "ffffffff-aaaa-4bbb-8ccc-dddddddddddd";
+    const channel = (kind, chat) => ({
+      kind,
+      origin: {
+        chat,
+        chatId: kind === "teams" ? "19:dm@thread.v2" : chat,
+        to: chat,
+      },
+      guest: null,
+    });
+    try {
+      await persistChatHistory({
+        root,
+        email: EMAIL,
+        sessionId: SID,
+        role: "orchestrator",
+        ephemeral: false,
+        title: "Orchestrator: Alex (iMessage)",
+        messages: [{ role: "user", content: "@agent hi" }],
+      });
+      await persistChatHistory({
+        root,
+        email: EMAIL,
+        sessionId: voiceId,
+        voice: "orchestrator",
+        ephemeral: false,
+        title: "Voice orchestrator: Calc homework",
+        messages: [{ role: "user", content: "what is due" }],
+      });
+      await persistChatHistory({
+        root,
+        email: EMAIL,
+        sessionId: teamsOrch,
+        role: "orchestrator",
+        title: "Orchestrator: LYPS (Teams)",
+        messages: [{ role: "user", content: "@agent hi" }],
+      });
+      await persistChatHistory({
+        root,
+        email: EMAIL,
+        sessionId: imessageWorker,
+        role: "subagent",
+        title: "Subagent: Cafe hunt",
+        channelOrigin: channel("imessage", "+15555550100"),
+        messages: [{ role: "user", content: "find a cafe" }],
+      });
+      await persistChatHistory({
+        root,
+        email: EMAIL,
+        sessionId: teamsWorker,
+        role: "subagent",
+        title: "Subagent: Spanish link",
+        channelOrigin: channel("teams", "Alex Rivera"),
+        messages: [{ role: "user", content: "send the link" }],
+      });
+      await persistChatHistory({
+        root,
+        email: EMAIL,
+        sessionId: voiceWorker,
+        role: "subagent",
+        voice: "subagent",
+        title: "Voice: Calc homework",
+        channelOrigin: channel("imessage", "Alex"),
+        messages: [{ role: "user", content: "what is due" }],
+      });
+      await persistChatHistory({
+        root,
+        email: EMAIL,
+        sessionId: homeId,
+        title: "Battery steps",
+        messages: [{ role: "user", content: "redo the steps" }],
+      });
+      await writeFile(
+        join(root, chatHistoryFileRel(EMAIL, staleWorker)),
+        formatChatHistoryMarkdown({
+          email: EMAIL,
+          sessionId: staleWorker,
+          role: "subagent",
+          title: "Subagent: Old cafe",
+          channelOrigin: channel("imessage", "Alex"),
+          messages: [{ role: "user", content: "old cafe" }],
+        }),
+        "utf8"
+      );
+
+      const listed = await listChatHistory({
+        root,
+        email: EMAIL,
+        workingIds: new Set([SID, voiceId, teamsOrch]),
+      });
+      const ids = listed.map((row) => row.sessionId);
+      assert.equal(ids.includes(SID), false);
+      assert.equal(ids.includes(voiceId), false);
+      assert.equal(ids.includes(teamsOrch), false);
+      assert.equal(ids.includes(homeId), true);
+      assert.equal(ids.includes(imessageWorker), true);
+      assert.equal(ids.includes(teamsWorker), true);
+      assert.equal(ids.includes(voiceWorker), true);
+      assert.equal(ids.includes(staleWorker), true);
+      assert.equal(
+        listed.find((row) => row.sessionId === imessageWorker).title,
+        "iMessage: Cafe hunt"
+      );
+      assert.equal(
+        listed.find((row) => row.sessionId === teamsWorker).title,
+        "Teams: Spanish link"
+      );
+      assert.equal(
+        listed.find((row) => row.sessionId === voiceWorker).title,
+        "Voice: Calc homework"
+      );
+      assert.equal(
+        listed.find((row) => row.sessionId === staleWorker).title,
+        "iMessage: Old cafe"
+      );
+      assert.equal(listed.find((row) => row.sessionId === homeId).title, "Battery steps");
+
+      const kept = await loadChatHistory({ root, email: EMAIL, sessionId: SID });
+      assert.equal(kept?.role, "orchestrator");
+      assert.equal(kept?.title, "Orchestrator: Alex (iMessage)");
+      assert.equal(
+        (await loadChatHistory({ root, email: EMAIL, sessionId: imessageWorker }))?.title,
+        "iMessage: Cafe hunt"
+      );
+      assert.equal(
+        (await loadChatHistory({ root, email: EMAIL, sessionId: teamsWorker }))?.title,
+        "Teams: Spanish link"
+      );
+      assert.equal(
+        (await loadChatHistory({ root, email: EMAIL, sessionId: staleWorker }))?.title,
+        "Subagent: Old cafe"
+      );
+      assert.equal(
+        (await loadChatHistory({ root, email: EMAIL, sessionId: voiceWorker }))?.title,
+        "Voice: Calc homework"
+      );
+
+      const withOrch = await listChatHistory({
+        root,
+        email: EMAIL,
+        includeOrchestrators: true,
+      });
+      assert.equal(withOrch.some((row) => row.sessionId === SID), true);
+      assert.equal(historyHidesOrchestratorThread({ role: "orchestrator" }), true);
+      assert.equal(historyHidesOrchestratorThread({ voice: "transcript" }), true);
+      assert.equal(
+        historyHidesOrchestratorThread({ title: "Voice orchestrator: Hi" }),
+        true
+      );
+      assert.equal(
+        historyHidesOrchestratorThread({ title: "Orchestrator: JYPE (iMessage)" }),
+        true
+      );
+      assert.equal(
+        historyHidesOrchestratorThread({ role: "subagent", title: "iMessage: Cafe hunt" }),
+        false
+      );
+      assert.equal(
+        historyHidesOrchestratorThread({
+          role: "subagent",
+          voice: "subagent",
+          title: "Voice: Hi",
+        }),
+        false
+      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -1312,6 +1496,10 @@ describe("titles", () => {
 
   it("prefixes a role title without stacking Scheduled or the other role", () => {
     assert.equal(withRoleTitlePrefix("subagent", "Cafe hunt"), "Subagent: Cafe hunt");
+    assert.equal(withRoleTitlePrefix("subagent", "Cafe hunt", "imessage"), "iMessage: Cafe hunt");
+    assert.equal(withRoleTitlePrefix("subagent", "Subagent: Cafe hunt", "teams"), "Teams: Cafe hunt");
+    assert.equal(withRoleTitlePrefix("subagent", "iMessage: Cafe hunt", "teams"), "Teams: Cafe hunt");
+    assert.equal(withRoleTitlePrefix("orchestrator", "Cafe hunt", "imessage"), "Orchestrator: Cafe hunt");
     assert.equal(withRoleTitlePrefix("orchestrator", "Cafe hunt"), "Orchestrator: Cafe hunt");
     assert.equal(
       withRoleTitlePrefix("orchestrator", "Subagent: Cafe hunt"),
@@ -1332,6 +1520,8 @@ describe("titles", () => {
     assert.equal(withVoiceTitlePrefix("Subagent: Cafe hunt"), "Voice: Cafe hunt");
     assert.equal(withVoiceTitlePrefix("Orchestrator: Cafe hunt"), "Voice: Cafe hunt");
     assert.equal(withVoiceTitlePrefix("Voice: Subagent: Cafe hunt"), "Voice: Cafe hunt");
+    assert.equal(withVoiceTitlePrefix("iMessage: Cafe hunt"), "Voice: Cafe hunt");
+    assert.equal(withVoiceTitlePrefix("Teams: Cafe hunt"), "Voice: Cafe hunt");
     assert.equal(
       withVoiceTitlePrefix("Cafe hunt", "orchestrator"),
       "Voice orchestrator: Cafe hunt"
@@ -1367,6 +1557,26 @@ describe("titles", () => {
     assert.ok(titled.startsWith(VOICE_ORCHESTRATOR_TITLE_PREFIX));
     assert.ok(titled.slice(VOICE_ORCHESTRATOR_TITLE_PREFIX.length).length <= 40);
     assert.equal(withRoleTitlePrefix("subagent", "Cafe hunt"), "Subagent: Cafe hunt");
+    assert.equal(IMESSAGE_TITLE_PREFIX, "iMessage: ");
+    assert.equal(TEAMS_TITLE_PREFIX, "Teams: ");
+    assert.equal(sanitizeChatTitle("iMessage: Cafe hunt"), "iMessage: Cafe hunt");
+    assert.equal(sanitizeChatTitle("Teams:"), "");
+    assert.equal(
+      applyChatTitleStarter("iMessage: Cafe hunt", {
+        email: EMAIL,
+        workspace: "jype",
+        starter: "Alex",
+      }),
+      "iMessage: Cafe hunt"
+    );
+    assert.equal(
+      applyChatTitleStarter("Teams: Spanish link", {
+        email: EMAIL,
+        workspace: "jype",
+        starter: "Alex",
+      }),
+      "Teams: Spanish link"
+    );
   });
 
   it("names an orchestrator from the chat and the platform", () => {

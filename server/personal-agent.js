@@ -1998,8 +1998,23 @@ async function mailSenderTitle(session, sid) {
     );
   }
   if (session.listTitle) return session.listTitle;
+  if (session.role === "subagent" && session.voiceHistory !== "subagent") {
+    return withRoleTitlePrefix("subagent", "", subagentTitleChannel(session));
+  }
   if (session.role) return withRoleTitlePrefix(session.role, "");
   return "Chat";
+}
+
+/**
+ * iMessage or Teams, when this worker was started from that chat.
+ * @param {Session|null|undefined} session
+ */
+function subagentTitleChannel(session) {
+  if (session?.teamsOrigin) return "teams";
+  if (session?.imessageOrigin) return "imessage";
+  const relay = String(session?.relayPlatform || "").trim().toLowerCase();
+  if (relay === "teams" || relay === "imessage") return relay;
+  return "";
 }
 
 /**
@@ -2333,7 +2348,10 @@ async function workerRosterLines(session) {
       });
     }
     if (!subagentWorkIsRecent(child, nowMs)) continue;
-    const title = String(child?.listTitle || id).replace(/^(Subagent|Orchestrator|Voice):\s*/i, "");
+    const title = String(child?.listTitle || id).replace(
+      /^(?:Voice orchestrator|Subagent|Orchestrator|Voice|iMessage|Teams):\s*/i,
+      ""
+    );
     const state = child?.status || "idle";
     lines.push(`- ${id}: ${title} (${state})`);
   }
@@ -2418,7 +2436,7 @@ async function createSubagentSession(parentSid, parent, text) {
     voiceMode: false,
     listTitle: voiceParent
       ? withVoiceTitlePrefix(fallbackChatTitle(text))
-      : withRoleTitlePrefix("subagent", fallbackChatTitle(text)),
+      : withRoleTitlePrefix("subagent", fallbackChatTitle(text), subagentTitleChannel(parent)),
     forceListTitle: true,
   });
   if (voiceSpec) {
@@ -6548,7 +6566,12 @@ export async function getRunningAgents(email, opts = {}) {
   live.sort((a, b) => (b.lastUsedAt || 0) - (a.lastUsedAt || 0));
   const workingIds = new Set(live.map((row) => row.sessionId));
   const chats = live.length
-    ? await listChatHistory({ email: normalized, workingIds, workspace })
+    ? await listChatHistory({
+        email: normalized,
+        workingIds,
+        workspace,
+        includeOrchestrators: true,
+      })
     : [];
   const titleById = new Map(
     (chats || []).map((row) => [

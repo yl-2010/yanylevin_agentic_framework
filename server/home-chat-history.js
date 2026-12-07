@@ -35,6 +35,10 @@ export const SCHEDULED_TITLE_PREFIX = "Scheduled: ";
 export const ORCHESTRATOR_TITLE_PREFIX = "Orchestrator: ";
 /** Subagent thread titles. The prefix sits outside TITLE_MAX. */
 export const SUBAGENT_TITLE_PREFIX = "Subagent: ";
+/** iMessage worker titles. The prefix sits outside TITLE_MAX. */
+export const IMESSAGE_TITLE_PREFIX = "iMessage: ";
+/** Teams worker titles. The prefix sits outside TITLE_MAX. */
+export const TEAMS_TITLE_PREFIX = "Teams: ";
 /** Voice worker titles. The prefix sits outside TITLE_MAX. Never Subagent. */
 export const VOICE_TITLE_PREFIX = "Voice: ";
 /** Voice orchestrator titles. Longer than Voice:, so it is matched first. */
@@ -42,9 +46,11 @@ export const VOICE_ORCHESTRATOR_TITLE_PREFIX = "Voice orchestrator: ";
 
 const TITLE_ROLE_PREFIXES = [
   SCHEDULED_TITLE_PREFIX,
+  VOICE_ORCHESTRATOR_TITLE_PREFIX,
   ORCHESTRATOR_TITLE_PREFIX,
   SUBAGENT_TITLE_PREFIX,
-  VOICE_ORCHESTRATOR_TITLE_PREFIX,
+  IMESSAGE_TITLE_PREFIX,
+  TEAMS_TITLE_PREFIX,
   VOICE_TITLE_PREFIX,
 ];
 const PREVIEW_MAX = 80;
@@ -263,7 +269,7 @@ function clampChatTitle(s, max) {
 }
 
 /**
- * Scheduled, Orchestrator, Subagent, and Voice sit outside TITLE_MAX.
+ * Scheduled, Orchestrator, Subagent, iMessage, Teams, and Voice sit outside TITLE_MAX.
  * An empty tail after the prefix is not a title.
  * @param {string} s
  * @returns {string|null} null when s has none of those prefixes
@@ -297,7 +303,7 @@ export function withScheduledTitlePrefix(title) {
 }
 
 /**
- * Drop one leading Scheduled, Orchestrator, Subagent, or Voice prefix.
+ * Drop one leading Scheduled, Orchestrator, Subagent, iMessage, Teams, or Voice prefix.
  * @param {string} title
  */
 function stripLeadingRoleTitlePrefix(title) {
@@ -311,13 +317,16 @@ function stripLeadingRoleTitlePrefix(title) {
 }
 
 /**
- * Orchestrator: or Subagent: on a thread title.
- * A subagent role uses Subagent. Every other role uses Orchestrator.
+ * Orchestrator: or a worker prefix on a thread title.
+ * A subagent on iMessage uses iMessage:. A subagent on Teams uses Teams:.
+ * Any other subagent uses Subagent:. Every other role uses Orchestrator:.
+ * Voice workers use withVoiceTitlePrefix instead.
  * Existing role prefixes are stripped first so they do not stack.
  * @param {unknown} role
  * @param {unknown} title
+ * @param {unknown} [channel] imessage or teams, for a subagent
  */
-export function withRoleTitlePrefix(role, title) {
+export function withRoleTitlePrefix(role, title, channel) {
   let s = normalizeChatTitle(title);
   for (let i = 0; i < TITLE_ROLE_PREFIXES.length + 1; i++) {
     const next = stripLeadingRoleTitlePrefix(s);
@@ -325,10 +334,14 @@ export function withRoleTitlePrefix(role, title) {
     s = next;
   }
   const bare = clampChatTitle(s, TITLE_MAX) || "Chat";
-  const prefix =
-    String(role || "").trim().toLowerCase() === "subagent"
-      ? SUBAGENT_TITLE_PREFIX
-      : ORCHESTRATOR_TITLE_PREFIX;
+  const which = String(role || "").trim().toLowerCase();
+  const kind = String(channel || "").trim().toLowerCase();
+  let prefix = ORCHESTRATOR_TITLE_PREFIX;
+  if (which === "subagent") {
+    if (kind === "imessage") prefix = IMESSAGE_TITLE_PREFIX;
+    else if (kind === "teams") prefix = TEAMS_TITLE_PREFIX;
+    else prefix = SUBAGENT_TITLE_PREFIX;
+  }
   return `${prefix}${bare}`;
 }
 
@@ -569,15 +582,7 @@ export function prefixChatTitle(title, starter) {
 export function applyChatTitleStarter(title, opts = {}) {
   const resolved = resolveChatStarter(opts);
   let t = sanitizeChatTitle(title);
-  if (
-    t.startsWith(SCHEDULED_TITLE_PREFIX) ||
-    t.startsWith(ORCHESTRATOR_TITLE_PREFIX) ||
-    t.startsWith(SUBAGENT_TITLE_PREFIX) ||
-    t.startsWith(VOICE_ORCHESTRATOR_TITLE_PREFIX) ||
-    t.startsWith(VOICE_TITLE_PREFIX)
-  ) {
-    return t;
-  }
+  if (TITLE_ROLE_PREFIXES.some((prefix) => t.startsWith(prefix))) return t;
   if (resolved) {
     return prefixChatTitle(stripChatTitlePrefix(t, resolved), resolved);
   }
@@ -882,6 +887,61 @@ function takeMailFrom(raw) {
   const mailFrom = sanitizeSessionId(m[1]);
   if (!mailFrom) return { mailFrom: "", body: text };
   return { mailFrom, body: text.slice(m[0].length) };
+}
+
+/**
+ * Voice, iMessage, and Teams orchestrators stay on disk and stay off
+ * the web and app chat list. A subagent stays listed. A stale list
+ * index can omit role and voice, so the orchestrator title prefixes
+ * count too.
+ * @param {{ role?: string, voice?: string, title?: string }|null|undefined} row
+ */
+export function historyHidesOrchestratorThread(row) {
+  if (!row) return false;
+  const role = String(row.role || "").trim().toLowerCase();
+  if (role === "orchestrator") return true;
+  const voice = String(row.voice || "").trim().toLowerCase();
+  if (voice === "orchestrator" || voice === "transcript") return true;
+  const title = String(row.title || "");
+  if (title.startsWith(VOICE_ORCHESTRATOR_TITLE_PREFIX)) return true;
+  if (title.startsWith(ORCHESTRATOR_TITLE_PREFIX)) return true;
+  return false;
+}
+
+/**
+ * iMessage and Teams workers show iMessage: and Teams: in the chat list
+ * even when the file still says Subagent:. Voice workers stay Voice:.
+ * @param {{ title?: string, role?: string, voice?: string, channelKind?: string }|null|undefined} row
+ */
+function channelSubagentListTitle(row) {
+  const title = String(row?.title || "");
+  if (!title) return title;
+  if (
+    title.startsWith(VOICE_ORCHESTRATOR_TITLE_PREFIX) ||
+    title.startsWith(VOICE_TITLE_PREFIX)
+  ) {
+    return title;
+  }
+  const role = String(row?.role || "").trim().toLowerCase();
+  const voice = String(row?.voice || "").trim().toLowerCase();
+  if (role !== "subagent" || voice === "subagent") return title;
+  const kind = String(row?.channelKind || "").trim().toLowerCase();
+  if (kind !== "imessage" && kind !== "teams") return title;
+  return withRoleTitlePrefix("subagent", title, kind);
+}
+
+/**
+ * Old list-index rows lack channelKind. Re-read a subagent once so the
+ * chat list can swap Subagent: for iMessage: or Teams:.
+ * @param {object|null|undefined} row
+ */
+function cachedChatListRowCurrent(row) {
+  if (!row) return false;
+  if (Object.prototype.hasOwnProperty.call(row, "channelKind")) return true;
+  const role = String(row.role || "");
+  const title = String(row.title || "");
+  if (role === "subagent" || title.startsWith(SUBAGENT_TITLE_PREFIX)) return false;
+  return true;
 }
 
 /**
@@ -1603,6 +1663,12 @@ export async function persistChatHistory(opts) {
       firstUserMessage: firstUser,
     });
   }
+  if (title && role === "subagent" && voice !== "subagent") {
+    const kind = String(channelOrigin?.kind || "").trim().toLowerCase();
+    if (kind === "imessage" || kind === "teams") {
+      title = withRoleTitlePrefix("subagent", title, kind);
+    }
+  }
 
   const updatedAtRaw = new Date();
   let updatedAt = updatedAtRaw.toISOString();
@@ -2217,7 +2283,8 @@ async function readChatHistoryRows(opts) {
       prev &&
       prev.mtimeMs === info.mtimeMs &&
       prev.size === info.size &&
-      prev.row
+      prev.row &&
+      cachedChatListRowCurrent(prev.row)
     ) {
       nextIndex.set(file.sessionId, prev);
       rows.push({ ...prev.row, mtimeMs: info.mtimeMs });
@@ -2251,6 +2318,8 @@ async function readChatHistoryRows(opts) {
         writePage: meta.writePage || "",
         writeBatch: meta.writeBatch || "",
         role: meta.role || "",
+        voice: meta.voice || "",
+        channelKind: meta.channelOrigin?.kind || "",
         appSpoke: meta.appSpoke === true,
         parentSession: meta.parentSession || "",
         mtimeMs: file.mtimeMs,
@@ -2352,6 +2421,8 @@ export async function listRecentChatHistory(opts) {
 
 /**
  * Full list for the past-chats UI (newest first).
+ * Orchestrator threads are left out. The files stay.
+ * includeOrchestrators is for a title lookup, not the chat list.
  * @param {{
  *   email: string,
  *   excludeSessionId?: string,
@@ -2359,6 +2430,7 @@ export async function listRecentChatHistory(opts) {
  *   root?: string,
  *   now?: Date,
  *   workingIds?: Iterable<string>|Set<string>,
+ *   includeOrchestrators?: boolean,
  * }} opts
  */
 export async function listChatHistory(opts) {
@@ -2372,15 +2444,17 @@ export async function listChatHistory(opts) {
       ? opts.workingIds
       : new Set(opts?.workingIds || []);
   const wantWrite = originFilter === "write";
+  const keepOrchestrators = opts?.includeOrchestrators === true;
   return rows
     .filter((row) => (wantWrite ? chatShownInWrite(row) : chatShownInMain(row)))
+    .filter((row) => keepOrchestrators || !historyHidesOrchestratorThread(row))
     .filter((row) => !chatHistoryIsEphemeralHidden(row, now, workingIds))
     .slice(0, limit)
     .map((row) => {
       /** @type {Record<string, unknown>} */
       const item = {
         sessionId: row.sessionId,
-        title: row.title,
+        title: channelSubagentListTitle(row),
         updated: row.updated,
         preview: row.preview,
         started: row.started,
