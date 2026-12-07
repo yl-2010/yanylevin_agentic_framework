@@ -9,7 +9,7 @@ disable-model-invocation: true
 
 # Apple Home — Yan only
 
-**Gate:** signed-in / default user is `you@example.com`. If the user is Alex, skip this whole skill. Guests and `@agent` callers who are not Yan never get Home. Do not dump lock, alarm, occupancy, or other home state into a group chat.
+**Gate:** signed-in / default user is `you@example.com`. If the user is Alex, skip this whole skill. Other guests and `@agent` callers who are not Yan never get Home, except Adi Levin (Sunny). On his iMessage or Teams `@agent`, he may control accessories anywhere in New House except Yan's bedroom and Yan's office. Refuse only those two rooms. Do not dump lock, alarm, occupancy, or other home state into a group chat.
 
 ## How it is wired
 

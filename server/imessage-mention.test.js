@@ -6,6 +6,7 @@ import {
   agentSentFooterFor,
   applyAgentSentFooter,
   formatIMessageOriginBlock,
+  guestCallerLines,
   isBareAgentMention,
   isClassOf2028Thread,
   isGradeWideThread,
@@ -352,5 +353,19 @@ describe("imessage-mention", () => {
     assert.match(block, /school schedule or class periods/);
     assert.doesNotMatch(block, /People already listed in this chat/);
     assert.doesNotMatch(block, /Grade-wide, class, or huge groups/);
+  });
+
+  it("lets Adi control Apple Home outside Yan bedroom and office", () => {
+    const lines = guestCallerLines(
+      { displayName: "Adi", slug: "adi-levin", audience: { kind: "dm" } },
+      "iMessage"
+    );
+    assert.ok(lines.some((l) => /Apple Home/.test(l) && /Yan's bedroom/.test(l)));
+    assert.ok(lines.some((l) => /Main Window/.test(l) && /Lutron/.test(l)));
+    const other = guestCallerLines(
+      { displayName: "Sam", slug: "sam-example", audience: { kind: "dm" } },
+      "iMessage"
+    );
+    assert.equal(other.some((l) => /Apple Home/.test(l)), false);
   });
 });
