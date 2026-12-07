@@ -93,6 +93,8 @@ import {
   rememberVoiceOrchestratorRoute,
   applyVoiceOrchestratorHistoryReply,
   VOICE_ORCHESTRATOR_ROUTE_REPLY,
+  pendingVoiceReply,
+  voiceWorkerTurnLines,
   hideChatNow,
   setChatListVisibility,
 } from "./personal-agent.js";
@@ -1504,7 +1506,37 @@ describe("ephemeral @agent chats", () => {
     assert.equal(spoken.ephemeralPinned, true);
     const worker = { email: YAN, role: "subagent", voiceHistory: "subagent" };
     assert.equal(sessionToolNames(worker).includes("keep_voice_chat"), true);
+    assert.equal(sessionToolNames(worker).includes("send_chat_message"), true);
+    assert.equal(sessionToolNames(worker).includes("voice_card"), true);
     assert.equal(sessionToolNames({ email: YAN, role: "subagent" }).includes("keep_voice_chat"), false);
+    const lines = voiceWorkerTurnLines().join("\n");
+    assert.match(lines, /send_chat_message/);
+    assert.match(lines, /voice_card/);
+    assert.match(lines, /again when there is something new/);
+    assert.equal(lines.includes("Call voice_card once"), false);
+  });
+
+  it("speaks a new ending after progress lines and skips a line already spoken", () => {
+    const opening = pendingVoiceReply({
+      messages: [{ role: "assistant", content: "Okay, the page is up." }],
+      voiceSpoken: "Okay, I'll build the page.",
+      voiceSummary: "Building the page",
+      voicePublished: ["Okay, I'll build the page."],
+    });
+    assert.equal(opening.spoken, "Okay, the page is up.");
+    assert.equal(opening.summary, "Okay, the page is up.");
+    const repeat = pendingVoiceReply({
+      messages: [{ role: "assistant", content: "**Okay, I'll build the page.**" }],
+      voiceSpoken: "Okay, I'll build the page.",
+      voiceSummary: "Building the page",
+      voicePublished: ["Okay, I'll build the page."],
+    });
+    assert.equal(repeat.spoken, "");
+    const onlyFinal = pendingVoiceReply({
+      messages: [{ role: "assistant", content: "Calc is Friday." }],
+    });
+    assert.equal(onlyFinal.spoken, "Calc is Friday.");
+    assert.equal(onlyFinal.summary, "Calc is Friday.");
   });
 });
 

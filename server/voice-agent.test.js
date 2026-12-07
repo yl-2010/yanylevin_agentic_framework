@@ -128,6 +128,110 @@ describe("voice recording desk", () => {
     assert.equal(after.replies.length, 0);
   });
 
+  it("adds a spoken card while the worker is still busy, then a second when it finishes", async () => {
+    const email = "progress-voice@example.com";
+    const gate = deferred();
+    const desk = createVoiceDesk({
+      now: () => Date.now(),
+      async transcribe() {
+        return "build the page";
+      },
+      async route() {
+        await desk.publish({
+          email,
+          spoken: "Okay, I'll build the page.",
+          summary: "Building the page",
+        });
+        await desk.publish({
+          email,
+          spoken: "The layout is in.",
+          summary: "Layout is in",
+        });
+        await gate.promise;
+        return {
+          spoken: "Okay, the page is up.",
+          summary: "Page is up",
+          published: ["Okay, I'll build the page.", "The layout is in."],
+          orchestratorId: "orch-progress",
+        };
+      },
+      async speak(text) {
+        return { pcm: Buffer.from(String(text)), sampleRate: 24000 };
+      },
+    });
+    const posted = await desk.recording({
+      email,
+      bytes: pcmWav(),
+      mime: "audio/wav",
+    });
+    assert.equal(posted.status, "busy");
+    let mid = null;
+    for (let i = 0; i < 40; i += 1) {
+      mid = await desk.state({ email });
+      if (mid.replies.length >= 2) break;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.equal(mid.status, "busy");
+    assert.deepEqual(
+      mid.replies.map((row) => row.summary),
+      ["Building the page", "Layout is in"]
+    );
+    const early = await desk.audio({ email, id: mid.replies[0].id });
+    assert.equal(early.mime, "audio/wav");
+    assert.ok(early.bytes.length > 44);
+    gate.resolve();
+    let state = null;
+    for (let i = 0; i < 40; i += 1) {
+      state = await desk.state({ email });
+      if (state.status === "idle" && state.replies.length >= 3) break;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.equal(state.status, "idle");
+    assert.deepEqual(
+      state.replies.map((row) => row.summary),
+      ["Building the page", "Layout is in", "Page is up"]
+    );
+  });
+
+  it("does not speak the final line again when voice_card already did", async () => {
+    const email = "duplicate-voice@example.com";
+    const desk = createVoiceDesk({
+      now: () => Date.now(),
+      async transcribe() {
+        return "build the page";
+      },
+      async route() {
+        await desk.publish({
+          email,
+          spoken: "Okay, the page is up.",
+          summary: "Page is up",
+        });
+        return {
+          spoken: "Okay, the page is up.",
+          summary: "Page is up",
+          published: ["Okay, the page is up."],
+        };
+      },
+      async speak() {
+        return { pcm: Buffer.alloc(320, 3), sampleRate: 24000 };
+      },
+    });
+    await desk.recording({
+      email,
+      bytes: pcmWav(),
+      mime: "audio/wav",
+    });
+    let state = null;
+    for (let i = 0; i < 40; i += 1) {
+      state = await desk.state({ email });
+      if (state.status === "idle") break;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.equal(state.status, "idle");
+    assert.equal(state.replies.length, 1);
+    assert.equal(state.replies[0].summary, "Page is up");
+  });
+
   it("drops a recording older than 24 hours", async () => {
     const email = "old-voice@example.com";
     const dir = join(root, email);

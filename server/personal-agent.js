@@ -70,9 +70,12 @@ import {
   bindVoiceUtterance,
   onVoiceGrokFinished,
   onVoiceUtteranceDropped,
+  publishVoiceReply,
   registerVoiceSessions,
   replaceVoiceUserText,
+  speakableText,
   takeVoiceTextBeforeSend,
+  voiceSummaryLine,
 } from "./voice-agent.js";
 import {
   armFutureAgentTimer,
@@ -250,6 +253,9 @@ const PA_ERROR_REPLY =
  *   voiceMode?: boolean,
  *   voiceHistory?: ''|'orchestrator'|'transcript'|'subagent',
  *   voiceKeep?: boolean,
+ *   voiceSpoken?: string,
+ *   voiceSummary?: string,
+ *   voicePublished?: string[],
  *   orchestratorRelay?: boolean,
  *   orchestratorMailBody?: string,
  *   orchestratorPosted?: boolean,
@@ -1311,7 +1317,7 @@ function voiceCardTool(sid, session) {
   return {
     voice_card: {
       description:
-        "Save what he hears and the one-line glass card. spoken is short sentences with no markdown and no stage directions. summary is one line. Call once at the end.",
+        "Speak a reply now without ending the turn. spoken is short sentences with no markdown and no stage directions. summary is one line on the phone and the watch. On a long job, call this as soon as you know what you will do, then again when there is something new worth hearing. Each call is its own spoken reply. Do not put the final answer here. The server speaks the final text when the turn ends. Skip this on a short answer.",
       inputSchema: {
         type: "object",
         properties: {
@@ -1320,14 +1326,38 @@ function voiceCardTool(sid, session) {
         },
         required: ["spoken", "summary"],
       },
-      execute({ spoken, summary } = {}) {
+      async execute({ spoken, summary } = {}) {
         if (!sessions.has(sid) || sessions.get(sid) !== session) return "session gone";
-        session.voiceSpoken = String(spoken || "").trim();
-        session.voiceSummary = String(summary || "").replace(/\s+/g, " ").trim().slice(0, 160);
-        return "saved";
+        const said = speakableText(spoken);
+        const line = voiceSummaryLine(summary || said);
+        if (!said || !line) return "ignored empty";
+        try {
+          const result = await publishVoiceReply(session.email, said, line);
+          if (result?.duplicate) return "already spoken";
+          if (!result?.id) return result?.error || "not spoken";
+          session.voiceSpoken = said;
+          session.voiceSummary = line;
+          if (!Array.isArray(session.voicePublished)) session.voicePublished = [];
+          session.voicePublished.push(said);
+          return "spoken";
+        } catch (err) {
+          return err instanceof Error ? err.message : "not spoken";
+        }
       },
     },
   };
+}
+
+/**
+ * Lines added to a voice worker turn. Text updates stay in the chat.
+ * Spoken updates each become a reply card before the turn ends.
+ */
+export function voiceWorkerTurnLines() {
+  return [
+    "This is a voice worker. At the end, choose the chat list. Important work stays. That is a new object, a page, a file, research, mail, or a multi-step job. Call keep_voice_chat. Minor work hides 10 minutes after the reply. That is a short answer, a lookup, or a one-field edit. Call hide_chat_soon. Do not mention the choice.",
+    "Long work uses send_chat_message the same way a normal chat does. Send one short status before you start, then more when there is news. Those bubbles stay in this chat and are not spoken. A short answer is one reply only.",
+    "Speak with voice_card. spoken is short sentences with no markdown and no stage directions. summary is one line. On a long job, call it right away with what you are about to do, then again when there is something new worth hearing. Each call is its own spoken reply on the phone and the watch. The final text is also spoken when the turn ends, so do not put that same ending in voice_card. A short answer can be the final text alone. The user message names the recording file. If the transcript looks wrong, listen to that file.",
+  ];
 }
 
 function hideChatSoonTool(sid, session) {
@@ -6004,14 +6034,9 @@ export async function messageAgent(
     promptParts.push(VOICE_TURN_NOTE, "");
   }
   if (session.voiceHistory === "subagent") {
-    promptParts.push(
-      "This is a voice worker. At the end, choose the chat list. Important work stays. That is a new object, a page, a file, research, mail, or a multi-step job. Call keep_voice_chat. Minor work hides 10 minutes after the reply. That is a short answer, a lookup, or a one-field edit. Call hide_chat_soon. Do not mention the choice.",
-      ""
-    );
-    promptParts.push(
-      "Write short spoken sentences. No markdown. No stage directions. The final text is what he hears. Call voice_card once with that spoken text and a one-line summary. The user message names the recording file. If the transcript looks wrong, listen to that file.",
-      ""
-    );
+    for (const line of voiceWorkerTurnLines()) {
+      promptParts.push(line, "");
+    }
   }
   if (
     session.role === "orchestrator" &&
@@ -7067,6 +7092,30 @@ function lastVoiceAssistant(session) {
 }
 
 /**
+ * What still needs a reply card after the worker finishes.
+ * Lines already spoken with voice_card stay on the phone.
+ * A new final sentence gets its own card.
+ * @param {Session|null|undefined} child
+ */
+export function pendingVoiceReply(child) {
+  const published = (Array.isArray(child?.voicePublished) ? child.voicePublished : [])
+    .map((line) => speakableText(line))
+    .filter(Boolean);
+  const lastPub = published.length ? published[published.length - 1] : "";
+  const assistant = speakableText(lastVoiceAssistant(child));
+  const card = speakableText(child?.voiceSpoken || "");
+  let spoken = "";
+  if (assistant && assistant !== lastPub) spoken = assistant;
+  else if (card && !published.includes(card)) spoken = card;
+  if (!spoken) return { spoken: "", summary: "", published };
+  const summary =
+    spoken === card && String(child?.voiceSummary || "").trim()
+      ? voiceSummaryLine(child.voiceSummary)
+      : voiceSummaryLine(spoken);
+  return { spoken, summary, published };
+}
+
+/**
  * Hand a transcript to the voice orchestrator and wait for the worker.
  * Does not take the website's open chat. The orchestrator only routes.
  * @param {string} email
@@ -7128,9 +7177,11 @@ export async function speakVoiceTranscript(email, info = {}) {
     }
   }
   if (child?.runPromise) await child.runPromise.catch(() => {});
+  const pending = pendingVoiceReply(child);
   return {
-    spoken: String(child?.voiceSpoken || "").trim() || lastVoiceAssistant(child),
-    summary: String(child?.voiceSummary || "").trim(),
+    spoken: pending.spoken,
+    summary: pending.summary,
+    published: pending.published,
     orchestratorId: sid,
   };
 }

@@ -325,6 +325,27 @@ export function createVoiceDesk(deps) {
   const busy = new Map();
   /** @type {Map<string, Promise<void>>} */
   const tails = new Map();
+  /** @type {Map<string, Promise<void>>} */
+  const deskLocks = new Map();
+
+  /**
+   * One desk.json writer at a time. A progress card must not be dropped
+   * when the recording's final save lands later.
+   * @param {string} email
+   * @param {() => Promise<any>} fn
+   */
+  function withDesk(email, fn) {
+    const prev = deskLocks.get(email) || Promise.resolve();
+    const run = prev.then(fn, fn);
+    deskLocks.set(
+      email,
+      run.then(
+        () => {},
+        () => {}
+      )
+    );
+    return run;
+  }
 
   async function loadDesk(email) {
     const dir = userDir(email);
@@ -361,22 +382,24 @@ export function createVoiceDesk(deps) {
       if (!info?.isFile()) continue;
       if (t - info.mtimeMs > VOICE_KEEP_MS) await rm(path, { force: true }).catch(() => {});
     }
-    const desk = await loadDesk(email);
-    const kept = [];
-    for (const row of desk.replies) {
-      const path = join(dir, `${row.id}.reply.wav`);
-      const info = await stat(path).catch(() => null);
-      if (!info) continue;
-      if (t - info.mtimeMs > VOICE_KEEP_MS) {
-        await rm(path, { force: true }).catch(() => {});
-        continue;
+    await withDesk(email, async () => {
+      const current = await loadDesk(email);
+      const kept = [];
+      for (const row of current.replies) {
+        const path = join(dir, `${row.id}.reply.wav`);
+        const info = await stat(path).catch(() => null);
+        if (!info) continue;
+        if (t - info.mtimeMs > VOICE_KEEP_MS) {
+          await rm(path, { force: true }).catch(() => {});
+          continue;
+        }
+        kept.push(row);
       }
-      kept.push(row);
-    }
-    if (kept.length !== desk.replies.length) {
-      desk.replies = kept;
-      await saveDesk(email, desk);
-    }
+      if (kept.length !== current.replies.length) {
+        current.replies = kept;
+        await saveDesk(email, current);
+      }
+    });
   }
 
   function publicState(email, desk) {
@@ -390,6 +413,68 @@ export function createVoiceDesk(deps) {
         played: Boolean(row.played),
       })),
     };
+  }
+
+  /**
+   * Write one spoken reply and add its card. A repeat of a line already
+   * on the desk does not add a second card.
+   * @param {string} email
+   * @param {string} spoken
+   * @param {string} summary
+   */
+  async function writeReply(email, spoken, summary) {
+    const said = speakableText(spoken);
+    const line = voiceSummaryLine(summary || said);
+    if (!said || !line) return { error: "empty" };
+    const prior = await loadDesk(email);
+    if (prior.replies.some((row) => speakableText(row.spoken) === said)) {
+      return { duplicate: true, spoken: said, summary: line };
+    }
+    let audio;
+    try {
+      audio = await deps.speak(said);
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : "speak failed" };
+    }
+    const pcm = audio?.pcm;
+    if (!pcm?.length) return { error: "no audio" };
+    const replyId = randomUUID();
+    const dir = userDir(email);
+    await mkdir(dir, { recursive: true });
+    const path = join(dir, `${replyId}.reply.wav`);
+    await writeFile(path, wavFromPcm(pcm, audio.sampleRate || 24000));
+    const saved = await withDesk(email, async () => {
+      const current = await loadDesk(email);
+      if (current.replies.some((row) => speakableText(row.spoken) === said)) return false;
+      current.replies.push({
+        id: replyId,
+        summary: line,
+        spoken: said,
+        played: false,
+        at: now(),
+      });
+      await saveDesk(email, current);
+      return true;
+    });
+    if (!saved) {
+      await rm(path, { force: true }).catch(() => {});
+      return { duplicate: true, spoken: said, summary: line };
+    }
+    return { id: replyId, spoken: said, summary: line };
+  }
+
+  /**
+   * @param {string} email
+   * @param {string} orchestratorId
+   */
+  function rememberOrchestrator(email, orchestratorId) {
+    const id = String(orchestratorId || "").trim();
+    if (!id) return Promise.resolve();
+    return withDesk(email, async () => {
+      const current = await loadDesk(email);
+      current.orchestratorId = id;
+      await saveDesk(email, current);
+    });
   }
 
   async function handle(email, id, bytes, mime, sampleRate) {
@@ -442,30 +527,15 @@ export function createVoiceDesk(deps) {
       console.error("[voice] route", err);
       return;
     }
+    await rememberOrchestrator(email, routed?.orchestratorId);
     const spoken = speakableText(routed?.spoken || "");
     const summary = voiceSummaryLine(routed?.summary || spoken);
-    if (routed?.orchestratorId) desk.orchestratorId = String(routed.orchestratorId);
-    if (!spoken || !summary) {
-      await saveDesk(email, desk);
-      return;
-    }
-    let audio;
-    try {
-      audio = await deps.speak(spoken);
-    } catch (err) {
-      console.error("[voice] speak", err);
-      await saveDesk(email, desk);
-      return;
-    }
-    const pcm = audio?.pcm;
-    if (!pcm?.length) {
-      await saveDesk(email, desk);
-      return;
-    }
-    const replyId = randomUUID();
-    await writeFile(join(dir, `${replyId}.reply.wav`), wavFromPcm(pcm, audio.sampleRate || 24000));
-    desk.replies.push({ id: replyId, summary, played: false, at: now() });
-    await saveDesk(email, desk);
+    const published = new Set(
+      (Array.isArray(routed?.published) ? routed.published : []).map((line) => speakableText(line))
+    );
+    if (!spoken || !summary || published.has(spoken)) return;
+    const added = await writeReply(email, spoken, summary);
+    if (added?.error) console.error("[voice] speak", added.error);
   }
 
   return {
@@ -498,16 +568,23 @@ export function createVoiceDesk(deps) {
       return publicState(who, desk);
     },
 
+    async publish({ email, spoken, summary }) {
+      const who = String(email || "").trim();
+      if (!who) throw httpError(400, "email required");
+      return writeReply(who, spoken, summary);
+    },
+
     async audio({ email, id }) {
       const who = String(email || "").trim();
-      if ((busy.get(who) || 0) > 0) throw httpError(409, "busy");
       const replyId = String(id || "").trim();
       const desk = await loadDesk(who);
       const row = desk.replies.find((item) => item.id === replyId);
-      if (!row) return null;
       const path = join(userDir(who), `${replyId}.reply.wav`);
-      const bytes = await readFile(path).catch(() => null);
-      if (!bytes) return null;
+      const bytes = row ? await readFile(path).catch(() => null) : null;
+      if (!row || !bytes?.length) {
+        if ((busy.get(who) || 0) > 0) throw httpError(409, "busy");
+        return null;
+      }
       return { ok: true, mime: "audio/wav", sampleRate: 24000, bytes };
     },
 
@@ -515,22 +592,30 @@ export function createVoiceDesk(deps) {
       const who = String(email || "").trim();
       if ((busy.get(who) || 0) > 0) throw httpError(409, "busy");
       const replyId = String(id || "").trim();
-      const desk = await loadDesk(who);
-      const row = desk.replies.find((item) => item.id === replyId);
-      if (!row) throw httpError(404, "reply not found");
-      row.played = true;
-      await saveDesk(who, desk);
+      const marked = await withDesk(who, async () => {
+        const current = await loadDesk(who);
+        const row = current.replies.find((item) => item.id === replyId);
+        if (!row) return false;
+        row.played = true;
+        await saveDesk(who, current);
+        return true;
+      });
+      if (!marked) throw httpError(404, "reply not found");
       return { ok: true, id: replyId, played: true };
     },
 
     async dismiss({ email, id }) {
       const who = String(email || "").trim();
       const replyId = String(id || "").trim();
-      const desk = await loadDesk(who);
-      const row = desk.replies.find((item) => item.id === replyId);
-      if (!row) throw httpError(404, "reply not found");
-      desk.replies = desk.replies.filter((item) => item.id !== replyId);
-      await saveDesk(who, desk);
+      const removed = await withDesk(who, async () => {
+        const current = await loadDesk(who);
+        const row = current.replies.find((item) => item.id === replyId);
+        if (!row) return false;
+        current.replies = current.replies.filter((item) => item.id !== replyId);
+        await saveDesk(who, current);
+        return true;
+      });
+      if (!removed) throw httpError(404, "reply not found");
       await rm(join(userDir(who), `${replyId}.reply.wav`), { force: true }).catch(() => {});
       return { ok: true, id: replyId, dismissed: true };
     },
@@ -578,6 +663,17 @@ export async function postVoiceRecording(email, audioBase64, mime, sampleRate) {
 
 export async function voiceState(email) {
   return desk().state({ email });
+}
+
+/**
+ * Speak one line now and add its card. A voice worker calls this before
+ * the turn ends. The phone and watch pick the card up on the next poll.
+ * @param {string} email
+ * @param {string} spoken
+ * @param {string} summary
+ */
+export async function publishVoiceReply(email, spoken, summary) {
+  return desk().publish({ email, spoken, summary });
 }
 
 export async function voiceAudio(email, id) {
