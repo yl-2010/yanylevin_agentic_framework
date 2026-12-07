@@ -8,7 +8,9 @@ import {
   GUEST_COMPOSER_SPEC,
   GUEST_FRIEND_COMPOSER_SPEC,
   GUEST_GROK_SPEC,
+  ADI_AGENTG_HOURLY,
   AGENTG_DAILY_LIMIT,
+  agentgHourlyLimitFor,
   formatAgentgDailyLimitMessage,
   jypeMentionModelSpec,
   HOURLY_LIMIT,
@@ -1236,6 +1238,83 @@ describe("evaluateGuestMention", () => {
     assert.equal(stranger.action, "start");
     assert.equal(stranger.caller.model.id, "grok-4.7");
     assert.equal(stranger.caller.forceGrok, true);
+  });
+
+  it("gives Adi 10 @agentg turns an hour and leaves the daily cap for everyone else", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "guest-adi-agentg-"));
+    const statePath = join(dir, "limits.json");
+    assert.equal(ADI_AGENTG_HOURLY, 10);
+    assert.equal(agentgHourlyLimitFor("adi-levin"), 10);
+    assert.equal(agentgHourlyLimitFor("", "email:adi_levin@icloud.com"), 10);
+    assert.equal(agentgHourlyLimitFor("lev-kosinsky"), 0);
+    assert.equal(knownGuestSlug({ email: "adi_levin@icloud.com" }), "adi-levin");
+    assert.equal(knownGuestSlug({ email: "kid@example.com" }), "adi-levin");
+    assert.equal(knownGuestSlug({ name: "Sunny Boy" }), "adi-levin");
+    assert.equal(knownGuestSlug({ name: "Adi Levin" }), "adi-levin");
+
+    const adi = {
+      id: "people/adi-levin",
+      kind: "person",
+      name: "Adi Levin",
+      fields: {
+        aliases: ["Adi", "Sunny", "Sunny Boy", "Kid"],
+        emails: ["kid@example.com"],
+        phones: [],
+      },
+    };
+    const base = {
+      platform: "imessage",
+      message: {
+        fromMe: false,
+        handle: "adi_levin@icloud.com",
+        chatId: "adi_levin@icloud.com",
+        chat: "Adi",
+        text: "@agentg hi",
+      },
+      contacts: [contact("Adi", "", "adi_levin@icloud.com")],
+      people: [...PEOPLE, adi],
+      now: FIVE_PM,
+      statePath,
+    };
+    for (let i = 0; i < ADI_AGENTG_HOURLY; i += 1) {
+      const decision = await evaluateGuestMention(base);
+      assert.equal(decision.action, "start");
+      assert.equal(decision.caller.model.id, "grok-4.7");
+      assert.equal(decision.caller.slug, "adi-levin");
+    }
+    const blocked = await evaluateGuestMention(base);
+    assert.equal(blocked.action, "rate-limit");
+    assert.equal(blocked.text, formatRateLimitMessage(formatRetryAt(FIVE_PM)));
+
+    const composer = await evaluateGuestMention({
+      ...base,
+      message: { ...base.message, text: "@agent hi" },
+    });
+    assert.equal(composer.action, "start");
+    assert.equal(composer.caller.model.id, "composer-2.5");
+
+    const teams = await evaluateGuestMention({
+      platform: "teams",
+      message: {
+        fromMe: false,
+        from: "Adi Levin",
+        fromEmail: "kid@example.com",
+        chatType: "oneOnOne",
+        text: "@agentg hi",
+      },
+      people: [...PEOPLE, adi],
+      now: FIVE_PM,
+      statePath,
+    });
+    assert.equal(teams.action, "start");
+    assert.equal(teams.caller.model.id, "grok-4.7");
+
+    const nextHour = await evaluateGuestMention({
+      ...base,
+      now: SIX_PM,
+    });
+    assert.equal(nextHour.action, "start");
+    assert.equal(nextHour.caller.model.id, "grok-4.7");
   });
 
   it("gives everyone else 5 @agentg turns a day and still applies the hourly cap", async () => {

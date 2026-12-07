@@ -35,6 +35,9 @@ export const HOURLY_LIMIT = 10;
 export const FRIEND_HOURLY_LIMIT = 20;
 /** @agentg turns per Pacific day for anyone who is not a JYPE member. */
 export const AGENTG_DAILY_LIMIT = 5;
+/** Adi Levin. @agentg per Pacific hour, per platform. Replaces the daily cap. */
+export const ADI_SLUG = "adi-levin";
+export const ADI_AGENTG_HOURLY = 10;
 export const CONTACTS_TTL_MS = 60_000;
 export const PEOPLE_TTL_MS = 60_000;
 
@@ -105,7 +108,31 @@ const KNOWN_DISPLAY_SLUGS = {
   batu: "batuhan-iskender",
   batuhan: "batuhan-iskender",
   "batuhan iskender": "batuhan-iskender",
+  adi: "adi-levin",
+  "adi levin": "adi-levin",
+  "adi levin": "adi-levin",
+  sunny: "adi-levin",
+  "sunny boy": "adi-levin",
+  kid: "adi-levin",
 };
+
+/** Emails that are Adi even when the people list has not loaded. */
+const KNOWN_EMAIL_SLUGS = {
+  "kid@example.com": "adi-levin",
+  "adi_levin@icloud.com": "adi-levin",
+};
+
+const ADI_QUOTA_KEYS = new Set([
+  "adi-levin",
+  "email:kid@example.com",
+  "email:adi_levin@icloud.com",
+  "id:adi",
+  "id:adi levin",
+  "id:adi levin",
+  "id:sunny",
+  "id:sunny boy",
+  "id:kid",
+]);
 
 export function isUncappedGuest(slug) {
   const key = String(slug || "").trim().toLowerCase();
@@ -131,6 +158,7 @@ export function knownGuestSlug(ids = {}) {
   if (mail) {
     const member = jypeMember(mail);
     if (member?.slug && member.slug !== "yan-levin") return member.slug;
+    if (KNOWN_EMAIL_SLUGS[mail]) return KNOWN_EMAIL_SLUGS[mail];
   }
   const full = String(ids.name || "")
     .trim()
@@ -146,6 +174,21 @@ export function hourlyLimitForSlug(slug) {
   if (isUncappedGuest(slug)) return Infinity;
   const n = Number(HOURLY_BY_SLUG[String(slug || "")]);
   return n > 0 ? n : HOURLY_LIMIT;
+}
+
+/**
+ * @agentg per Pacific hour for this person. 0 means the 5/day cap.
+ * Adi's Grok count is its own bucket. Regular @agent still uses the hourly cap.
+ * @param {string} [slug]
+ * @param {string} [personKey]
+ */
+export function agentgHourlyLimitFor(slug, personKey = "") {
+  const s = String(slug || "").trim().toLowerCase();
+  const k = String(personKey || "").trim().toLowerCase();
+  if (s === ADI_SLUG || ADI_QUOTA_KEYS.has(s) || ADI_QUOTA_KEYS.has(k)) {
+    return ADI_AGENTG_HOURLY;
+  }
+  return 0;
 }
 
 /**
@@ -503,6 +546,8 @@ export function parseLimitState(raw) {
         hourCount: Math.max(0, Number(rec.hourCount) || 0),
         dayKey: String(rec.dayKey || ""),
         grokCount: Math.max(0, Number(rec.grokCount) || 0),
+        agentgHourKey: String(rec.agentgHourKey || ""),
+        agentgHourCount: Math.max(0, Number(rec.agentgHourCount) || 0),
       };
     }
     out[platform] = next;
@@ -568,11 +613,17 @@ export async function takeGuestSlot(opts) {
     hourCount: 0,
     dayKey: "",
     grokCount: 0,
+    agentgHourKey: "",
+    agentgHourCount: 0,
   };
   if (row.hourKey !== hour) {
     row.hourKey = hour;
     row.hourCount = 0;
     row.grokCount = 0;
+  }
+  if (row.agentgHourKey !== hour) {
+    row.agentgHourKey = hour;
+    row.agentgHourCount = 0;
   }
   if (row.dayKey !== day) {
     row.dayKey = day;
@@ -583,6 +634,33 @@ export async function takeGuestSlot(opts) {
     !countAgentg &&
     (isUnlimitedComposerGuest(slug) || isUnlimitedComposerGuest(personKey));
   const boosted = exampleImessageBoostActive(slug, platform, now);
+  const agentgHourlyCap =
+    !boosted && !uncapped && countAgentg
+      ? agentgHourlyLimitFor(slug, personKey)
+      : 0;
+  if (agentgHourlyCap > 0) {
+    if (row.agentgHourCount >= agentgHourlyCap) {
+      bag[personKey] = row;
+      await saveLimitState(state, path);
+      return {
+        overHourly: true,
+        overDaily: false,
+        useGrok: false,
+        hourCount: row.agentgHourCount,
+      };
+    }
+    row.agentgHourCount += 1;
+    bag[personKey] = row;
+    await saveLimitState(state, path);
+    return {
+      overHourly: false,
+      overDaily: false,
+      useGrok: true,
+      hourCount: row.hourCount,
+      grokCount: row.grokCount,
+      agentgCount: row.agentgHourCount,
+    };
+  }
   const hourCap = boosted || uncapped || composerOpen ? Infinity : hourlyLimitForSlug(slug);
   if (row.hourCount >= hourCap) {
     bag[personKey] = row;
