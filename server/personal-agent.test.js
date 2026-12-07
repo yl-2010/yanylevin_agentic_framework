@@ -157,12 +157,8 @@ describe("Personal Agent models", () => {
       { imessageDeliverFinal: true, guestCaller: null },
       false
     );
-    assert.equal(yanMention.id, "grok-4.7");
-    assert.deepEqual(yanMention.params, [
-      { id: "context", value: "256k" },
-      { id: "reasoning_effort", value: "high" },
-      { id: "fast", value: "false" },
-    ]);
+    assert.equal(yanMention.id, "composer-2.5");
+    assert.deepEqual(yanMention.params, [{ id: "fast", value: "false" }]);
     const later = guestTurnModelSpec(
       { imessageDeliverFinal: false, guestCaller: null },
       false
@@ -213,7 +209,7 @@ describe("Personal Agent models", () => {
       },
       false
     );
-    assert.equal(imessageJype.id, "grok-4.7");
+    assert.equal(imessageJype.id, "composer-2.5");
     const grokOverride = guestTurnModelSpec(
       {
         teamsDeliverFinal: true,
@@ -234,15 +230,17 @@ describe("Personal Agent models", () => {
     );
   });
 
-  it("uses Grok for Yan's own iMessage @agent and @agentg, and leaves everyone else", () => {
+  it("uses Grok only for @agentg, and Composer for plain @agent", () => {
     const guest = { displayName: "Alex", slug: "alex-rivera" };
-    assert.equal(mentionRunUsesGrok("imessage", null, "@agent what time is it"), true);
+    assert.equal(mentionRunUsesGrok("imessage", null, "@agent what time is it"), false);
     assert.equal(mentionRunUsesGrok("imessage", null, "@agentg what time is it"), true);
     assert.equal(mentionRunUsesGrok("imessage", guest, "@agent what time is it"), false);
     assert.equal(mentionRunUsesGrok("imessage", guest, "@agentg what time is it"), true);
     assert.equal(mentionRunUsesGrok("teams", null, "@agent what time is it"), false);
     assert.equal(mentionRunUsesGrok("teams", null, "@agentg what time is it"), true);
     assert.equal(mentionRunUsesGrok("teams", guest, "@agent what time is it"), false);
+    assert.equal(mentionRunUsesGrok("whatsapp", null, "@agent what time is it"), false);
+    assert.equal(mentionRunUsesGrok("whatsapp", null, "@agentg what time is it"), true);
     const yan = guestTurnModelSpec(
       { modelLock: "grok", imessageOrigin: { to: "family" }, guestCaller: null },
       false
@@ -1039,7 +1037,7 @@ describe("Personal Agent skill files", () => {
     assert.match(agent, /who will \*\*see\*\* the reply|who will see the reply/);
     assert.match(agent, /From Alex on iMessage/);
     assert.match(agent, /Composer 2\.5/);
-    assert.match(agent, /Yan's own iMessage `@agent` and `@agentg` are Grok 4\.7 high/);
+    assert.match(agent, /`@agent` is Composer 2\.5 with Fast off for everyone, including Yan/);
     assert.match(agent, /no `\/\/ Sent by Yan's Personal Agent`/);
     assert.match(agent, /Never put `Sent by Yan's Personal Agent` in app or website bubbles/);
     assert.match(agent, /cannot send into a different group chat/);

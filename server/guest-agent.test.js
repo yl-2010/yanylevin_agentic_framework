@@ -328,7 +328,7 @@ describe("guest-agent limits", () => {
       statePath,
     });
     assert.equal(teams.overHourly, false);
-    assert.equal(teams.useGrok, true);
+    assert.equal(teams.useGrok, false);
   });
 
   it("does not cap Alex on the hour, on Grok, or on @agentg", async () => {
@@ -351,7 +351,7 @@ describe("guest-agent limits", () => {
         statePath,
       });
       assert.equal(slot.overHourly, false);
-      assert.equal(slot.useGrok, true);
+      assert.equal(slot.useGrok, false);
     }
     for (let i = 0; i < AGENTG_DAILY_LIMIT + 2; i += 1) {
       const slot = await takeGuestSlot({
@@ -481,7 +481,7 @@ describe("evaluateGuestMention", () => {
     assert.equal(decision.caller.audience.kind, "dm");
   });
 
-  it("uses Grok for Alex's first iMessage turns and prefixes the name", async () => {
+  it("uses Composer for Alex's iMessage @agent and prefixes the name", async () => {
     const dir = await mkdtemp(join(tmpdir(), "guest-eval-"));
     const decision = await evaluateGuestMention({
       platform: "imessage",
@@ -497,7 +497,7 @@ describe("evaluateGuestMention", () => {
     });
     assert.equal(decision.action, "start");
     assert.equal(decision.caller.slug, "alex-rivera");
-    assert.equal(decision.caller.model.id, "grok-4.7");
+    assert.equal(decision.caller.model.id, "composer-2.5");
     assert.equal(
       decision.caller.model.params.find((p) => p.id === "fast")?.value,
       "false"
@@ -691,7 +691,7 @@ describe("evaluateGuestMention", () => {
     );
   });
 
-  it("gives Example Classmate uncapped Grok on iMessage until the boost ends", async () => {
+  it("gives Example Classmate no iMessage hourly cap until the boost ends, on Composer", async () => {
     const dir = await mkdtemp(join(tmpdir(), "guest-example-"));
     const statePath = join(dir, "limits.json");
     const example = {
@@ -732,7 +732,7 @@ describe("evaluateGuestMention", () => {
       const decision = await evaluateGuestMention(base);
       assert.equal(decision.action, "start");
       assert.equal(decision.caller.slug, "example-classmate");
-      assert.equal(decision.caller.model.id, "grok-4.7");
+      assert.equal(decision.caller.model.id, "composer-2.5");
     }
 
     const teams = await evaluateGuestMention({
@@ -1070,7 +1070,7 @@ describe("evaluateGuestMention", () => {
     assert.equal(sent[0].chat, "19:prasham@unq.gbl.spaces");
   });
 
-  it("gives JYPE thread members unlimited Grok and skips the hourly cap", async () => {
+  it("gives JYPE iMessage @agent unlimited Composer and skips the hourly cap", async () => {
     const dir = await mkdtemp(join(tmpdir(), "guest-jype-"));
     const statePath = join(dir, "limits.json");
     const base = {
@@ -1090,7 +1090,7 @@ describe("evaluateGuestMention", () => {
     for (let i = 0; i < FRIEND_HOURLY_LIMIT + 3; i += 1) {
       const decision = await evaluateGuestMention(base);
       assert.equal(decision.action, "start");
-      assert.equal(decision.caller.model.id, "grok-4.7");
+      assert.equal(decision.caller.model.id, "composer-2.5");
       assert.equal(
         decision.caller.model.params.find((p) => p.id === "fast")?.value,
         "false"
@@ -1119,7 +1119,7 @@ describe("evaluateGuestMention", () => {
     const dir = await mkdtemp(join(tmpdir(), "guest-jype-teams-"));
     const statePath = join(dir, "limits.json");
     assert.equal(jypeMentionModelSpec("teams").id, "composer-2.5");
-    assert.equal(jypeMentionModelSpec("imessage").id, "grok-4.7");
+    assert.equal(jypeMentionModelSpec("imessage").id, "composer-2.5");
     const base = {
       platform: "teams",
       message: {
@@ -1460,6 +1460,16 @@ describe("evaluateGuestMention", () => {
     }
     const stored = JSON.parse(await import("node:fs/promises").then((fs) => fs.readFile(statePath, "utf8")).catch(() => "{}"));
     assert.equal(stored.agentg, undefined);
+    const plain = await evaluateGuestMention({
+      platform: "whatsapp",
+      message: { ...message, text: "@agent hey" },
+      people: PEOPLE,
+      now: FIVE_PM,
+      statePath,
+    });
+    assert.equal(plain.action, "start");
+    assert.equal(plain.caller.model.id, "composer-2.5");
+    assert.equal(plain.caller.forceGrok, undefined);
   });
 
   it("does not treat a WhatsApp push name as a JYPE member", async () => {

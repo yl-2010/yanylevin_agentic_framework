@@ -41,13 +41,6 @@ export const ADI_AGENTG_HOURLY = 10;
 export const CONTACTS_TTL_MS = 60_000;
 export const PEOPLE_TTL_MS = 60_000;
 
-/** Grok turns per Pacific clock hour, per platform. Then Composer. */
-export const GROK_HOURLY = {
-  "alex-rivera": FRIEND_HOURLY_LIMIT,
-  "example-friend": FRIEND_HOURLY_LIMIT / 2,
-  "example-neighbor": FRIEND_HOURLY_LIMIT / 2,
-};
-
 export const HOURLY_BY_SLUG = {
   "alex-rivera": FRIEND_HOURLY_LIMIT,
   "example-friend": FRIEND_HOURLY_LIMIT,
@@ -693,14 +686,7 @@ export async function takeGuestSlot(opts) {
   }
 
   if (!boosted && !uncapped && !composerOpen) row.hourCount += 1;
-  const grokCap = uncapped ? Infinity : Number(GROK_HOURLY[slug]) || 0;
-  let useGrok = boosted || uncapped;
-  if (composerOpen) {
-    useGrok = false;
-  } else if (!boosted && !uncapped && grokCap > 0 && row.grokCount < grokCap) {
-    row.grokCount += 1;
-    useGrok = true;
-  }
+  const useGrok = countAgentg === true;
   if (countAgentg) {
     agentgRow.count += 1;
     agentgBag[personKey] = agentgRow;
@@ -853,28 +839,16 @@ export function getCachedPeople(deps = {}) {
 }
 
 /**
- * JYPE group @agent. Teams group chat is Composer 2.5, Fast off.
- * iMessage JYPE stays on Grok.
- * @param {string} platform
+ * JYPE group @agent. Composer 2.5, Fast off, on every platform.
+ * @agentg does not use this.
+ * @param {string} [_platform]
  */
-export function jypeMentionModelSpec(platform) {
-  return platform === "teams"
-    ? copyModelSpec(GUEST_COMPOSER_SPEC)
-    : copyModelSpec(GUEST_GROK_SPEC);
-}
-
-function guestModelSpec(useGrok, slug, name) {
-  const friend = isFriendGuest(slug, name);
-  if (useGrok && friend) return copyModelSpec(GUEST_GROK_SPEC);
-  if (friend) return copyModelSpec(GUEST_FRIEND_COMPOSER_SPEC);
+export function jypeMentionModelSpec(_platform) {
   return copyModelSpec(GUEST_COMPOSER_SPEC);
 }
 
-function mentionModelForGuest({ platform, slug, useGrok, imessageBoost, name }) {
-  if (isUnlimitedComposerGuest(slug)) return copyModelSpec(GUEST_FRIEND_COMPOSER_SPEC);
-  if (platform === "teams") return copyModelSpec(GUEST_COMPOSER_SPEC);
-  if (imessageBoost) return copyModelSpec(GUEST_GROK_SPEC);
-  return guestModelSpec(Boolean(useGrok), slug, name);
+function mentionModelForGuest() {
+  return copyModelSpec(GUEST_COMPOSER_SPEC);
 }
 
 function messageIsJypeThread(message) {
@@ -1025,8 +999,10 @@ export async function evaluateGuestMention(opts) {
         handle,
         inContacts,
         audience: describeGuestAudience(platform, message),
-        model: copyModelSpec(GUEST_GROK_SPEC),
-        forceGrok: true,
+        model: forceGrok
+          ? copyModelSpec(GUEST_GROK_SPEC)
+          : copyModelSpec(GUEST_COMPOSER_SPEC),
+        ...(forceGrok ? { forceGrok: true } : {}),
         jypeMember: true,
         ...(messageIsJypeThread(message) ? { workspace: "jype" } : {}),
       },
@@ -1125,7 +1101,6 @@ export async function evaluateGuestMention(opts) {
     };
   }
 
-  const imessageBoost = exampleImessageBoostActive(slug, platform, now);
   return {
     action: "start",
     platform,
@@ -1136,14 +1111,7 @@ export async function evaluateGuestMention(opts) {
       handle,
       inContacts,
       audience: describeGuestAudience(platform, message),
-      model: mentionModelForGuest({
-        platform,
-        slug,
-        useGrok: slot.useGrok,
-        imessageBoost,
-        name: displayName,
-      }),
-      ...(imessageBoost ? { forceGrok: true } : {}),
+      model: mentionModelForGuest(),
     },
   };
 }

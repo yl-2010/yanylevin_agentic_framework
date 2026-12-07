@@ -4520,18 +4520,16 @@ async function stageAttachments(session, sessionId, attachments) {
 }
 
 /**
- * @agentg is Grok. Yan's own iMessage @agent is Grok too.
- * Teams, and anyone else's iMessage @agent, stay Composer.
+ * @agentg is Grok. Plain @agent is Composer on every platform, including Yan.
  * @param {'imessage'|'teams'|'whatsapp'} platform
  * @param {object|null|undefined} guest
  * @param {string} raw
  */
-export function mentionRunUsesGrok(platform, guest, raw) {
-  if (messageForcesGrok(raw)) return true;
-  return platform === "imessage" && !guest;
+export function mentionRunUsesGrok(_platform, _guest, raw) {
+  return messageForcesGrok(raw);
 }
 
-/** @agent is Composer. @agentg is Grok. Yan's own iMessage @agent is Grok. */
+/** @agent is Composer. @agentg is Grok. */
 function mentionAgentCreateOpts(_guest, _workspace, _platform, useGrok) {
   if (useGrok) {
     return {
@@ -4579,9 +4577,7 @@ export function guestTurnModelSpec(session, hasSessionFiles) {
   if (mentionFirstTurn) {
     const run = guestRunModels(session.guestCaller);
     if (run.preferred) return run.preferred;
-    return withoutFast(
-      hasSessionFiles ? ATTACHMENT_MODEL_SPEC : DEFAULT_MODEL_SPEC
-    );
+    return copyModelSpec(GUEST_COMPOSER_SPEC);
   }
   return hasSessionFiles ? ATTACHMENT_MODEL_SPEC : DEFAULT_MODEL_SPEC;
 }
