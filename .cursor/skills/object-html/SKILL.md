@@ -66,14 +66,14 @@ Light (`:root`) from quotes.html. Dark from errores.html. The `--accent` and `--
   --bg: #e8edf2;
   --fg: #14181d;
   --muted: #5a6470;
-  --accent: #5a7692;
+  --accent: #0f52ba;
   --card: rgba(255, 255, 255, 0.72);
   --line: rgba(20, 24, 29, 0.12);
   --bad: #b42318;
   --bad-bg: rgba(180, 35, 24, 0.12);
   --good: #0f7a45;
   --good-bg: rgba(15, 122, 69, 0.12);
-  --ok: #5a7692;
+  --ok: #0f52ba;
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
@@ -81,28 +81,28 @@ Light (`:root`) from quotes.html. Dark from errores.html. The `--accent` and `--
     --bg: #12161b;
     --fg: #e8edf2;
     --muted: #9aa3ad;
-    --accent: #a7c3d9;
+    --accent: #4a90ea;
     --card: rgba(28, 34, 41, 0.88);
     --line: rgba(232, 237, 242, 0.1);
     --bad: #ff7a72;
     --bad-bg: rgba(255, 122, 114, 0.16);
     --good: #5dcc8a;
     --good-bg: rgba(93, 204, 138, 0.14);
-    --ok: #a7c3d9;
+    --ok: #4a90ea;
   }
 }
 html[data-resolved-theme="dark"] {
   --bg: #12161b;
   --fg: #e8edf2;
   --muted: #9aa3ad;
-  --accent: #a7c3d9;
+  --accent: #4a90ea;
   --card: rgba(28, 34, 41, 0.88);
   --line: rgba(232, 237, 242, 0.1);
   --bad: #ff7a72;
   --bad-bg: rgba(255, 122, 114, 0.16);
   --good: #5dcc8a;
   --good-bg: rgba(93, 204, 138, 0.14);
-  --ok: #a7c3d9;
+  --ok: #4a90ea;
 }
 ```
 <!-- brand:end -->
