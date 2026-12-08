@@ -1,5 +1,4 @@
 import PencilKit
-import SwiftUI
 import UIKit
 
 /// The system tool picker from Notes and Freeform, cut to pen, highlighter, agentic pen,
@@ -8,9 +7,19 @@ import UIKit
 /// `PKTool` so the custom items can drive the canvas too.
 @MainActor
 final class WriteSystemToolPicker: NSObject, PKToolPickerObserver {
-    static let penID = "com.yanylevin.write.pen"
-    static let highlighterID = "com.yanylevin.write.highlighter"
-    static let agenticID = "com.yanylevin.write.agentic"
+    // The id ends in the ink hex. PencilKit saves a color under the id, so a new
+    // color needs a new id or the old ink stays.
+    static let penID = "com.yanylevin.write.pen.0d48a4"
+    static let highlighterID = "com.yanylevin.write.highlighter.c27b15"
+    static let agenticID = "com.yanylevin.write.agentic.a86b12"
+
+    /// Personal accent #0f52ba, same hue, a bit darker so it reads as pen ink.
+    static let penInk = UIColor(red: 0x0D / 255.0, green: 0x48 / 255.0, blue: 0xA4 / 255.0, alpha: 1)
+    /// Agent accent #a86b12, same hue, a bit lighter so it reads as a highlighter.
+    static let highlighterInk = UIColor(red: 0xC2 / 255.0, green: 0x7B / 255.0, blue: 0x15 / 255.0, alpha: 1)
+    /// Agent accent, light and dark, as plain sRGB. See brand/palette.mjs.
+    static let agentInk = UIColor(red: 0xA8 / 255.0, green: 0x6B / 255.0, blue: 0x12 / 255.0, alpha: 1)
+    static let agentInkDark = UIColor(red: 0xF0 / 255.0, green: 0xB0 / 255.0, blue: 0x4A / 255.0, alpha: 1)
 
     let picker: PKToolPicker
     private(set) var tool: WriteTool = .pen
@@ -22,12 +31,12 @@ final class WriteSystemToolPicker: NSObject, PKToolPickerObserver {
     var onRulerChange: ((Bool) -> Void)?
     var onFrameChange: (() -> Void)?
 
-    /// Theme defaults, recomputed every launch so they follow the active brand theme.
-    /// PencilKit saves an item's state per identifier once Yan changes it, and that saved pick wins.
+    /// Hand-set inks. PencilKit saves an item's state per identifier once Yan
+    /// changes it, and that saved pick wins.
     override init() {
-        let agent = UIColor(BrandPalette.agentAccentLight)
-        let pen = UIColor(WriteInkDefaults.pen(fromAccent: WriteRGB(UIColor(BrandPalette.personalAccentLight))))
-        let highlighter = UIColor(WriteInkDefaults.highlighter(fromAccent: WriteRGB(agent)))
+        let agent = Self.agentInk
+        let pen = Self.penInk
+        let highlighter = Self.highlighterInk
 
         var agentic = PKToolPickerCustomItem.Configuration(identifier: Self.agenticID, name: "Agentic pen")
         agentic.defaultColor = agent
@@ -38,7 +47,7 @@ final class WriteSystemToolPicker: NSObject, PKToolPickerObserver {
             let width = penWidth * ratio
             return (width, Self.tip(width: width, of: penWidth * 1.6))
         })
-        let etchDark = UIColor(BrandPalette.agentAccentDark)
+        let etchDark = Self.agentInkDark
         agentic.imageProvider = { item in WriteToolArt.agenticPen(ink: item.color, accentLight: agent, accentDark: etchDark) }
 
         let system: [PKToolPickerItem]

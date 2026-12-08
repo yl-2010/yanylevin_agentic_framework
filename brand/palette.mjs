@@ -28,6 +28,16 @@
 // deploy the web, and rebuild iOS. To go back: set ACTIVE_THEME to "original" and do the
 // same. Keep old theme files so they can come back next year.
 //
+// The Write tab's default pen and highlighter are not generated from these colors.
+// They are set by hand in
+// ios/YanLevin/YanLevin/Features/Write/Canvas/WriteSystemToolPicker.swift.
+// If you change these theme colors, update that pen and highlighter too.
+// Keep the pen a bit darker than the personal accent, and the highlighter a bit
+// lighter than the agent accent, in the same hues. Change each tool's identifier
+// when its color changes. PencilKit saves the old color under the old identifier
+// and will keep showing it. The agentic pen in that file is the agent accent,
+// also set by hand.
+//
 // After the merge, background washes (bloomA/B/C, and bg/glow when the brand
 // has them) are derived from each brand's accent so no leftover hue can linger
 // when the theme changes.
