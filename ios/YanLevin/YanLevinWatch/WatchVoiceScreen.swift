@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// One page for the 41mm Series 8, 176 by 215 points.
-/// Push to talk matches the phone. Cards sit at the top. A lowered wrist holds one frame.
+/// Push to talk matches the phone. Cards sit at the top.
+/// The orb clock and the state poll run only while this app is on screen and lit.
 @MainActor
 final class WatchVoiceModel: ObservableObject {
     @Published private(set) var recording = false
@@ -15,6 +16,7 @@ final class WatchVoiceModel: ObservableObject {
     private let mic = WatchVoiceMic()
     private let desk = WatchVoiceDesk()
     private var uploadOutstanding = false
+    private var followingScreen = false
 
     /// Same priority as the phone. Recording stays the wave even if the desk is busy.
     var phase: VoiceOrbPhase {
@@ -58,11 +60,23 @@ final class WatchVoiceModel: ObservableObject {
         link.start()
     }
 
-    func setActive(_ active: Bool) {
-        desk.setActive(active)
+    func followScreen() {
+        guard !followingScreen else { return }
+        followingScreen = true
+        WatchVoicePresence.shared.follow { [weak self] live in
+            self?.applyScreen(live)
+        } onBackground: { [weak self] in
+            self?.backgrounded()
+        }
     }
 
-    /// Wrist down into the background. The open take is not posted.
+    private func applyScreen(_ live: Bool) {
+        desk.setActive(live)
+        if !live { mic.releaseIfIdle() }
+    }
+
+    /// Left for the watch face. The open take is not posted.
+    /// A lowered wrist stays in the foreground and does not come through here.
     func backgrounded() {
         if recording || mic.isOpen {
             mic.discard()
@@ -233,16 +247,28 @@ struct WatchVoiceScreen: View {
         .onAppear {
             crownFocused = true
             model.bindAccount()
-            model.setActive(scenePhase == .active)
+            WatchVoicePresence.shared.setSceneActive(scenePhase == .active)
+            WatchVoicePresence.shared.setDimmed(wristDown)
+            model.followScreen()
         }
         .onChange(of: scenePhase) { _, phase in
-            model.setActive(phase == .active)
+            WatchVoicePresence.shared.setSceneActive(phase == .active)
             if phase == .active { crownFocused = true }
-            if phase == .background {
+            if phase != .active {
                 crown.driving = false
                 crown.radiansPerSecond = 0
                 crownActive = false
+            }
+            if phase == .background {
                 model.backgrounded()
+            }
+        }
+        .onChange(of: wristDown) { _, dimmed in
+            WatchVoicePresence.shared.setDimmed(dimmed)
+            if dimmed {
+                crown.driving = false
+                crown.radiansPerSecond = 0
+                crownActive = false
             }
         }
     }

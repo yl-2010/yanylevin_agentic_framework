@@ -1,5 +1,8 @@
 import SwiftUI
 import ThinkingOrbsKit
+#if os(watchOS)
+import WatchKit
+#endif
 
 /// The five faces the phone and the Watch walk, in tap order.
 /// Idle is a slow gray wave. Moving wave into moving rubik still crossfades.
@@ -88,6 +91,10 @@ struct VoiceOrbDrawing: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    #if os(watchOS)
+    @Environment(\.isLuminanceReduced) private var wristDown
+    #endif
     @State private var mix: OrbMix
     @State private var yawDrive = YawDrive()
     /// Keeps the clock up while a fade lands on a still drawing.
@@ -148,7 +155,20 @@ struct VoiceOrbDrawing: View {
         ])
     }
 
+    /// An animation timeline keeps updating after the scene leaves the foreground.
+    /// On watchOS that includes Always On and the app sitting behind the watch face.
+    /// The clock runs only while the scene is active and, on the watch, lit.
+    private var clockLive: Bool {
+        guard scenePhase == .active else { return false }
+        #if os(watchOS)
+        if wristDown { return false }
+        if WKApplication.shared().applicationState != .active { return false }
+        #endif
+        return true
+    }
+
     private var showsTimeline: Bool {
+        guard clockLive else { return false }
         if crownActive { return true }
         if reduceMotion { return false }
         if look.anyMoving || fadeClock { return true }

@@ -75,13 +75,15 @@ struct APIClient {
         method: String = "GET",
         body: (any Encodable)? = nil,
         bearer: String? = nil,
-        query: [URLQueryItem] = []
+        query: [URLQueryItem] = [],
+        timeout: TimeInterval? = nil
     ) async throws -> T {
         guard let url = Self.makeURL(path: path, query: query) else { throw APIError.offline("Bad URL") }
 
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.cachePolicy = .reloadIgnoringLocalCacheData
+        if let timeout { req.timeoutInterval = timeout }
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         if let bearer, !bearer.isEmpty {
             req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")

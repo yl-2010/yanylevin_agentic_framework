@@ -36,8 +36,11 @@ final class WatchVoiceDesk {
     private var cacheGeneration = 0
     private var playGeneration = 0
     private var playing: String?
+    private var fetches: [UUID: Task<Void, Never>] = [:]
 
     private let pollWait: UInt64 = 2_000_000_000
+    /// State is a small JSON GET. The shared client waits 120s, which holds the watch radio.
+    private let stateTimeout: TimeInterval = 12
 
     func attach(token: String?) {
         let trimmed = token?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -61,6 +64,9 @@ final class WatchVoiceDesk {
         } else {
             pollTask?.cancel()
             pollTask = nil
+            for task in fetches.values { task.cancel() }
+            fetches.removeAll()
+            downloading.removeAll()
         }
     }
 
@@ -166,13 +172,14 @@ final class WatchVoiceDesk {
     }
 
     private func pollOnce() async {
-        guard let token, !token.isEmpty else { return }
+        guard active, let token, !token.isEmpty else { return }
         do {
             let state: WatchPushState = try await APIClient.shared.request(
                 "api/home/agent/voice/state",
-                bearer: token
+                bearer: token,
+                timeout: stateTimeout
             )
-            guard !Task.isCancelled, self.token == token else { return }
+            guard active, !Task.isCancelled, self.token == token else { return }
             deskStatus = state.status
             latest = (state.replies ?? []).filter { reply in
                 !reply.id.isEmpty && !dismissed.contains(reply.id)
@@ -193,6 +200,7 @@ final class WatchVoiceDesk {
     }
 
     private func startDownload(_ reply: WatchVoiceReply) {
+        guard active else { return }
         let id = reply.id
         guard !dismissed.contains(id), localFiles[id] == nil, downloading.insert(id).inserted else { return }
         let audioUrl = reply.audioUrl.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -201,15 +209,19 @@ final class WatchVoiceDesk {
             return
         }
         let generation = cacheGeneration
-        Task { [weak self] in
+        let fetchID = UUID()
+        let task = Task { [weak self] in
             guard let self else { return }
             defer {
+                self.fetches[fetchID] = nil
                 if self.cacheGeneration == generation {
                     self.downloading.remove(id)
                 }
             }
+            guard self.active else { return }
             do {
                 let (data, http) = try await self.loadAudio(audioUrl, token: token)
+                guard self.active, !Task.isCancelled else { return }
                 guard self.cacheGeneration == generation, self.token == token else { return }
                 guard !self.dismissed.contains(id) else { return }
                 guard self.latest.contains(where: { $0.id == id }) else { return }
@@ -227,6 +239,7 @@ final class WatchVoiceDesk {
                 return
             }
         }
+        fetches[fetchID] = task
     }
 
     private func writeFile(id: String, data: Data) throws -> URL {
@@ -285,6 +298,7 @@ final class WatchVoiceDesk {
         guard let url = Self.audioURL(audioUrl) else { throw APIError.offline("Bad URL") }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
+        request.timeoutInterval = 20
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: request)

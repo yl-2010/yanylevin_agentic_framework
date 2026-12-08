@@ -46,6 +46,13 @@ final class WatchVoiceMic {
         speaker.stop()
     }
 
+    /// Session left active with nothing playing keeps the audio hardware powered.
+    /// An open take or a reply that is actually starting or playing is left alone.
+    func releaseIfIdle() {
+        guard !isOpen, !wants, !speaker.holdsSession else { return }
+        WatchAudioSession.deactivate()
+    }
+
     var onReplyFinished: (() -> Void)? {
         get { speaker.onFinished }
         set { speaker.onFinished = newValue }
@@ -145,12 +152,19 @@ final class WatchVoiceSpeaker: NSObject, AVAudioPlayerDelegate {
 
     private var player: AVAudioPlayer?
     private var playToken = 0
+    /// Nonzero while this play is activating. A newer play replaces it. Stop clears it.
+    private var activatingToken = 0
+
+    /// True from the activate call until the player is cleared. Idle release must not cut this.
+    var holdsSession: Bool { activatingToken != 0 || player != nil }
 
     func play(_ data: Data) async -> Bool {
         guard data.starts(with: Data("RIFF".utf8)) else { return false }
         stop()
         playToken += 1
         let mine = playToken
+        activatingToken = mine
+        defer { if activatingToken == mine { activatingToken = 0 } }
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("yl-watch-reply-\(UUID().uuidString).wav")
         do {
@@ -172,6 +186,7 @@ final class WatchVoiceSpeaker: NSObject, AVAudioPlayerDelegate {
             player.prepareToPlay()
             guard player.play() else {
                 try? FileManager.default.removeItem(at: url)
+                if mine == playToken { WatchAudioSession.deactivate() }
                 return false
             }
             self.player = player
@@ -179,12 +194,14 @@ final class WatchVoiceSpeaker: NSObject, AVAudioPlayerDelegate {
             return true
         } catch {
             try? FileManager.default.removeItem(at: url)
+            if mine == playToken { WatchAudioSession.deactivate() }
             return false
         }
     }
 
     func stop() {
         playToken += 1
+        activatingToken = 0
         player?.stop()
         player = nil
         WatchAudioSession.deactivate()
