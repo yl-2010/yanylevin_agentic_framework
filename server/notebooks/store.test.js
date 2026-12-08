@@ -852,4 +852,90 @@ describe("notebook store", () => {
       await ctx.cleanup();
     }
   });
+
+  it("20 omits dissolved agentic ink and drops its points, and a delete leaves the page", async () => {
+    const ctx = await tempPage();
+    try {
+      const pen = stroke("pen", 10, 10);
+      const asked = { ...stroke("asked", 80, 80), agentic: "batch-1", faded: true };
+      const open = { ...stroke("open", 200, 40), agentic: "batch-2" };
+      const saved = await ctx.store.applyOps(ctx.pageId, {
+        by: "ipad",
+        call: "ipad:ink",
+        ops: [
+          { op: "put", object: pen },
+          { op: "put", object: asked },
+          { op: "put", object: open },
+        ],
+      });
+      assert.equal(saved.ok, true);
+
+      const listed = await ctx.store.listObjects(ctx.pageId);
+      assert.deepEqual(listed.map((obj) => obj.id).sort(), ["open", "pen"]);
+      const faded = (await ctx.store.listObjects(ctx.pageId, { includeFaded: true })).find((obj) => obj.id === "asked");
+      assert.equal(faded.faded, true);
+      assert.equal(faded.pts, undefined);
+      assert.equal(faded.agentic, "batch-1");
+      const page = await ctx.store.getPage(ctx.pageId);
+      assert.deepEqual(
+        (page.page.agentic || []).map((batch) => batch.batch),
+        ["batch-2"]
+      );
+      const stored = allObjects(page).find((obj) => obj.id === "asked");
+      assert.equal(stored.pts, undefined);
+      assert.deepEqual(allObjects(page).find((obj) => obj.id === "pen").pts, pen.pts);
+
+      const erased = await ctx.store.applyOps(ctx.pageId, {
+        by: "ipad",
+        call: "ipad:erase",
+        ops: [{ op: "del", id: "open" }],
+      });
+      assert.equal(erased.ok, true);
+      const afterErase = await ctx.store.listObjects(ctx.pageId);
+      assert.deepEqual(afterErase.map((obj) => obj.id), ["pen"]);
+      const afterPage = await ctx.store.getPage(ctx.pageId);
+      assert.equal((afterPage.page.agentic || []).length, 0);
+      const tomb = allObjects(afterPage).find((obj) => obj.id === "open");
+      assert.equal(tomb.deleted, true);
+      assert.equal(tomb.pts, undefined);
+      assert.deepEqual(allObjects(afterPage).find((obj) => obj.id === "pen").pts, pen.pts);
+    } finally {
+      await ctx.cleanup();
+    }
+  });
+
+  it("21 clears dissolved ink that was already stored with its points", async () => {
+    const ctx = await tempPage();
+    try {
+      const asked = { ...stroke("asked", 80, 80), agentic: "batch-old", faded: true };
+      await ctx.store.applyOps(ctx.pageId, {
+        by: "ipad",
+        call: "ipad:fade",
+        ops: [{ op: "put", object: asked }],
+      });
+      const dir = await ctx.store.pageDir(ctx.pageId);
+      const tilePath = join(dir, "tiles", "0_0.json");
+      const tile = JSON.parse(await readFile(tilePath, "utf8"));
+      const obj = tile.objects.find((row) => row.id === "asked");
+      obj.pts = asked.pts;
+      await writeFile(tilePath, JSON.stringify(tile));
+      const pagePath = join(dir, "page.json");
+      const manifest = JSON.parse(await readFile(pagePath, "utf8"));
+      manifest.agentic = [{ batch: "batch-old", strokes: ["asked"], bbox: obj.bbox, created: manifest.updated }];
+      await writeFile(pagePath, JSON.stringify(manifest));
+
+      const fresh = new NotebookStore({ root: ctx.root, now: () => new Date(ctx.time.clock) });
+      const cleared = await fresh.clearDissolvedInk();
+      assert.equal(cleared.strokes, 1);
+      const again = await fresh.clearDissolvedInk();
+      assert.equal(again.strokes, 0);
+      const loaded = await fresh.getPage(ctx.pageId);
+      const stored = allObjects(loaded).find((row) => row.id === "asked");
+      assert.equal(stored.faded, true);
+      assert.equal(stored.pts, undefined);
+      assert.equal((loaded.page.agentic || []).length, 0);
+    } finally {
+      await ctx.cleanup();
+    }
+  });
 });

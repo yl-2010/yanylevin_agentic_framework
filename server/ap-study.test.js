@@ -499,6 +499,17 @@ describe("overrides", () => {
     assert.ok(Math.abs(mapped.pages[0].strokes[0].points[0][0] - x) < 0.01);
   });
 
+  it("leaves dissolved agentic ink off the page overlay", () => {
+    const mapped = mapWriteStrokes([
+      { type: "pdf", x: 36, y: 72, w: 612, h: 792, by: "ap-study" },
+      { type: "stroke", by: "ipad", color: "#000000", width: 2, agentic: "batch", faded: true, pts: [[100, 200]] },
+      { type: "stroke", by: "ipad", color: "#222222", width: 2, pts: [[140, 240]] },
+      { type: "stroke", by: "ipad", color: "#111111", width: 2, deleted: true, pts: [[160, 260]] },
+    ]);
+    assert.equal(mapped.traces, 1);
+    assert.equal(mapped.pages[0].strokes[0].color, "#222222");
+  });
+
   it("splits a note into the score and short comments", () => {
     assert.deepEqual(parseNote("0/2 | W on gas = −PΔV | = −400 J"), { score: "0/2", comments: ["W on gas = −PΔV", "= −400 J"] });
     assert.deepEqual(parseNote("Tb = 3Ta is right"), { score: "", comments: ["Tb = 3Ta is right"] });

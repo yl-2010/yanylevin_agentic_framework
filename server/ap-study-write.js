@@ -101,7 +101,9 @@ function strokePts(stroke) {
  * @param {any} obj
  */
 export function isHisInk(obj) {
-  return Boolean(obj && !obj.deleted && obj.type === "stroke" && HIS_INK.has(String(obj.by || "")));
+  return Boolean(
+    obj && !obj.deleted && obj.faded !== true && obj.type === "stroke" && HIS_INK.has(String(obj.by || ""))
+  );
 }
 
 /**
@@ -267,7 +269,7 @@ export async function dropIpadInk(opts = {}) {
   let dropped = 0;
   for (const sec of nb.sections || []) {
     for (const page of sec.pages || []) {
-      const objects = await store.listObjects(page.id);
+      const objects = await store.listObjects(page.id, { includeFaded: true });
       const ids = objects.filter((o) => o && !o.deleted && o.by === "ipad").map((o) => o.id);
       if (!ids.length) continue;
       for (let i = 0; i < ids.length; i += 400) {

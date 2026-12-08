@@ -26,9 +26,10 @@
  * Page reads (queued behind writes, return copies):
  *   getPage(id)                   { page, tiles: { "0_0": tile } }
  *   getTiles(id, keys)            { key: tile | null }
- *   readRegion(id, [minX, minY, maxX, maxY], { includeDeleted })  objects, each once
+ *   readRegion(id, [minX, minY, maxX, maxY], { includeDeleted, includeFaded })  objects, each once
  *   getObjects(id, ids)           { id: object | null }
- *   listObjects(id, { includeDeleted })
+ *   listObjects(id, { includeDeleted, includeFaded })
+ *                                 faded agentic ink is omitted unless includeFaded
  *   opsSince(id, since)           { rev, ops: [{ rev, call, by, op }] }
  *                                 or { rev, reload: true, tiles: { key: tileRev }, background }
  *                                 `background` is the current page hex. A reload has no journal,
@@ -98,6 +99,8 @@ import {
 
 const DAY_MS = 86_400_000;
 const OBJECT_TYPES = new Set(["stroke", "text", "shape", "image", "pdf"]);
+/** Point arrays on a stroke. Dropped once agentic ink has faded, so the page file cannot be redrawn. */
+const STROKE_INK_FIELDS = ["pts", "dt", "az", "alt", "sz", "op", "ss"];
 const SERVER_FIELDS = ["rev", "by", "updated"];
 const MAX_OPS = 5000;
 const Z_DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz";
@@ -140,6 +143,37 @@ function stableStringify(v) {
       .join(",")}}`;
   }
   return JSON.stringify(v);
+}
+
+/** A stroke the agentic pen already sent. The iPad fades it. Readers should not draw it. */
+function dissolvedInk(obj) {
+  return obj?.faded === true;
+}
+
+function keepForRead(obj, { includeDeleted = false, includeFaded = false } = {}) {
+  if (!obj) return false;
+  if (obj.deleted && !includeDeleted) return false;
+  if (dissolvedInk(obj) && !includeFaded) return false;
+  return true;
+}
+
+/** Remove the drawable ink from a faded stroke. Leaves the marker so undo can restore the previous object. */
+function stripDissolvedInk(obj) {
+  if (!dissolvedInk(obj)) return false;
+  let stripped = false;
+  for (const key of STROKE_INK_FIELDS) {
+    if (obj[key] != null) {
+      delete obj[key];
+      stripped = true;
+    }
+  }
+  return stripped;
+}
+
+/** Batch id of a stroke that is still ink on the page. */
+function liveAgenticBatch(obj) {
+  if (!obj || obj.deleted || dissolvedInk(obj) || obj.type !== "stroke") return null;
+  return obj.agentic || null;
 }
 
 /** Object content without the fields the server stamps. */
@@ -783,6 +817,7 @@ export class NotebookStore extends EventEmitter {
     for (const f of SERVER_FIELDS) delete obj[f];
     if (obj.z == null && cur?.z) obj.z = cur.z;
     if (!validBbox(obj.bbox)) obj.bbox = computeBbox(obj);
+    stripDissolvedInk(obj);
     if (!validBbox(obj.bbox)) throw new NotebookError("bad_request", `Object ${raw.id} has no usable bbox`);
     try {
       tileKeysForBbox(obj.bbox);
@@ -1013,8 +1048,8 @@ export class NotebookStore extends EventEmitter {
     const batches = state.manifest.agentic;
     const touched = new Set();
     for (const [id, { before, after }] of work) {
-      const oldBatch = before && !before.deleted ? before.agentic : null;
-      const newBatch = !after.deleted && after.type === "stroke" ? after.agentic : null;
+      const oldBatch = liveAgenticBatch(before);
+      const newBatch = liveAgenticBatch(after);
       if (oldBatch && oldBatch !== newBatch) {
         const b = batches.find((x) => x.batch === oldBatch);
         if (b) {
@@ -1038,7 +1073,7 @@ export class NotebookStore extends EventEmitter {
       let box = null;
       for (const sid of b.strokes) {
         const o = this._stored(state, sid);
-        if (!o || o.deleted || !validBbox(o.bbox)) continue;
+        if (!liveAgenticBatch(o) || !validBbox(o.bbox)) continue;
         box = box
           ? [Math.min(box[0], o.bbox[0]), Math.min(box[1], o.bbox[1]), Math.max(box[2], o.bbox[2]), Math.max(box[3], o.bbox[3])]
           : [...o.bbox];
@@ -1449,7 +1484,7 @@ export class NotebookStore extends EventEmitter {
     });
   }
 
-  async readRegion(pageId, rect, { includeDeleted = false } = {}) {
+  async readRegion(pageId, rect, { includeDeleted = false, includeFaded = false } = {}) {
     if (!validBbox(rect)) throw new NotebookError("bad_request", "Region must be [minX, minY, maxX, maxY]");
     let keys;
     try {
@@ -1465,13 +1500,13 @@ export class NotebookStore extends EventEmitter {
         const tile = state.tiles.get(key);
         if (!tile) continue;
         for (const o of tile.objects.values()) {
-          if (found.has(o.id) || (o.deleted && !includeDeleted)) continue;
+          if (found.has(o.id) || !keepForRead(o, { includeDeleted, includeFaded })) continue;
           if (hits(o.bbox)) found.set(o.id, o);
         }
         for (const s of tile.stubs.values()) {
           if (found.has(s.id) || !hits(s.bbox)) continue;
           const o = state.tiles.get(s.anchor)?.objects.get(s.id);
-          if (o && (!o.deleted || includeDeleted)) found.set(o.id, o);
+          if (o && keepForRead(o, { includeDeleted, includeFaded })) found.set(o.id, o);
         }
       }
       return [...found.values()]
@@ -1489,14 +1524,92 @@ export class NotebookStore extends EventEmitter {
     });
   }
 
-  async listObjects(pageId, { includeDeleted = false } = {}) {
+  async listObjects(pageId, { includeDeleted = false, includeFaded = false } = {}) {
     return this._enqueuePage(pageId, async () => {
       const state = await this._loadPage(pageId);
       const out = [];
       for (const tile of state.tiles.values()) {
-        for (const o of tile.objects.values()) if (includeDeleted || !o.deleted) out.push(clone(o));
+        for (const o of tile.objects.values()) {
+          if (keepForRead(o, { includeDeleted, includeFaded })) out.push(clone(o));
+        }
       }
       return out;
+    });
+  }
+
+  /**
+   * Drop point data from faded agentic strokes already on disk, and take those
+   * ids off the page's agentic batches. Does not bump rev. Undo of the fade
+   * still restores the earlier object from the journal.
+   */
+  async clearDissolvedInk() {
+    const tree = await this.listTree();
+    const pages = [];
+    let strokes = 0;
+    for (const nb of tree) {
+      for (const sec of nb.sections || []) {
+        for (const page of sec.pages || []) {
+          const cleared = await this._clearDissolvedInk(page.id);
+          if (!cleared) continue;
+          strokes += cleared;
+          pages.push({ id: page.id, title: page.title, cleared });
+        }
+      }
+    }
+    return { strokes, pages };
+  }
+
+  async _clearDissolvedInk(pageId) {
+    return this._enqueuePage(pageId, async () => {
+      const state = await this._loadPage(pageId);
+      const fadedIds = new Set();
+      const dirtyTiles = new Set();
+      for (const [key, tile] of state.tiles) {
+        for (const obj of tile.objects.values()) {
+          if (!dissolvedInk(obj) || obj.deleted) continue;
+          fadedIds.add(obj.id);
+          if (stripDissolvedInk(obj)) dirtyTiles.add(key);
+        }
+      }
+      let batchesChanged = false;
+      const batches = state.manifest.agentic || [];
+      for (const batch of batches) {
+        const next = (batch.strokes || []).filter((id) => !fadedIds.has(id));
+        if (next.length !== (batch.strokes || []).length) {
+          batch.strokes = next;
+          batchesChanged = true;
+        }
+      }
+      if (batchesChanged) {
+        for (const batch of batches) {
+          if (!batch.strokes.length) continue;
+          let box = null;
+          for (const sid of batch.strokes) {
+            const obj = this._stored(state, sid);
+            if (!liveAgenticBatch(obj) || !validBbox(obj.bbox)) continue;
+            box = box
+              ? [
+                  Math.min(box[0], obj.bbox[0]),
+                  Math.min(box[1], obj.bbox[1]),
+                  Math.max(box[2], obj.bbox[2]),
+                  Math.max(box[3], obj.bbox[3]),
+                ]
+              : [...obj.bbox];
+          }
+          if (JSON.stringify(batch.bbox) !== JSON.stringify(box)) {
+            batch.bbox = box;
+            batchesChanged = true;
+          }
+        }
+        state.manifest.agentic = batches.filter((batch) => batch.strokes.length > 0);
+      }
+      if (!dirtyTiles.size && !batchesChanged) return 0;
+      for (const key of dirtyTiles) {
+        const tile = state.tiles.get(key);
+        await this._writeJson(join(state.dir, "tiles", `${key}.json`), tileToJson(tile));
+      }
+      if (batchesChanged) await this._writeManifest(state);
+      return fadedIds.size;
     });
   }
 

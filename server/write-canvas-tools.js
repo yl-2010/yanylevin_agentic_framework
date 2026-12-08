@@ -39,7 +39,7 @@ function objectsFromPage(snap) {
   const out = [];
   for (const tile of Object.values(snap?.tiles || {})) {
     for (const obj of tile?.objects || []) {
-      if (obj && !obj.deleted && !obj.anchor) out.push(obj);
+      if (obj && !obj.deleted && !obj.anchor && obj.faded !== true) out.push(obj);
     }
   }
   return out;
@@ -328,6 +328,13 @@ export function writeCanvasTools(sid, session, opts = {}) {
         const counts = {};
         for (const obj of loaded.objects) counts[obj.type] = (counts[obj.type] || 0) + 1;
         const manifest = loaded.snap.page;
+        const liveIds = new Set(loaded.objects.map((obj) => obj.id));
+        const agentic = (manifest.agentic || [])
+          .map((batch) => ({
+            ...batch,
+            strokes: (batch.strokes || []).filter((id) => liveIds.has(id)),
+          }))
+          .filter((batch) => batch.strokes.length);
         return JSON.stringify({
           id: manifest.id,
           title: manifest.title,
@@ -337,7 +344,7 @@ export function writeCanvasTools(sid, session, opts = {}) {
           home: manifest.home,
           tiles: manifest.tiles,
           counts,
-          agentic: manifest.agentic || [],
+          agentic,
           assets: manifest.assets || {},
         });
       },

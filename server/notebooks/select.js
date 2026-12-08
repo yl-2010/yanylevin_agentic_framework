@@ -109,7 +109,7 @@ export async function renderSelection(opts = {}) {
 }
 
 function selectable(object) {
-  if (!object || !object.id || object.deleted || object.anchor) return false;
+  if (!object || !object.id || object.deleted || object.anchor || object.faded === true) return false;
   return (
     object.type === "stroke" ||
     object.type === "text" ||

@@ -413,4 +413,69 @@ describe("write canvas tools", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it("does not hand dissolved agentic ink to a write agent", async () => {
+    const root = await mkdtemp(join(tmpdir(), "write-tools-fade-"));
+    const uploads = await mkdtemp(join(tmpdir(), "write-views-fade-"));
+    const store = new NotebookStore({ root });
+    const app = express();
+    app.use(express.json({ limit: "4mb" }));
+    attachWriteRoutes(app, { store, watch: false, loopbackToken: LOOPBACK, notify: () => {} });
+    const server = await listen(app);
+    const session = { origin: "write", uploadDirRel: uploads };
+    try {
+      const pageId = await seedPage(store);
+      const pen = {
+        id: ulid(),
+        type: "stroke",
+        ink: "pen",
+        color: "#924207",
+        width: 2,
+        pts: [
+          [30, 40, 0.4],
+          [48, 44, 0.5],
+        ],
+      };
+      const asked = {
+        id: ulid(),
+        type: "stroke",
+        ink: "pen",
+        color: "#000000",
+        width: 2.7,
+        agentic: "batch-sent",
+        faded: true,
+        pts: [
+          [90, 50, 0.6],
+          [140, 70, 0.4],
+        ],
+      };
+      const pdf = { id: ulid(), type: "pdf", x: 36, y: 72, w: 612, h: 792, asset: "packet", page: 0 };
+      await store.applyOps(pageId, {
+        by: "ipad",
+        call: `ipad:${ulid()}`,
+        ops: [
+          { op: "put", object: pen },
+          { op: "put", object: asked },
+          { op: "put", object: pdf },
+        ],
+      });
+      const tools = writeCanvasTools("sess-fade-12345678", session, { baseUrl: server.base, token: LOOPBACK });
+      const read = jsonOf(await tools.write_read_objects.execute({ pageId }));
+      assert.deepEqual(
+        read.objects.map((obj) => obj.id).sort(),
+        [pen.id, pdf.id].sort()
+      );
+      assert.deepEqual(read.objects.find((obj) => obj.id === pen.id).pts, pen.pts);
+      const info = jsonOf(await tools.write_page_info.execute({ pageId }));
+      assert.equal(info.counts.stroke, 1);
+      assert.equal(info.counts.pdf, 1);
+      assert.equal(info.agentic.length, 0);
+      const selected = jsonOf(await tools.write_select.execute({ pageId, at: [100, 55], radius: 20 }));
+      assert.equal(selected.matches.some((row) => row.id === asked.id), false);
+    } finally {
+      await server.close();
+      await rm(root, { recursive: true, force: true });
+      await rm(uploads, { recursive: true, force: true });
+    }
+  });
 });
