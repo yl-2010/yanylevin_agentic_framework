@@ -38,6 +38,7 @@ final class VoiceStore {
     private var cacheGeneration = 0
     private var pollTask: Task<Void, Never>?
     private var deskStatus: String?
+    private var deskAgents: String?
     private var latestReplies: [VoiceReply] = []
     private var localFiles: [String: URL] = [:]
     private var downloading = Set<String>()
@@ -206,6 +207,7 @@ final class VoiceStore {
             )
             guard !Task.isCancelled, self.token == token else { return }
             deskStatus = state.status
+            deskAgents = state.agents
             latestReplies = (state.replies ?? []).filter { reply in
                 !reply.id.isEmpty && !dismissed.contains(reply.id)
             }
@@ -220,9 +222,19 @@ final class VoiceStore {
     }
 
     /// Hands the session only replies whose wav is already in Caches.
+    /// `awaitingAudio` keeps rubik up while a listed wav is still downloading.
     private func publishDesk() {
         let ready = latestReplies.filter { localFiles[$0.id] != nil }
-        surface?.applyDesk(status: deskStatus, replies: ready)
+        let awaitingAudio = latestReplies.contains { reply in
+            localFiles[reply.id] == nil
+                && !reply.audioUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        surface?.applyDesk(
+            status: deskStatus,
+            agents: deskAgents,
+            replies: ready,
+            awaitingAudio: awaitingAudio
+        )
     }
 
     private func startDownload(_ reply: VoiceReply) {
@@ -295,6 +307,7 @@ final class VoiceStore {
         downloading.removeAll()
         latestReplies = []
         deskStatus = nil
+        deskAgents = nil
         for id in Array(localFiles.keys) {
             forgetFile(id)
         }
@@ -384,6 +397,8 @@ private final class PollHandle {
 
 private struct VoicePushState: Decodable {
     var status: String?
+    /// Voice workers and the reply wav. The watch ignores this field.
+    var agents: String?
     var replies: [VoiceReply]?
 }
 

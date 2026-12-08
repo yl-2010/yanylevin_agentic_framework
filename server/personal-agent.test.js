@@ -94,6 +94,7 @@ import {
   applyVoiceOrchestratorHistoryReply,
   VOICE_ORCHESTRATOR_ROUTE_REPLY,
   pendingVoiceReply,
+  voiceAgentsBusy,
   voiceRouteResult,
   VOICE_ORCHESTRATOR_ROUTE_NOTE,
   voiceWorkerTurnLines,
@@ -1557,6 +1558,65 @@ describe("ephemeral @agent chats", () => {
       messages: [{ role: "assistant", content: "Chip is JYPE." }],
     });
     assert.equal(done.spoken, "Chip is JYPE.");
+  });
+
+  it("counts a running voice worker and its subagent, and skips other chats", () => {
+    const email = "voice-busy-probe@example.com";
+    const ids = ["vb-orch", "vb-worker", "vb-child", "vb-other", "vb-away"];
+    try {
+      installAgentSessionForTests("vb-orch", {
+        email,
+        voiceHistory: "orchestrator",
+        status: "idle",
+        turnQueue: [],
+      });
+      installAgentSessionForTests("vb-worker", {
+        email,
+        voiceHistory: "subagent",
+        status: "running",
+        turnQueue: [],
+      });
+      assert.equal(voiceAgentsBusy(email), true);
+      discardAgentSessionForTests("vb-worker");
+      installAgentSessionForTests("vb-worker", {
+        email,
+        voiceHistory: "subagent",
+        status: "idle",
+        turnQueue: [],
+      });
+      installAgentSessionForTests("vb-child", {
+        email,
+        parentSessionId: "vb-worker",
+        status: "running",
+        turnQueue: [],
+      });
+      assert.equal(voiceAgentsBusy(email), true);
+      discardAgentSessionForTests("vb-child");
+      installAgentSessionForTests("vb-other", {
+        email,
+        voiceHistory: "",
+        status: "running",
+        turnQueue: [],
+      });
+      assert.equal(voiceAgentsBusy(email), false);
+      installAgentSessionForTests("vb-away", {
+        email: "other-voice@example.com",
+        voiceHistory: "subagent",
+        status: "running",
+        turnQueue: [],
+      });
+      assert.equal(voiceAgentsBusy(email), false);
+      discardAgentSessionForTests("vb-other");
+      installAgentSessionForTests("vb-worker", {
+        email,
+        voiceHistory: "subagent",
+        status: "idle",
+        turnQueue: [{ bubble: "next" }],
+      });
+      assert.equal(voiceAgentsBusy(email), true);
+    } finally {
+      for (const id of ids) discardAgentSessionForTests(id);
+    }
   });
 
   it("routes a spoken follow-up like a mention, including a running worker", () => {

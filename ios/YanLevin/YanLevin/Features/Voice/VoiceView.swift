@@ -38,9 +38,22 @@ struct VoiceView: View {
         .onChange(of: nav.selectedTab) { _, _ in
             syncPresence()
         }
+        .onChange(of: session.orbPhase, initial: true) { _, phase in
+            publishBeam(phase)
+        }
+        .onChange(of: auth.isAuthenticated) { _, _ in
+            publishBeam(session.orbPhase)
+        }
         .onDisappear {
             session.isForeground = false
+            if nav.voiceWorking { nav.voiceWorking = false }
         }
+    }
+
+    /// Same screen beam as Chat. On while the orb is in the working state.
+    private func publishBeam(_ phase: VoiceOrbPhase) {
+        let active = auth.isAuthenticated && phase == .working
+        if nav.voiceWorking != active { nav.voiceWorking = active }
     }
 
     /// Poll and record only while Voice is the tab on screen.
@@ -100,7 +113,8 @@ struct VoiceStage: View {
                     reply: reply,
                     canPlay: !session.recording,
                     onPlay: { session.playReply(reply) },
-                    onDismiss: { session.dismissReply(reply.id) }
+                    onDismiss: { session.dismissReply(reply.id) },
+                    onLaidOut: { session.noteReplyShown(reply.id, shown: $0) }
                 )
             }
         }
@@ -155,6 +169,8 @@ private struct VoiceReplyCard: View {
     let canPlay: Bool
     let onPlay: () -> Void
     let onDismiss: () -> Void
+    /// True once the card is in the top stack. False once it leaves.
+    let onLaidOut: (Bool) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var drag = CGSize.zero
@@ -171,6 +187,8 @@ private struct VoiceReplyCard: View {
             }
         )
         .offset(drag)
+        .onAppear { onLaidOut(true) }
+        .onDisappear { onLaidOut(false) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(reply.summary)
         .accessibilityHint(canPlay ? "Plays the spoken reply" : "Recording")

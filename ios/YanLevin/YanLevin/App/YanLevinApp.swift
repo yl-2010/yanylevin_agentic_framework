@@ -27,6 +27,24 @@ struct YanLevinApp: App {
         PhoneLocationReporter.shared.restoreFromAppGroup()
     }
 
+    /// Chat's beam, also while Voice is in the working state.
+    private var screenBeamActive: Bool {
+        switch nav.selectedTab {
+        case .chat:
+            return nav.chatWorking
+        case .voice:
+            return nav.voiceWorking
+        default:
+            return false
+        }
+    }
+
+    /// Voice stays on the personal palette. Chat keeps the JYPE accent when that workspace is open.
+    private var screenBeamPalette: YLPalette {
+        if nav.selectedTab == .voice { return .standard }
+        return educationFocus.isJype ? .jype : .standard
+    }
+
     private var appTint: Color {
         if educationFocus.isJype && (nav.selectedTab == .education || nav.selectedTab == .chat) {
             return YLTheme.jypeAccent
@@ -41,8 +59,8 @@ struct YanLevinApp: App {
         WindowGroup {
             ZStack {
                 RootTabView()
-                YLScreenBeam(active: nav.chatWorking && nav.selectedTab == .chat)
-                    .environment(\.ylPalette, educationFocus.isJype ? .jype : .standard)
+                YLScreenBeam(active: screenBeamActive)
+                    .environment(\.ylPalette, screenBeamPalette)
                 if showLaunchCover {
                     AppLoadingScreen()
                         .transition(.opacity)
@@ -91,8 +109,8 @@ struct YanLevinApp: App {
     }
 }
 
-/// Beam around the physical screen edge while the open chat is working.
-/// Draws in the app window only, so it passes under the keyboard.
+/// Beam around the physical screen edge while Chat or Voice is working.
+/// Same beam on both. Draws in the app window only, so it passes under the keyboard.
 private struct YLScreenBeam: View {
     let active: Bool
 

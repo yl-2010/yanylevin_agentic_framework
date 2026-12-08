@@ -43,12 +43,21 @@ final class VoiceSession: ObservableObject {
     @Published private(set) var recording = false
     @Published private(set) var replies: [VoiceReply] = []
     @Published private(set) var playingReplyID: String?
-    /// The voice desk is still inside the orchestrator or a subagent.
+    /// The recording desk is still inside handle. The watch reads that same server status.
     @Published private(set) var agentRunning = false
+    /// A voice orchestrator, worker, or one of their subagents is still in a turn,
+    /// or the reply wav is still being spoken on the Mac.
+    @Published private(set) var agentsRunning = false
+    /// A reply is on the desk and its wav is not in Caches yet.
+    @Published private(set) var awaitingAudio = false
+    /// Stay on rubik until the reply card from this turn has been laid out.
+    @Published private(set) var holdingForCard = false
     /// First voice state poll has landed. Until then the orb is the web.
     @Published private(set) var serverReached = false
     /// The recording file is still posting.
     @Published private(set) var sending = false
+    /// Reply cards that have a real size in the top stack.
+    private var visibleReplyIDs = Set<String>()
 
     /// The second tap asked to post the file capture just closed.
     private var postNextFile = false
@@ -77,15 +86,22 @@ final class VoiceSession: ObservableObject {
     var orbIsControl: Bool { micEnabled }
 
     /// Connecting is the web until the first poll. Idle is a slow gray wave.
-    /// Listening is the colored wave. Working is rubik while the file posts
-    /// or the desk is in a turn. Speaking is the braid.
+    /// Listening is the colored wave. Working is rubik while a voice agent
+    /// is in a turn, the reply wav is still downloading, or that card is not
+    /// on screen yet. Speaking is the braid.
     /// `VoiceOrbPhase` is the same list the Watch walks.
     var orbPhase: VoiceOrbPhase {
         if recording { return .listening }
         if playingReplyID != nil { return .speaking }
-        if sending || agentRunning { return .working }
+        if voiceWorking { return .working }
         if !serverReached { return .connecting }
         return .idle
+    }
+
+    /// Rubik. Covers the orchestrator, a subagent, the wav download, and the
+    /// layout of the card at the top. Playback and the open mic still win.
+    var voiceWorking: Bool {
+        sending || agentRunning || agentsRunning || awaitingAudio || holdingForCard
     }
 
     var orbAccessibilityLabel: String {
@@ -125,27 +141,60 @@ final class VoiceSession: ObservableObject {
 
     func dismissReply(_ id: String) {
         replies.removeAll { $0.id == id }
+        visibleReplyIDs.remove(id)
         if playingReplyID == id {
             playingReplyID = nil
             VoiceStore.shared.stopPlayback()
         }
         VoiceStore.shared.dismiss(id: id)
+        releaseHoldIfSettled()
     }
 
-    /// Poll. `busy` means the orchestrator or a subagent is still in the turn.
+    /// Poll. `status` is the recording desk. `agents` stays busy for a voice
+    /// worker and its subagents, and while the Mac is still speaking the wav.
     /// `replies` are the cards whose wav is already in Caches.
-    func applyDesk(status: String?, replies next: [VoiceReply]) {
+    /// `awaitingAudio` is a reply that is listed and not downloaded yet.
+    func applyDesk(
+        status: String?,
+        agents: String? = nil,
+        replies next: [VoiceReply],
+        awaitingAudio waiting: Bool = false
+    ) {
         if !serverReached { serverReached = true }
         let running = status == "busy"
+        let workers = agents == "busy"
         if agentRunning != running { agentRunning = running }
-        if !running && !uploadOutstanding && sending { sending = false }
+        if agentsRunning != workers { agentsRunning = workers }
+        if awaitingAudio != waiting { awaitingAudio = waiting }
+        if (running || workers || sending || waiting) && !holdingForCard {
+            holdingForCard = true
+        }
+        if !running && !workers && !uploadOutstanding && sending { sending = false }
+        let live = Set(next.map(\.id))
+        if visibleReplyIDs.contains(where: { !live.contains($0) }) {
+            visibleReplyIDs = visibleReplyIDs.intersection(live)
+        }
         showReplies(next)
+        releaseHoldIfSettled()
+    }
+
+    /// The card joined or left the top stack.
+    func noteReplyShown(_ id: String, shown: Bool) {
+        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if shown {
+            guard visibleReplyIDs.insert(trimmed).inserted else { return }
+        } else {
+            guard visibleReplyIDs.remove(trimmed) != nil else { return }
+        }
+        releaseHoldIfSettled()
     }
 
     /// The recording post finished, including the poll that followed it.
     func noteUploadSettled() {
         uploadOutstanding = false
-        if !agentRunning && sending { sending = false }
+        if !agentRunning && !agentsRunning && sending { sending = false }
+        releaseHoldIfSettled()
     }
 
     func showReplies(_ next: [VoiceReply]) {
@@ -172,9 +221,23 @@ final class VoiceSession: ObservableObject {
         uploadOutstanding = false
         sending = false
         agentRunning = false
+        agentsRunning = false
+        awaitingAudio = false
+        holdingForCard = false
+        visibleReplyIDs = Set(replies.map(\.id))
         playingReplyID = nil
         self.recording = recording
         self.replies = replies
+    }
+
+    /// Drop rubik once nothing is in a turn, nothing is downloading, and every
+    /// current card has been laid out. No card at all means the turn had no reply.
+    private func releaseHoldIfSettled() {
+        guard holdingForCard else { return }
+        guard !sending, !agentRunning, !agentsRunning, !awaitingAudio else { return }
+        if replies.allSatisfy({ visibleReplyIDs.contains($0.id) }) {
+            holdingForCard = false
+        }
     }
 
     private func beginRecording() {

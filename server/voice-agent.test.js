@@ -8,6 +8,7 @@ import {
   VOICE_TURN_NOTE,
   createVoiceDesk,
   recordingPayload,
+  setVoiceWorkersProbe,
   wavFromPcm,
 } from "./voice-agent.js";
 
@@ -298,5 +299,61 @@ describe("voice recording desk", () => {
     });
     await desk.state({ email });
     await assert.rejects(() => stat(stale));
+  });
+
+  it("keeps agents busy while a reply wav is spoken and leaves status idle", async () => {
+    const email = "speak-hold@example.com";
+    const gate = deferred();
+    let started = false;
+    const desk = createVoiceDesk({
+      now: () => Date.now(),
+      workersBusy: () => false,
+      async speak() {
+        started = true;
+        await gate.promise;
+        return { pcm: Buffer.alloc(320, 5), sampleRate: 24000 };
+      },
+    });
+    const pending = desk.publish({
+      email,
+      spoken: "The page is up.",
+      summary: "Page is up",
+    });
+    let mid = null;
+    for (let i = 0; i < 40; i += 1) {
+      mid = await desk.state({ email });
+      if (started && mid.agents === "busy") break;
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+    assert.equal(started, true);
+    assert.equal(mid.status, "idle");
+    assert.equal(mid.agents, "busy");
+    assert.equal(mid.replies.length, 0);
+    gate.resolve();
+    await pending;
+    const after = await desk.state({ email });
+    assert.equal(after.status, "idle");
+    assert.equal(after.agents, "idle");
+    assert.equal(after.replies.length, 1);
+  });
+
+  it("reports agents busy from a worker probe while status stays idle", async () => {
+    const email = "probe-voice@example.com";
+    setVoiceWorkersProbe(() => true);
+    try {
+      const desk = createVoiceDesk({ now: () => Date.now() });
+      const state = await desk.state({ email });
+      assert.equal(state.status, "idle");
+      assert.equal(state.agents, "busy");
+      const quiet = createVoiceDesk({
+        now: () => Date.now(),
+        workersBusy: () => false,
+      });
+      const overridden = await quiet.state({ email });
+      assert.equal(overridden.status, "idle");
+      assert.equal(overridden.agents, "idle");
+    } finally {
+      setVoiceWorkersProbe(() => false);
+    }
   });
 });

@@ -94,6 +94,8 @@ final class AppNavigationStore: ObservableObject {
     @Published var tabReselectGeneration = 0
     /// The thread open in the Chat tab has an agent turn running. Set by ChatView.
     @Published var chatWorking = false
+    /// Voice orb is in the working state. Set by VoiceView. Drives the same screen beam.
+    @Published var voiceWorking = false
 
     func openChat(startNew: Bool = false, sessionId: String? = nil) {
         selectedTab = .chat

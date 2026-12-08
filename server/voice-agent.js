@@ -214,6 +214,18 @@ async function toWav16k(src, dest) {
   await runFile("/usr/bin/afconvert", ["-f", "WAVE", "-d", "LEI16@16000", "-c", "1", src, dest]);
 }
 
+/**
+ * Sync check for a voice orchestrator or worker that is still in a turn.
+ * personal-agent registers the live one. Tests can replace it.
+ * @type {(email: string) => boolean}
+ */
+let voiceWorkersBusy = () => false;
+
+/** @param {(email: string) => boolean} fn */
+export function setVoiceWorkersProbe(fn) {
+  voiceWorkersBusy = typeof fn === "function" ? fn : () => false;
+}
+
 /** Stubs so the old utterance hooks in personal-agent.js stay callable. */
 export function registerVoiceSessions() {}
 export function attachVoiceUserMessage() {}
@@ -323,6 +335,9 @@ export function createVoiceDesk(deps) {
   const now = () => (typeof deps.now === "function" ? deps.now() : Date.now());
   /** @type {Map<string, number>} */
   const busy = new Map();
+  /** Reply wavs still being spoken. Separate from `busy`, which is the recording only. */
+  /** @type {Map<string, number>} */
+  const speaking = new Map();
   /** @type {Map<string, Promise<void>>} */
   const tails = new Map();
   /** @type {Map<string, Promise<void>>} */
@@ -402,10 +417,29 @@ export function createVoiceDesk(deps) {
     });
   }
 
+  /**
+   * Recording desk, a voice worker still in a turn, or a reply wav still
+   * being spoken. The watch does not read this. It keeps using `status`.
+   * @param {string} email
+   */
+  function agentsBusy(email) {
+    if ((busy.get(email) || 0) > 0) return true;
+    if ((speaking.get(email) || 0) > 0) return true;
+    const probe = typeof deps.workersBusy === "function" ? deps.workersBusy : voiceWorkersBusy;
+    try {
+      return probe(email) === true;
+    } catch (err) {
+      console.error("[voice] workers", err);
+      return false;
+    }
+  }
+
   function publicState(email, desk) {
     return {
       ok: true,
+      // Recording desk only. The watch reads this and nothing else.
       status: (busy.get(email) || 0) > 0 ? "busy" : "idle",
+      agents: agentsBusy(email) ? "busy" : "idle",
       replies: (desk.replies || []).map((row) => ({
         id: row.id,
         summary: row.summary,
@@ -423,44 +457,49 @@ export function createVoiceDesk(deps) {
    * @param {string} summary
    */
   async function writeReply(email, spoken, summary) {
-    const said = speakableText(spoken);
-    const line = voiceSummaryLine(summary || said);
-    if (!said || !line) return { error: "empty" };
-    const prior = await loadDesk(email);
-    if (prior.replies.some((row) => speakableText(row.spoken) === said)) {
-      return { duplicate: true, spoken: said, summary: line };
-    }
-    let audio;
+    speaking.set(email, (speaking.get(email) || 0) + 1);
     try {
-      audio = await deps.speak(said);
-    } catch (err) {
-      return { error: err instanceof Error ? err.message : "speak failed" };
-    }
-    const pcm = audio?.pcm;
-    if (!pcm?.length) return { error: "no audio" };
-    const replyId = randomUUID();
-    const dir = userDir(email);
-    await mkdir(dir, { recursive: true });
-    const path = join(dir, `${replyId}.reply.wav`);
-    await writeFile(path, wavFromPcm(pcm, audio.sampleRate || 24000));
-    const saved = await withDesk(email, async () => {
-      const current = await loadDesk(email);
-      if (current.replies.some((row) => speakableText(row.spoken) === said)) return false;
-      current.replies.push({
-        id: replyId,
-        summary: line,
-        spoken: said,
-        played: false,
-        at: now(),
+      const said = speakableText(spoken);
+      const line = voiceSummaryLine(summary || said);
+      if (!said || !line) return { error: "empty" };
+      const prior = await loadDesk(email);
+      if (prior.replies.some((row) => speakableText(row.spoken) === said)) {
+        return { duplicate: true, spoken: said, summary: line };
+      }
+      let audio;
+      try {
+        audio = await deps.speak(said);
+      } catch (err) {
+        return { error: err instanceof Error ? err.message : "speak failed" };
+      }
+      const pcm = audio?.pcm;
+      if (!pcm?.length) return { error: "no audio" };
+      const replyId = randomUUID();
+      const dir = userDir(email);
+      await mkdir(dir, { recursive: true });
+      const path = join(dir, `${replyId}.reply.wav`);
+      await writeFile(path, wavFromPcm(pcm, audio.sampleRate || 24000));
+      const saved = await withDesk(email, async () => {
+        const current = await loadDesk(email);
+        if (current.replies.some((row) => speakableText(row.spoken) === said)) return false;
+        current.replies.push({
+          id: replyId,
+          summary: line,
+          spoken: said,
+          played: false,
+          at: now(),
+        });
+        await saveDesk(email, current);
+        return true;
       });
-      await saveDesk(email, current);
-      return true;
-    });
-    if (!saved) {
-      await rm(path, { force: true }).catch(() => {});
-      return { duplicate: true, spoken: said, summary: line };
+      if (!saved) {
+        await rm(path, { force: true }).catch(() => {});
+        return { duplicate: true, spoken: said, summary: line };
+      }
+      return { id: replyId, spoken: said, summary: line };
+    } finally {
+      speaking.set(email, Math.max(0, (speaking.get(email) || 1) - 1));
     }
-    return { id: replyId, spoken: said, summary: line };
   }
 
   /**

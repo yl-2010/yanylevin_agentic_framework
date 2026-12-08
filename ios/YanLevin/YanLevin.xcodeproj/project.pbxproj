@@ -158,6 +158,7 @@
 		EDBC011754DF871132FE895B /* ChatBubbleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6847CB0CD429C8EBBF9F8475 /* ChatBubbleView.swift */; };
 		EDBCEE776FEEB42A93437629 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 8651995A2DE1EC4290CBBDCC /* Assets.xcassets */; };
 		F09A0B5A99E3EF0FB76EBB23 /* WriteNavMemoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DE2C7BEFB6AD6F71B79D701 /* WriteNavMemoryTests.swift */; };
+		C8F5E2B10D4A59F3B7C6E9D2 /* VoiceWorkingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E4D1A09C3F48E2A6B5D8C1 /* VoiceWorkingTests.swift */; };
 		F42A52E29287660A0A3C1E15 /* YLDisplayCorner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3684BF0E5983154F456DA19C /* YLDisplayCorner.swift */; };
 		F45C99C5519725B12E0C2130 /* YLTintedOrb.swift in Sources */ = {isa = PBXBuildFile; fileRef = B48A79E30C688E32642F479E /* YLTintedOrb.swift */; };
 		F0E1D2C3B4A5968700010002 /* VoiceOrbGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0E1D2C3B4A5968700010001 /* VoiceOrbGeometry.swift */; };
@@ -323,6 +324,7 @@
 		88D4BE7A6B3DEE51641D955E /* LICENSE */ = {isa = PBXFileReference; path = LICENSE; sourceTree = "<group>"; };
 		8B63568A4441B0FF78A31482 /* TodoWidgetConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodoWidgetConfiguration.swift; sourceTree = "<group>"; };
 		8DE2C7BEFB6AD6F71B79D701 /* WriteNavMemoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteNavMemoryTests.swift; sourceTree = "<group>"; };
+		B7E4D1A09C3F48E2A6B5D8C1 /* VoiceWorkingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceWorkingTests.swift; sourceTree = "<group>"; };
 		8E7B69093C4C4AFF50CDAC0E /* WriteZoomUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteZoomUITests.swift; sourceTree = "<group>"; };
 		90312322519DA11A77541079 /* WriteAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteAPI.swift; sourceTree = "<group>"; };
 		922B61894A2A07D7CCD9C045 /* FitnessBrowseView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FitnessBrowseView.swift; sourceTree = "<group>"; };
@@ -551,6 +553,7 @@
 			isa = PBXGroup;
 			children = (
 				713BD68A437685202A3768D7 /* WriteAgenticPenTests.swift */,
+				B7E4D1A09C3F48E2A6B5D8C1 /* VoiceWorkingTests.swift */,
 				2C31383E614BC5ADEF042F0B /* WriteDrawerTests.swift */,
 				8DE2C7BEFB6AD6F71B79D701 /* WriteNavMemoryTests.swift */,
 			);
@@ -1070,6 +1073,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				77C88012753FD488BAD001FC /* WriteAgenticPenTests.swift in Sources */,
+				C8F5E2B10D4A59F3B7C6E9D2 /* VoiceWorkingTests.swift in Sources */,
 				94E412C5ADF04BF7A9AEA5EE /* WriteDrawerTests.swift in Sources */,
 				F09A0B5A99E3EF0FB76EBB23 /* WriteNavMemoryTests.swift in Sources */,
 			);

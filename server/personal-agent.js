@@ -72,6 +72,7 @@ import {
   onVoiceUtteranceDropped,
   publishVoiceReply,
   registerVoiceSessions,
+  setVoiceWorkersProbe,
   replaceVoiceUserText,
   speakableText,
   takeVoiceTextBeforeSend,
@@ -7149,6 +7150,44 @@ export function pendingVoiceReply(child) {
 }
 
 /**
+ * True while this email's voice orchestrator, a voice worker, or a
+ * subagent of one of those is still in a turn. The recording desk's
+ * own busy flag does not stay up for that worker.
+ * @param {string} email
+ */
+export function voiceAgentsBusy(email) {
+  const normalized = canonicalizeEmail(email);
+  if (!normalized) return false;
+  /** @type {Set<string>} */
+  const voice = new Set();
+  for (const [sid, session] of sessions) {
+    if (!session || canonicalizeEmail(session.email) !== normalized) continue;
+    const kind = String(session.voiceHistory || "");
+    if (kind === "orchestrator" || kind === "transcript" || kind === "subagent") {
+      voice.add(sid);
+    }
+  }
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const [sid, session] of sessions) {
+      if (!session || voice.has(sid) || canonicalizeEmail(session.email) !== normalized) continue;
+      const parent = String(session.parentSessionId || "");
+      if (parent && voice.has(parent)) {
+        voice.add(sid);
+        grew = true;
+      }
+    }
+  }
+  for (const sid of voice) {
+    const session = sessions.get(sid);
+    if (!session) continue;
+    if (sessionHasBackgroundWork(session) || session.runPromise) return true;
+  }
+  return false;
+}
+
+/**
  * Card to return from a voice route. A worker that is still going does
  * not hold the next recording. That card is spoken when the turn ends.
  * @param {Session|null|undefined} child
@@ -7288,6 +7327,8 @@ export function persistSessionHistoryForTests(sid, opts = {}) {
   if (opts.root) session.historyRoot = opts.root;
   return persistSessionHistory(sid, session);
 }
+
+setVoiceWorkersProbe(voiceAgentsBusy);
 
 export {
   postVoiceRecording,
