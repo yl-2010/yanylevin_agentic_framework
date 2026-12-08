@@ -210,3 +210,15 @@ final class WriteShellHitTests: XCTestCase {
         XCTAssertFalse(hit(CGPoint(x: 150, y: 400)) === canvas, "the list sits over the canvas there")
     }
 }
+
+final class WriteAskTargetTests: XCTestCase {
+    func testOpenPanelContinuesItsChat() {
+        XCTAssertEqual(WriteAskTarget.continueSession(panelOpen: true, sessionId: " chat-1 "), "chat-1")
+    }
+
+    func testHiddenPanelStartsANewChat() {
+        XCTAssertNil(WriteAskTarget.continueSession(panelOpen: false, sessionId: "chat-1"))
+        XCTAssertNil(WriteAskTarget.continueSession(panelOpen: true, sessionId: " "))
+        XCTAssertNil(WriteAskTarget.continueSession(panelOpen: true, sessionId: nil))
+    }
+}

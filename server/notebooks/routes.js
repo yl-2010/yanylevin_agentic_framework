@@ -1056,19 +1056,26 @@ export function attachWriteRoutes(app, deps = {}) {
       const mod = await import("../agent-worker-client.js");
       return mod.messageAgent(...args);
     });
-    const started = await start(req.writeEmail, {
-      workspace: "write",
-      origin: "write",
-      model: "write",
-      page: { notebookId: notebook.id, sectionId: section.id, pageId },
-      batchId,
-    });
-    await message(started.sessionId, req.writeEmail, text, [
+    // The iPad sends sessionId only while the chat panel is open on a chat.
+    // A hidden panel still has a selected chat, and that must start fresh.
+    const reuse = String(body.sessionId || "").trim();
+    let sessionId = reuse ? assertId(reuse, "session id") : "";
+    if (!sessionId) {
+      const started = await start(req.writeEmail, {
+        workspace: "write",
+        origin: "write",
+        model: "write",
+        page: { notebookId: notebook.id, sectionId: section.id, pageId },
+        batchId,
+      });
+      sessionId = started.sessionId;
+    }
+    await message(sessionId, req.writeEmail, text, [
       { name: "batch.png", mimeType: "image/png", data: batchPng.png.toString("base64") },
       { name: "viewport.png", mimeType: "image/png", data: viewPng.png.toString("base64") },
     ]);
-    await req.writeStore.tagAgenticBatch(pageId, batchId, { session: started.sessionId });
-    res.json({ ok: true, sessionId: started.sessionId });
+    await req.writeStore.tagAgenticBatch(pageId, batchId, { session: sessionId });
+    res.json({ ok: true, sessionId });
   }));
 
   app.post(`${prefix}/pages/:id/pdf-text`, guard, wrap(async (req, res) => {

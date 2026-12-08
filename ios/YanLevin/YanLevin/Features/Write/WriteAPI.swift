@@ -30,6 +30,16 @@ enum WriteAskViewport {
     }
 }
 
+/// Which chat Ask agent should continue. A hidden panel still has a selected
+/// chat. That chat is not the target. Hidden means a new chat.
+enum WriteAskTarget {
+    static func continueSession(panelOpen: Bool, sessionId: String?) -> String? {
+        guard panelOpen else { return nil }
+        let sid = sessionId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return sid.isEmpty ? nil : sid
+    }
+}
+
 /// Opens the Write panel on a chat `POST /agent/start` just created.
 @MainActor
 final class WriteAgentHandoff: ObservableObject {
@@ -41,9 +51,15 @@ final class WriteAgentHandoff: ObservableObject {
     }
 
     @Published var ticket: Ticket?
+    /// Chat the open panel is showing. Nil while the panel is hidden.
+    var visibleSessionId: String?
 
     func open(sessionId: String) {
         ticket = Ticket(sessionId: sessionId, nonce: UUID())
+    }
+
+    func noteVisibleChat(panelOpen: Bool, sessionId: String?) {
+        visibleSessionId = WriteAskTarget.continueSession(panelOpen: panelOpen, sessionId: sessionId)
     }
 }
 
@@ -142,13 +158,13 @@ enum WriteAPI {
         )
     }
 
-    /// Nil on 403.
-    static func startAgent(pageId: String, batchId: String, viewport: [Double]) async throws -> String? {
+    /// Nil on 403. `sessionId` continues that chat. Omit it to start a new one.
+    static func startAgent(pageId: String, batchId: String, viewport: [Double], sessionId: String? = nil) async throws -> String? {
         do {
             let res: Started = try await APIClient.shared.request(
                 "api/home/write/agent/start",
                 method: "POST",
-                body: StartBody(pageId: pageId, batchId: batchId, viewport: viewport),
+                body: StartBody(pageId: pageId, batchId: batchId, viewport: viewport, sessionId: sessionId),
                 bearer: WriteBearer.token()
             )
             let sid = res.sessionId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -246,6 +262,7 @@ enum WriteAPI {
         var pageId: String
         var batchId: String
         var viewport: [Double]
+        var sessionId: String?
     }
     private struct Started: Decodable { var sessionId: String? }
 }

@@ -368,4 +368,68 @@ describe("write routes", { concurrency: 1 }, () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it("messages the open write chat and starts a new one when no session is named", async () => {
+    const root = await mkdtemp(join(tmpdir(), "write-routes-ask-"));
+    const store = new NotebookStore({ root });
+    let starts = 0;
+    /** @type {string[]} */
+    const messaged = [];
+    const { app } = testApp(store, {
+      startAgent: async () => {
+        starts += 1;
+        return { sessionId: "session-new-chat" };
+      },
+      messageAgent: async (sessionId) => {
+        messaged.push(sessionId);
+        return { ok: true };
+      },
+    });
+    const server = await listen(app);
+    try {
+      const yan = await tokenFor(YAN_EMAIL);
+      const notebook = await call(server.base, "POST", "/api/home/write/notebooks", {
+        token: yan,
+        body: { title: "Physics" },
+      });
+      const section = await call(server.base, "POST", "/api/home/write/sections", {
+        token: yan,
+        body: { notebookId: notebook.json.id, title: "Mechanics" },
+      });
+      const page = await call(server.base, "POST", "/api/home/write/pages", {
+        token: yan,
+        body: { sectionId: section.json.id, title: "Ask" },
+      });
+      const batch = ulid();
+      const agentic = await call(server.base, "POST", `/api/home/write/pages/${page.json.id}/ops`, {
+        token: yan,
+        body: { ops: [{ op: "put", object: stroke(ulid(), 40, 40, { agentic: batch }) }] },
+      });
+      assert.equal(agentic.json.ok, true);
+      const body = { pageId: page.json.id, batchId: batch, viewport: [0, 0, 240, 240] };
+
+      const continued = await call(server.base, "POST", "/api/home/write/agent/start", {
+        token: yan,
+        body: { ...body, sessionId: "session-open-chat" },
+      });
+      assert.equal(continued.status, 200);
+      assert.equal(continued.json.sessionId, "session-open-chat");
+      assert.equal(starts, 0);
+      assert.deepEqual(messaged, ["session-open-chat"]);
+      const tagged = await call(server.base, "GET", `/api/home/write/pages/${page.json.id}`, { token: yan });
+      assert.equal(tagged.json.page.agentic[0].session, "session-open-chat");
+
+      const fresh = await call(server.base, "POST", "/api/home/write/agent/start", {
+        token: yan,
+        body,
+      });
+      assert.equal(fresh.status, 200);
+      assert.equal(fresh.json.sessionId, "session-new-chat");
+      assert.equal(starts, 1);
+      assert.deepEqual(messaged, ["session-open-chat", "session-new-chat"]);
+    } finally {
+      await server.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

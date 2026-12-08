@@ -100,6 +100,7 @@ struct WritePanelSlot: View {
             }
             #endif
             await thread.loadChatList(token: token)
+            publishVisibleChat()
             await thread.runLiveUpdates(token: token)
         }
         .onChange(of: scenePhase) { _, phase in
@@ -116,6 +117,10 @@ struct WritePanelSlot: View {
         }
         .onChange(of: context.isPanelOpen) { _, open in
             if !open { composerFocused = false }
+            agentHandoff.noteVisibleChat(panelOpen: open, sessionId: thread.sessionId)
+        }
+        .onChange(of: thread.sessionId) { _, _ in
+            publishVisibleChat()
         }
         .onChange(of: agentHandoff.ticket) { _, ticket in
             guard let ticket, let token = auth.session?.token else { return }
@@ -417,6 +422,12 @@ struct WritePanelSlot: View {
         .opacity(progress > 0.001 ? 1 : 0)
         .allowsHitTesting(context.isHistoryOpen)
         .accessibilityHidden(!context.isHistoryOpen)
+    }
+
+    /// The shell reads this when Ask agent runs. A closed panel clears it,
+    /// so the selected chat is not reused after a swipe hides the panel.
+    private func publishVisibleChat() {
+        agentHandoff.noteVisibleChat(panelOpen: context.isPanelOpen, sessionId: thread.sessionId)
     }
 
     private func selectHistoryEntry(_ entry: ChatHistoryEntry) {

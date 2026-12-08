@@ -469,10 +469,15 @@ final class WriteShellModel: ObservableObject {
             return true
         }
         do {
+            let continueSession = WriteAskTarget.continueSession(
+                panelOpen: isPanelOpen,
+                sessionId: WriteAgentHandoff.shared.visibleSessionId
+            )
             guard let sid = try await WriteAPI.startAgent(
                 pageId: req.pageId,
                 batchId: req.batch,
-                viewport: WriteAskViewport.latest
+                viewport: WriteAskViewport.latest,
+                sessionId: continueSession
             ) else { return false }
             WriteAgentHandoff.shared.open(sessionId: sid)
             settlePanel(open: true)
