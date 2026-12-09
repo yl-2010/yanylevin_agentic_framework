@@ -154,11 +154,12 @@ export function formatTeamsOriginBlock(origin, opts = {}) {
       mentionPageThemeLine(origin, { jypeTeamsChatId: JYPE_TEAMS_CHAT_ID }),
       replyReaderLine(opts.guestCaller, "Teams", chat),
       POSTED_TEXT_LINE,
+      "If you message someone else during this turn, put the exact text that went out in this reply. A sent note with the body left out is not the reply.",
       "Do the work before you answer. If they named a OneNote page or section, open it with school-onenote.js (personal-onenote skill) and answer from that page. If they asked you to change a page you already made, edit that page. Do not say you cannot open OneNote, and do not ask them to paste the page. Do not write a draft labeled as the Teams message. The reply is the answer.",
       "Keep the reply that lands in this chat short. A few sentences, or a short list. Write at length only when they asked for a lot of text, such as an essay, a full explanation, or a drafted message. A study guide or plan still goes on a page. This chat gets the URL and one line.",
-      `Markdown is fine. Use a list, bold on the key fact, or a short heading when several points would otherwise sit in one paragraph. The server converts it to Teams HTML. Teams does not render KaTeX. Write equations in plain words, not $$. No HTML tags, no @agent. Do not add ${footerPhrase}. The server appends that footer on Teams.`,
-      "The server delivers your final bubble to that same Teams chat. Do not also school-teams send that same final text.",
-      "On a long job, call send_chat_message with one short line of what you are about to do before you start the work. A new page, a study guide, or a big write counts. @agent and @agentg both do this. That message is posted to this Teams chat immediately. Send another only when this chat should hear something new. Quick answers stay one message, so skip send_chat_message. Do not also send_chat_message the final text."
+      `Markdown is fine. Use a list, bold on the key fact, or a short heading when several points would otherwise sit in one paragraph. school-teams.js converts it to Teams HTML. Teams does not render KaTeX. Write equations in plain words, not $$. No HTML tags, no @agent. Do not add ${footerPhrase}. The send command appends that footer.`,
+      "Read .cursor/skills/personal-agent/SKILL.md, Teams @agent, and send the reply that belongs in this chat before you finish. The website bubble is not that Teams message.",
+      "On a long job, send one short line in that Teams chat before you start the work. A new page, a study guide, or a big write counts. @agent and @agentg both do this. send_chat_message does not reach Teams. Send another only when the chat should hear something new. Do not put the final reply only in send_chat_message."
     );
   } else {
     if (chatId) {

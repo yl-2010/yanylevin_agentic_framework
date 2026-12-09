@@ -1,7 +1,6 @@
 /**
- * Chats that have an @agent orchestrator. A shell send from the agent
- * worker into one of those chats is refused. The in-process server post
- * passes serverPost and still goes through.
+ * Chats that have an @agent orchestrator. The agent sends the reply
+ * itself. This list is no longer a block.
  */
 
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -18,9 +17,6 @@ export const CALLING_THREAD_PATH = join(
 );
 
 export const AGENT_WORKER_ENV = "YAN_AGENT_WORKER";
-
-export const CALLING_THREAD_REFUSAL =
-  "That chat is the thread that called @agent. The server posts your reply there. Do not send into that chat yourself.";
 
 export function markAgentWorkerProcess() {
   process.env[AGENT_WORKER_ENV] = "1";
@@ -134,16 +130,11 @@ export function matchesCallingThread(keys, ids) {
 }
 
 /**
- * Worker shell sends into the calling chat are refused. serverPost is the
- * in-process path used by the orchestrator and a scheduled wake.
- * @param {{ serverPost?: boolean, ids?: unknown[], env?: NodeJS.ProcessEnv, keys?: Iterable<string>, path?: string }} opts
- * @returns {Promise<{ ok: false, neverLeft: true, error: string }|null>}
+ * The agent sends Teams and iMessage replies with the CLI. Do not block
+ * those. Kept so older call sites stay quiet.
+ * @param {{ serverPost?: boolean, ids?: unknown[], env?: NodeJS.ProcessEnv, keys?: Iterable<string>, path?: string }} [_opts]
+ * @returns {Promise<null>}
  */
-export async function refuseWorkerShellSend(opts = {}) {
-  if (opts.serverPost === true) return null;
-  const env = opts.env || process.env;
-  if (env[AGENT_WORKER_ENV] !== "1") return null;
-  const keys = opts.keys || (await loadCallingThreadKeys(opts.path));
-  if (!matchesCallingThread(keys, opts.ids || [])) return null;
-  return { ok: false, neverLeft: true, error: CALLING_THREAD_REFUSAL };
+export async function refuseWorkerShellSend(_opts = {}) {
+  return null;
 }

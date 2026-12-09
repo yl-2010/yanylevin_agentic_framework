@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   AGENT_WORKER_ENV,
-  CALLING_THREAD_REFUSAL,
   callingThreadKeys,
   loadCallingThreadKeys,
   matchesCallingThread,
@@ -15,7 +14,7 @@ import {
 } from "./calling-thread.js";
 
 describe("calling thread sends", () => {
-  it("refuses a worker shell send into the calling chat and allows every other chat", async () => {
+  it("lets a worker shell send into the calling chat", async () => {
     const dir = await mkdtemp(join(tmpdir(), "calling-thread-"));
     const path = join(dir, "calling-threads.json");
     const origin = {
@@ -31,14 +30,12 @@ describe("calling thread sends", () => {
     assert.equal(matchesCallingThread(keys, ["someone else"]), false);
 
     const env = { [AGENT_WORKER_ENV]: "1" };
-    const refused = await refuseWorkerShellSend({
+    const allowed = await refuseWorkerShellSend({
       env,
       path,
       ids: ["19:prasham@thread.v2"],
     });
-    assert.equal(refused?.ok, false);
-    assert.equal(refused?.neverLeft, true);
-    assert.equal(refused?.error, CALLING_THREAD_REFUSAL);
+    assert.equal(allowed, null);
 
     const other = await refuseWorkerShellSend({
       env,

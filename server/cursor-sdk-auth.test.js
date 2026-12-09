@@ -444,4 +444,43 @@ describe("evictLocalCursorExecutor", () => {
       stop();
     }
   });
+
+  it("evicts after a short lease ends inside the wait", async () => {
+    let n = 0;
+    const stop = onLocalCursorExecutorEvict(() => {
+      n += 1;
+    });
+    beginScheduledCursorWork();
+    setTimeout(() => endScheduledCursorWork(), 300);
+    try {
+      const out = await evictLocalCursorExecutor({
+        skipIfScheduledAtLeast: 1,
+        waitMs: 2000,
+      });
+      assert.equal(out.skipped, false);
+      assert.equal(n, 1);
+    } finally {
+      endScheduledCursorWork();
+      stop();
+    }
+  });
+
+  it("still skips when the lease outlasts the wait", async () => {
+    let n = 0;
+    const stop = onLocalCursorExecutorEvict(() => {
+      n += 1;
+    });
+    beginScheduledCursorWork();
+    try {
+      const out = await evictLocalCursorExecutor({
+        skipIfScheduledAtLeast: 1,
+        waitMs: 400,
+      });
+      assert.equal(out.skipped, true);
+      assert.equal(n, 0);
+    } finally {
+      endScheduledCursorWork();
+      stop();
+    }
+  });
 });

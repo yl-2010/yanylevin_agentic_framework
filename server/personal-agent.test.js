@@ -75,6 +75,8 @@ import {
   nextOutboundAction,
   outboundResumePrompt,
   shouldSkipDuplicateChannelSend,
+  shouldRemindChannelSend,
+  channelSendReminder,
   sessionToolNames,
   composeTurnPrompt,
   applyStoredWorkerChannel,
@@ -917,9 +919,9 @@ describe("Personal Agent skill files", () => {
     assert.match(schoolTeams, /They can still have you post in JYPE Teams/);
     assert.match(schoolTeams, /@agent/);
     assert.match(schoolTeams, /What gets sent/);
-    assert.match(schoolTeams, /no second copy written for Yan/);
-    assert.match(schoolTeams, /before they start/);
-    assert.match(schoolTeams, /posted to this Teams chat immediately/);
+    assert.match(schoolTeams, /Send the reply in this Teams chat before the turn ends/);
+    assert.match(schoolTeams, /before you start/);
+    assert.match(schoolTeams, /send_chat_message` stays on the website/);
     assert.match(schoolTeams, /class channel/);
     assert.match(schoolTeams, /Anyone can call/);
     assert.match(schoolTeams, /except the Class of 2028/);
@@ -977,9 +979,9 @@ describe("Personal Agent skill files", () => {
     assert.match(imessage, /Apple Contacts/);
     assert.match(imessage, /From Name on iMessage/);
     assert.match(imessage, /What gets sent/);
-    assert.match(imessage, /no second copy written for Yan/);
-    assert.match(imessage, /before they start/);
-    assert.match(imessage, /posted to this iMessage chat immediately/);
+    assert.match(imessage, /Send the reply in this iMessage before the turn ends/);
+    assert.match(imessage, /before you start/);
+    assert.match(imessage, /send_chat_message` stays on the website/);
     assert.match(imessage, /never put it in Personal Agent app or website bubbles/);
     assert.match(imessage, /They can still have you post in JYPE Teams/);
     assert.match(imessage, /\/\/ Sent by Yan's Personal Agent/);
@@ -1014,7 +1016,7 @@ describe("Personal Agent skill files", () => {
     assert.match(agent, /git push origin main/);
     assert.match(agent, /send_chat_message/);
     assert.match(agent, /Send more intermediate bubbles/);
-    assert.match(agent, /posted to the same chat, before you start/);
+    assert.match(agent, /send one short line in that chat before you start/);
     assert.match(agent, /@agent` \/ `@agentg`/);
     assert.doesNotMatch(agent, /once, first/);
     assert.doesNotMatch(agent, /One status bubble is enough/);
@@ -2315,6 +2317,47 @@ describe("channel progress replies", () => {
       false
     );
     assert.equal(shouldSkipDuplicateChannelSend("", "Done"), false);
+  });
+
+  it("reminds a Teams or iMessage turn that never sent, and skips the rest", () => {
+    assert.equal(
+      shouldRemindChannelSend({ role: "subagent", channel: "teams" }),
+      true
+    );
+    assert.equal(
+      shouldRemindChannelSend({ role: "subagent", channel: "imessage" }),
+      true
+    );
+    assert.equal(
+      shouldRemindChannelSend({ role: "orchestrator", channel: "teams" }),
+      false
+    );
+    assert.equal(
+      shouldRemindChannelSend({ role: "subagent", channel: "teams", sent: true }),
+      false
+    );
+    assert.equal(
+      shouldRemindChannelSend({ role: "subagent", channel: "teams", quiet: true }),
+      false
+    );
+    assert.equal(
+      shouldRemindChannelSend({ role: "subagent", channel: "teams", nudge: true }),
+      false
+    );
+    assert.equal(
+      shouldRemindChannelSend({ role: "subagent", channel: "whatsapp" }),
+      false
+    );
+    const note = channelSendReminder(
+      "teams",
+      "Sean Phillips checks out.",
+      { chatId: "19:prasham" }
+    );
+    assert.match(note, /nothing was sent to Teams/);
+    assert.match(note, /personal-agent\/SKILL\.md, Teams @agent/);
+    assert.match(note, /19:prasham/);
+    assert.match(note, /Sean Phillips checks out/);
+    assert.match(note, /If it does not, stop/);
   });
 
   it("keeps the turn going when the chat send is rejected", () => {

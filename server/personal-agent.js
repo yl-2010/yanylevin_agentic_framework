@@ -151,7 +151,8 @@ import {
   readOrchestrator,
   writeOrchestrator,
 } from "./agent-orchestrators.js";
-import { registerCallingThread } from "./calling-thread.js";
+import { callingThreadKeys, registerCallingThread } from "./calling-thread.js";
+import { channelHadSend } from "./channel-send-log.js";
 import {
   AUTO_MODEL_SELECTION,
   INTERACTIVE_FALLBACK_DELAYS_MS,
@@ -199,6 +200,8 @@ const PA_ERROR_REPLY =
  *   imessageDeliverFinal?: boolean,
  *   teamsDeliverFinal?: boolean,
  *   whatsappDeliverFinal?: boolean,
+ *   channelNudge?: boolean,
+ *   channelWatchSince?: number,
  *   mailFrom?: string,
  * }} TurnOpts
  */
@@ -725,8 +728,8 @@ const OWED_CHANNEL_LATER = {
 };
 
 const OWED_CHANNEL_DELIVER = {
-  teams: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that Teams chat. ${POSTED_TEXT_LINE} Markdown is fine. The server delivers that bubble to Teams. Do not also school-teams send that same final text. On a long job, send_chat_message still posts to that Teams chat.`,
-  imessage: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that iMessage. ${POSTED_TEXT_LINE} Plain words, no markdown. The server delivers that bubble to iMessage. Do not also sendIMessage that same final text. On a long job, send_chat_message still posts to that iMessage chat.`,
+  teams: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that Teams chat. ${POSTED_TEXT_LINE} Markdown is fine. Send it in that Teams chat before you finish. The personal-agent skill, Teams @agent, is the rule. send_chat_message stays on the website.`,
+  imessage: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that iMessage. ${POSTED_TEXT_LINE} Plain words, no markdown. Send it in that iMessage before you finish. The personal-agent skill, iMessage @agent, is the rule. send_chat_message stays on the website.`,
   whatsapp: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that WhatsApp chat. ${POSTED_TEXT_LINE} Plain words, no markdown. The server delivers that bubble. Do not also send it yourself.`,
 };
 
@@ -2787,7 +2790,7 @@ function sendChatMessageTool(sid, session) {
   return {
     send_chat_message: {
       description:
-        "Send a user-visible chat bubble immediately without ending the turn. On an iMessage or Teams @agent or @agentg first turn, this also posts that text to the same chat right away. Before a long job (a new page, a study guide, a big write), send one short line of what you are about to do, then start the work. Send another only when that chat should hear something new. Do not send still working with no news. The server still sends your final reply when the work is done, so do not put that same final text here. On a normal app chat this stays in the app and website only. Do not call this for a short answer.",
+        "Send a user-visible chat bubble on the website and in the app immediately, without ending the turn. This does not reach Teams or iMessage. Before a long job (a new page, a study guide, a big write), send one short line of what you are about to do, then start the work. Send another only when the website should hear something new. Do not send still working with no news. A Teams or iMessage reply is a real send from the personal-agent skill, not this tool. Do not call this for a short answer.",
       inputSchema: {
         type: "object",
         properties: {
@@ -2816,6 +2819,11 @@ function sendChatMessageTool(sid, session) {
           sessionId: sid,
           status: "running",
         });
+        const owed = String(session.channelReplyOwed || "");
+        if (owed === "teams" || owed === "imessage") {
+          const where = owed === "teams" ? "Teams" : "iMessage";
+          return `saved on the website. It was not sent to ${where}. Read the personal-agent skill and send it there if this chat should see it.`;
+        }
         if (!session.channelProgress || !content) return "delivered";
         const sent = await deliverChannelProgress(session, content);
         return channelSendToolResult(sent);
@@ -3301,8 +3309,134 @@ async function continueAgentSend(session, sid, text, model) {
 }
 
 /**
- * Send the final bubble. If Messages or Teams rejects it, drop a bad chat id
- * and keep the same agent working until a send lands.
+ * A Teams or iMessage turn ended without a real send. One follow-up asks
+ * the agent to read the skill and send if the reply belongs in that chat.
+ * @param {{
+ *   role?: string,
+ *   channel?: string,
+ *   nudge?: boolean,
+ *   sent?: boolean,
+ *   quiet?: boolean,
+ *   error?: boolean,
+ * }} state
+ */
+export function shouldRemindChannelSend(state) {
+  if (!state) return false;
+  if (state.role === "orchestrator") return false;
+  if (state.channel !== "teams" && state.channel !== "imessage") return false;
+  if (state.nudge || state.sent || state.quiet || state.error) return false;
+  return true;
+}
+
+/**
+ * @param {'teams'|'imessage'} channel
+ * @param {string} content
+ * @param {object|null|undefined} origin
+ */
+export function channelSendReminder(channel, content, origin) {
+  const where = channel === "teams" ? "Teams" : "iMessage";
+  const section = channel === "teams" ? "Teams @agent" : "iMessage @agent";
+  const target =
+    channel === "teams"
+      ? String(origin?.chatId || origin?.to || origin?.chat || "").trim()
+      : String(origin?.to || origin?.chat || origin?.handle || "").trim();
+  return [
+    `You finished this turn and nothing was sent to ${where}.`,
+    `Read .cursor/skills/personal-agent/SKILL.md, ${section}. If this reply belongs in that chat, send it now. If it does not, stop.`,
+    "Do not send a second copy of a message that already landed.",
+    target ? `The ${where} target on this turn is ${target}.` : "",
+    "",
+    "The reply you wrote:",
+    String(content || "").trim(),
+  ].join("\n");
+}
+
+/**
+ * @param {Session} session
+ * @param {string} content
+ * @param {TurnOpts} opts
+ * @param {ModelSelection} model
+ * @param {'teams'|'imessage'} channel
+ */
+function queueChannelReminder(session, content, opts, model, channel) {
+  if (!Array.isArray(session.turnQueue)) session.turnQueue = [];
+  if (session.turnQueue.some((turn) => turn && turn.channelNudge)) return;
+  const origin = originForChannel(session, channel);
+  const reminder = channelSendReminder(channel, content, origin);
+  session.turnQueue.unshift({
+    prompt: reminder,
+    images: [],
+    model: opts?.model || model,
+    normalized: opts?.normalized || session.email,
+    nowContext: opts?.nowContext || null,
+    attachmentCount: 0,
+    sessionAttachmentCount: 0,
+    bubble:
+      channel === "teams"
+        ? "You finished without a Teams send. Check the skill and send the reply if it belongs in that chat."
+        : "You finished without an iMessage send. Check the skill and send the reply if it belongs in that chat.",
+    files: [],
+    channelNudge: true,
+    teamsDeliverFinal: channel === "teams",
+    imessageDeliverFinal: channel === "imessage",
+    whatsappDeliverFinal: false,
+    channelWatchSince: Date.now(),
+  });
+}
+
+/**
+ * @param {Session} session
+ * @param {string} sid
+ * @param {string} content
+ * @param {TurnOpts} opts
+ * @param {ModelSelection} model
+ * @param {'teams'|'imessage'} channel
+ */
+async function remindChannelSend(session, sid, content, opts, model, channel) {
+  const origin = originForChannel(session, channel);
+  const sinceMs = Number(opts?.channelWatchSince) || 0;
+  let sent = false;
+  try {
+    sent = await channelHadSend({
+      kind: channel,
+      ids: callingThreadKeys(origin),
+      sinceMs,
+    });
+  } catch (err) {
+    console.error("[personal-agent] channel send check", err);
+  }
+  const remind = shouldRemindChannelSend({
+    role: session?.role,
+    channel,
+    nudge: opts?.channelNudge === true,
+    sent,
+    quiet: isQuietScheduledReply(content),
+    error: String(content || "").includes(PA_ERROR_REPLY),
+  });
+  if (!remind) return content;
+  if (session.interrupting || !session.agent) {
+    queueChannelReminder(session, content, opts, model, channel);
+    return content;
+  }
+  const next = await continueAgentSend(
+    session,
+    sid,
+    channelSendReminder(channel, content, origin),
+    model
+  );
+  if (session.interrupting) return content;
+  const parsed = parseAgentReply(next);
+  const resumed = stripAgentSentFooter(parsed.content || "").trim();
+  if (resumed && shouldAppendEndOfTurn(session.messages, resumed, parsed.widgets)) {
+    session.messages.push(stampMessage("assistant", resumed, parsed.widgets));
+    await persistSessionHistory(sid, session);
+  }
+  return resumed || content;
+}
+
+/**
+ * WhatsApp still posts the final bubble. Teams and iMessage do not.
+ * Those chats get a reminder when the turn ends with no send.
  * @param {Session} session
  * @param {string} sid
  * @param {string} content
@@ -3312,6 +3446,9 @@ async function continueAgentSend(session, sid, text, model) {
 async function settleOutboundSend(session, sid, content, opts, model) {
   const channel = channelProgressKind(opts);
   if (!channel || session?.role === "orchestrator") return content;
+  if (channel === "teams" || channel === "imessage") {
+    return remindChannelSend(session, sid, content, opts, model, channel);
+  }
   let guidDropped = false;
   let resumes = 0;
   for (let guard = 0; guard < 8; guard++) {
@@ -5399,7 +5536,9 @@ async function executeAgentTurn(sid, session, opts) {
   const usageStartedAt = new Date().toISOString();
   const turnId = mintNavigateId();
   session.activeTurnId = turnId;
-  session.channelProgress = channelProgressKind(opts);
+  const progress = channelProgressKind(opts);
+  session.channelProgress = progress === "whatsapp" ? "whatsapp" : "";
+  if (!opts.channelWatchSince) opts.channelWatchSince = Date.now();
   session.lastChannelProgressText = "";
 
   /** @type {ReturnType<typeof composeTurnPrompt>["sent"]|null} */
@@ -5433,7 +5572,10 @@ async function executeAgentTurn(sid, session, opts) {
           // chat's handle leaves that executor up while any other chat still
           // holds it, so an auth failure repeats. Drop every handle first
           // unless a scheduled job is using the executor.
-          await evictLocalCursorExecutor({ skipIfScheduledAtLeast: 1 });
+          await evictLocalCursorExecutor({
+            skipIfScheduledAtLeast: 1,
+            waitMs: 25_000,
+          });
           await replaceSessionAgent(session, nextModel);
         } else if (!session.agent) {
           await ensureCursorAgent(session, nextModel);
@@ -5689,10 +5831,12 @@ async function executeAgentTurn(sid, session, opts) {
           }
         : null,
     };
-    gitAddCommitPush({
-      paths: [`home/${normalized}`],
-      message: `home: agent update for ${normalized}`,
-    }).catch((err) => console.error("[personal-agent] git publish", err));
+    if (isHomeUser(normalized)) {
+      gitAddCommitPush({
+        paths: [`home/${normalized}`],
+        message: `home: agent update for ${normalized}`,
+      }).catch((err) => console.error("[personal-agent] git publish", err));
+    }
 
     if (finishedStatus === "idle") {
       enqueueBrainExtraction({
@@ -5933,10 +6077,12 @@ export async function messageAgent(
   const isOwner = normalized === "you@example.com";
 
   let nowContext = null;
-  try {
-    nowContext = await resolveNowScheduleContext(normalized);
-  } catch (err) {
-    console.error("[personal-agent] nowContext", err);
+  if (isHomeUser(normalized)) {
+    try {
+      nowContext = await resolveNowScheduleContext(normalized);
+    } catch (err) {
+      console.error("[personal-agent] nowContext", err);
+    }
   }
 
   const apiKey = requireKey();
@@ -6727,10 +6873,12 @@ async function scheduledTurnPrompt(session, record, kickoff) {
   const email = record?.email || session.email;
   const workspace = record?.workspace || sessionWorkspace(session);
   let nowContext = null;
-  try {
-    nowContext = await resolveNowScheduleContext(email);
-  } catch (err) {
-    console.error("[future-agents] nowContext", err);
+  if (isHomeUser(email)) {
+    try {
+      nowContext = await resolveNowScheduleContext(email);
+    } catch (err) {
+      console.error("[future-agents] nowContext", err);
+    }
   }
   const model = scheduledAgentModelSpec(record);
   /** @type {string[]} */

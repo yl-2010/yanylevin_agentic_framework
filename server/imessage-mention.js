@@ -16,7 +16,7 @@ export function textHasAgentSentFooter(raw) {
 
 /** What the people in the chat receive. Same on every channel. */
 export const POSTED_TEXT_LINE =
-  "Everything you write is posted, word for word, including any send_chat_message line. It is not a note to Yan, and not a report of what you checked or decided. Who they are to Yan, and what you chose to share, stay out of it. Start with the answer.";
+  "The message you send is what that chat reads, word for word. It is not a note to Yan, and not a report of what you checked or decided. Who they are to Yan, and what you chose to share, stay out of it. Start with the answer.";
 
 /**
  * Who reads the reply. Goes in the last section before the user message.
@@ -387,9 +387,9 @@ export function formatIMessageOriginBlock(origin, opts = {}) {
       replyReaderLine(opts.guestCaller, "iMessage", chat),
       POSTED_TEXT_LINE,
       "Keep the reply that lands in this chat short. A few sentences, or a short list. Answer and stop. Write at length only when they asked for a lot of text, such as an essay, a full explanation, or a drafted message. A study guide or plan still goes on a page. This chat gets the URL and one line.",
-      `Newlines work. When there is more than one point, put each on its own line with • or a dash. iMessage does not render markdown, so no bold or italic, and it does not render KaTeX. Write equations in plain words, not $$. No HTML tags, no @agent. Do not add ${footerPhrase}. The server appends that footer on the iMessage only.`,
-      "The server delivers your final bubble to that same iMessage chat. Do not also sendIMessage that same final text.",
-      "On a long job, call send_chat_message with one short plain line of what you are about to do before you start the work. A new page, a study guide, or a big write counts. @agent and @agentg both do this. That message is posted to this iMessage chat immediately. Send another only when this chat should hear something new. Quick answers stay one message, so skip send_chat_message. Do not also send_chat_message the final text."
+      `Newlines work. When there is more than one point, put each on its own line with • or a dash. iMessage does not render markdown, so no bold or italic, and it does not render KaTeX. Write equations in plain words, not $$. No HTML tags, no @agent. Do not add ${footerPhrase}. The send command appends that footer on the iMessage only.`,
+      "Read .cursor/skills/personal-agent/SKILL.md, iMessage @agent, and send the reply that belongs in this chat before you finish. The website bubble is not that iMessage.",
+      "On a long job, send one short plain line in that iMessage before you start the work. A new page, a study guide, or a big write counts. @agent and @agentg both do this. send_chat_message does not reach iMessage. Send another only when the chat should hear something new. Do not put the final reply only in send_chat_message."
     );
   } else {
     if (to) lines.push(`- iMessage target if they ask you to text there: ${to}`);

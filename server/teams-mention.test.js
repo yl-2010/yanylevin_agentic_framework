@@ -81,7 +81,9 @@ describe("teams-mention trigger", () => {
     assert.match(block, /Markdown is fine/);
     assert.match(block, /Teams HTML/);
     assert.match(block, /Do not add \/\/ Sent by Yan's Personal Agent/);
-    assert.match(block, /Do not also school-teams send/);
+    assert.match(block, /send the reply that belongs in this chat/);
+    assert.match(block, /personal-agent\/SKILL\.md, Teams @agent/);
+    assert.doesNotMatch(block, /Do not also school-teams send/);
     assert.match(block, /yanylevin\.com link/);
     assert.match(block, /specifically ask for the file to go through Teams/);
     assert.doesNotMatch(block, /Yan directly says/);
@@ -92,12 +94,15 @@ describe("teams-mention trigger", () => {
     assert.doesNotMatch(block, /Apple Mail/);
     assert.doesNotMatch(block, /app and website keep/);
     assert.doesNotMatch(block, /normal Personal Agent chat/);
-    assert.match(block, /posted, word for word/);
+    assert.match(block, /word for word/);
     assert.match(block, /not a note to Yan/);
     assert.match(block, /Start with the answer/);
+    assert.match(block, /exact text that went out/);
+    assert.match(block, /body left out is not the reply/);
     assert.ok(block.lastIndexOf("Your reply") > block.indexOf("school-teams.js thread"));
     assert.match(block, /before you start the work/);
-    assert.match(block, /posted to this Teams chat immediately/);
+    assert.match(block, /send_chat_message does not reach Teams/);
+    assert.doesNotMatch(block, /posted to this Teams chat immediately/);
     assert.match(block, /@agent and @agentg both do this/);
     assert.match(block, /Do the work before you answer/);
     assert.doesNotMatch(block, /Recent thread, oldest first/);
@@ -125,7 +130,7 @@ describe("teams-mention trigger", () => {
     });
     assert.match(guest, /Called by Alex \(not Yan\) on Teams/);
     assert.match(guest, /None of it goes in the reply/);
-    assert.match(guest, /posted, word for word/);
+    assert.match(guest, /word for word/);
     assert.doesNotMatch(guest, /Called from Teams\. This Personal Agent chat is otherwise normal/);
     const grade = formatTeamsOriginBlock(
       normalizeTeamsOrigin({

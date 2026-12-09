@@ -19,6 +19,7 @@ import {
 } from "./imessage-mention.js";
 import { markdownToTeamsHtml } from "./teams-format.js";
 import { refuseWorkerShellSend } from "./calling-thread.js";
+import { recordChannelSend } from "./channel-send-log.js";
 import { applyDumpClock, givenName } from "./local-clock.js";
 import {
   GRAPH_BASE,
@@ -1851,6 +1852,10 @@ export async function sendTeamsMessage(opts = {}) {
       session,
       { method: "POST", body: buildSendChatBody(body) }
     );
+    await recordChannelSend({
+      kind: "teams",
+      ids: [resolved.channel.id, resolved.channel.name, channelNeedle, teamNeedle],
+    }).catch((err) => console.error("[channel-send] teams", err));
     return {
       ok: true,
       account: SCHOOL_EMAIL,
@@ -1886,6 +1891,10 @@ export async function sendTeamsMessage(opts = {}) {
     session,
     { method: "POST", body: buildSendChatBody(body) }
   );
+  await recordChannelSend({
+    kind: "teams",
+    ids: [resolved.match.id, resolved.match.name, chatNeedle],
+  }).catch((err) => console.error("[channel-send] teams", err));
   return {
     ok: true,
     account: SCHOOL_EMAIL,

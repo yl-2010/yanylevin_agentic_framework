@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { applyAgentSentFooter } from "./imessage-mention.js";
 import { refuseWorkerShellSend } from "./calling-thread.js";
+import { recordChannelSend } from "./channel-send-log.js";
 
 const execFileAsync = promisify(execFile);
 const ROOT = join(dirname(fileURLToPath(import.meta.url)));
@@ -475,6 +476,10 @@ export async function sendIMessage(opts = {}, deps = {}) {
     const how = String(stdout || "")
       .trim()
       .split(/\s+/)[0];
+    await recordChannelSend({
+      kind: "imessage",
+      ids: [handle, chatGuid, opts.to, opts.chat, opts.chatGuid],
+    }).catch((err) => console.error("[channel-send] imessage", err));
     return {
       ok: true,
       to: handle,

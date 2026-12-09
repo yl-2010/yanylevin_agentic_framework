@@ -946,19 +946,29 @@ async function evictLocalCursorExecutorUnlocked() {
  * stale gRPC client is actually torn down. Next create()+send() is a cache miss.
  *
  * Personal Agent retries pass skipIfScheduledAtLeast: 1 so a nightly job keeps
- * the shared executor. Nightly self-retries pass 2 so a sibling scheduled job
- * is not killed.
+ * the shared executor. They also pass waitMs so a short brain-extraction hold
+ * can finish before the retry sends into the stale client. Nightly self-retries
+ * pass 2 so a sibling scheduled job is not killed.
  *
- * @param {{ skipIfScheduledAtLeast?: number }} [opts]
+ * @param {{ skipIfScheduledAtLeast?: number, waitMs?: number }} [opts]
  * @returns {Promise<{ skipped: boolean, scheduled?: number }>}
  */
 export async function evictLocalCursorExecutor(opts = {}) {
   const min = Number(opts.skipIfScheduledAtLeast);
+  const waitMs = Number(opts.waitMs);
   if (Number.isFinite(min) && min > 0 && scheduledCursorWork >= min) {
-    console.warn(
-      `[cursor-sdk] skip executor evict; ${scheduledCursorWork} scheduled job(s) hold the lease`
-    );
-    return { skipped: true, scheduled: scheduledCursorWork };
+    if (Number.isFinite(waitMs) && waitMs > 0) {
+      const deadline = Date.now() + waitMs;
+      while (scheduledCursorWork >= min && Date.now() < deadline) {
+        await sleep(250);
+      }
+    }
+    if (scheduledCursorWork >= min) {
+      console.warn(
+        `[cursor-sdk] skip executor evict; ${scheduledCursorWork} scheduled job(s) hold the lease`
+      );
+      return { skipped: true, scheduled: scheduledCursorWork };
+    }
   }
   const run = evictChain.then(() => evictLocalCursorExecutorUnlocked());
   evictChain = run.catch(() => {});

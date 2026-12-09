@@ -246,7 +246,7 @@ export function formatScheduledSystemBlock(record, opts = {}) {
     lines.push(
       "",
       kickoff
-        ? `This run answers in Teams chat ${origin.chatId}. The server posts your final reply there, except a reply that is only (no update) or (no response), or that ends with that line. send_chat_message posts there too while you work. Do not call it on a quiet check. Do not send that same final text yourself.`
+        ? `This run answers in Teams chat ${origin.chatId}. Send a real update there yourself. Read the personal-agent skill, Teams @agent. A reply that is only (no update) or (no response), or that ends with that line, stays off Teams. Do not send on a quiet check.`
         : `The scheduled run was tied to Teams chat ${origin.chatId}. A later message typed in the app stays in the app unless this message asks you to post there.`
     );
   } else if (kind === "whatsapp" && (origin.to || origin.chatJid || origin.chatId)) {
@@ -264,7 +264,7 @@ export function formatScheduledSystemBlock(record, opts = {}) {
     lines.push(
       "",
       kickoff
-        ? `This run answers in the iMessage chat ${target}. The server posts your final reply there, except a reply that is only (no update) or (no response), or that ends with that line. send_chat_message posts there too while you work. Do not call it on a quiet check. Do not send that same final text yourself.`
+        ? `This run answers in the iMessage chat ${target}. Send a real update there yourself. Read the personal-agent skill, iMessage @agent. A reply that is only (no update) or (no response), or that ends with that line, stays off iMessage. Do not send on a quiet check.`
         : `The scheduled run was tied to iMessage chat ${target}. A later message typed in the app stays in the app unless this message asks you to text that chat.`
     );
   } else if (kickoff) {

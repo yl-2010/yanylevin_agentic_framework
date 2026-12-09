@@ -119,6 +119,7 @@ import {
 } from "./fitness-agent.js";
 import { attachStudyRoutes } from "./study.js";
 import { attachWriteRoutes } from "./notebooks/routes.js";
+import { attachTrackpadRelay } from "./trackpad-relay.js";
 import { readQuizAttempt, saveQuizAttempt } from "./quiz-attempts.js";
 import {
   attachChatDraftRoutes,
@@ -192,6 +193,7 @@ app.use(
 );
 /** 100mb: home attachments are JSON+base64 (~4/3 wire size); 64MB raw ≈ 86MB on the wire. */
 app.use(express.json({ limit: "100mb" }));
+attachTrackpadRelay(app);
 
 app.get("/health", async (_req, res) => {
   const lm = await probeLmStudio();

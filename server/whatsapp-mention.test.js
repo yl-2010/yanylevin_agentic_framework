@@ -86,7 +86,7 @@ describe("whatsapp mentions", () => {
         },
       }
     );
-    assert.match(jype, /posted, word for word/);
+    assert.match(jype, /word for word/);
     assert.match(jype, /Write to the people in Birthday/);
     assert.match(jype, /Called by Alex on WhatsApp, not Yan/);
     assert.match(jype, /alex-rivera/);

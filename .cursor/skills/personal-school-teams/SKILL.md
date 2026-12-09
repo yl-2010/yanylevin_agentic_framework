@@ -131,15 +131,15 @@ Do not post to a class channel as a send-to-person fallback.
 
 ### What gets sent
 
-Your final text is the Teams message. The server posts it, word for word, to the chat that called you. Every `send_chat_message` line on that turn is posted there too. Nothing is cut, and there is no second copy written for Yan.
+Send the reply in this Teams chat before the turn ends. The command is in the personal-agent skill, What gets sent on an @agent. `send_chat_message` stays on the website and in the app.
 
 - Write to the person who called you, or to the group. Not to Yan about them.
 - Do not open with who they are to Yan, how close they are, what you decided to share, or who else reads the chat. Decide that, then start with the answer.
 - No notes, plan, or reply heading above the answer.
 - Keep it short. A few sentences, or a short list. A study guide or plan goes on a page, and the message gets the URL and one line.
-- Markdown works. Use a list or a bold key fact when it scans faster than a paragraph. The server converts it to Teams HTML. No KaTeX, so write equations in plain words. No HTML tags, no `@agent`.
-- The server adds `// Sent by Yan's Personal Agent`. Do not write it, and do not also `school-teams.js send` the final text.
-- On a long job, `@agent` and `@agentg` call `send_chat_message` with one short line of what they are about to do before they start. That line is posted to this Teams chat immediately. Send another only when the chat should hear something new.
+- Markdown works. Use a list or a bold key fact when it scans faster than a paragraph. `school-teams.js send` converts it to Teams HTML. No KaTeX, so write equations in plain words. No HTML tags, no `@agent`.
+- The send command adds `// Sent by Yan's Personal Agent`. Do not write it.
+- On a long job, send one short line in this Teams chat before you start. Send another only when the chat should hear something new.
 
 Yan, 2026-10-31, after two classmates got the agent's closeness call as the first line of a reply.
 

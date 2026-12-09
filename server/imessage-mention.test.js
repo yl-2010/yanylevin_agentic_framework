@@ -214,10 +214,11 @@ describe("imessage-mention", () => {
     assert.match(block, /Do not add \/\/ Sent by Yan's Personal Agent/);
     assert.match(block, /Newlines work/);
     assert.match(block, /does not render markdown/);
-    assert.match(block, /server appends that footer on the iMessage only/);
-    assert.match(block, /server delivers your final bubble/);
+    assert.match(block, /send command appends that footer on the iMessage only/);
+    assert.match(block, /send the reply that belongs in this chat/);
+    assert.doesNotMatch(block, /server delivers your final bubble/);
     assert.doesNotMatch(block, /app and website keep/);
-    assert.match(block, /posted, word for word/);
+    assert.match(block, /word for word/);
     assert.match(block, /not a note to Yan/);
     assert.match(block, /Start with the answer/);
     assert.match(block, /full Personal Agent turn/);
@@ -227,7 +228,8 @@ describe("imessage-mention", () => {
     assert.doesNotMatch(block, /attachToReply/);
     assert.doesNotMatch(block, /native iMessage files/);
     assert.match(block, /before you start the work/);
-    assert.match(block, /posted to this iMessage chat immediately/);
+    assert.match(block, /send_chat_message does not reach iMessage/);
+    assert.doesNotMatch(block, /posted to this iMessage chat immediately/);
     assert.match(block, /@agent and @agentg both do this/);
     assert.match(block, /Keep the reply that lands in this chat short/);
     assert.match(block, /put each on its own line/);

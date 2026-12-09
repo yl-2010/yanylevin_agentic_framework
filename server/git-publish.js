@@ -34,6 +34,21 @@ export function repoGitPaths(paths) {
 }
 
 /**
+ * git add of a missing or ignored path is "nothing to publish", not a crash.
+ * @param {unknown} err
+ * @returns {string}
+ */
+export function gitAddMissReason(err) {
+  const stderr = `${err && typeof err === "object" && "stderr" in err ? err.stderr : ""} ${
+    err instanceof Error ? err.message : ""
+  }`;
+  if (/did not match any files|ignored by one of your \.gitignore/i.test(stderr)) {
+    return "no paths";
+  }
+  return "";
+}
+
+/**
  * @param {object} opts
  * @param {string[]} opts.paths repo-relative paths to stage
  * @param {string} opts.message commit message
@@ -45,7 +60,13 @@ export function gitAddCommitPush({ paths, message }) {
     if (!inside.length) {
       return { pushed: false, reason: "no paths" };
     }
-    await execFileAsync("git", ["add", "--", ...inside], { cwd: ROOT });
+    try {
+      await execFileAsync("git", ["add", "--", ...inside], { cwd: ROOT });
+    } catch (err) {
+      const miss = gitAddMissReason(err);
+      if (miss) return { pushed: false, reason: miss };
+      throw err;
+    }
     const { stdout: status } = await execFileAsync(
       "git",
       ["status", "--porcelain", "--", ...inside],
