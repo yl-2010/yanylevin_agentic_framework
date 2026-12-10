@@ -21,7 +21,7 @@ struct WatchVoiceReply: Identifiable, Equatable, Decodable {
 /// A card is published only after this watch has the RIFF file in Caches.
 @MainActor
 final class WatchVoiceDesk {
-    var onDesk: ((String?, [WatchVoiceReply]) -> Void)?
+    var onDesk: ((String?, String?, [WatchVoiceReply], Bool) -> Void)?
     var onUploadSettled: (() -> Void)?
     var onPlayback: ((String?) -> Void)?
 
@@ -30,6 +30,7 @@ final class WatchVoiceDesk {
     private var dismissed = Set<String>()
     private var pollTask: Task<Void, Never>?
     private var deskStatus: String?
+    private var deskAgents: String?
     private var latest: [WatchVoiceReply] = []
     private var localFiles: [String: URL] = [:]
     private var downloading = Set<String>()
@@ -181,6 +182,7 @@ final class WatchVoiceDesk {
             )
             guard active, !Task.isCancelled, self.token == token else { return }
             deskStatus = state.status
+            deskAgents = state.agents
             latest = (state.replies ?? []).filter { reply in
                 !reply.id.isEmpty && !dismissed.contains(reply.id)
             }
@@ -194,9 +196,15 @@ final class WatchVoiceDesk {
         }
     }
 
+    /// Hands the screen only replies whose wav is already in Caches.
+    /// `awaitingAudio` keeps the working orb up while a listed wav is still downloading.
     private func publish() {
         let ready = latest.filter { localFiles[$0.id] != nil }
-        onDesk?(deskStatus, ready)
+        let awaitingAudio = latest.contains { reply in
+            localFiles[reply.id] == nil
+                && !reply.audioUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        onDesk?(deskStatus, deskAgents, ready, awaitingAudio)
     }
 
     private func startDownload(_ reply: WatchVoiceReply) {
@@ -275,6 +283,7 @@ final class WatchVoiceDesk {
         downloading.removeAll()
         latest = []
         deskStatus = nil
+        deskAgents = nil
         for id in Array(localFiles.keys) {
             forget(id)
         }
@@ -345,6 +354,7 @@ private final class WatchPollHandle {
 
 private struct WatchPushState: Decodable {
     var status: String?
+    var agents: String?
     var replies: [WatchVoiceReply]?
 }
 

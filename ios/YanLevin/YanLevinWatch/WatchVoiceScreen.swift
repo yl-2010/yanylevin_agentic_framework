@@ -1,14 +1,22 @@
 import SwiftUI
+import WatchKit
 
 /// One page for the 41mm Series 8, 176 by 215 points.
 /// Push to talk matches the phone. Cards sit at the top.
 /// The orb clock and the state poll run only while this app is on screen and lit.
+/// With a reply card up, the crown is the watch's system volume. Otherwise it spins the orb.
 @MainActor
 final class WatchVoiceModel: ObservableObject {
     @Published private(set) var recording = false
     @Published private(set) var replies: [WatchVoiceReply] = []
     @Published private(set) var playingReplyID: String?
     @Published private(set) var agentRunning = false
+    /// A voice worker is still in a turn, or the reply wav is still being spoken on the Mac.
+    @Published private(set) var agentsRunning = false
+    /// A reply is on the desk and its wav is not in Caches yet.
+    @Published private(set) var awaitingAudio = false
+    /// Stay on the working orb until the reply card from this turn is on screen.
+    @Published private(set) var holdingForCard = false
     @Published private(set) var serverReached = false
     @Published private(set) var sending = false
     @Published private(set) var micEnabled = false
@@ -17,14 +25,23 @@ final class WatchVoiceModel: ObservableObject {
     private let desk = WatchVoiceDesk()
     private var uploadOutstanding = false
     private var followingScreen = false
+    /// Reply cards that have appeared. The card is the play control.
+    private var visibleReplyIDs = Set<String>()
 
     /// Same priority as the phone. Recording stays the wave even if the desk is busy.
+    /// Working stays through the wav on the Mac, the download, and until that card is on screen.
     var phase: VoiceOrbPhase {
         if recording { return .listening }
         if playingReplyID != nil { return .speaking }
-        if sending || agentRunning { return .working }
+        if voiceWorking { return .working }
         if !serverReached { return .connecting }
         return .idle
+    }
+
+    /// Rubik. Covers the worker, the wav download, and the card at the top.
+    /// Playback and the open mic still win.
+    private var voiceWorking: Bool {
+        sending || agentRunning || agentsRunning || awaitingAudio || holdingForCard
     }
 
     var orbLabel: String {
@@ -40,8 +57,8 @@ final class WatchVoiceModel: ObservableObject {
             guard let self, self.playingReplyID != nil else { return }
             self.playingReplyID = nil
         }
-        desk.onDesk = { [weak self] status, next in
-            self?.applyDesk(status: status, replies: next)
+        desk.onDesk = { [weak self] status, agents, next, waiting in
+            self?.applyDesk(status: status, agents: agents, replies: next, awaitingAudio: waiting)
         }
         desk.onUploadSettled = { [weak self] in
             self?.noteUploadSettled()
@@ -110,12 +127,26 @@ final class WatchVoiceModel: ObservableObject {
 
     func dismiss(_ id: String) {
         replies.removeAll { $0.id == id }
+        visibleReplyIDs.remove(id)
         if playingReplyID == id {
             playingReplyID = nil
             mic.stopPlayback()
             desk.stopPlayback()
         }
         desk.dismiss(id: id)
+        releaseHoldIfSettled()
+    }
+
+    /// The card joined or left the top of the screen. That card is the play control.
+    func noteReplyShown(_ id: String, shown: Bool) {
+        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if shown {
+            guard visibleReplyIDs.insert(trimmed).inserted else { return }
+        } else {
+            guard visibleReplyIDs.remove(trimmed) != nil else { return }
+        }
+        releaseHoldIfSettled()
     }
 
     private func applyAccount(token: String?, full: Bool, known: Bool) {
@@ -132,23 +163,55 @@ final class WatchVoiceModel: ObservableObject {
         }
     }
 
-    private func applyDesk(status: String?, replies next: [WatchVoiceReply]) {
+    /// `status` is the recording desk. `agents` stays busy for a voice worker
+    /// and while the Mac is still speaking the wav. `replies` are the cards
+    /// whose wav is already in Caches. `awaitingAudio` is a reply that is
+    /// listed and not downloaded yet.
+    private func applyDesk(
+        status: String?,
+        agents: String?,
+        replies next: [WatchVoiceReply],
+        awaitingAudio waiting: Bool
+    ) {
         if !serverReached { serverReached = true }
         let running = status == "busy"
+        let workers = agents == "busy"
         if agentRunning != running { agentRunning = running }
-        if !running && !uploadOutstanding && sending { sending = false }
-        guard next != replies else { return }
-        replies = next
-        if let playingReplyID, !next.contains(where: { $0.id == playingReplyID }) {
-            self.playingReplyID = nil
-            mic.stopPlayback()
-            desk.stopPlayback()
+        if agentsRunning != workers { agentsRunning = workers }
+        if awaitingAudio != waiting { awaitingAudio = waiting }
+        if (running || workers || sending || waiting) && !holdingForCard {
+            holdingForCard = true
         }
+        if !running && !workers && !uploadOutstanding && sending { sending = false }
+        let live = Set(next.map(\.id))
+        if visibleReplyIDs.contains(where: { !live.contains($0) }) {
+            visibleReplyIDs = visibleReplyIDs.intersection(live)
+        }
+        if next != replies {
+            replies = next
+            if let playingReplyID, !next.contains(where: { $0.id == playingReplyID }) {
+                self.playingReplyID = nil
+                mic.stopPlayback()
+                desk.stopPlayback()
+            }
+        }
+        releaseHoldIfSettled()
     }
 
     private func noteUploadSettled() {
         uploadOutstanding = false
-        if !agentRunning && sending { sending = false }
+        if !agentRunning && !agentsRunning && sending { sending = false }
+        releaseHoldIfSettled()
+    }
+
+    /// Drop the working orb once nothing is in a turn, nothing is downloading,
+    /// and every current card is on screen. No card at all means the turn had no reply.
+    private func releaseHoldIfSettled() {
+        guard holdingForCard else { return }
+        guard !sending, !agentRunning, !agentsRunning, !awaitingAudio else { return }
+        if replies.allSatisfy({ visibleReplyIDs.contains($0.id) }) {
+            holdingForCard = false
+        }
     }
 
     private func notePlayback(_ id: String?) {
@@ -171,6 +234,7 @@ struct WatchVoiceScreen: View {
     @State private var crown = OrbCrownSpin()
     @State private var crownActive = false
     @State private var crownValue = 0.0
+    @State private var volume = WatchVolumeCrown()
     @FocusState private var crownFocused: Bool
 
     private let orbPoints: CGFloat = 120
@@ -184,9 +248,38 @@ struct WatchVoiceScreen: View {
     private static let crownRateLimit = 80.0
 
     var body: some View {
+        let playVisible = !model.replies.isEmpty
+        crownHost(playVisible: playVisible)
+            .onAppear {
+                model.bindAccount()
+                WatchVoicePresence.shared.setSceneActive(scenePhase == .active)
+                WatchVoicePresence.shared.setDimmed(wristDown)
+                model.followScreen()
+                routeCrown(playVisible: playVisible)
+            }
+            .onChange(of: model.replies.isEmpty) { _, empty in
+                routeCrown(playVisible: !empty)
+            }
+            .onChange(of: scenePhase) { _, phase in
+                WatchVoicePresence.shared.setSceneActive(phase == .active)
+                if phase != .active { stopCrownSpin() }
+                if phase == .background {
+                    volume.setActive(false)
+                    model.backgrounded()
+                } else {
+                    routeCrown(playVisible: !model.replies.isEmpty)
+                }
+            }
+            .onChange(of: wristDown) { _, dimmed in
+                WatchVoicePresence.shared.setDimmed(dimmed)
+                if dimmed { stopCrownSpin() }
+            }
+    }
+
+    private var page: some View {
         let drawing = model.phase.drawing
         let hold = wristDown
-        ZStack {
+        return ZStack {
             VoiceOrbDrawing(
                 state: drawing.state,
                 companion: drawing.companion,
@@ -213,7 +306,8 @@ struct WatchVoiceScreen: View {
                                 reply: reply,
                                 canPlay: !model.recording,
                                 onPlay: { model.play(reply) },
-                                onDismiss: { model.dismiss(reply.id) }
+                                onDismiss: { model.dismiss(reply.id) },
+                                onLaidOut: { model.noteReplyShown(reply.id, shown: $0) }
                             )
                         }
                     }
@@ -225,52 +319,55 @@ struct WatchVoiceScreen: View {
         }
         .padding(.horizontal, 4)
         .padding(.top, 2)
-        .focusable()
-        .focused($crownFocused)
-        .defaultFocus($crownFocused, true)
-        .digitalCrownRotation(
-            $crownValue,
-            from: -Self.crownBound,
-            through: Self.crownBound,
-            sensitivity: .low,
-            isContinuous: true,
-            isHapticFeedbackEnabled: true,
-            onChange: { event in
-                noteCrown(event.velocity)
-            },
-            onIdle: {
-                crown.driving = false
-                crown.radiansPerSecond = 0
-                crownActive = false
-            }
-        )
-        .onAppear {
-            crownFocused = true
-            model.bindAccount()
-            WatchVoicePresence.shared.setSceneActive(scenePhase == .active)
-            WatchVoicePresence.shared.setDimmed(wristDown)
-            model.followScreen()
+    }
+
+    /// The crown spins the orb until a reply card is on screen. That card is the
+    /// play control. While one is up, the crown is handed to the watch volume.
+    @ViewBuilder
+    private func crownHost(playVisible: Bool) -> some View {
+        if playVisible {
+            page
+        } else {
+            page
+                .focusable()
+                .focused($crownFocused)
+                .defaultFocus($crownFocused, true)
+                .digitalCrownRotation(
+                    $crownValue,
+                    from: -Self.crownBound,
+                    through: Self.crownBound,
+                    sensitivity: .low,
+                    isContinuous: true,
+                    isHapticFeedbackEnabled: true,
+                    onChange: { event in
+                        noteCrown(event.velocity)
+                    },
+                    onIdle: {
+                        stopCrownSpin()
+                    }
+                )
         }
-        .onChange(of: scenePhase) { _, phase in
-            WatchVoicePresence.shared.setSceneActive(phase == .active)
-            if phase == .active { crownFocused = true }
-            if phase != .active {
-                crown.driving = false
-                crown.radiansPerSecond = 0
-                crownActive = false
-            }
-            if phase == .background {
-                model.backgrounded()
-            }
-        }
-        .onChange(of: wristDown) { _, dimmed in
-            WatchVoicePresence.shared.setDimmed(dimmed)
-            if dimmed {
-                crown.driving = false
-                crown.radiansPerSecond = 0
-                crownActive = false
+    }
+
+    /// A card on screen hands the crown to the system volume. Otherwise the orb keeps it.
+    /// Wrist-down stays in the foreground, so a raised wrist does not focus the volume again.
+    private func routeCrown(playVisible: Bool) {
+        let onScreen = scenePhase != .background
+        if playVisible && onScreen {
+            stopCrownSpin()
+            volume.setActive(true)
+        } else {
+            volume.setActive(false)
+            if !playVisible, scenePhase == .active {
+                crownFocused = true
             }
         }
+    }
+
+    private func stopCrownSpin() {
+        crown.driving = false
+        crown.radiansPerSecond = 0
+        crownActive = false
     }
 
     /// Positive velocity rolls the crown toward 12 o'clock.
@@ -284,12 +381,34 @@ struct WatchVoiceScreen: View {
     }
 }
 
+/// The watch's own system volume. Focusing it is what sends the crown there.
+/// There is no call that sets the level. Origin `.local` is this watch, not the phone.
+private final class WatchVolumeCrown {
+    private var control: WKInterfaceVolumeControl?
+    private var focused = false
+
+    func setActive(_ active: Bool) {
+        guard active != focused else { return }
+        if active {
+            let control = self.control ?? WKInterfaceVolumeControl(origin: .local)
+            self.control = control
+            control.focus()
+            focused = true
+        } else {
+            control?.resignFocus()
+            focused = false
+        }
+    }
+}
+
 /// Purple summary. Tap plays on this watch. Swipe up or sideways uses the phone's 72 and 180.
 private struct WatchReplyCard: View {
     let reply: WatchVoiceReply
     let canPlay: Bool
     let onPlay: () -> Void
     let onDismiss: () -> Void
+    /// True once the card, which is the play control, is in the stack. False once it leaves.
+    let onLaidOut: (Bool) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var drag = CGSize.zero
@@ -308,6 +427,8 @@ private struct WatchReplyCard: View {
                 in: RoundedRectangle(cornerRadius: 22, style: .continuous)
             )
             .offset(drag)
+            .onAppear { onLaidOut(true) }
+            .onDisappear { onLaidOut(false) }
             .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .highPriorityGesture(cardTouch)
             .accessibilityElement(children: .ignore)

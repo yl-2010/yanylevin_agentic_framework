@@ -43,10 +43,10 @@ final class VoiceSession: ObservableObject {
     @Published private(set) var recording = false
     @Published private(set) var replies: [VoiceReply] = []
     @Published private(set) var playingReplyID: String?
-    /// The recording desk is still inside handle. The watch reads that same server status.
+    /// The recording desk is still inside handle. The watch reads this status too.
     @Published private(set) var agentRunning = false
     /// A voice orchestrator, worker, or one of their subagents is still in a turn,
-    /// or the reply wav is still being spoken on the Mac.
+    /// or the reply wav is still being spoken on the Mac. The watch reads this too.
     @Published private(set) var agentsRunning = false
     /// A reply is on the desk and its wav is not in Caches yet.
     @Published private(set) var awaitingAudio = false

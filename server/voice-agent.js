@@ -419,7 +419,7 @@ export function createVoiceDesk(deps) {
 
   /**
    * Recording desk, a voice worker still in a turn, or a reply wav still
-   * being spoken. The watch does not read this. It keeps using `status`.
+   * being spoken. The phone and the watch both read this.
    * @param {string} email
    */
   function agentsBusy(email) {
@@ -437,7 +437,7 @@ export function createVoiceDesk(deps) {
   function publicState(email, desk) {
     return {
       ok: true,
-      // Recording desk only. The watch reads this and nothing else.
+      // Recording desk only. The phone and the watch also read `agents`.
       status: (busy.get(email) || 0) > 0 ? "busy" : "idle",
       agents: agentsBusy(email) ? "busy" : "idle",
       replies: (desk.replies || []).map((row) => ({
