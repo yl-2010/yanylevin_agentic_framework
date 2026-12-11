@@ -53,3 +53,21 @@ test("missing journal mentions attach to the person, not the house or the parent
   const again = linkMissingJournalMentions(data, [{ date: "2026-11-17", text }]);
   assert.equal(again.added, 0);
 });
+
+test("the word will is not a person", () => {
+  const data = snapshot();
+  data.nodes.push({
+    id: "people/will-parker",
+    type: "person",
+    label: "Will Parker",
+    degree: 0,
+    details: { aliases: ["Will"] },
+  });
+  const names = personMentionNames(data.nodes);
+  assert.equal(names.has("Will"), false);
+  linkMissingJournalMentions(data, [{
+    date: "2026-11-17",
+    text: "He will not go. Will Parker raced on Saturday.",
+  }]);
+  assert.equal(data.edges.some((edge) => edge.target === "people/will-parker"), false);
+});

@@ -10,6 +10,20 @@ import { pathToFileURL } from "node:url";
 import { BRAIN_ROOT } from "./brain-lib.js";
 import { YAN_BACKEND_DIR } from "./onedrive-projects.js";
 
+// A given name that is also an ordinary English word. Same set as
+// BARE_NAME_SKIP in scripts/brain-data/build-data.py.
+const BARE_NAME_SKIP = new Set([
+  "about", "after", "also", "been", "before", "being", "could", "from", "going",
+  "have", "into", "just", "might", "must", "only", "over", "shall", "should",
+  "than", "that", "their", "them", "then", "there", "they", "this", "were",
+  "what", "when", "where", "which", "will", "with", "would", "your",
+]);
+
+function mentionToken(name) {
+  const token = String(name || "").trim();
+  return token.length >= 3 && !/\d/.test(token) && !BARE_NAME_SKIP.has(token.toLowerCase());
+}
+
 const SNAPSHOT_PATH = join(YAN_BACKEND_DIR, "brain-site", "brain.json");
 const JOURNAL_DIR = join(BRAIN_ROOT, "journal");
 
@@ -22,13 +36,12 @@ export function personMentionNames(nodes) {
     const aliases = node.details?.aliases;
     if (Array.isArray(aliases)) {
       for (const alias of aliases) {
-        const name = String(alias).trim();
-        if (name.length >= 3 && !/\d/.test(name)) names.push(name);
+        if (mentionToken(alias)) names.push(String(alias).trim());
       }
     }
     if (label && !label.includes("'s")) {
       const first = label.split(/\s+/)[0];
-      if (first && first.length >= 3) names.push(first);
+      if (mentionToken(first)) names.push(first);
     }
     for (const name of names) {
       if (!owners.has(name)) owners.set(name, new Set());
