@@ -4407,6 +4407,24 @@
       .trim()
       .toLowerCase();
 
+  function contextFileNames(files) {
+    const names = [];
+    for (const f of Array.isArray(files) ? files : []) {
+      const name = String(f?.name || "").trim();
+      if (!name) continue;
+      names.push(String(f?.kind || "") === "folder" ? `${name}/` : name);
+      if (names.length >= 20) break;
+    }
+    return names.join("\n").slice(0, 800);
+  }
+
+  function attachObjectClip(ctx, src) {
+    const desc = String(src?.description || "").trim().slice(0, 800);
+    if (desc) ctx.description = desc;
+    const names = contextFileNames(src?.files);
+    if (names) ctx.fileNames = names;
+  }
+
   /** Page context for the Personal Agent (home / class / project / todo / date). */
   window.__homeUiContext = () => {
     const r = route || parseRoute();
@@ -4425,11 +4443,13 @@
       if (cls?.period) ctx.period = String(cls.period).toUpperCase();
       if (cls?.freePeriod) ctx.freePeriod = true;
       ctx.title = cls?.name || r.classId;
+      if (cls) attachObjectClip(ctx, cls);
     } else if (r.view === "project" && r.projectId) {
       const project = (tree?.projects || []).find((p) => p.id === r.projectId);
       ctx.projectId = r.projectId;
       if (project?.name) ctx.projectName = project.name;
       ctx.title = project?.name || r.projectId;
+      if (project) attachObjectClip(ctx, project);
     } else if (r.view === "todo" && r.itemId) {
       const t = findTodoById(r.itemId, {
         classId: r.classId,
@@ -4452,6 +4472,9 @@
         if (cls?.period) ctx.period = String(cls.period).toUpperCase();
       }
       ctx.title = t?.name || r.itemId;
+      if (t?.dueDate) ctx.dueDate = String(t.dueDate);
+      if (t?.dueTime) ctx.dueTime = String(t.dueTime);
+      if (t) attachObjectClip(ctx, t);
     } else if (r.view === "capsule" && r.itemId) {
       const t = findTodoById(r.itemId, {
         classId: r.classId,
@@ -4503,6 +4526,8 @@
         if (cls?.period) ctx.period = String(cls.period).toUpperCase();
       }
       ctx.title = d?.name || r.itemId;
+      if (d?.time) ctx.time = String(d.time);
+      if (d) attachObjectClip(ctx, d);
     } else if (r.view === "case" && r.caseId) {
       const c = findCaseById(r.caseId);
       const side = r.caseSide === "neg" ? "neg" : "aff";

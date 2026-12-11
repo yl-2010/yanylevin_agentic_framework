@@ -325,7 +325,9 @@ struct WritePanelSlot: View {
             }
         }
         let generation = sendFlightGeneration
-        let ui = AgentUiContext(client: "ios", view: "write", title: context.page?.title ?? "Write")
+        var ui = AgentUiContext(client: "ios", view: "write", title: context.page?.title ?? "Write")
+        let pageId = context.page?.id.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !pageId.isEmpty { ui.writePage = pageId }
         Task {
             let ok = await thread.deliverAgentSend(ticket, uiContext: ui, token: token)
             pendingSendFlights.removeAll { $0.generation == generation }

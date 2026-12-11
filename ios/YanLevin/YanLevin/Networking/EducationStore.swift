@@ -70,6 +70,12 @@ struct AgentUiContext: Encodable {
     var caseId: String? = nil
     var caseName: String? = nil
     var caseSide: String? = nil
+    var dueDate: String? = nil
+    var dueTime: String? = nil
+    var time: String? = nil
+    var description: String? = nil
+    var fileNames: String? = nil
+    var writePage: String? = nil
 }
 
 /// Shared across Education + Chat tabs: which education screen is open.
@@ -375,6 +381,20 @@ final class EducationFocusStore: ObservableObject {
         return []
     }
 
+    /// Description and file names already on the open class, project, todo, or date.
+    private static func screenFields(description: String?, files: [EducationContextFile]?) -> (body: String?, names: String?) {
+        let body = String((description ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(800))
+        var names: [String] = []
+        for file in files ?? [] {
+            let name = file.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if name.isEmpty { continue }
+            names.append(file.isFolder ? "\(name)/" : name)
+            if names.count >= 20 { break }
+        }
+        let joined = String(names.joined(separator: "\n").prefix(800))
+        return (body.isEmpty ? nil : body, joined.isEmpty ? nil : joined)
+    }
+
     /// Same shape as web `__homeUiContext` for `/api/home/agent/message`.
     func agentUiContext(tree: EducationTreeResponse?) -> AgentUiContext {
         var ctx: AgentUiContext
@@ -397,6 +417,9 @@ final class EducationFocusStore: ObservableObject {
                 period: live.period?.uppercased(),
                 freePeriod: live.isFreePeriod == true ? true : nil
             )
+            let clip = Self.screenFields(description: live.descriptionText, files: live.files)
+            ctx.description = clip.body
+            ctx.fileNames = clip.names
 
         case .projectDetail(let project):
             let live = tree?.projects?.first(where: { $0.id == project.id }) ?? project
@@ -407,6 +430,9 @@ final class EducationFocusStore: ObservableObject {
                 projectId: live.id,
                 projectName: live.name ?? live.displayName
             )
+            let clip = Self.screenFields(description: live.descriptionText, files: live.files)
+            ctx.description = clip.body
+            ctx.fileNames = clip.names
 
         case .todoDetail(let todo):
             let live = EducationTodoHelpers.flattenTodos(from: tree).first(where: { $0.id == todo.id }) ?? todo
@@ -429,6 +455,11 @@ final class EducationFocusStore: ObservableObject {
                 ctx.className = cls?.name ?? cls?.contextDisplayName
                 ctx.period = cls?.period?.uppercased()
             }
+            ctx.dueDate = live.dueDateValue
+            ctx.dueTime = live.dueTimeValue
+            let clip = Self.screenFields(description: live.detail, files: live.files)
+            ctx.description = clip.body
+            ctx.fileNames = clip.names
 
         case .capsuleDetail(let todo, let capsule):
             let live = EducationTodoHelpers.flattenTodos(from: tree).first(where: { $0.id == todo.id }) ?? todo
@@ -471,6 +502,11 @@ final class EducationFocusStore: ObservableObject {
                 dateName: live.name ?? live.displayName,
                 date: live.date
             )
+            let clock = (live.time ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !clock.isEmpty { ctx.time = clock }
+            let clip = Self.screenFields(description: live.detail, files: live.files)
+            ctx.description = clip.body
+            ctx.fileNames = clip.names
             if let projectId = live.projectId, !projectId.isEmpty {
                 ctx.projectId = projectId
                 let project = tree?.projects?.first(where: { $0.id == projectId })

@@ -4149,6 +4149,24 @@ export function normalizeUiContext(raw) {
   str("cardType", 40);
   str("cardSummary", 2500);
   str("cardFacts", 2000);
+  str("caseId", 200);
+  str("caseName", 200);
+  str("caseSide", 8);
+  str("dueDate", 32);
+  str("dueTime", 16);
+  str("time", 16);
+  str("description", 800);
+  str("fileNames", 800);
+  str("writePage", 80);
+  str("mapLat", 24);
+  str("mapLng", 24);
+  str("mapZoom", 16);
+  str("mapWest", 24);
+  str("mapSouth", 24);
+  str("mapEast", 24);
+  str("mapNorth", 24);
+  str("mapPlaces", 800);
+  str("mapGlobe", 8);
   if (typeof src.cardExpanded === "boolean") out.cardExpanded = src.cardExpanded;
   if (typeof src.done === "boolean") out.done = src.done;
   if (typeof src.freePeriod === "boolean") out.freePeriod = src.freePeriod;
@@ -4173,6 +4191,113 @@ export function formatLiveContextBlock(nowContext, uiContext, appendix = "") {
 }
 
 const LIVE_CONTEXT_HEADER = "Live context (authoritative for this turn — use fully):";
+
+/**
+ * Due, description, and file names already on a class, project, todo, or date.
+ * @param {string[]} lines
+ * @param {Record<string, unknown>} ui
+ */
+function appendObjectClip(lines, ui) {
+  const dueDate = String(ui.dueDate || "").trim();
+  const dueTime = String(ui.dueTime || "").trim();
+  if (dueDate || dueTime) {
+    lines.push(`- Due: ${[dueDate, dueTime].filter(Boolean).join(" ")}`);
+  }
+  const desc = String(ui.description || "").trim();
+  if (desc) {
+    lines.push("- On screen:");
+    lines.push(desc);
+  }
+  const files = String(ui.fileNames || "").trim();
+  if (files) {
+    lines.push("- Files:");
+    lines.push(files);
+  }
+}
+
+/**
+ * Bucket the camera so a small pan does not rewrite the screen block.
+ * @param {number} lat
+ * @param {number} lng
+ * @param {number} zoom
+ */
+function quantizeMapCamera(lat, lng, zoom) {
+  const z = Math.round(zoom * 10) / 10;
+  const step = z < 6 ? 1 : z < 10 ? 0.1 : 0.01;
+  const place = (n) => {
+    const q = Math.round(n / step) * step;
+    if (step >= 1) return String(q);
+    if (step >= 0.1) return q.toFixed(1);
+    return q.toFixed(2);
+  };
+  return { lat: place(lat), lng: place(lng), zoom: z.toFixed(1) };
+}
+
+/**
+ * @param {Record<string, unknown>} ui
+ * @returns {{ id: string, name: string }[]}
+ */
+function parseMapPlaces(ui) {
+  return String(ui.mapPlaces || "")
+    .split("\n")
+    .map((line) => {
+      const tab = line.indexOf("\t");
+      if (tab < 0) return null;
+      const id = line.slice(0, tab).trim();
+      const name = line.slice(tab + 1).trim();
+      if (!id || !name) return null;
+      return { id, name };
+    })
+    .filter((row) => row)
+    .slice(0, 8);
+}
+
+/**
+ * @param {Record<string, unknown>} ui
+ * @param {number} zoom
+ */
+function mapViewIsGlobe(ui, zoom) {
+  if (String(ui.mapGlobe || "") === "yes" || zoom < 2) return true;
+  const west = Number(ui.mapWest);
+  const east = Number(ui.mapEast);
+  const south = Number(ui.mapSouth);
+  const north = Number(ui.mapNorth);
+  if (![west, east, south, north].every((n) => Number.isFinite(n))) return false;
+  const lngSpan = east >= west ? east - west : east - west + 360;
+  return lngSpan > 300 || Math.abs(north - south) > 150;
+}
+
+/**
+ * Camera and selected card are separate. A house can stay open while the map sits somewhere else.
+ * @param {Record<string, unknown>} ui
+ * @returns {string[]}
+ */
+function formatMapCamera(ui) {
+  const lat = Number(ui.mapLat);
+  const lng = Number(ui.mapLng);
+  const zoom = Number(ui.mapZoom);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || !Number.isFinite(zoom)) return [];
+  const q = quantizeMapCamera(lat, lng, zoom);
+  /** @type {string[]} */
+  const lines = [];
+  if (mapViewIsGlobe(ui, zoom)) {
+    lines.push(`- Map camera: whole globe. Center ${q.lat}, ${q.lng}, zoom ${q.zoom}.`);
+  } else {
+    const places = parseMapPlaces(ui);
+    const names = places.map((p) => p.name);
+    lines.push(
+      `- Map camera: center ${q.lat}, ${q.lng}, zoom ${q.zoom}. Saved places in view: ${names.length ? names.join(", ") : "none"}.`
+    );
+    const cardId = String(ui.cardId || "").trim();
+    const cardType = String(ui.cardType || "").trim();
+    const selectedPlace = cardType === "place" || cardId.startsWith("places/");
+    if (selectedPlace && cardId && !places.some((p) => p.id === cardId)) {
+      lines.push("- The selected card is outside this camera.");
+    }
+  }
+  lines.push("- The map camera and the selected card are separate.");
+  return lines;
+}
 
 /**
  * Live context split so later turns in a thread can send only what changed.
@@ -4252,6 +4377,7 @@ export function liveContextSections(nowContext, uiContext, appendix = "") {
       lines.push(
         "- Prefer this class for creates/edits unless the user clearly means another."
       );
+      appendObjectClip(lines, uiContext);
     } else if (view === "project") {
       lines.push(
         `- Viewing expanded PROJECT: ${uiContext.projectName || uiContext.projectId || "?"}` +
@@ -4260,6 +4386,7 @@ export function liveContextSections(nowContext, uiContext, appendix = "") {
       lines.push(
         "- Prefer this project for creates/edits unless the user clearly means another. Projects are not schedule classes (no period / no school time)."
       );
+      appendObjectClip(lines, uiContext);
     } else if (view === "todo") {
       lines.push(
         `- Viewing TODO/assignment detail: ${uiContext.todoName || uiContext.todoId || "?"}` +
@@ -4285,6 +4412,7 @@ export function liveContextSections(nowContext, uiContext, appendix = "") {
       lines.push(
         "- Prefer this todo as the edit target unless the user names another."
       );
+      appendObjectClip(lines, uiContext);
     } else if (view === "capsule") {
       lines.push(
         `- Viewing Daily Briefing news story: ${uiContext.capsuleTitle || uiContext.capsuleId || "?"}`
@@ -4310,9 +4438,15 @@ export function liveContextSections(nowContext, uiContext, appendix = "") {
         "- This is the story the user is looking at. Answer follow-ups from this text. Web search is OK for more detail. Do not ask them to paste it."
       );
     } else if (view === "date") {
+      const when = [
+        uiContext.date ? `on ${uiContext.date}` : "",
+        uiContext.time ? `at ${uiContext.time}` : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
       lines.push(
         `- Viewing important DATE detail: ${uiContext.dateName || uiContext.dateId || "?"}` +
-          (uiContext.date ? ` on ${uiContext.date}` : "")
+          (when ? ` ${when}` : "")
       );
       if (uiContext.projectId || uiContext.projectName) {
         lines.push(
@@ -4324,6 +4458,28 @@ export function liveContextSections(nowContext, uiContext, appendix = "") {
         );
       }
       if (uiContext.dateId) lines.push(`- dateId: ${uiContext.dateId}`);
+      appendObjectClip(lines, uiContext);
+    } else if (view === "case") {
+      const sideRaw = String(uiContext.caseSide || "").toLowerCase();
+      const side = sideRaw === "neg" ? "Neg" : sideRaw === "aff" ? "Aff" : "";
+      lines.push(
+        `- Viewing debate CASE: ${uiContext.caseName || uiContext.caseId || "?"}` +
+          (side ? ` (${side})` : "") +
+          (uiContext.caseId ? ` [id ${uiContext.caseId}]` : "")
+      );
+      if (uiContext.projectId || uiContext.projectName) {
+        lines.push(
+          `- Parent project: ${uiContext.projectName || ""}${uiContext.projectId ? ` [id ${uiContext.projectId}]` : ""}`.trim()
+        );
+      }
+      lines.push(
+        "- Prefer this case and this side unless the user names another."
+      );
+    } else if (view === "write") {
+      lines.push(
+        `- Viewing Write page: ${uiContext.title || uiContext.writePage || "?"}`
+      );
+      if (uiContext.writePage) lines.push(`- writePage: ${uiContext.writePage}`);
     } else if (view === "usage" || view === "dashboard") {
       lines.push(
         `- Called from the ${view} site. Same Personal Agent and the same chat history as home. This turn was started from ${view}.`
@@ -4368,6 +4524,7 @@ export function liveContextSections(nowContext, uiContext, appendix = "") {
       } else {
         lines.push("- Card: none.");
       }
+      lines.push(...formatMapCamera(uiContext));
     } else if (view) {
       lines.push(`- view: ${view}`);
     }
@@ -4438,17 +4595,27 @@ export function composeTurnPrompt(plan, last, agent) {
   const changed = [];
   if (plan.channel !== last.channel && plan.channel) changed.push(plan.channel);
   const prev = last.live || {};
-  for (const key of ["schedule", "client", "appendix"]) {
-    const now = String(plan.live[key] || "");
-    if (now === String(prev[key] || "")) continue;
-    if (now) {
-      changed.push(now);
-    } else if (key === "client") {
-      changed.push("Client page / screen: none this turn.");
-    }
+  const scheduleNow = String(plan.live.schedule || "");
+  if (scheduleNow !== String(prev.schedule || "")) {
+    changed.push("Class-now replaced. Earlier class-now lines are stale.");
+    changed.push(scheduleNow || "Class-now: none this turn.");
+  }
+  const clientNow = String(plan.live.client || "");
+  if (clientNow !== String(prev.client || "")) {
+    changed.push(
+      "Open screen replaced. Earlier Client page / screen lines are stale."
+    );
+    changed.push(clientNow || "Client page / screen: none this turn.");
+  }
+  const appendixNow = String(plan.live.appendix || "");
+  if (appendixNow !== String(prev.appendix || "")) {
+    changed.push(
+      "Calendar and Canvas replaced. Earlier calendar and Canvas lines are stale."
+    );
+    changed.push(appendixNow || "Calendar and Canvas: none this turn.");
   }
   const head = changed.length
-    ? "Live context update (only what changed since your last turn; everything else from earlier still holds):"
+    ? "Live context update (only what changed since your last turn):"
     : "Live context unchanged since your last turn except the clock.";
   const block = [head];
   if (plan.live.clock) block.push(plan.live.clock);
