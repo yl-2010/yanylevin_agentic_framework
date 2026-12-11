@@ -158,6 +158,9 @@ final class WatchVoiceModel: ObservableObject {
             }
         }
         desk.attach(token: token)
+        if allowed {
+            WatchBuildReporter.report(token: token)
+        }
         if known, (token ?? "").isEmpty, !serverReached {
             serverReached = true
         }

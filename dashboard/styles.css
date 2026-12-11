@@ -425,6 +425,11 @@ html.lg-chrome .dash-agent.lg-static.lg-refraction::after {
   text-overflow: ellipsis;
 }
 
+.dash-when.is-rebuild {
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .dash-text {
   margin: 0;
   white-space: pre-wrap;

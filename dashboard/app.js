@@ -12,11 +12,12 @@
   const loginListEl = document.getElementById("login-list");
   const actionsEl = document.getElementById("action-list");
   const futureEl = document.getElementById("future-agent-list");
+  const appDevicesEl = document.getElementById("app-device-list");
   let futureKey = "";
   let futurePoll = null;
   const agentsEl = document.getElementById("dash-agents");
   let userEmail = "";
-  const shown = { actions: [], future: [], chats: [] };
+  const shown = { actions: [], future: [], chats: [], devices: [] };
 
   function clipLine(value, max) {
     const text = String(value || "").replace(/\s+/g, " ").trim();
@@ -27,7 +28,7 @@
   function dashboardScreen() {
     const lines = [
       "Page: Dashboard. One page, no subpage.",
-      "Sections on screen: Actions, Scheduled agents, Agents graph, Chat log.",
+      "Sections on screen: Actions, Scheduled agents, Agents graph, App, Chat log.",
     ];
     lines.push("Agent graph:");
     for (const band of AGENT_BANDS) {
@@ -50,6 +51,13 @@
       const when = entry.status === "running" ? "Running" : entry.when || "";
       lines.push(
         `- ${when} ${entry.workspaceLabel || ""}: ${clipLine(entry.prompt || entry.title, 180)}`
+      );
+    }
+    lines.push("App:");
+    if (!shown.devices.length) lines.push("- none");
+    for (const device of shown.devices) {
+      lines.push(
+        `- ${device.label || device.slot || ""}: ${device.statusLabel || ""} ${clipLine(device.detail, 180)}`
       );
     }
     lines.push("Chat log:");
@@ -647,6 +655,48 @@
     queueMicrotask(() => window.reinitLiquidGlass?.());
   }
 
+  function renderAppDevice(device, index) {
+    const id = `lg-app-${device.slot || index}`;
+    const statusClass =
+      device.status === "rebuild" ? "dash-when is-rebuild" : "dash-when";
+    return `<li
+      class="dash-entry dash-action"
+      data-liquid-glass="rounded"
+      data-lg-radius="18"
+      data-filter-id="${escapeHtml(id)}"
+      data-key="${escapeHtml(device.slot || String(index))}"
+    >
+      <div class="dash-entry-in">
+        <p class="${statusClass}">${escapeHtml(device.statusLabel || "")}</p>
+        <p class="dash-action-agent">${escapeHtml(device.label || "")}</p>
+        <p class="dash-action-line">${escapeHtml(device.detail || "")}</p>
+      </div>
+    </li>`;
+  }
+
+  function renderAppDevices(devices, resetScroll) {
+    const rows = Array.isArray(devices) ? devices : [];
+    shown.devices = rows;
+    if (!appDevicesEl) return;
+    const html = rows.length
+      ? rows.map(renderAppDevice).join("")
+      : `<li
+      class="dash-entry dash-action is-empty"
+      data-liquid-glass="rounded"
+      data-lg-radius="18"
+      data-filter-id="lg-app-empty"
+    >
+      <div class="dash-entry-in">
+        <p class="dash-action-line">No device status yet</p>
+      </div>
+    </li>`;
+    const scroll = appDevicesEl.scrollLeft;
+    appDevicesEl.innerHTML = html;
+    if (resetScroll) appDevicesEl.scrollLeft = 0;
+    else appDevicesEl.scrollLeft = scroll;
+    queueMicrotask(() => window.reinitLiquidGlass?.());
+  }
+
   async function fetchJson(url, options) {
     const res = await fetch(url, {
       credentials: "same-origin",
@@ -655,6 +705,22 @@
     });
     const data = await res.json().catch(() => ({}));
     return { res, data };
+  }
+
+  async function fetchAppDevices() {
+    const { res, data } = await fetchJson("/api/dashboard/app-devices");
+    if (res.status === 401) {
+      show("login");
+      return null;
+    }
+    if (res.status === 403) {
+      show("denied");
+      return null;
+    }
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || `app-devices failed (${res.status})`);
+    }
+    return data;
   }
 
   async function fetchChatLog() {
@@ -760,6 +826,14 @@
         true,
         Array.isArray(future.gradeWatches) ? future.gradeWatches : []
       );
+      try {
+        const devices = await fetchAppDevices();
+        if (devices) {
+          renderAppDevices(Array.isArray(devices.devices) ? devices.devices : [], true);
+        }
+      } catch (err) {
+        console.error("[dashboard] app devices", err);
+      }
     } catch (err) {
       console.error("[dashboard]", err);
     }
@@ -798,6 +872,12 @@
               );
             })
             .catch((err) => console.error("[dashboard] future agents", err));
+          fetchAppDevices()
+            .then((data) => {
+              if (!data) return;
+              renderAppDevices(Array.isArray(data.devices) ? data.devices : [], false);
+            })
+            .catch((err) => console.error("[dashboard] app devices", err));
         }, 30_000);
         return;
       }

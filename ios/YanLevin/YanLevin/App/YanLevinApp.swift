@@ -74,6 +74,7 @@ struct YanLevinApp: App {
             .tint(appTint)
             .onAppear {
                 YLHaptics.prepareSession()
+                AppBuildReporter.reportIfNeeded()
                 nav.consumePendingNewChatIfNeeded()
                 nav.consumePendingOpenTodoIfNeeded()
                 nav.consumePendingOpenClassIfNeeded()
@@ -93,9 +94,13 @@ struct YanLevinApp: App {
                 auth.handleOpenURL(url)
                 nav.handleOpenURL(url)
             }
+            .onChange(of: auth.session?.token ?? "") { _, _ in
+                AppBuildReporter.reportIfNeeded()
+            }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
                     YLHaptics.prepareSession()
+                    AppBuildReporter.reportIfNeeded()
                     Task { await WriteLaunchSync.flushQueued() }
                     nav.consumePendingNewChatIfNeeded()
                     nav.consumePendingOpenTodoIfNeeded()

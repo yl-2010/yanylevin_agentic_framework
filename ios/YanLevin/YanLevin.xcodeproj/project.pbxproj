@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		F8A1B2C3D4E5F60718293A02 /* AppBuildReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8A1B2C3D4E5F60718293A01 /* AppBuildReporter.swift */; };
+		F8A1B2C3D4E5F60718293A04 /* WatchBuildReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8A1B2C3D4E5F60718293A03 /* WatchBuildReporter.swift */; };
 		B1A7C0000000000000000001 /* WatchVoiceApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A7C0000000000000000001 /* WatchVoiceApp.swift */; };
 		B1A7C0000000000000000002 /* WatchVoiceScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A7C0000000000000000002 /* WatchVoiceScreen.swift */; };
 		B3A7C0000000000000000001 /* WatchVoiceLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3A7C0000000000000000001 /* WatchVoiceLink.swift */; };
@@ -233,6 +235,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		F8A1B2C3D4E5F60718293A01 /* AppBuildReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppBuildReporter.swift; sourceTree = "<group>"; };
+		F8A1B2C3D4E5F60718293A03 /* WatchBuildReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchBuildReporter.swift; sourceTree = "<group>"; };
 		A7C0E1000000000000000001 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		F1A7C0000000000000000001 /* WatchVoiceApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchVoiceApp.swift; sourceTree = "<group>"; };
 		F1A7C0000000000000000002 /* WatchVoiceScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchVoiceScreen.swift; sourceTree = "<group>"; };
@@ -529,6 +533,7 @@
 				584356DE1F7514C323536418 /* FitnessStore.swift */,
 				2DEC95CF8756916C4C1611A6 /* KeychainStore.swift */,
 				0FABE02122636C2A1A016FBC /* MacSSEClient.swift */,
+				F8A1B2C3D4E5F60718293A01 /* AppBuildReporter.swift */,
 				F7742B1FA93A28AF4A3108EB /* PhoneLocationReporter.swift */,
 			);
 			path = Networking;
@@ -745,6 +750,7 @@
 			children = (
 				A7C0E1000000000000000001 /* AppIcon.icon */,
 				F1A7C0000000000000000001 /* WatchVoiceApp.swift */,
+				F8A1B2C3D4E5F60718293A03 /* WatchBuildReporter.swift */,
 				F1A7C0000000000000000002 /* WatchVoiceScreen.swift */,
 				F3A7C0000000000000000001 /* WatchVoiceLink.swift */,
 				F3A7C0000000000000000002 /* WatchVoiceMic.swift */,
@@ -820,6 +826,7 @@
 				D7ED04E1834772E9A920971D /* Frameworks */,
 				22D274311CEDEF3F04A8B21C /* Embed Foundation Extensions */,
 				C2A7C0000000000000000003 /* Embed Watch Content */,
+				F8A1B2C3D4E5F60718293A05 /* Stamp app build */,
 			);
 			buildRules = (
 			);
@@ -843,6 +850,7 @@
 				C2A7C0000000000000000001 /* Sources */,
 				A7C0E1000000000000000003 /* Resources */,
 				C2A7C0000000000000000002 /* Frameworks */,
+				F8A1B2C3D4E5F60718293A06 /* Stamp watch build */,
 			);
 			buildRules = (
 			);
@@ -966,6 +974,47 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		F8A1B2C3D4E5F60718293A05 /* Stamp app build */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Stamp app build";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "export PATH=\"/opt/homebrew/bin:/usr/local/bin:$PATH\"\nnode \"${SRCROOT}/../../scripts/app-build-stamp.mjs\" --role ios\n";
+		};
+		F8A1B2C3D4E5F60718293A06 /* Stamp watch build */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Stamp watch build";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "export PATH=\"/opt/homebrew/bin:/usr/local/bin:$PATH\"\nnode \"${SRCROOT}/../../scripts/app-build-stamp.mjs\" --role watch\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		C61E44766411836BF3817E7B /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -1014,6 +1063,7 @@
 				FCD578D1578794C0352E389D /* OpenClassIntent.swift in Sources */,
 				536ABAA7AA545DDD9015486B /* OpenTodoIntent.swift in Sources */,
 				7FABD05D5D1BBC89B680FD9B /* PadTabBarPin.swift in Sources */,
+				F8A1B2C3D4E5F60718293A02 /* AppBuildReporter.swift in Sources */,
 				A6296BB53F8F6B2A3F71EA80 /* PhoneLocationReporter.swift in Sources */,
 				BE062D44E3319A3659ABBE58 /* PortfolioContent.swift in Sources */,
 				C52595D82A1AB8D1201B44B3 /* RootTabView.swift in Sources */,
@@ -1125,6 +1175,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				B1A7C0000000000000000001 /* WatchVoiceApp.swift in Sources */,
+				F8A1B2C3D4E5F60718293A04 /* WatchBuildReporter.swift in Sources */,
 				B1A7C0000000000000000002 /* WatchVoiceScreen.swift in Sources */,
 				B3A7C0000000000000000001 /* WatchVoiceLink.swift in Sources */,
 				B3A7C0000000000000000002 /* WatchVoiceMic.swift in Sources */,
@@ -1350,6 +1401,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = YOUR_TEAM_ID;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GOOGLE_IOS_CLIENT_ID = "";
 				GOOGLE_URL_SCHEME = com.googleusercontent.apps.PLACEHOLDER;
 				INFOPLIST_FILE = YanLevin/Info.plist;
@@ -1434,6 +1486,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = YOUR_TEAM_ID;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GOOGLE_IOS_CLIENT_ID = "";
 				GOOGLE_URL_SCHEME = com.googleusercontent.apps.PLACEHOLDER;
 				INFOPLIST_FILE = YanLevin/Info.plist;
@@ -1456,6 +1509,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = YOUR_TEAM_ID;
 				ENABLE_DEBUG_DYLIB = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				INFOPLIST_FILE = YanLevinWatch/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1481,6 +1535,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = YOUR_TEAM_ID;
 				ENABLE_DEBUG_DYLIB = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				INFOPLIST_FILE = YanLevinWatch/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",

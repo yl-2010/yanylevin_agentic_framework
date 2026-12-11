@@ -40,6 +40,11 @@ import {
   isYanLocationUser,
   writePhoneLocation,
 } from "./phone-location.js";
+import {
+  appDeviceCards,
+  isLocalAppBuild,
+  recordAppEvent,
+} from "./app-devices.js";
 import { healthTokenMatches, writeHealthDump } from "./phone-health.js";
 import { writeLifeStateIntent } from "./life-state-intent.js";
 import { briefingRunner, startDailyBriefingScheduler } from "./daily-briefing-agent.js";
@@ -368,6 +373,28 @@ app.get("/api/chat-log", requireAuth, async (req, res) => {
     res.status(500).json({
       ok: false,
       error: err.message || "chat-log read failed",
+    });
+  }
+});
+
+/**
+ * iPhone, iPad, and Watch install status for /dashboard.
+ * Same viewers as the chat log.
+ */
+app.get("/api/app-devices", requireAuth, async (req, res) => {
+  try {
+    if (!isChatLogViewer(req.user?.email)) {
+      res.status(403).json({ ok: false, error: "forbidden" });
+      return;
+    }
+    const devices = await appDeviceCards();
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, devices });
+  } catch (err) {
+    console.error("[/api/app-devices]", err);
+    res.status(500).json({
+      ok: false,
+      error: err.message || "app-devices read failed",
     });
   }
 });
@@ -778,6 +805,42 @@ function requireYanLocationWriter(req, res, next) {
     next();
   });
 }
+
+app.post("/api/home/app-build", async (req, res) => {
+  if (!isLocalAppBuild(req)) {
+    res.status(403).json({ ok: false, error: "forbidden" });
+    return;
+  }
+  try {
+    const saved = await recordAppEvent("built", req.body);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, slot: req.body?.slot, at: saved.at });
+  } catch (err) {
+    console.error("[/api/home/app-build]", err);
+    res.status(err.status || 500).json({
+      ok: false,
+      error: err.message || "app-build failed",
+    });
+  }
+});
+
+app.post("/api/home/app-open", requireAuth, async (req, res) => {
+  try {
+    if (!isYanLocationUser(req.user?.email)) {
+      res.status(403).json({ ok: false, error: "forbidden" });
+      return;
+    }
+    const saved = await recordAppEvent("opened", req.body);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, slot: req.body?.slot, at: saved.at });
+  } catch (err) {
+    console.error("[/api/home/app-open]", err);
+    res.status(err.status || 500).json({
+      ok: false,
+      error: err.message || "app-open failed",
+    });
+  }
+});
 
 app.post("/api/home/location", requireYanLocationWriter, async (req, res) => {
   try {

@@ -28,6 +28,7 @@ final class WatchLifecycle: NSObject, WKApplicationDelegate {
             let presence = WatchVoicePresence.shared
             presence.setDimmed(false)
             presence.setSceneActive(true)
+            WatchBuildReporter.report(token: WatchVoiceLink.shared.token)
         }
     }
 

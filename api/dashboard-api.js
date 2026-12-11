@@ -12,6 +12,7 @@ const DEFAULT_MAC_API = "https://api.yanylevin.com";
 
 const ALLOWED = new Set([
   "chat-log",
+  "app-devices",
   "login-log",
   "agent-actions",
   "future-agents",
@@ -81,6 +82,7 @@ module.exports = async function handler(req, res) {
 
     if (
       path === "chat-log" ||
+      path === "app-devices" ||
       path === "agent-actions" ||
       path === "future-agents" ||
       path === "password-access" ||

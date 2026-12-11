@@ -20,7 +20,7 @@
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" media="(prefers-color-scheme: light)" />
     <link rel="icon" href="/favicon-dark.svg" type="image/svg+xml" media="(prefers-color-scheme: dark)" />
     <link rel="stylesheet" href="/home/styles.css?v=agent-mail-side" />
-    <link rel="stylesheet" href="/dashboard/styles.css?v=dock1" />
+    <link rel="stylesheet" href="/dashboard/styles.css?v=app-devices1" />
   </head>
   <body>
     <a
@@ -130,6 +130,19 @@
             Nightly actions is dashed because it can skip. Times are Pacific.
           </p>
           <div id="dash-agents" class="dash-agent-graph"></div>
+        </section>
+
+        <section class="dash-section" aria-labelledby="dash-app-title">
+          <h2 id="dash-app-title" class="dash-section-title">App</h2>
+          <div class="dash-rail-wrap">
+            <div class="dash-rail-blur dash-rail-blur-left" aria-hidden="true">
+              <span></span><span></span><span></span>
+            </div>
+            <ol id="app-device-list" class="dash-rail dash-rail-actions"></ol>
+            <div class="dash-rail-blur dash-rail-blur-right" aria-hidden="true">
+              <span></span><span></span><span></span>
+            </div>
+          </div>
         </section>
 
         <section class="dash-section" aria-labelledby="dash-chats-title">
@@ -300,7 +313,7 @@
     <script src="/yl-home-link.js?v=3"></script>
     <script src="/js/mac-api.js?v=sse-watchdog"></script>
     <script src="/home/markdown.js?v=katex-2"></script>
-    <script src="/dashboard/app.js?v=pagectx1"></script>
+    <script src="/dashboard/app.js?v=app-devices1"></script>
     <script src="/js/chat-send-flight.js?v=frac-width"></script>
     <script type="module" src="/js/chat-orb.js?v=2"></script>
     <script src="/home/chatbot.js?v=agent-mail-side"></script>
