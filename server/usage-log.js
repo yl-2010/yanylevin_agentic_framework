@@ -189,6 +189,7 @@ export function agentTypeLabel(input) {
     );
     if (called) return called[1] + " " + (CHANNEL_LABEL[called[2]] || called[2].toLowerCase());
   }
+  if (kind === "cloud-agent") return "cursor cloud";
   return kind.replace(/-/g, " ");
 }
 

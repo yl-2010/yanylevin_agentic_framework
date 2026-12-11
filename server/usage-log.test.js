@@ -420,6 +420,7 @@ describe("usage clumps", () => {
     assert.equal(agentTypeLabel({ kind: "cursor-desktop", prompt: "plan a site" }), "cursor desktop");
     assert.equal(agentTypeLabel({ kind: "personal-chat", prompt: "due friday" }), "personal chat");
     assert.equal(agentTypeLabel({ kind: "life-state", prompt: "Follow the life-state skill." }), "life state");
+    assert.equal(agentTypeLabel({ kind: "cloud-agent", prompt: "" }), "cursor cloud");
     assert.equal(
       agentTypeLabel({
         kind: "canvas-hourly",
