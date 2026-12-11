@@ -9,8 +9,15 @@
  * git step. The todo.json and taste.md that phase 3 writes are the same files
  * with the same schema as a Cursor run.
  *
- *   node server/daily-briefing-grokbot.js prepare   [--date YYYY-MM-DD] [--force] [--phase all|news|agent-recap|unslop] [--dry-run] [--out-dir DIR]
- *   node server/daily-briefing-grokbot.js phase-done --phase news|agent-recap [--date ...]
+ *   node server/daily-briefing-grokbot.js prepare   [--date YYYY-MM-DD] [--force] [--phase all|news|agent-recap|fix|unslop] [--dry-run] [--out-dir DIR]
+ *   node server/daily-briefing-grokbot.js phase-done --phase news|agent-recap|fix [--date ...]
+ *
+ * news and agent-recap run in parallel. After the agent-recap draft passes,
+ * the same "urgent" worker runs the fix bundle: it tries to repair each URGENT
+ * item, writes the fixes JSON, and `phase-done --phase fix` rewrites only the
+ * top of the recap (a plain "Fixed:" line, then URGENT for what stayed broken)
+ * in the draft and, once posted, in today's todo.json. Unslop and finalize
+ * never wait for the fix step.
  *   node server/daily-briefing-grokbot.js finalize  [--date ...]
  *   node server/daily-briefing-grokbot.js status    [--date ...]
  *   node server/daily-briefing-grokbot.js release   [--date ...]
@@ -53,7 +60,7 @@ import { gitAddCommitPush } from "./git-publish.js";
 import { YAN_HOME_DIR } from "./onedrive-projects.js";
 
 export const GROKBOT_OUT_DIR = "/tmp/yanylevin-daily-briefing-grokbot";
-export const PHASES = ["news", "agent-recap", "unslop"];
+export const PHASES = ["news", "agent-recap", "fix", "unslop"];
 export const NEWS_CATEGORIES = new Set([
   "global",
   "us",
@@ -227,6 +234,93 @@ export function validateRecapDraft(recap) {
   const errors = [];
   checkRecapCapsule(recap, "agent recap", errors);
   return { ok: errors.length === 0, errors, warnings: [] };
+}
+
+/** Where the urgent worker writes what it fixed and what is still broken. */
+export function fixesDraftPath(dateKey) {
+  return `/tmp/yanylevin-daily-briefing-fixes-${dateKey}.json`;
+}
+
+const URGENT_WORD_RE = /\burgent\b/i;
+
+/**
+ * Output of the fix step:
+ * { "fixed": [{ "issue", "fix", "verified", "line" }], "urgent": ["still-open bullet", ...] }
+ * @param {any} draft
+ */
+export function validateFixesDraft(draft) {
+  /** @type {string[]} */
+  const errors = [];
+  /** @type {string[]} */
+  const warnings = [];
+  if (!draft || typeof draft !== "object" || Array.isArray(draft)) {
+    return { ok: false, errors: ['fixes must be a JSON object { "fixed": [...], "urgent": [...] }'], warnings };
+  }
+  if (!Array.isArray(draft.fixed)) errors.push("fixed must be an array (empty when nothing was fixed)");
+  else {
+    draft.fixed.forEach((item, i) => {
+      const where = `fixed[${i}]`;
+      if (!item || typeof item !== "object" || Array.isArray(item)) {
+        errors.push(`${where}: must be { issue, fix, verified, line }`);
+        return;
+      }
+      for (const key of ["issue", "fix", "verified", "line"]) {
+        if (!nonEmpty(item[key])) errors.push(`${where}: ${key} is empty`);
+      }
+      if (nonEmpty(item.line)) {
+        if (URGENT_WORD_RE.test(item.line)) errors.push(`${where}: line must not say URGENT (fixed items are normal-case)`);
+        const letters = item.line.replace(/[^A-Za-z]/g, "");
+        if (letters.length >= 8 && letters === letters.toUpperCase()) errors.push(`${where}: line must not be all caps`);
+        if (/\n/.test(item.line.trim())) errors.push(`${where}: line must be one sentence on one line`);
+        if (/^\s*fixed\s*:/i.test(item.line)) errors.push(`${where}: line must not start with "Fixed:" (code adds it)`);
+      }
+    });
+  }
+  if (!Array.isArray(draft.urgent)) errors.push("urgent must be an array of still-broken items (empty when everything was fixed)");
+  else {
+    draft.urgent.forEach((item, i) => {
+      if (!nonEmpty(item)) errors.push(`urgent[${i}]: must be a non-empty string`);
+      else if (/^\s*[-*•]/.test(item)) errors.push(`urgent[${i}]: no leading bullet (code adds "- ")`);
+      else if (/^\s*urgent\s*:/i.test(item)) errors.push(`urgent[${i}]: no "URGENT:" prefix (code adds the header)`);
+    });
+  }
+  return { ok: errors.length === 0, errors, warnings };
+}
+
+/**
+ * Replace only the status section of the agent recap body: drop any "Fixed:"
+ * line and the URGENT block (header plus its bullets), then put a plain
+ * "Fixed: ..." line and, if anything is still broken, the URGENT block at the
+ * top. Everything else in the body is kept as is.
+ * @param {string} body
+ * @param {{ fixed: { line: string }[], urgent: string[] }} fixes
+ */
+export function applyFixesToRecapBody(body, fixes) {
+  const paras = String(body || "").replace(/\r\n/g, "\n").split(/\n[ \t]*\n/);
+  const kept = [];
+  let inUrgent = false;
+  for (const para of paras) {
+    const t = para.trim();
+    if (!t) continue;
+    if (/^fixed\s*:/i.test(t)) {
+      inUrgent = false;
+      continue;
+    }
+    if (/^urgent\b/i.test(t)) {
+      inUrgent = true;
+      continue;
+    }
+    if (inUrgent && t.split("\n").every((line) => /^\s*([-*•]|\s)/.test(line) || !line.trim())) continue;
+    inUrgent = false;
+    kept.push(para.replace(/^\n+|\n+$/g, ""));
+  }
+  const top = [];
+  const lines = (fixes.fixed || []).map((f) => String(f.line).trim().replace(/\s+/g, " ")).filter(Boolean);
+  if (lines.length) top.push(`Fixed: ${lines.map((l) => (/[.!?]$/.test(l) ? l : `${l}.`)).join(" ")}`);
+  const urgent = (fixes.urgent || []).map((u) => String(u).trim()).filter(Boolean);
+  if (urgent.length) top.push(`URGENT:\n${urgent.map((u) => `- ${u}`).join("\n")}`);
+  const out = [...top, ...kept].join("\n\n").trim();
+  return out || "Quiet night. Nothing to report.";
 }
 
 /**
@@ -439,11 +533,39 @@ const PHASE_TOOLS = {
     "`node server/calendar-cli.js` (run from cwd) before saying a calendar event is missing. If macOS denies Calendar access to this shell, say the check could not run instead of guessing.",
     "No web search needed. No cloud agents.",
   ],
+  fix: [
+    "Shell on the Mac: the repo, `npm run` scripts, server/*.js CLIs, LaunchAgents (`launchctl kickstart`), logs in ~/Library/Logs/personal-agent/, state files, and `git` (main only, per AGENTS.md).",
+    "No web search needed. No cloud agents. No UI changes, no messages sent as Yan, no spending, no deleting data, no permission prompts only Yan can answer.",
+  ],
   unslop: [
     "Shell on the Mac to read the two drafts and the unslop skill, and to write todo.json and taste.md (mkdir -p the todo folder first).",
     "The daily-news skill (phase 3 section) has the exact todo.json schema and the taste rewrite rules.",
   ],
 };
+
+/**
+ * The urgent worker's fix step (Grok Bot runner only).
+ * @param {{ dateKey: string, timezone: string, scriptCmd: string }} p
+ */
+export function buildFixPrompt({ dateKey, timezone, scriptCmd }) {
+  const recap = agentRecapDraftPath(dateKey);
+  const out = fixesDraftPath(dateKey);
+  return [
+    "You are the fix step of Yan's morning Daily Briefing, run by the same worker that wrote the agent recap, right after its phase-done passed. Yan only (you@example.com).",
+    "Local only, on the Mac Studio. Never spawn a Cursor cloud agent. Follow AGENTS.md (push straight to main, stage by explicit path, git fetch + git rebase --autostash origin/main instead of pull, no temp files in the repo, restart the API / agent worker the way it says).",
+    `Today's date key: ${dateKey} (timezone ${timezone}).`,
+    "News, unslop, and finalize run without you. Never wait for them and never touch their files. The briefing may already be posted while you work. That is expected.",
+    `Read ${recap}. Every bullet under URGENT: is an issue to try to fix. If there is no URGENT section, write { "fixed": [], "urgent": [] } and run the done command.`,
+    "Fix an issue yourself only when the fix just repairs something broken: rerun a failed, crashed, or missed scheduled job with its own script or CLI; clear a stale lock left by a dead process; restart a crashed LaunchAgent service; retry a sync or auth that works on a plain rerun; fix a small code bug that made a job crash (commit to main). Diagnose from logs and state files first. Keep the change as small as possible.",
+    "Never do these, even if it would fix the issue: any UI or visual change (site, app, page, layout, styling, wording Yan sees); sending anything as Yan (iMessage, mail, Slack, posts); spending money; deleting Yan's data or files (a job's own stale lock or half-written output it will rebuild is fine); anything that needs a permission, login, 2FA, or macOS privacy prompt only Yan can give (e.g. Calendar access, OneNote sign-in); changing the briefing's news. Those stay URGENT.",
+    "Verify every fix before you count it: rerun or re-check and confirm success in the job's log line, state file, or expected output on disk. A fix you could not verify stays URGENT.",
+    "Time box: about 30 minutes in all. Anything not fixed and verified by then stays URGENT.",
+    `Write only ${out} as JSON: { "fixed": [{ "issue": "...", "fix": "what you did", "verified": "how you checked", "line": "one short plain sentence for Yan" }], "urgent": ["..."] }.`,
+    'fixed[].line is normal case, past tense, no "URGENT", no "Fixed:" prefix (code adds "Fixed:"). Example: "Today\'s AP video crashed at 4:56 AM; I reran it and it is up on the AP Study playlist."',
+    "urgent[] lists every issue still broken, including carry-overs from the draft you did not fix: plain words, what is broken, what you tried, and what Yan needs to do. No leading bullet and no URGENT: prefix (code adds them). Do not list items that are not open.",
+    `Then run: ${scriptCmd} phase-done --phase fix --date ${dateKey}. It rewrites only the top of the agent recap (the Fixed: line, then URGENT) in the draft and, once posted, in today's todo.json. Do not edit the draft or todo.json yourself.`,
+  ].join("\n");
+}
 
 /**
  * @param {{ phase: string, dateKey: string, timezone: string, dueTime: string, force: boolean, scriptCmd: string, nightlyStatusPath: string }} p
@@ -488,6 +610,14 @@ export async function buildBundle({ phase, dateKey, timezone, dueTime, force, sc
     validation =
       'id "agent-recap", title "Agent Recap", category "other", noVote true, vote null, non-empty body, no citations.';
     doneCommand = `${scriptCmd} phase-done --phase agent-recap --date ${dateKey}`;
+  } else if (phase === "fix") {
+    prompt = buildFixPrompt({ dateKey, timezone, scriptCmd });
+    skills = [SKILLS["agent-recap"]];
+    inputs = [agentRecapDraftPath(dateKey), NIGHTLY_STATUS_PATH, SERVER_LOG_PATH, join(BRIEFING_REPO_ROOT, "AGENTS.md")];
+    writes = [{ path: fixesDraftPath(dateKey), format: 'JSON { "fixed": [{ "issue", "fix", "verified", "line" }], "urgent": ["..."] }' }];
+    validation =
+      'JSON object. fixed: array of { issue, fix, verified, line } (all non-empty; line is one normal-case sentence, no "URGENT", no "Fixed:" prefix). urgent: array of plain strings for what is still broken (no bullet, no "URGENT:" prefix). Both may be empty.';
+    doneCommand = `${scriptCmd} phase-done --phase fix --date ${dateKey}`;
   } else {
     prompt = buildUnslopPrompt({ dateKey, timezone, force, dueTime });
     skills = [UNSLOP_SKILL_PATH, SKILLS.news];
@@ -506,7 +636,7 @@ export async function buildBundle({ phase, dateKey, timezone, dueTime, force, sc
     dueTime,
     force,
     preparedAt: new Date().toISOString(),
-    replaces: `Cursor SDK local agent, model ${modelLabel(MODEL_SPECS[phase])}`,
+    replaces: MODEL_SPECS[phase] ? `Cursor SDK local agent, model ${modelLabel(MODEL_SPECS[phase])}` : "new Grok Bot step (no Cursor equivalent)",
     cwd: BRIEFING_REPO_ROOT,
     skills,
     inputs,
@@ -550,6 +680,7 @@ function scriptCommand() {
 const DRAFT_CHECKS = {
   news: { path: newsDraftPath, check: validateNewsDraft },
   "agent-recap": { path: agentRecapDraftPath, check: validateRecapDraft },
+  fix: { path: fixesDraftPath, check: validateFixesDraft },
 };
 
 /**
@@ -577,7 +708,7 @@ export async function prepare(opts = {}) {
   status.phases = status.phases || {};
   const nightlyStatusPath = dry ? join(runDir(outDir, dateKey), "nightly-status.json") : NIGHTLY_STATUS_PATH;
   const wanted = phase === "all" ? PHASES : [phase];
-  if (wanted.includes("news") || wanted.includes("agent-recap")) {
+  if (wanted.includes("news") || wanted.includes("agent-recap") || wanted.includes("fix")) {
     await mkdir(runDir(outDir, dateKey), { recursive: true });
     await prefetchNightlyStatus(dateKey, timezone, nightlyStatusPath);
     status.prefetchedAt = new Date().toISOString();
@@ -590,7 +721,7 @@ export async function prepare(opts = {}) {
   /** @type {Record<string, object>} */
   const phases = {};
   const ctx = { dateKey, timezone, dueTime, scriptCmd: scriptCommand(), nightlyStatusPath };
-  for (const name of ["news", "agent-recap"]) {
+  for (const name of ["news", "agent-recap", "fix"]) {
     if (!wanted.includes(name)) continue;
     const draft = DRAFT_CHECKS[name].path(dateKey);
     const existing = force ? null : await validateFile(draft, DRAFT_CHECKS[name].check);
@@ -637,12 +768,63 @@ async function prepareUnslop(outDir, status, { dateKey, timezone, dueTime, scrip
 function nextStep(status, dateKey) {
   const p = status.phases || {};
   const ready = PHASES.filter((name) => p[name]?.state === "ready");
-  if (status.finalizedAt) return "Done.";
+  const fixOpen = p.fix?.state === "ready" || p.fix?.state === "invalid";
+  const fixNote = fixOpen ? " The fix bundle is still open: the urgent worker finishes it and runs its doneCommand (it updates the posted briefing)." : "";
+  if (status.finalizedAt) return fixOpen ? `Briefing posted.${fixNote}` : "Done.";
   if (ready.includes("news") || ready.includes("agent-recap")) {
-    return `Run the ready bundles (${ready.filter((n) => n !== "unslop").join(", ")}) in order, each followed by its doneCommand. phase-done prepares unslop once both drafts pass.`;
+    return `Run news and agent-recap in parallel (two workers), each followed by its doneCommand. The agent-recap worker then runs the fix bundle and its doneCommand. phase-done prepares unslop once both drafts pass; unslop and finalize never wait for fix.`;
   }
-  if (ready.includes("unslop")) return `Run the unslop bundle, then: ${scriptCommand()} finalize --date ${dateKey}`;
+  if (ready.includes("unslop")) return `Run the unslop bundle, then: ${scriptCommand()} finalize --date ${dateKey}.${fixNote}`;
+  if (fixOpen) return fixNote.trim();
   return `${scriptCommand()} status --date ${dateKey}`;
+}
+
+/**
+ * Put the fix result at the top of the agent recap: in the recap draft (so an
+ * unslop that has not started picks it up) and in today's todo.json once it
+ * exists (the posted briefing). Only capsules[0].body changes.
+ * @param {string} dateKey
+ * @param {string} fixesPath
+ * @param {{ git?: boolean }} [opts]
+ */
+export async function applyFixes(dateKey, fixesPath, { git = true } = {}) {
+  const fixes = await readJson(fixesPath);
+  const out = { draft: false, todo: false };
+  const draftPath = agentRecapDraftPath(dateKey);
+  try {
+    const recap = await readJson(draftPath);
+    const body = applyFixesToRecapBody(recap.body, fixes);
+    if (body !== recap.body) {
+      await writeFile(draftPath, `${JSON.stringify({ ...recap, body }, null, 2)}\n`, "utf8");
+      out.draft = true;
+    }
+  } catch {
+    /* no draft (already cleaned up) is fine */
+  }
+  const todoPath = briefingTodoPath(dateKey);
+  let todo;
+  try {
+    todo = await readJson(todoPath);
+  } catch {
+    return out;
+  }
+  const cap = Array.isArray(todo?.capsules) ? todo.capsules[0] : null;
+  if (!cap || cap.id !== "agent-recap") return { ...out, todoError: "capsules[0] is not the agent recap; left todo.json alone" };
+  const body = applyFixesToRecapBody(cap.body, fixes);
+  if (body === cap.body) return out;
+  // Re-read right before writing so a thumb Yan just tapped is not lost.
+  const fresh = await readJson(todoPath);
+  fresh.capsules[0] = { ...fresh.capsules[0], body };
+  await writeFile(todoPath, `${JSON.stringify(fresh, null, 2)}\n`, "utf8");
+  out.todo = true;
+  await serverLog(`fix applied ${dateKey}: ${(fixes.fixed || []).length} fixed, ${(fixes.urgent || []).length} still urgent`, false);
+  if (git) {
+    out.git = await gitAddCommitPush({ paths: [YAN_HOME_DIR], message: `home: ${dateKey} daily briefing fixes` }).catch((err) => ({
+      pushed: false,
+      reason: err instanceof Error ? err.message : String(err),
+    }));
+  }
+  return out;
 }
 
 /**
@@ -651,7 +833,7 @@ function nextStep(status, dateKey) {
 export async function phaseDone(opts = {}) {
   const phase = opts.phase;
   if (!phase || !DRAFT_CHECKS[phase]) {
-    throw new CliError("phase-done needs --phase news or --phase agent-recap (unslop ends with finalize)");
+    throw new CliError("phase-done needs --phase news, agent-recap, or fix (unslop ends with finalize)");
   }
   const outDir = opts.outDir || GROKBOT_OUT_DIR;
   const { dateKey, timezone, dueTime } = await briefingContext({ dateKey: opts.date });
@@ -667,6 +849,12 @@ export async function phaseDone(opts = {}) {
   }
   status.phases[phase] = { ...(status.phases[phase] || {}), state: "done", output: draft, doneAt: new Date().toISOString(), warnings: result.warnings };
   await serverLog(`${phase} status=finished ${dateKey}`, false);
+  if (phase === "fix") {
+    const applied = await applyFixes(dateKey, draft);
+    status.phases.fix.applied = applied;
+    await writeStatus(outDir, dateKey, status);
+    return { ok: true, dateKey, phase, output: draft, warnings: result.warnings, applied, next: nextStep(status, dateKey) };
+  }
   let unslop = status.phases.unslop || null;
   const otherDone = status.phases.news?.state === "done" && status.phases["agent-recap"]?.state === "done";
   if (otherDone && unslop?.state !== "ready") {
@@ -712,6 +900,12 @@ export async function finalize(opts = {}) {
     await serverLog(`finalize ${dateKey} failed: ${errors.join("; ").slice(0, 400)}`, false);
     throw new CliError("daily briefing failed validation", 2, { dateKey, todo: todoPath, errors, warnings: result.warnings });
   }
+  // The fix step may have finished while unslop was writing; re-apply its top lines.
+  if (status.phases.fix?.state === "done") {
+    status.phases.fix.applied = await applyFixes(dateKey, fixesDraftPath(dateKey), { git: false }).catch((err) => ({
+      error: err instanceof Error ? err.message : String(err),
+    }));
+  }
   // Same end step as the Cursor pipeline.
   const git = await gitAddCommitPush({
     paths: [YAN_HOME_DIR],
@@ -737,6 +931,7 @@ export async function status(opts = {}) {
   const run = await readStatus(outDir, dateKey);
   const news = await validateFile(newsDraftPath(dateKey), validateNewsDraft);
   const recap = await validateFile(agentRecapDraftPath(dateKey), validateRecapDraft);
+  const fix = await validateFile(fixesDraftPath(dateKey), validateFixesDraft);
   const lock = await readFile(LOCK_PATH, "utf8").catch(() => "");
   return {
     ok: true,
@@ -749,6 +944,7 @@ export async function status(opts = {}) {
     drafts: {
       news: { path: newsDraftPath(dateKey), ok: news.ok, errors: news.errors },
       "agent-recap": { path: agentRecapDraftPath(dateKey), ok: recap.ok, errors: recap.errors },
+      fix: { path: fixesDraftPath(dateKey), ok: fix.ok, errors: fix.errors },
     },
     lock: lock ? { held: lock.trim(), ageSec: Math.round((Date.now() - (await mtimeMs(LOCK_PATH))) / 1000) } : null,
     run,

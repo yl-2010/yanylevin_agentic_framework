@@ -697,7 +697,7 @@ export function buildUnslopPrompt({ dateKey, timezone, force, dueTime }) {
     "Local only. Never spawn a Cursor cloud agent.",
     `Today's date key: ${dateKey} (timezone ${timezone}).`,
     `Read and apply the unslop skill (${UNSLOP_SKILL_PATH}). Do not inline the whole skill.`,
-    `Read ${draft} and ${recap}. Unslop news capsule titles and bodies plus the agent recap body. Do not remove an URGENT bullet. Phase 2 kept it because the failure is still open.`,
+    `Read ${draft} and ${recap}. Unslop news capsule titles and bodies plus the agent recap body. Do not remove an URGENT bullet. Phase 2 kept it because the failure is still open. A leading "Fixed:" line is a closed item: keep it first, in normal case, and never tag it URGENT.`,
     `If ${draft} is missing, do not copy yesterday's todo news. Stop and say the news draft is missing.`,
     `Write ${YAN_HOME_DIR}/todos/${dateKey}-daily-briefing/todo.json:`,
     `Title like "August 12th Daily Briefing". kind dailyBriefing. dueDate ${dateKey}, dueTime ${dueTime}. showInDates false. done false. createdAt is now, not a copy of yesterday.`,

@@ -16,7 +16,7 @@ enum RootTab: Hashable {
     /// Write is Yan only, on iPad. Everyone else keeps Voice there.
     static func showsWrite(fullAccess: Bool, email: String?) -> Bool {
         guard AdaptiveLayout.isPad, fullAccess else { return false }
-        return false
+        return (email ?? "").lowercased() == "you@example.com"
     }
 
     /// iOS 27 TabView crashes if selection points at a tab that is not in the

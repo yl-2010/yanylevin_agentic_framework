@@ -35,39 +35,24 @@ export const HOURLY_LIMIT = 10;
 export const FRIEND_HOURLY_LIMIT = 20;
 /** @agentg turns per Pacific day for anyone who is not a JYPE member. */
 export const AGENTG_DAILY_LIMIT = 5;
-/** Adi, Rajasi, and Michael. @agentg per Pacific hour, per platform. Replaces the daily cap. */
-export const ADI_SLUG = "adi-levin";
+/** Family @agentg hourly cap. The names live in the private block below. */
+export const ADI_SLUG =
+  "";
 export const ADI_AGENTG_HOURLY = 10;
 const AGENTG_HOURLY_SLUGS = new Set([
-  "adi-levin",
-  "rajasi-saha",
-  "michael-levin",
 ]);
 export const CONTACTS_TTL_MS = 60_000;
 export const PEOPLE_TTL_MS = 60_000;
 
 export const HOURLY_BY_SLUG = {
-  "alex-rivera": FRIEND_HOURLY_LIMIT,
-  "example-friend": FRIEND_HOURLY_LIMIT,
-  "example-neighbor": FRIEND_HOURLY_LIMIT,
 };
 
 /** No hourly cap, no @agentg daily cap, no Grok ceiling. @agent stays Composer. */
-export const UNCAPPED_GUEST_SLUGS = new Set(["alex-rivera"]);
+export const UNCAPPED_GUEST_SLUGS = new Set([
+]);
 
-/**
- * Quota keys that are Alex even when the people card never loaded.
- * Teams messages tonight had his display name and no email, so the counter
- * landed on `id:prasham dhruva` and the 10-an-hour stranger cap.
- */
+/** Quota keys that still match when the people card has not loaded. */
 const UNCAPPED_QUOTA_KEYS = new Set([
-  "alex-rivera",
-  "id:prasham",
-  "id:prasham dhruva",
-  "email:you@example.com",
-  "email:you@icloud.com",
-  "email:you@example.com",
-  "email:friend@school.example",
 ]);
 
 /**
@@ -75,117 +60,20 @@ const UNCAPPED_QUOTA_KEYS = new Set([
  * Those turns still return before the counter when the caller is a JYPE member.
  */
 export const UNLIMITED_COMPOSER_SLUGS = new Set([
-  "example-friend",
-  "example-neighbor",
-  "adi-levin",
-  "rajasi-saha",
-  "michael-levin",
 ]);
 
 const UNLIMITED_COMPOSER_KEYS = new Set([
-  "example-friend",
-  "example-neighbor",
-  "id:jeffery",
-  "id:jeffery xu",
-  "id:everette",
-  "id:everette deng",
-  "email:friend@example.com",
-  "email:jxu28@school.example",
-  "email:neighbor@example.com",
-  "email:edeng@school.example",
-  "adi-levin",
-  "rajasi-saha",
-  "michael-levin",
-  "id:adi",
-  "id:adi levin",
-  "id:sunny",
-  "id:sunny boy",
-  "id:rajasi",
-  "id:rajasi saha",
-  "id:mama",
-  "id:michael",
-  "id:michael levin",
-  "email:kid@example.com",
-  "email:adi_levin@icloud.com",
-  "email:mom@example.com",
-  "email:mom@work.example",
-  "email:mom@fb.example",
-  "email:parent@example.com",
-  "email:dad@example.com",
-  "email:dad@icloud.com",
-  "email:dad@work.example",
-  "email:dad@other.example",
 ]);
 
 /** Display name or given name to slug. Teams often sends the name and no email. */
 const KNOWN_DISPLAY_SLUGS = {
-  prasham: "alex-rivera",
-  "prasham dhruva": "alex-rivera",
-  jeffery: "example-friend",
-  "jeffery xu": "example-friend",
-  everette: "example-neighbor",
-  "everette deng": "example-neighbor",
-  alex: "alex-xu",
-  "alex xu": "alex-xu",
-  lev: "lev-kosinsky",
-  "lev kosinsky": "lev-kosinsky",
-  samarth: "samarth-patankar",
-  "samarth patankar": "samarth-patankar",
-  batu: "batuhan-iskender",
-  batuhan: "batuhan-iskender",
-  "batuhan iskender": "batuhan-iskender",
-  adi: "adi-levin",
-  "adi levin": "adi-levin",
-  "adi levin": "adi-levin",
-  sunny: "adi-levin",
-  "sunny boy": "adi-levin",
-  kid: "adi-levin",
-  rajasi: "rajasi-saha",
-  "rajasi saha": "rajasi-saha",
-  mama: "rajasi-saha",
-  michael: "michael-levin",
-  "michael levin": "michael-levin",
 };
 
 /** Emails that still resolve when the people list has not loaded. */
 const KNOWN_EMAIL_SLUGS = {
-  "kid@example.com": "adi-levin",
-  "adi_levin@icloud.com": "adi-levin",
-  "mom@example.com": "rajasi-saha",
-  "mom@work.example": "rajasi-saha",
-  "mom@fb.example": "rajasi-saha",
-  "parent@example.com": "rajasi-saha",
-  "dad@example.com": "michael-levin",
-  "dad@icloud.com": "michael-levin",
-  "dad@work.example": "michael-levin",
-  "dad@other.example": "michael-levin",
 };
 
 const ADI_QUOTA_KEYS = new Set([
-  "adi-levin",
-  "rajasi-saha",
-  "michael-levin",
-  "email:kid@example.com",
-  "email:adi_levin@icloud.com",
-  "email:mom@example.com",
-  "email:mom@work.example",
-  "email:mom@fb.example",
-  "email:parent@example.com",
-  "email:dad@example.com",
-  "email:dad@icloud.com",
-  "email:dad@work.example",
-  "email:dad@other.example",
-  "id:adi",
-  "id:adi levin",
-  "id:adi levin",
-  "id:sunny",
-  "id:sunny boy",
-  "id:kid",
-  "id:rajasi",
-  "id:rajasi saha",
-  "id:mama",
-  "id:michael",
-  "id:michael levin",
 ]);
 
 export function isUncappedGuest(slug) {
@@ -255,7 +143,8 @@ export function agentgHourlyLimitFor(slug, personKey = "") {
  * every turn on Grok 4.7 high. Teams stays on the normal contact path.
  * Exclusive end, so 10:33 PM PT 2026-10-06 is already the old limits.
  */
-export const NIKHIL_IMESSAGE_BOOST_SLUG = "example-classmate";
+export const NIKHIL_IMESSAGE_BOOST_SLUG =
+  "";
 export const NIKHIL_IMESSAGE_BOOST_FROM_MS = Date.parse(
   "2026-10-05T22:29:00-07:00"
 );
@@ -274,15 +163,9 @@ export function exampleImessageBoostActive(slug, platform, now = new Date()) {
 
 /** Teams Class of 2028 only. Yan is fromMe and never hits this. */
 export const TEAMS_CLASS_OF_2028_ALLOW_SLUGS = new Set([
-  "alex-rivera",
-  "example-friend",
-  "example-neighbor",
 ]);
 
 export const TEAMS_CLASS_OF_2028_ALLOW_GIVEN = new Set([
-  "prasham",
-  "jeffery",
-  "everette",
 ]);
 
 export const GUEST_COMPOSER_SPEC = {

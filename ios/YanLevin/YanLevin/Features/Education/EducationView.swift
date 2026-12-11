@@ -39,7 +39,7 @@ struct EducationView: View {
     }
 
     private var use24Hour: Bool {
-        false
+        (auth.session?.email ?? "").lowercased() == "you@example.com"
     }
 
     var body: some View {

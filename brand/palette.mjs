@@ -51,7 +51,7 @@
 
 import original from "./themes/original.mjs";
 
-export const ACTIVE_THEME = "holiday";
+export const ACTIVE_THEME = "original";
 
 function merge(base, over) {
   if (!over || typeof over !== "object" || Array.isArray(over)) return over ?? base;

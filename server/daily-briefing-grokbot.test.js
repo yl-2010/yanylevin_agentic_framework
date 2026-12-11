@@ -10,8 +10,12 @@ import {
   newsDraftPath,
 } from "./daily-briefing-agent.js";
 import {
+  applyFixesToRecapBody,
   buildBundle,
+  buildFixPrompt,
+  fixesDraftPath,
   main,
+  validateFixesDraft,
   validateBriefingTodo,
   validateNewsDraft,
   validateRecapDraft,
@@ -171,5 +175,52 @@ describe("grokbot cli", () => {
   it("rejects unknown commands and bad phases", async () => {
     await assert.rejects(() => main(["explode"]), /unknown command/);
     await assert.rejects(() => main(["phase-done", "--phase", "unslop"]), /phase-done needs/);
+  });
+});
+
+describe("grokbot fix step", () => {
+  const good = {
+    fixed: [{ issue: "AP video crashed", fix: "reran ap video", verified: "video.json exists", line: "Today's AP video crashed at 4:56 AM; I reran it and it is up" }],
+    urgent: ["Calendar access is still denied to the shell. Open System Settings and allow it."],
+  };
+
+  it("builds a fix bundle that writes the fixes file", async () => {
+    const ctx = { dateKey: "2026-11-13", timezone: "America/Los_Angeles", dueTime: "07:00", force: false, scriptCmd: "node x.js", nightlyStatusPath: "/nonexistent" };
+    const fix = await buildBundle({ ...ctx, phase: "fix" });
+    assert.equal(fix.prompt, buildFixPrompt(ctx));
+    assert.deepEqual(fix.writes.map((w) => w.path), [fixesDraftPath("2026-11-13")]);
+    assert.match(fix.doneCommand, /phase-done --phase fix --date 2026-11-13/);
+    assert.match(fix.prompt, /UI or visual change/);
+    assert.match(fix.prompt, /Verify every fix/);
+  });
+
+  it("validates the fixes file", () => {
+    assert.equal(validateFixesDraft(good).ok, true);
+    assert.equal(validateFixesDraft({ fixed: [], urgent: [] }).ok, true);
+    const bad = validateFixesDraft({
+      fixed: [{ issue: "x", fix: "y", verified: "", line: "URGENT thing fixed" }, { issue: "a", fix: "b", verified: "c", line: "RERAN THE CANVAS SYNC" }],
+      urgent: ["- bullet", "URGENT: x", ""],
+    });
+    assert.equal(bad.ok, false);
+    assert.equal(bad.errors.length, 6);
+    assert.equal(validateFixesDraft({ fixed: [] }).ok, false);
+  });
+
+  it("rewrites only the top status lines of the recap body", () => {
+    const body = "URGENT:\n- AP video crashed\n- Calendar denied\n\nActions:\n- Added a todo\n\nQuiet night otherwise.";
+    const out = applyFixesToRecapBody(body, good);
+    assert.equal(
+      out,
+      "Fixed: Today's AP video crashed at 4:56 AM; I reran it and it is up.\n\nURGENT:\n- Calendar access is still denied to the shell. Open System Settings and allow it.\n\nActions:\n- Added a todo\n\nQuiet night otherwise."
+    );
+    // Idempotent, and everything fixed drops the URGENT block entirely.
+    assert.equal(applyFixesToRecapBody(out, good), out);
+    const allFixed = applyFixesToRecapBody(out, { fixed: good.fixed, urgent: [] });
+    assert.doesNotMatch(allFixed, /URGENT/);
+    assert.match(allFixed, /^Fixed: /);
+    assert.match(allFixed, /Actions:\n- Added a todo\n\nQuiet night otherwise\.$/);
+    // Nothing urgent and nothing fixed leaves the body alone.
+    const plain = "Actions:\n- Added a todo\n\nQuiet night.";
+    assert.equal(applyFixesToRecapBody(plain, { fixed: [], urgent: [] }), plain);
   });
 });

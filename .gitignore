@@ -49,9 +49,9 @@ brain/**/_shots/
 brain/check-report.json
 
 # Local LYPS dumps: wav masters and screenshot sets.
-lyps-batu-fried/track/wav/
-lyps-prasham-teams-images-dec4/
-lyps-samarth-diss/
+
+# One-off Canvas sync check. Class folders and assignment ids stay on this machine.
+server/canvas-sync-audit.js
 
 # Operator data that must never be committed from a fork
 home/*/health/

@@ -1840,6 +1840,25 @@ app.use((_req, res) => {
   res.status(404).json({ ok: false, error: "not found" });
 });
 
+app.listen(PORT, HOST, () => {
+  console.log(
+    `[yanylevin-server] listening on http://${HOST}:${PORT} (auth=${authConfigured() ? "configured" : "missing"})`
+  );
+  // SERVER_SCHEDULERS=0: a second copy for local testing. No jobs, pollers,
+  // or local IPC socket, so it cannot double-run what the live API runs.
+  const schedulersOn = String(process.env.SERVER_SCHEDULERS || "1") !== "0";
+  if (agentWorkerInProcess()) {
+    if (schedulersOn) {
+      startInProcessAgentSchedulers().catch((err) =>
+        console.error("[agent] in-process schedulers", err)
+      );
+    }
+  } else {
+    startAgentWorkerBridge();
+    ensureAgentWorker().catch((err) => console.error("[agent-worker] ensure", err));
+    startAgentWorkerWatchdog();
+  }
+  if (schedulersOn) {
     startDailyBriefingScheduler();
     startApStudyScheduler();
     startLocationHistoryScheduler();
@@ -1863,7 +1882,7 @@ app.use((_req, res) => {
     onOnedriveSnapshotWrote((email) => {
       homeTreeCache.delete(canonicalizeEmail(email));
     });
-    startOnedriveSnapshotLoop(YAN_EMAIL);
+    startOnedriveSnapshotLoop(process.env.OWNER_EMAIL || "you@example.com");
   }
 });
 

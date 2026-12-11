@@ -28,32 +28,9 @@ const MOD_MAX_PLAYS = 3;
 const CLASS_WINDOW_MS = 40 * 60 * 1000;
 
 const UNLIMITED = new Set([
-  "yan",
-  "yan levin",
-  "yanylevin",
-  "you@example.com",
-  "prasham",
-  "prasham dhruva",
-  "alexrivera",
-  "you@example.com",
 ]);
 
 const MODERATED = new Set([
-  "jeffery",
-  "jeffrey",
-  "jeffery xu",
-  "everette",
-  "everett",
-  "everette deng",
-  "agent",
-  "the agent",
-  "samarth",
-  "samarth patankar",
-  "alex",
-  "alex xu",
-  "batu",
-  "batuhan",
-  "batuhan iskender",
 ]);
 
 export function normalizeWho(raw) {

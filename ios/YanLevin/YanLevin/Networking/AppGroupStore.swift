@@ -47,7 +47,7 @@ enum AppGroupStore {
     }
 
     static var use24Hour: Bool {
-        false
+        (email ?? "").lowercased() == "you@example.com"
     }
 
     static func saveSession(token: String, email: String, name: String, access: String) {

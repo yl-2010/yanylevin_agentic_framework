@@ -33,7 +33,7 @@ No citations. Plain text in `body`.
 
 Use this order. **Omit a section entirely** when it does not apply that day (do not write "None" headers).
 
-1. **`URGENT:`** (only when something needs Yan's attention)
+1. **`URGENT:`** (only when something needs Yan's attention; the fix step later turns repaired items into a `Fixed:` line above it)
    - Bullet list.
    - Agent that was supposed to run but did not (check `agents[]` in the nightly status prefetch).
    - Nightly pipeline phase failure (triage, entities, synthesis, actions, lint). `pipelineFinished` false after synthesis ran means actions/lint did not complete.
@@ -79,6 +79,16 @@ Use this order. **Omit a section entirely** when it does not apply that day (do 
 3. **General recap** (always, after any lists)
    - Short prose: what each overnight job did, brain/journal updates, new facts learned, canvas/location/health changes worth knowing this morning.
    - Write for Yan at breakfast, not as a log dump.
+
+## Fix step (Grok Bot runner)
+
+With the Grok Bot runner, the worker that writes this card runs a fix step right after `phase-done --phase agent-recap` (bundle `fix.json`). Write the recap draft first and do not fix anything while drafting, so unslop is never held up. In the fix step:
+
+- Try to repair each URGENT item, but only when the fix just repairs something broken (rerun a failed or missed job, clear a stale lock, restart a crashed service, retry a sync, fix a small crash bug on main).
+- Never: UI or visual changes, sending as Yan, spending, deleting Yan's data, anything needing a permission or sign-in only Yan can give (Calendar access, OneNote sign-in). Those stay URGENT.
+- Count a fix only after you verify it (rerun or recheck output).
+- `phase-done --phase fix` puts a plain `Fixed: ...` line at the top of the card (no URGENT tag) and keeps `URGENT:` only for what is still broken. It updates the posted briefing too.
+- A `Fixed:` line on a past card is closed. Only URGENT bullets carry over.
 
 ## Read first
 

@@ -31,8 +31,9 @@ Cursor Desktop on this repo: follow the same phase order when compiling manually
 With `DAILY_BRIEFING_RUNNER=grokbot` in `server/.env`, Express does not start Cursor SDK runs for the briefing (it logs `skip <date>: DAILY_BRIEFING_RUNNER=grokbot`). A Grok Bot routine does the model work on the Mac instead, through `server/daily-briefing-grokbot.js`:
 
 1. `node server/daily-briefing-grokbot.js prepare` takes the same lock, runs the same nightly prefetch, and writes one bundle per phase to `/tmp/yanylevin-daily-briefing-grokbot/<dateKey>/<phase>.json`: the exact prompt this file's phases get, the skill paths, inputs, the output path, and how it is validated.
-2. Grok Bot does `news`, then `agent-recap`, each followed by `phase-done --phase <name>` (validates the draft; prepares `unslop.json` once both pass).
-3. Grok Bot does `unslop` (writes `todo.json` and `taste.md`), then `finalize` (validates both, same git step, releases the lock).
+2. Grok Bot runs `news` and `agent-recap` **in parallel** (two workers), each followed by `phase-done --phase <name>` (validates the draft; prepares `unslop.json` once both pass).
+3. The agent-recap ("urgent") worker then runs `fix.json`: it tries to repair each URGENT item (repairs only: reruns, stale locks, crashed services, small crash bugs; never UI changes, sends as Yan, spending, deleting data, or permissions only Yan can give), verifies each fix, writes `/tmp/yanylevin-daily-briefing-fixes-<dateKey>.json`, and runs `phase-done --phase fix`. That rewrites only the top of the agent recap: a normal-case `Fixed: ...` line, then `URGENT:` bullets for what it could not fix. It patches the recap draft and, if the briefing is already posted, today's `todo.json` (only `capsules[0].body`), then commits.
+4. Whoever finishes second of news/agent-recap does `unslop` (writes `todo.json` and `taste.md`), then `finalize` (validates both, same git step, releases the lock). Unslop and finalize never wait for the fix step. If fix finished first, finalize re-applies its top lines.
 
 Output files, schema, and timing are the same as the Cursor run. Exit 2 means a file failed validation: fix it and rerun the same command. `node server/daily-briefing-agent.js --cursor` still runs the Cursor phases by hand.
 
@@ -75,7 +76,7 @@ Phase 3 assembles the final todo. Schema:
       "id": "agent-recap",
       "category": "other",
       "title": "Agent Recap",
-      "body": "URGENT:\n- ...\n\nActions:\n- ...\n\nOvernight recap prose.",
+      "body": "Fixed: ...\n\nURGENT:\n- ...\n\nActions:\n- ...\n\nOvernight recap prose.",
       "noVote": true,
       "vote": null
     },
