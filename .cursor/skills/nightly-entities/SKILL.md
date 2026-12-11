@@ -23,8 +23,8 @@ for people; you are where person facts land.
 - Read `/Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.backend/brain/schema.md` first; its frontmatter
   and edge rules are hard requirements (scalars bare, arrays/objects one-line
   JSON, edges a block list of one-line JSON objects, enum only).
-- Touch ONLY entities in the digest list (plus creating a missing edge-target
-  entity). Never rewrite untouched people. Never glob `people/`.
+- Edit ONLY entities in the digest list (plus creating a missing edge-target
+  entity). Never rewrite people who are not in that list. Never glob `people/`.
 - Writes go under `brain/people/<slug>/`, `brain/groups/`, `brain/orgs/`,
   `brain/places/`. Never edit generated files (`people/index.md`,
   `people/graph.md`, `brain/home/**`); the runner regenerates them.
@@ -39,7 +39,12 @@ for people; you are where person facts land.
   threads.md (open items between Yan and them), schedule.md (recurring
   calendar only, not one-off dates), notes.md (typed misc). Create a file
   the first time there is real content; never create empty files.
-- Update `last_touched` and any changed frontmatter fields.
+- Update `last_edited` and any changed frontmatter fields.
+- Current class for this trimester is written by `server/brain-person-current.js`
+  (relationship, summary, a `Current (term):` line, `schedule.md`, `current_as_of`).
+  Leave that Current line in place. If the prompt lists cards whose timeline is
+  newer than `current_as_of`, fold those facts into relationship, the one-line
+  summary, and the opening of Standing, then set `current_as_of` to today.
 
 ## New entities
 
@@ -88,5 +93,5 @@ for people; you are where person facts land.
 ## Verify
 
 Every digest entity either has updated card(s) or a stated skip reason. All
-edited frontmatter still parses (schema rules). No generated file touched.
+edited frontmatter still parses (schema rules). No generated file edited.
 Reply with one line per entity: slug + what changed.

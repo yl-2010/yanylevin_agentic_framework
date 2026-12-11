@@ -87,7 +87,7 @@ Read `/Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.backend/brain/
 
 | Kind | Where | How |
 | --- | --- | --- |
-| Standing / identity compiled truth | Frontmatter and Standing, or `identity.md` / `identity-school.md` / `identity-accounts.md` / `identity-logistics.md` | Rewrite the current line. Do not append into a mega-bullet. Bump `last_touched` on entity cards. |
+| Standing / identity compiled truth | Frontmatter and Standing, or `identity.md` / `identity-school.md` / `identity-accounts.md` / `identity-logistics.md` | Rewrite the current line. Do not append into a mega-bullet. Bump `last_edited` on entity cards. |
 | Dated event already on a timeline | Same card, below `<!-- timeline -->` | Append `- YYYY-MM-DD \| correction [source]`. Do not edit or delete old rows. |
 | Tonight's journal | `journal/<dateKey minus 1>.md` | Same-night edit is allowed (the 02:30 pass just wrote it). |
 | Older journals | leave them | Note the miss on identity/Standing. |

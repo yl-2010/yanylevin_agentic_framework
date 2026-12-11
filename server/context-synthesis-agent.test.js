@@ -134,7 +134,7 @@ describe("nightly phase prompts", () => {
     assert.match(prompt, /schema\.md/);
     assert.match(prompt, /Entities that appeared/);
     assert.match(prompt, /Do not glob/);
-    assert.match(prompt, /Do not rewrite untouched people/);
+    assert.match(prompt, /Do not rewrite people outside that list/);
     assert.match(prompt, /append-only/);
     assert.match(prompt, /generated files/);
     assert.match(prompt, /atLocal/);

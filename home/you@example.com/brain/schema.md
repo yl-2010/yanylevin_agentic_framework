@@ -65,18 +65,24 @@ groups: ["friends"]
 edges:
   - {"type": "friend_of", "to": "people/sam-lee"}
   - {"type": "group_member", "to": "groups/friends"}
-last_touched: 2026-08-19
+last_edited: 2026-08-19
 ---
 ```
 
 Unknown keys are allowed (the parser keeps them), but check this file before
 inventing one; if a field is generally useful, add it here first.
 
+`last_edited` is the date a card was last rewritten. Older files may still say
+`last_touched`. Readers accept either key. Writers set `last_edited`.
+`current_as_of` on a person is the date the class pass last rewrote that
+teacher's current class (relationship, summary, the Standing `Current (term):`
+line, and `schedule.md`). Do not delete that Current line.
+
 ## Entity kinds
 
 | Kind | Location | Required fields | Optional fields |
 |---|---|---|---|
-| person | `people/<slug>/person.md` | name, kind, relationship, gender, aliases, edges, last_touched | emails, phones, school, groups, birthday, location, contacts_raw |
+| person | `people/<slug>/person.md` | name, kind, relationship, gender, aliases, edges, last_edited | emails, phones, school, groups, birthday, location, contacts_raw, current_as_of |
 
 ### Gender
 
@@ -87,9 +93,9 @@ card or sources give a clearer signal.
 
 | Kind | Location | Required fields | Optional fields |
 |---|---|---|---|
-| group | `groups/<slug>.md` | name, kind, aliases, edges, last_touched | description fields as needed |
-| org | `orgs/<slug>.md` | name, kind, aliases, edges, last_touched | urls, location |
-| place | `places/<slug>.md` | name, kind, aliases, edges, last_touched | address, coords |
+| group | `groups/<slug>.md` | name, kind, aliases, edges, last_edited | description fields as needed |
+| org | `orgs/<slug>.md` | name, kind, aliases, edges, last_edited | urls, location |
+| place | `places/<slug>.md` | name, kind, aliases, edges, last_edited | address, coords |
 | education-* | `education/**` | generated, do not edit | |
 
 Groups, orgs, and places use the same body contract as a person card: one-line
@@ -182,7 +188,7 @@ task needs. Do not glob a person's folder to "get everything".
 | identity-logistics.md | Homes, phone, network, current-trip pointer to `threads/`. Dated travel stays on the thread. |
 | patterns.md | Standing inferences (habits, tendencies). Each line labeled inferred with a confidence note. Social, agent, GPS-clustering tells. Not Apple Health. |
 | health.md | Standing body facts: typical sleep, RHR/HRV band, training era, recovery tells that repeat. Rewrite freely. Inferred lines labeled. Not a daily log. |
-| threads/<slug>.md | One ongoing thread each (a trip, a purchase, an open question). Small frontmatter (name, kind: thread, edges to involved entities, last_touched), then current state. Delete the page when resolved; the resolution goes to the relevant entity timelines and that night's journal. |
+| threads/<slug>.md | One ongoing thread each (a trip, a purchase, an open question). Small frontmatter (name, kind: thread, edges to involved entities, last_edited), then current state. Delete the page when resolved; the resolution goes to the relevant entity timelines and that night's journal. |
 | journal/YYYY-MM-DD.md | Take for that calendar day. The 02:30 job runs under the next morning's dateKey and writes the previous day's file. Written once. The fact-check job may correct tonight's journal before morning. Older journals stay immutable. Kept forever. |
 
 Person-specific facts never live on these pages. They go on the person card,
@@ -214,7 +220,7 @@ term: block
 kind: glossary
 aliases: ["the block"]
 see: ["orgs/school"]
-last_touched: 2026-01-01
+last_edited: 2026-01-01
 ---
 A class period nickname.
 ```

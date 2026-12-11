@@ -141,8 +141,9 @@ function loadEntry(filePath, problems) {
   if (fields.kind !== "glossary") problems.push(`${slug}: kind must be glossary`);
   if (!Array.isArray(fields.aliases)) problems.push(`${slug}: aliases must be a JSON array`);
   if (!Array.isArray(fields.see)) problems.push(`${slug}: see must be a JSON array`);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(fields.last_touched || ""))) {
-    problems.push(`${slug}: last_touched must be YYYY-MM-DD`);
+  const edited = fields.last_edited || fields.last_touched;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(edited || ""))) {
+    problems.push(`${slug}: last_edited must be YYYY-MM-DD`);
   }
   if (term && `${slugify(term)}.md` !== path.basename(filePath)) {
     problems.push(`${slug}: filename must be ${slugify(term)}.md`);
@@ -158,7 +159,7 @@ function loadEntry(filePath, problems) {
     term,
     aliases,
     see,
-    lastTouched: String(fields.last_touched || ""),
+    lastTouched: String(edited || ""),
     body,
   };
 }
@@ -232,7 +233,7 @@ function formatEntry(entry) {
   const lines = [`# ${entry.term} (glossary/${entry.slug})`, ""];
   if (entry.aliases.length) lines.push(`- aliases: ${entry.aliases.join(", ")}`);
   if (entry.see.length) lines.push(`- see: ${entry.see.join(", ")}`);
-  lines.push(`- last_touched: ${entry.lastTouched}`, "", entry.body);
+  lines.push(`- last_edited: ${entry.lastTouched}`, "", entry.body);
   return lines.join("\n");
 }
 
@@ -245,7 +246,7 @@ function writeEntry(entry, today) {
     kind: "glossary",
     aliases,
     see: uniqueStrings(entry.see),
-    last_touched: today,
+    last_edited: today,
   };
   const text = `${serializeFrontmatter(fields)}${entry.body.trim()}\n`;
   fs.writeFileSync(entry.filePath, text);

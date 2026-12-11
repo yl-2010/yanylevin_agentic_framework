@@ -36,7 +36,7 @@ Copy the shape of `brain/places/306-e-30th-airbnb.md`: frontmatter, `> ` summary
 1. Match an existing card by name, alias, or address before creating anything. Leon Street Flats, Milos's house, and the 30th Airbnb already exist.
 2. Create a card when a stay has a real name (someone's house, lodging, gym, named campus building) **and** at least one of: a card already exists, it appears on 2+ distinct days in the lookback, or it is lodging / a person's house / a gym Yan actually uses.
 3. Skip street-only pins, robotaxi pickup/dropoff, and dwell under ~15 minutes unless a card already exists.
-4. Append `- YYYY-MM-DD | stay fact [GPS]` under `<!-- timeline -->`. Skip if that date already has the same stay. Rewrite Standing, summary, `last_touched`, aliases, and address. Never rewrite or delete old timeline lines.
+4. Append `- YYYY-MM-DD | stay fact [GPS]` under `<!-- timeline -->`. Skip if that date already has the same stay. Rewrite Standing, summary, `last_edited`, aliases, and address. Never rewrite or delete old timeline lines.
 5. First run or missing `brainPlaces` cursor: last 14 days, and always refresh any card that already exists.
 6. `--force`: same 14-day window, re-check matches, still no wipe.
 

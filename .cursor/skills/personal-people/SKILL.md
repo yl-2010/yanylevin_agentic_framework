@@ -54,7 +54,7 @@ full contract):
 
 | File | Contents |
 |------|----------|
-| `person.md` | REQUIRED. Frontmatter (relationship, gender, aliases, emails, phones, school, groups, edges, last_touched) + executive summary + Standing + append-only `<!-- timeline -->`. |
+| `person.md` | REQUIRED. Frontmatter (relationship, gender, aliases, emails, phones, school, groups, edges, last_edited) + executive summary + Standing + append-only `<!-- timeline -->`. |
 | `relationship.md` | How Yan knows them, Yan's assessment. |
 | `beliefs.md` | Beliefs, motivations, communication style, hobby horses. |
 | `threads.md` | Open items between Yan and them. |
@@ -72,7 +72,10 @@ same turn:
   timeline sentinel. GPS stays from the 03:00 location-brain job use `[GPS]`.
   Never edit or reorder existing entries.
 - Changed standing fact (new phone, relationship change, gender, correction): update
-  the frontmatter field or the Standing line, and bump `last_touched`.
+  the frontmatter field or the Standing line, and bump `last_edited`.
+- A teacher's current class line (`Current (term):`, the class in relationship
+  and the summary, `schedule.md`, `current_as_of`) is rewritten by
+  `server/brain-person-current.js` from Canvas. Do not delete that line.
 - Follow schema frontmatter rules exactly (scalars bare, arrays/objects as
   one-line JSON, edges block list, enum-only edge types).
 - Then run `node server/brain-graph.js` if you changed frontmatter.

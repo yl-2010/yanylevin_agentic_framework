@@ -12,6 +12,7 @@
  * mirror between phases (brain-graph.js, brain-home-mirror.js).
  */
 
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -38,6 +39,14 @@ import { LOCATION_HISTORY_REL } from "./phone-location.js";
 import { HEALTH_REL } from "./phone-health.js";
 import { LIFE_STATE_CONTEXT_PATH, prefetchLifeStateContext } from "./life-state.js";
 import { weekDateHelper } from "./local-clock.js";
+import {
+  formatDriftPrompt,
+  PERSON_CURRENT_FILE,
+  runPersonCurrent,
+  selectDrift,
+  slugsInDigest,
+} from "./brain-person-current.js";
+import { BRAIN_ROOT } from "./brain-lib.js";
 import { BRAIN_DIR, YAN_HOME_DIR } from "./onedrive-projects.js";
 import { OWNER_EMAIL as YAN_EMAIL } from "./identity.js";
 
@@ -368,12 +377,28 @@ export function buildEntitiesPrompt({ dateKey, timezone }) {
     `Today's date key: ${dateKey} (timezone ${timezone}).`,
     weekDateHelper(dateKey, timezone),
     `Digest: ${DIGEST_PATH}. Update only entities it lists under "Entities that appeared" (plus creating a missing edge-target entity).`,
-    `Do not glob ${brain}/people/. Do not rewrite untouched people. Do not edit generated files (people/index.md, people/graph.md, ${brain}/home/**); the runner regenerates them.`,
+    `Do not glob ${brain}/people/. Do not rewrite people outside that list. Do not edit generated files (people/index.md, people/graph.md, ${brain}/home/**); the runner regenerates them.`,
     "Times: copy digest atLocal / YYYY-MM-DD. Dump at is UTC. Do not paste 02:15 as 2:15 AM PT.",
     "Speaker: copy digest speaker (Yan said / Alex said). A fact on someone else's card still needs \"Yan told them …\" when speaker is Yan. speaker=Agent is the personal agent, not Yan. In a 1:1, handle is the other person even on Yan's texts.",
     "Timeline entries are append-only; check an entry is not already there before adding it.",
     "Reply with one line per entity: slug, what changed, plus any suspected duplicates for the lint phase.",
-  ].join("\n");
+    driftPrompt(),
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function driftPrompt() {
+  try {
+    const file = join(BRAIN_ROOT, PERSON_CURRENT_FILE);
+    if (!existsSync(file)) return "";
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    let digest = "";
+    if (existsSync(DIGEST_PATH)) digest = readFileSync(DIGEST_PATH, "utf8");
+    return formatDriftPrompt(selectDrift(saved.drift, slugsInDigest(digest)));
+  } catch {
+    return "";
+  }
 }
 
 /** Journal filename is one calendar day before the job dateKey (02:30 run writes yesterday's page). */
@@ -393,7 +418,7 @@ export function buildContextSynthesisPrompt({ dateKey, timezone, force }) {
     "Local only. Never spawn a Cursor cloud agent. ",
     `Today's date key: ${dateKey} (timezone ${timezone}).`,
     weekDateHelper(dateKey, timezone),
-    `Digest: ${DIGEST_PATH}. Phase 2 already updated entity cards; read the cards it touched (node server/brain-entity-card.js <slug>), not the raw dumps, unless the digest is ambiguous.`,
+    `Digest: ${DIGEST_PATH}. Phase 2 already updated entity cards; read the cards it changed (node server/brain-entity-card.js <slug>), not the raw dumps, unless the digest is ambiguous.`,
     `Life-state for yesterday: ${LIFE_STATE_CONTEXT_PATH} (collapsed 5-minute kinds). Use it in the journal take for what he was doing, not only where GPS sat. Do not copy the JSONL into identity or location/places.md. places.md is name, address, times only.`,
     `Write ${brain}/identity.md (map only), ${brain}/identity-school.md, ${brain}/identity-accounts.md, ${brain}/identity-logistics.md, ${brain}/patterns.md, ${brain}/threads/, ${brain}/journal/${journalKey}.md, and ${brain}/state.json (nightly cursors only: mailSince, schoolMailSince, teamsSince, imessageSince, chatHistorySince, screenTimeAt, locationEnrichmentAt, healthAt). Do not add appleMailSince. Do not write notes.appleMail. appleMailFill.lastAt stays put; the /tmp dump is gone on purpose.`,
     "Identity bullets: one fact, under ~220 characters. Rewrite a standing line; do not append into it. Dated events go to the matching org or thread, not identity standing.",
@@ -1428,6 +1453,14 @@ async function runContextSynthesisOnce({
       if (outcome.transientFailed) return phaseFailed("lint", outcome);
       await runGeneratorScripts("nightly-lint");
       await writePipelineProgress(dir, dateKey, "lint");
+      try {
+        const current = await runPersonCurrent();
+        console.log(
+          `[person-current] changed=${current.changed.length} drift=${current.drift} unchanged=${current.unchanged}`,
+        );
+      } catch (err) {
+        console.error("[person-current]", err instanceof Error ? err.message : err);
+      }
     }
 
     laterAuthRetry.clear();

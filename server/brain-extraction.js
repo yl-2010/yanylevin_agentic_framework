@@ -35,7 +35,7 @@ export function buildExtractionPrompt({ userText, assistantText }) {
     "Below is one Personal Agent chat turn. Decide whether Yan stated durable facts or corrections the brain should hold.",
     "Allowed writes ONLY:",
     `- append a dated timeline entry (- YYYY-MM-DD | fact [chat]) on an existing entity under ${BRAIN_REL}/people|groups|orgs|places`,
-    "- update a frontmatter field (schema rules) and bump last_touched",
+    "- update a frontmatter field (schema rules) and bump last_edited",
     `- edit or add a short standing line in ${BRAIN_REL}/identity.md or identity-school.md / identity-accounts.md / identity-logistics.md, or a ${BRAIN_REL}/threads/ page, for facts about Yan himself. Rewrite the line. Do not append into a mega-bullet. Dated events go to the matching org or thread.`,
     "Person spelling, emails, nicknames, phones, birthdays, deaths, and jobs never go on identity.md as prose. Those stay on the person card. Identity people lines are name, role, and a people/slug pointer. You may still edit identity.md for Yan facts.",
     `- slang or abbreviations that are not a person nickname: node server/brain-glossary.js "<term>" first. If it is missing and the meaning is clear, node server/brain-glossary.js add --term "..." --gloss "...". Duplicate means do nothing. Do not hand-edit glossary files.`,
