@@ -41,9 +41,11 @@ import {
   writePhoneLocation,
 } from "./phone-location.js";
 import {
+  appBuildAllowed,
   appDeviceCards,
-  isLocalAppBuild,
+  ensureAppBuildToken,
   recordAppEvent,
+  recordAppSource,
 } from "./app-devices.js";
 import { healthTokenMatches, writeHealthDump } from "./phone-health.js";
 import { writeLifeStateIntent } from "./life-state-intent.js";
@@ -807,7 +809,7 @@ function requireYanLocationWriter(req, res, next) {
 }
 
 app.post("/api/home/app-build", async (req, res) => {
-  if (!isLocalAppBuild(req)) {
+  if (!(await appBuildAllowed(req))) {
     res.status(403).json({ ok: false, error: "forbidden" });
     return;
   }
@@ -820,6 +822,24 @@ app.post("/api/home/app-build", async (req, res) => {
     res.status(err.status || 500).json({
       ok: false,
       error: err.message || "app-build failed",
+    });
+  }
+});
+
+app.post("/api/home/app-source", async (req, res) => {
+  if (!(await appBuildAllowed(req))) {
+    res.status(403).json({ ok: false, error: "forbidden" });
+    return;
+  }
+  try {
+    const saved = await recordAppSource(req.body);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, at: saved.at });
+  } catch (err) {
+    console.error("[/api/home/app-source]", err);
+    res.status(err.status || 500).json({
+      ok: false,
+      error: err.message || "app-source failed",
     });
   }
 });
@@ -1907,6 +1927,9 @@ app.listen(PORT, HOST, () => {
   console.log(
     `[yanylevin-server] listening on http://${HOST}:${PORT} (auth=${authConfigured() ? "configured" : "missing"})`
   );
+  ensureAppBuildToken().catch((err) => {
+    console.error("[app-build] token", err instanceof Error ? err.message : err);
+  });
   // SERVER_SCHEDULERS=0: a second copy for local testing. No jobs, pollers,
   // or local IPC socket, so it cannot double-run what the live API runs.
   const schedulersOn = String(process.env.SERVER_SCHEDULERS || "1") !== "0";

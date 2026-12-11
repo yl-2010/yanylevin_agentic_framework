@@ -1,7 +1,8 @@
 /**
  * Xcode run script. Hashes the app source, writes YanSourceHash into the
- * built Info.plist, and tells the Mac API when the destination is a real
- * iPhone, iPad, or Watch.
+ * built Info.plist, and tells the local listener when the destination is a
+ * real iPhone, iPad, or Watch. Port 3004 is the Studio API. Port 3016 is
+ * the MacBook listener, which is the machine Yan builds from.
  *
  *   node scripts/app-build-stamp.mjs --role ios
  *   node scripts/app-build-stamp.mjs --role watch
@@ -67,16 +68,27 @@ async function writeHash(hash) {
 }
 
 async function postInstall(body) {
-  const res = await fetch("http://127.0.0.1:3004/api/home/app-build", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(3000),
-  });
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`app-build ${res.status} ${text.slice(0, 180)}`);
+  const targets = [
+    "http://127.0.0.1:3004/api/home/app-build",
+    "http://127.0.0.1:3016/app-build",
+  ];
+  let lastErr = new Error("no local app-build listener");
+  for (const url of targets) {
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(3000),
+      });
+      if (res.ok) return;
+      const text = await res.text().catch(() => "");
+      lastErr = new Error(`app-build ${res.status} ${text.slice(0, 180)}`);
+    } catch (err) {
+      lastErr = err;
+    }
   }
+  throw lastErr;
 }
 
 const role = roleArg();

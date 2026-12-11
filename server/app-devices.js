@@ -3,6 +3,7 @@
  * Stored next to the chat log. Not committed.
  */
 
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { withCloudRetry } from "./cloud-storage-io.js";
@@ -48,10 +49,18 @@ export function appDevicesPath(override) {
 
 export function emptyAppDevices() {
   return {
+    source: null,
     iphone: { built: null, opened: null },
     ipad: { built: null, opened: null },
     watch: { built: null, opened: null },
   };
+}
+
+export function appBuildTokenPath(override) {
+  const explicit = String(override || "").trim();
+  if (explicit) return explicit;
+  const env = String(process.env.APP_BUILD_TOKEN_PATH || "").trim();
+  return env || join(YAN_BACKEND_DIR, "app-build-token");
 }
 
 function clip(value, max) {
@@ -106,6 +115,76 @@ export function isLocalAppBuild(req) {
   return true;
 }
 
+function bearerValue(req) {
+  const headers = req?.headers || {};
+  const header = headers.authorization || headers.Authorization || "";
+  return String(header).replace(/^Bearer\s+/i, "").trim();
+}
+
+function tokenMatches(got, expected) {
+  const a = Buffer.from(String(got || ""));
+  const b = Buffer.from(String(expected || ""));
+  if (a.length < 32 || a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+/**
+ * Shared with the MacBook listener through OneDrive. Not committed.
+ * @param {string} [override]
+ */
+export async function ensureAppBuildToken(override) {
+  const file = appBuildTokenPath(override);
+  try {
+    const existing = (await readFile(file, "utf8")).trim();
+    if (existing.length >= 32) return existing;
+  } catch (err) {
+    if (!err || err.code !== "ENOENT") throw err;
+  }
+  const token = randomBytes(32).toString("hex");
+  await withCloudRetry(file, async () => {
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, `${token}\n`, { mode: 0o600 });
+  });
+  return token;
+}
+
+/**
+ * Studio Xcode posts on loopback. The MacBook listener posts through the
+ * public API with the shared token. The tunnel also arrives on loopback,
+ * so the token is what keeps that path closed.
+ * @param {{ socket?: { remoteAddress?: string }, headers?: Record<string, unknown> }} req
+ * @param {{ tokenPath?: string }} [opts]
+ */
+export async function appBuildAllowed(req, opts = {}) {
+  if (isLocalAppBuild(req)) return true;
+  try {
+    const token = (await readFile(appBuildTokenPath(opts.tokenPath), "utf8")).trim();
+    return tokenMatches(bearerValue(req), token);
+  } catch (err) {
+    if (err && err.code === "ENOENT") return false;
+    throw err;
+  }
+}
+
+/**
+ * @param {unknown} raw
+ */
+export function parseSourceReport(raw) {
+  const body = raw && typeof raw === "object" ? /** @type {Record<string, unknown>} */ (raw) : {};
+  const ios = clip(body.ios, 80).toLowerCase();
+  const watch = clip(body.watch, 80).toLowerCase();
+  if (!HASH_RE.test(ios) || !HASH_RE.test(watch)) {
+    const err = new Error("ios and watch hashes must be sha256 hex");
+    err.status = 400;
+    throw err;
+  }
+  return {
+    ios,
+    watch,
+    host: clip(body.host, 80),
+  };
+}
+
 function blankReport(report) {
   return {
     hash: report.hash,
@@ -137,6 +216,7 @@ async function readStore(file) {
       opened: cleanSaved(row.opened),
     };
   }
+  store.source = cleanSource(parsed?.source);
   return store;
 }
 
@@ -151,6 +231,21 @@ function cleanSaved(row) {
     version: clip(row.version, 32),
     build: clip(row.build, 32),
     deviceName: clip(row.deviceName, 80),
+    at: new Date(at).toISOString(),
+  };
+}
+
+function cleanSource(row) {
+  if (!row || typeof row !== "object") return null;
+  const ios = clip(row.ios, 80).toLowerCase();
+  const watch = clip(row.watch, 80).toLowerCase();
+  const at = clip(row.at, 40);
+  if (!HASH_RE.test(ios) || !HASH_RE.test(watch)) return null;
+  if (!at || Number.isNaN(Date.parse(at))) return null;
+  return {
+    ios,
+    watch,
+    host: clip(row.host, 80),
     at: new Date(at).toISOString(),
   };
 }
@@ -183,6 +278,28 @@ export async function recordAppEvent(kind, raw, opts = {}) {
   });
 }
 
+/**
+ * Fingerprint of the checkout Xcode is building. The MacBook listener
+ * publishes this. A Studio checkout is only the fallback.
+ * @param {unknown} raw
+ * @param {{ path?: string }} [opts]
+ */
+export async function recordAppSource(raw, opts = {}) {
+  const report = parseSourceReport(raw);
+  const file = appDevicesPath(opts.path);
+  return enqueue(async () => {
+    const store = await readStore(file);
+    store.source = {
+      ios: report.ios,
+      watch: report.watch,
+      host: report.host,
+      at: new Date().toISOString(),
+    };
+    await writeStore(file, store);
+    return store.source;
+  });
+}
+
 function versionText(report) {
   if (!report) return "";
   const version = report.version || "";
@@ -200,8 +317,9 @@ function whenText(report) {
  * @param {string} slot
  * @param {{ built: object|null, opened: object|null }} state
  * @param {string} sourceHash
+ * @param {string} [sourceHost]
  */
-export function deviceCard(slot, state, sourceHash) {
+export function deviceCard(slot, state, sourceHash, sourceHost = "") {
   const built = state?.built || null;
   const opened = state?.opened || null;
   const builtHash = built?.hash || "";
@@ -225,20 +343,24 @@ export function deviceCard(slot, state, sourceHash) {
     deviceName: shown?.deviceName || "",
     builtAt: built?.at || null,
     openedAt: opened?.at || null,
-    detail: deviceDetail(status, { built, opened }),
+    detail: deviceDetail(status, { built, opened }, sourceHost),
   };
 }
 
 /**
  * @param {string} status
  * @param {{ built: object|null, opened: object|null }} state
+ * @param {string} [sourceHost]
  */
-export function deviceDetail(status, { built, opened }) {
+export function deviceDetail(status, { built, opened }, sourceHost = "") {
   const openedVersion = versionText(opened);
   const builtVersion = versionText(built);
   const openedWhen = whenText(opened);
   const builtWhen = whenText(built);
   const name = (status === "built" ? built?.deviceName : opened?.deviceName || built?.deviceName) || "";
+  const ahead = /macbook/i.test(sourceHost)
+    ? " MacBook Xcode is ahead of this device."
+    : "";
 
   if (status === "missing") return "No build on this device yet.";
 
@@ -259,12 +381,13 @@ export function deviceDetail(status, { built, opened }) {
 
   if (opened && openedVersion) {
     const when = openedWhen ? `, ${openedWhen}` : "";
-    return `Last opened ${openedVersion}${when}.`;
+    return `Last opened ${openedVersion}${when}.${ahead}`;
   }
   if (built && builtVersion) {
     const when = builtWhen ? `, ${builtWhen}` : "";
-    return `Last installed ${builtVersion}${when}.`;
+    return `Last installed ${builtVersion}${when}.${ahead}`;
   }
+  if (ahead) return ahead.trim();
   return "The build on this device is behind the Mac source.";
 }
 
@@ -298,9 +421,13 @@ export async function appDeviceCards(opts = {}) {
   const root = opts.root || repoRoot();
   const file = appDevicesPath(opts.path);
   const store = await readStore(file);
-  const hashes = await currentSourceHashes(root, opts.ttlMs ?? 5000);
+  const reported = store.source;
+  const hashes = reported
+    ? { ios: reported.ios, watch: reported.watch }
+    : await currentSourceHashes(root, opts.ttlMs ?? 5000);
+  const host = reported?.host || "";
   return APP_SLOTS.map((slot) => {
     const source = slot === "watch" ? hashes.watch : hashes.ios;
-    return deviceCard(slot, store[slot], source);
+    return deviceCard(slot, store[slot], source, host);
   });
 }

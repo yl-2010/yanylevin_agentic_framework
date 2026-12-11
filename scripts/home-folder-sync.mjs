@@ -43,6 +43,8 @@ export const PATHS = [
 ];
 
 const HOST = hostname().replace(/\.local$/, "");
+const SCRIPT_PATH = fileURLToPath(import.meta.url);
+const STARTED_MS = Date.now();
 const DEBOUNCE_MS = Number(process.env.EDU_SYNC_DEBOUNCE_MS || 2500);
 const POLL_MS = defaultPollMs(HOST, process.env.EDU_SYNC_POLL_MS);
 const GIT_TIMEOUT_MS = Number(process.env.EDU_SYNC_GIT_TIMEOUT_MS || 45000);
@@ -368,6 +370,7 @@ async function syncCycle(reason) {
   return enqueue(reason, async () => {
     syncing = true;
     try {
+      exitIfScriptChanged();
       log(`sync (${reason})`);
       await clearStaleGitLocks();
       await commitLocalIfNeeded();
@@ -375,11 +378,52 @@ async function syncCycle(reason) {
       // After rebase, local folder edits may need another commit (rare).
       await commitLocalIfNeeded();
       await pushIfNeeded();
+      await ensureAppBuildMacbook();
       log(`idle (${reason})`);
     } finally {
       syncing = false;
     }
   });
+}
+
+let appBuildEnsured = false;
+
+function exitIfScriptChanged() {
+  try {
+    const mtime = statSync(SCRIPT_PATH).mtimeMs;
+    if (mtime > STARTED_MS + 1000) {
+      log("script changed, restarting");
+      process.exit(0);
+    }
+  } catch {
+    // Keep the current process if the script path cannot be stated.
+  }
+}
+
+async function ensureAppBuildMacbook() {
+  if (appBuildEnsured || /studio/i.test(HOST)) return;
+  const uid = process.getuid?.();
+  if (!uid) return;
+  const service = `gui/${uid}/com.example.personalagent-build-macbook`;
+  try {
+    await execFileAsync("launchctl", ["print", service], { timeout: 5000 });
+    appBuildEnsured = true;
+    return;
+  } catch {
+    // Not loaded yet.
+  }
+  const installer = join(ROOT, "server/app-build-macbook-install.js");
+  try {
+    await execFileAsync(process.execPath, [installer], {
+      cwd: ROOT,
+      timeout: 20000,
+    });
+    appBuildEnsured = true;
+    log("app build listener installed");
+  } catch (err) {
+    if (err && err.code === 75) return;
+    log("app build listener:", err instanceof Error ? err.message : err);
+  }
 }
 
 function scheduleLocalSync() {

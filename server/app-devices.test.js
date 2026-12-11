@@ -10,12 +10,14 @@ import {
   versionStamp,
 } from "./app-build-stamp.js";
 import {
+  appBuildAllowed,
   appDeviceCards,
   deviceCard,
   isLocalAppBuild,
   isLoopbackAddress,
   parseDeviceReport,
   recordAppEvent,
+  recordAppSource,
 } from "./app-devices.js";
 
 const HASH = "a".repeat(64);
@@ -182,6 +184,13 @@ describe("deviceCard", () => {
     assert.equal(rebuild.status, "rebuild");
     assert.equal(rebuild.statusLabel, "Rebuild in Xcode");
     assert.match(rebuild.detail, /Last opened 1\.0\.0 \(2\)/);
+    const macbook = deviceCard(
+      "watch",
+      slotState(report(OTHER, at), report(OTHER, at)),
+      HASH,
+      "Yans-MacBook-Pro"
+    );
+    assert.match(macbook.detail, /MacBook Xcode is ahead/);
 
     const openedOnly = deviceCard("iphone", slotState(null, report(HASH, at)), HASH);
     assert.equal(openedOnly.status, "current");
@@ -239,5 +248,72 @@ describe("app device store", () => {
     await writeFile(swift, "let x = 2\n");
     cards = await appDeviceCards({ root, path: storePath, ttlMs: 0 });
     assert.equal(cards.find((card) => card.slot === "iphone").status, "rebuild");
+  });
+
+  it("trusts a MacBook source report over the Studio checkout", async () => {
+    const root = await mkdtemp(join(tmpdir(), "yl-source-"));
+    const swift = join(root, "ios/YanLevin/YanLevin/App/A.swift");
+    await mkdir(join(swift, ".."), { recursive: true });
+    await writeFile(swift, "let x = 1\n");
+    await mkdir(join(root, "ios/YanLevin/YanLevinWidgets"), { recursive: true });
+    await mkdir(join(root, "ios/YanLevin/YanLevinWatch"), { recursive: true });
+    await mkdir(join(root, "ios/YanLevin/ThinkingOrbsKit"), { recursive: true });
+    const storePath = join(root, "app-devices.json");
+    const hash = await sourceFingerprint(root, "ios");
+    const watch = await sourceFingerprint(root, "watch");
+    await recordAppSource(
+      { ios: hash, watch, host: "Yans-MacBook-Pro" },
+      { path: storePath }
+    );
+    await recordAppEvent(
+      "opened",
+      { slot: "iphone", hash, version: "1.0.0", build: "2", deviceName: "Yan iPhone" },
+      { path: storePath }
+    );
+    await writeFile(swift, "studio only\n");
+    let cards = await appDeviceCards({ root, path: storePath, ttlMs: 0 });
+    assert.equal(cards.find((card) => card.slot === "iphone").status, "current");
+
+    await recordAppSource(
+      { ios: OTHER, watch: OTHER, host: "Yans-MacBook-Pro" },
+      { path: storePath }
+    );
+    cards = await appDeviceCards({ root, path: storePath, ttlMs: 0 });
+    const iphone = cards.find((card) => card.slot === "iphone");
+    assert.equal(iphone.status, "rebuild");
+    assert.match(iphone.detail, /MacBook Xcode is ahead/);
+  });
+
+  it("accepts the MacBook token and rejects a tunnel request without it", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "yl-token-"));
+    const tokenPath = join(dir, "token");
+    const token = "c".repeat(64);
+    await writeFile(tokenPath, `${token}\n`);
+    const tunneled = {
+      socket: { remoteAddress: "127.0.0.1" },
+      headers: { "cf-connecting-ip": "203.0.113.5" },
+    };
+    assert.equal(await appBuildAllowed(tunneled, { tokenPath }), false);
+    assert.equal(
+      await appBuildAllowed(
+        { ...tunneled, headers: { ...tunneled.headers, authorization: "Bearer nope" } },
+        { tokenPath }
+      ),
+      false
+    );
+    assert.equal(
+      await appBuildAllowed(
+        {
+          ...tunneled,
+          headers: { ...tunneled.headers, authorization: `Bearer ${token}` },
+        },
+        { tokenPath }
+      ),
+      true
+    );
+    assert.equal(
+      await appBuildAllowed({ socket: { remoteAddress: "127.0.0.1" }, headers: {} }, { tokenPath }),
+      true
+    );
   });
 });
