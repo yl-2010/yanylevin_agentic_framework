@@ -5,6 +5,7 @@
 
 const { mintHs256Jwt } = require("./_jwt");
 const { readSession, getAuthSecret } = require("./_auth");
+const { sendSockethrNotes } = require("./_sockethr-notes");
 
 const ISSUER = "yanylevin-next";
 const AUDIENCE = "yanylevin-mac-api";
@@ -204,6 +205,11 @@ module.exports = async function handler(req, res) {
     const route = routePath(req);
     const method = req.method || "GET";
 
+
+    if (route === "sockethr-notes") {
+      await sendSockethrNotes(req, res);
+      return;
+    }
     if (route === "data") {
       if (method !== "GET") {
         res.setHeader("Allow", "GET");

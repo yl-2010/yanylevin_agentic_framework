@@ -3809,6 +3809,7 @@ export const PERSONAL_SKILL_PATHS = {
   gradeWatch: ".cursor/skills/grade-watch/SKILL.md",
   webpage: ".cursor/skills/yanylevin-webpage-create/SKILL.md",
   funSite: ".cursor/skills/create-fun-site/SKILL.md",
+  yearWrapped: ".cursor/skills/year-wrapped/SKILL.md",
   flightTrack: ".cursor/skills/personal-agent/flight-track.md",
   write: ".cursor/skills/write-notebooks/SKILL.md",
 };
@@ -4005,6 +4006,7 @@ export function systemPrompt(email, opts = {}) {
       "Serious or important sites use the personal or JYPE theme from the chat. A joke or for-fun site gets its own theme and none of that chrome.",
       `- Serious public page: ${PERSONAL_SKILL_PATHS.webpage}`,
       `- Fun public page: ${PERSONAL_SKILL_PATHS.funSite}`,
+      `- Year wrapped: ${PERSONAL_SKILL_PATHS.yearWrapped}`,
       `- EPS student IDs / school photos: ${FOUR11_SKILL_PATH}`,
       `- Click-through / login pages (skip static fetch): ${PERSONAL_SKILL_PATHS.browser}`,
       `- Mac apps, Arc if Chrome fails. Cursor computer use, same model as this turn: ${PERSONAL_SKILL_PATHS.computer}`,
@@ -4082,6 +4084,7 @@ export function systemPrompt(email, opts = {}) {
     "Serious or important sites use the personal or JYPE theme from the chat. A joke or for-fun site gets its own theme and none of that chrome.",
     `- Serious public page: ${PERSONAL_SKILL_PATHS.webpage}`,
     `- Fun public page: ${PERSONAL_SKILL_PATHS.funSite}`,
+    `- Year wrapped: ${PERSONAL_SKILL_PATHS.yearWrapped}`,
     `- Memories / brain: ${PERSONAL_SKILL_PATHS.brain}`,
     "",
     "Live context below is authoritative for clock, class-now, and the open screen. Trust it. Named-people lookup still opens brain/people/. Other home/<email>/ files only when the question needs that data.",

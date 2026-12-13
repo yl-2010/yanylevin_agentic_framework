@@ -1923,6 +1923,24 @@ app.use((_req, res) => {
   res.status(404).json({ ok: false, error: "not found" });
 });
 
+/** Keep Age in yan.md current (birthday rollover while server is up). */
+const AGE_SYNC_MS = 60 * 60 * 1000;
+async function runAgeSync() {
+  try {
+    const result = await syncYanAgeAndPublish();
+    if (result.updated) invalidateYanMarkdownCache();
+  } catch (err) {
+    console.error("[yan-age] scheduled sync failed", err);
+  }
+}
+
+// A Cursor SDK call can reject outside any awaited promise (HTTP 503, API key
+// exchange reset). Log it instead of letting one network blip restart the server
+// and kill the nightly jobs running in it.
+process.on("unhandledRejection", (reason) => {
+  console.error("[yanylevin-server] unhandled rejection", reason);
+});
+
 app.listen(PORT, HOST, () => {
   console.log(
     `[yanylevin-server] listening on http://${HOST}:${PORT} (auth=${authConfigured() ? "configured" : "missing"})`
