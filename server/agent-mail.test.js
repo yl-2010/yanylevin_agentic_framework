@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   AGENT_MAIL_RULE,
   ORCHESTRATOR_RULE,
+  orchestratorThreadLines,
   agentMailInterrupts,
   canMailThread,
   filterMailThreads,
@@ -294,7 +295,20 @@ describe("role prompts", () => {
     assert.match(ORCHESTRATOR_RULE, /every match is older than 24 hours/);
     assert.match(ORCHESTRATOR_RULE, /even when the topic is the same/);
     assert.match(ORCHESTRATOR_RULE, /start_subagent once/);
+    assert.match(ORCHESTRATOR_RULE, /not the same job/);
+    assert.match(ORCHESTRATOR_RULE, /shared word/);
     assert.match(ORCHESTRATOR_RULE, /The server sends the original message/);
+    const lines = orchestratorThreadLines(
+      "- 9:19 AM Alex: notas\n- 9:22 AM Yan: @agent open it"
+    );
+    assert.match(lines, /oldest first/);
+    assert.ok(lines.indexOf("notas") < lines.indexOf("open it"));
+    assert.match(lines, /When the thread has moved on, start_subagent/);
+    assert.match(
+      orchestratorThreadLines(""),
+      /No earlier messages were loaded/
+    );
+    assert.equal(lines.includes("\u2014"), false);
     assert.match(ORCHESTRATOR_RULE, /or post/);
     assert.equal(ORCHESTRATOR_RULE.includes("send_chat_message"), false);
     assert.equal(ORCHESTRATOR_RULE.includes("Match the chat"), false);

@@ -727,7 +727,7 @@ export async function searchMessages(query, opts = {}) {
 
 /**
  * @param {string} person
- * @param {{ limit?: number, db?: string, previewStills?: number|boolean, since?: string, until?: string }} [opts]
+ * @param {{ limit?: number, db?: string, previewStills?: number|boolean, since?: string, until?: string, chatId?: string }} [opts]
  */
 export async function recentThread(person, opts = {}) {
   const q = clip(person, 80);
@@ -738,12 +738,16 @@ export async function recentThread(person, opts = {}) {
   }
   const limit = clampLimit(opts.limit, IMESSAGE_FETCH_MAX);
   const like = sqlLiteral(`%${q}%`);
+  const exactChat = clip(opts.chatId, 80);
+  const chatSql = exactChat
+    ? ` AND c.chat_identifier = ${sqlLiteral(exactChat)}`
+    : "";
   const preview =
     opts.previewStills == null ? PREVIEW_STILL_LIMIT : opts.previewStills;
   const rows = await fetchMessages({
     extraWhere: `AND (h.id LIKE ${like}
        OR c.display_name LIKE ${like}
-       OR c.chat_identifier LIKE ${like})${dateBoundsSql({
+       OR c.chat_identifier LIKE ${like})${chatSql}${dateBoundsSql({
          since: opts.since,
          until: opts.until,
        })}`,

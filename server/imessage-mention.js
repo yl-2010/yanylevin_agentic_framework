@@ -270,6 +270,51 @@ export function guestCallerLines(guestCaller, platform) {
   ];
 }
 
+const THREAD_PREVIEW_MAX = 16;
+const THREAD_PREVIEW_CHARS = 320;
+
+/**
+ * Oldest-first iMessage rows, clipped. The last line is the newest message.
+ * `recentThread` already returns oldest first. A longer list keeps the newest rows.
+ * @param {object[]|null|undefined} messages
+ */
+export function formatIMessageThreadPreview(messages) {
+  const rows = Array.isArray(messages) ? messages : [];
+  /** @type {string[]} */
+  const lines = [];
+  for (let i = rows.length - 1; i >= 0 && lines.length < THREAD_PREVIEW_MAX; i--) {
+    const row = rows[i];
+    const text = String(row?.text || "").replace(/\s+/g, " ").trim();
+    if (!text) continue;
+    const who = String(row?.speaker || row?.who || "").trim() || "?";
+    const when = String(row?.atLocal || "").trim();
+    lines.push(
+      `- ${when ? `${when} ` : ""}${who}: ${text.slice(0, THREAD_PREVIEW_CHARS)}`
+    );
+  }
+  return lines.reverse().join("\n");
+}
+
+/**
+ * Keep rows from this chat. A phone-number search also hits that person's
+ * lines in other chats, and those must not steer the router.
+ * An explicit chat id that matches nothing stays empty.
+ * @param {object[]|null|undefined} messages
+ * @param {object|null|undefined} origin
+ */
+export function messagesInOriginChat(messages, origin) {
+  const rows = Array.isArray(messages) ? messages : [];
+  const chatId = String(origin?.chatId || "").trim();
+  const chat = String(origin?.chat || "").trim();
+  if (chatId) {
+    return rows.filter((row) => String(row?.chatId || "").trim() === chatId);
+  }
+  if (chat) {
+    return rows.filter((row) => String(row?.chat || "").trim() === chat);
+  }
+  return rows;
+}
+
 /**
  * Live-context block for a session started from an iMessage @agent mention.
  * @param {object|null|undefined} origin

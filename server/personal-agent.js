@@ -101,12 +101,15 @@ import {
   formatWidgetsAsFences,
   parseAgentReply,
 } from "./chat-widgets.js";
+import { recentThread } from "./imessage-read.js";
 import { sendIMessage, takeIMessageReplyFiles } from "./imessage-send.js";
 import { sendWhatsApp } from "./whatsapp-send.js";
 import {
   applyAgentSentFooter,
   formatIMessageOriginBlock,
+  formatIMessageThreadPreview,
   messageForcesGrok,
+  messagesInOriginChat,
   normalizeIMessageOrigin,
   POSTED_TEXT_LINE,
   stripAgentSentFooter,
@@ -142,6 +145,7 @@ import {
   formatAgentMailBubble,
   incomingMailEffects,
   mailTurnNote,
+  orchestratorThreadLines,
   orchestratorToolAllowed,
   rolePrompt,
   unpinOrchestratorForMention,
@@ -2667,7 +2671,7 @@ function agentMailTools(sid, session) {
   return {
     message_agent: {
       description: orchestrator
-        ? "Pass sessionId when this mention continues a job that worker already has and that worker's last work is less than 24 hours old. The server sends the original message. text is ignored. A match older than 24 hours needs start_subagent."
+        ? "Pass sessionId only when the recent messages show this mention continues that worker's job and that worker's last work is less than 24 hours old. A shared word, a person's name, or this chat is not enough. The server sends the original message. text is ignored. A different job needs start_subagent."
         : "Mail another thread. Pass sessionId and text.",
       inputSchema: {
         type: "object",
@@ -2709,7 +2713,7 @@ function agentMailTools(sid, session) {
     },
     start_subagent: {
       description:
-        "Open one new worker for this mention. The server sends the original message. A follow-up to a job you already started is message_agent when that worker's last work is less than 24 hours old. A match older than 24 hours is this tool, even when the topic is the same.",
+        "Open one new worker for this mention. Use this when the recent messages are a different job, or when every match is older than 24 hours. The server sends the original message. A follow-up that is the same job and under 24 hours old is message_agent.",
       inputSchema: {
         type: "object",
         properties: {},
@@ -5150,6 +5154,7 @@ async function routeChannelMention(platform, message) {
     throw err;
   }
   if (teams) await attachTeamsThreadPreview(origin);
+  else await attachIMessageThreadPreview(origin);
   const workspace = originIsJypeThread(origin) ? "jype" : "";
   const tokenGrok = messageForcesGrok(raw);
   const useGrok = mentionRunUsesGrok(platform, guest, raw);
@@ -5263,6 +5268,46 @@ async function routeChannelMention(platform, message) {
  */
 export async function startAgentFromIMessageMention(message) {
   return routeChannelMention("imessage", message);
+}
+
+/**
+ * Recent iMessage lines for the orchestrator. The worker still reads the
+ * thread itself. A chat id keeps this to that chat, so a phone number
+ * does not pull the same person out of other groups.
+ * @param {object} origin
+ */
+async function attachIMessageThreadPreview(origin) {
+  const chatId = String(origin?.chatId || "").trim();
+  const person = String(
+    chatId || origin?.handle || origin?.chat || origin?.to || ""
+  ).trim();
+  if (!origin || person.length < 2 || origin.threadPreview) return;
+  try {
+    const rows = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("timed out")), 8000);
+      recentThread(person, {
+        limit: chatId ? 16 : 80,
+        previewStills: 0,
+        ...(chatId ? { chatId } : {}),
+      }).then(
+        (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        (err) => {
+          clearTimeout(timer);
+          reject(err);
+        }
+      );
+    });
+    const preview = formatIMessageThreadPreview(messagesInOriginChat(rows, origin));
+    if (preview) origin.threadPreview = preview;
+  } catch (err) {
+    console.error(
+      "[personal-agent] imessage thread preview",
+      err instanceof Error ? err.message : err
+    );
+  }
 }
 
 /**
@@ -6309,17 +6354,31 @@ export async function messageAgent(
         ? `Workers on this chat whose last work is less than 24 hours old:\n${roster}`
         : "No worker on this chat has worked in the last 24 hours."
     );
+    const showedThread =
+      !mail && Boolean(session.teamsOrigin || session.imessageOrigin);
+    if (showedThread) {
+      const preview = String(
+        session.teamsOrigin?.threadPreview ||
+          session.imessageOrigin?.threadPreview ||
+          ""
+      );
+      promptParts.push(orchestratorThreadLines(preview));
+      promptParts.push("");
+    }
+    const readThread = showedThread ? "Read the recent messages above. " : "";
+    const sameJob =
+      "message_agent only when this mention continues that worker's job, and that worker's last work is less than 24 hours old. Do that even if the worker already finished. A shared word, a person's name, or this chat is not the same job. A different job is start_subagent once, even when a worker is recent. If every match is older than 24 hours, start_subagent once even when the topic is the same. If nothing recent matches, start_subagent once.";
     if (mail) {
       promptParts.push(
         "This is mail from another thread, not a new mention. Do not post it. Do not start a worker. Do not answer it."
       );
     } else if (client === "web" || client === "ios") {
       promptParts.push(
-        "This was typed in the app before the chat reply went out. If a worker already has this job and that worker's last work is less than 24 hours old, message_agent that worker. If every match is older than 24 hours, start_subagent once even when the topic is the same. If nothing recent matches, start_subagent once. Do not answer. Do not post."
+        `This was typed in the app before the chat reply went out. ${readThread}${sameJob} Do not answer. Do not post.`
       );
     } else {
       promptParts.push(
-        "This is a mention. If it continues a job a worker already has, and that worker's last work is less than 24 hours old, message_agent that worker, even if that worker already finished. If every match is older than 24 hours, start_subagent once even when the topic is the same. If nothing recent matches, start_subagent once. Do not answer. Do not post. Do not split this message."
+        `This is a mention. ${readThread}${sameJob} Do not answer. Do not post. Do not split this message.`
       );
     }
     promptParts.push("");
@@ -6363,8 +6422,12 @@ export async function messageAgent(
     );
   }
   if (interrupting && orchestrator && !mail) {
+    const readThread =
+      session.teamsOrigin || session.imessageOrigin
+        ? "Read the recent messages above. "
+        : "";
     promptParts.push(
-      "This mention arrived while you were still routing. Route this message. If a worker already has the job and that worker's last work is less than 24 hours old, message_agent that worker. If every match is older than 24 hours, start_subagent once even when the topic is the same. If nothing recent matches, start_subagent once. Do not answer it.",
+      `This mention arrived while you were still routing. ${readThread}message_agent only when this mention continues that worker's job, and that worker's last work is less than 24 hours old. Do that even if the worker already finished. A shared word, a person's name, or this chat is not the same job. A different job is start_subagent once, even when a worker is recent. If every match is older than 24 hours, start_subagent once even when the topic is the same. If nothing recent matches, start_subagent once. Do not answer it.`,
       ""
     );
   } else if (interrupting && !mentionForward) {

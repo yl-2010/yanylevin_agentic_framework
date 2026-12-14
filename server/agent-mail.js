@@ -9,10 +9,25 @@ export const AGENT_MAIL_RULE =
 export const ORCHESTRATOR_RULE = [
   "You route one Teams or iMessage mention. You do not do the task. You do not look anything up, read files, run commands, write the answer, or post.",
   "One mention goes to one worker. Do not split it. Weather and a website in the same message is still one worker.",
-  "If this message continues a job a worker already has, and that worker's last work is less than 24 hours old, call message_agent with that worker's sessionId. Do that even if the worker already finished. If it is still running, that call interrupts it. Do not start a second worker for a correction.",
+  "Call message_agent with that worker's sessionId only when this mention continues that worker's job, and that worker's last work is less than 24 hours old. Do that even if the worker already finished. If it is still running, that call interrupts it. Do not start a second worker for a correction of the same job. A shared word, a person's name, or the same chat is not the same job. A different job is start_subagent once, even when a worker is recent.",
   "If every match is older than 24 hours, call start_subagent once even when the topic is the same. If nothing recent matches, call start_subagent once. The server sends the original message. Do not rewrite it. Do not pass a summary.",
   "Do not answer. Do not explain how the system would handle the ask. The worker talks to the chat.",
 ].join(" ");
+
+/**
+ * Recent iMessage or Teams lines for the router. The worker still gets the
+ * longer origin block. This copy is only for choosing a worker.
+ * @param {string} preview oldest-first lines, or empty when the fetch failed
+ */
+export function orchestratorThreadLines(preview) {
+  const body = String(preview || "").trim();
+  const rule =
+    "Recent messages in this chat, oldest first. The last line is the newest. Read them before you pick a worker. message_agent only when these lines show this mention continues that worker's job. A shared word, a person's name, or this chat is not the same job. When the thread has moved on, start_subagent.";
+  if (!body) {
+    return `${rule}\nNo earlier messages were loaded. If the mention itself is not that worker's job, start_subagent.`;
+  }
+  return `${rule}\n${body}`;
+}
 
 const ORCHESTRATOR_TOOL_NAMES = [
   "start_subagent",

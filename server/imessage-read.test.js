@@ -456,4 +456,25 @@ describe("imessage-read", () => {
     assert.equal(rows.length, 1);
     assert.match(rows[0].text, /new ping/);
   });
+
+  it("keeps recentThread on one chat id", async () => {
+    const t = appleDate(new Date("2026-08-01T12:00:00Z"));
+    const db = await makeChatDb(`
+      ${SCHEMA}
+      INSERT INTO chat(ROWID, display_name, chat_identifier) VALUES (2, 'Group', 'chat999');
+      INSERT INTO message(ROWID, guid, text, date, is_from_me, handle_id)
+        VALUES (30, 'DM', 'dm ping', ${t}, 0, 1);
+      INSERT INTO chat_message_join VALUES (1, 30);
+      INSERT INTO message(ROWID, guid, text, date, is_from_me, handle_id)
+        VALUES (31, 'GRP', 'group ping', ${t + 1000000000}, 0, 1);
+      INSERT INTO chat_message_join VALUES (2, 31);
+    `);
+    const rows = await recentThread("+14253260143", {
+      db,
+      previewStills: 0,
+      chatId: "+14253260143",
+    });
+    assert.equal(rows.length, 1);
+    assert.match(rows[0].text, /dm ping/);
+  });
 });
