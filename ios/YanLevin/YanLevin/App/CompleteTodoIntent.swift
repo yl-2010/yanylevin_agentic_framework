@@ -62,7 +62,9 @@ struct CompleteTodoIntent: AppIntent {
         do {
             let (data, http) = try await APIClient.shared.requestRaw(
                 "api/home/data",
-                bearer: token
+                bearer: token,
+                query: [URLQueryItem(name: "widget", value: "1")],
+                timeout: 8
             )
             if (200..<300).contains(http.statusCode) {
                 AppGroupStore.cacheEducationData(data, reloadWidgets: false)

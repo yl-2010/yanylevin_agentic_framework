@@ -30,6 +30,7 @@ import {
   markProjectOpened,
   resolveContextFile,
   sendContextFile,
+  slimHomeTreeForWidget,
 } from "./home-data.js";
 import {
   readCelebrationState,
@@ -1007,7 +1008,10 @@ app.get("/api/home/data", requireHomeUser, async (req, res) => {
       await applyLiveCanvasOverlay(tree, { force: live });
     }
     res.setHeader("Cache-Control", "no-store");
-    res.json({ ok: true, ...tree });
+    // Widgets ask for widget=1. The full tree is over the 4MB defaults limit.
+    const widget = /^(1|true|yes)$/i.test(String(req.query?.widget || ""));
+    const body = widget ? slimHomeTreeForWidget(tree) : tree;
+    res.json({ ok: true, ...body });
   } catch (err) {
     console.error("[/api/home/data]", err);
     res.status(err.status || 500).json({

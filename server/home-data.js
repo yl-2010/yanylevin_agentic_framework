@@ -2793,6 +2793,67 @@ export function partitionClassTodos(todos) {
   return { home, classOnly };
 }
 
+const WIDGET_TODO_DROP = [
+  "files",
+  "capsules",
+  "sites",
+  "citations",
+  "description",
+  "notes",
+  "linkedFiles",
+  "canvasFiles",
+  "canvasComments",
+  "folderRevealedAt",
+];
+
+function slimWidgetTodo(todo) {
+  if (!todo || typeof todo !== "object") return todo;
+  const out = { ...todo };
+  for (const key of WIDGET_TODO_DROP) delete out[key];
+  return out;
+}
+
+/**
+ * Copy the tree down to what the iOS widgets read.
+ * The full payload is about 5MB. Shared defaults reject a value at 4MB,
+ * so the widget cache never saved and the home screen stayed empty.
+ * Does not mutate `tree`. The API keeps that object for the next full read.
+ * @param {object} tree
+ */
+export function slimHomeTreeForWidget(tree) {
+  if (!tree || typeof tree !== "object") return tree;
+  const out = { ...tree };
+  delete out.dates;
+  if (Array.isArray(tree.todos)) out.todos = tree.todos.map(slimWidgetTodo);
+  if (Array.isArray(tree.classes)) {
+    out.classes = tree.classes.map((cls) => {
+      if (!cls || typeof cls !== "object") return cls;
+      const next = { ...cls };
+      delete next.files;
+      delete next.description;
+      delete next.dates;
+      if (Array.isArray(cls.todos)) next.todos = cls.todos.map(slimWidgetTodo);
+      if (Array.isArray(cls.classOnlyTodos)) {
+        next.classOnlyTodos = cls.classOnlyTodos.map(slimWidgetTodo);
+      }
+      return next;
+    });
+  }
+  if (Array.isArray(tree.projects)) {
+    out.projects = tree.projects.map((project) => {
+      if (!project || typeof project !== "object") return project;
+      const next = { ...project };
+      delete next.files;
+      delete next.cases;
+      delete next.dates;
+      delete next.description;
+      if (Array.isArray(project.todos)) next.todos = project.todos.map(slimWidgetTodo);
+      return next;
+    });
+  }
+  return out;
+}
+
 function clonePublicTodo(todo) {
   if (!todo || typeof todo !== "object") return todo;
   const { _raw, _jsonPath, _objectDir, ...rest } = todo;

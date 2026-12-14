@@ -20,6 +20,7 @@ import {
   isMeetingHighlighted,
   activeMeetingAt,
   partitionClassTodos,
+  slimHomeTreeForWidget,
   publishClassRows,
   siteFilesFromProps,
   collapseExtraOneNoteFiles,
@@ -1264,6 +1265,70 @@ describe("partitionClassTodos", () => {
   it("treats a missing list as empty", () => {
     assert.deepEqual(partitionClassTodos(null), { home: [], classOnly: [] });
     assert.deepEqual(partitionClassTodos(undefined), { home: [], classOnly: [] });
+  });
+});
+
+describe("slimHomeTreeForWidget", () => {
+  it("drops heavy fields and leaves the cached tree alone", () => {
+    const tree = {
+      todos: [
+        {
+          id: "briefing",
+          name: "Morning briefing",
+          dueDate: "2026-12-14",
+          files: [{ name: "x" }],
+          capsules: [{ title: "News" }],
+          description: "long",
+          canvasWork: { display: "10/10" },
+        },
+      ],
+      classes: [
+        {
+          id: "calc",
+          name: "Calculus",
+          period: "A",
+          files: [{ name: "notes" }],
+          dates: [{ id: "exam" }],
+          todos: [{ id: "hw", name: "Set", sites: [{ url: "https://example.com" }] }],
+          classOnlyTodos: [{ id: "hid", name: "Hidden", citations: [{ url: "https://example.com" }] }],
+        },
+      ],
+      projects: [
+        {
+          id: "paper",
+          name: "Paper",
+          cases: [{ id: "c" }],
+          files: [{ name: "draft" }],
+          todos: [{ id: "task", name: "Outline", notes: "n" }],
+        },
+      ],
+      dates: [{ id: "d" }],
+      schedule: { timezone: "America/Los_Angeles" },
+    };
+    const slim = slimHomeTreeForWidget(tree);
+    assert.equal(slim.todos[0].files, undefined);
+    assert.equal(slim.todos[0].capsules, undefined);
+    assert.equal(slim.todos[0].description, undefined);
+    assert.equal(slim.todos[0].name, "Morning briefing");
+    assert.equal(slim.todos[0].dueDate, "2026-12-14");
+    assert.equal(slim.todos[0].canvasWork.display, "10/10");
+    assert.equal(slim.classes[0].files, undefined);
+    assert.equal(slim.classes[0].dates, undefined);
+    assert.equal(slim.classes[0].period, "A");
+    assert.equal(slim.classes[0].todos[0].sites, undefined);
+    assert.equal(slim.classes[0].todos[0].name, "Set");
+    assert.equal(slim.classes[0].classOnlyTodos[0].citations, undefined);
+    assert.equal(slim.classes[0].classOnlyTodos[0].name, "Hidden");
+    assert.equal(slim.projects[0].cases, undefined);
+    assert.equal(slim.projects[0].files, undefined);
+    assert.equal(slim.projects[0].todos[0].notes, undefined);
+    assert.equal(slim.projects[0].todos[0].name, "Outline");
+    assert.equal(slim.dates, undefined);
+    assert.equal(slim.schedule.timezone, "America/Los_Angeles");
+    assert.equal(tree.todos[0].files[0].name, "x");
+    assert.equal(tree.classes[0].todos[0].sites[0].url, "https://example.com");
+    assert.equal(tree.dates[0].id, "d");
+    assert.ok(JSON.stringify(slim).length < JSON.stringify(tree).length);
   });
 });
 

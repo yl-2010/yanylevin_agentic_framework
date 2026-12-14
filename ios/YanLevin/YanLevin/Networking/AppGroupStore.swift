@@ -69,12 +69,71 @@ enum AppGroupStore {
         reloadWidgets()
     }
 
+    /// Fields the home screen widgets never draw. The full tree is about 5MB.
+    /// CFPreferences rejects a value at 4MB, the write is dropped, and the
+    /// widget timeline comes back with no todos. The home screen says Nothing here.
+    /// Same list as `slimHomeTreeForWidget` in server/home-data.js.
+    private static let widgetTodoDrop: Set<String> = [
+        "files", "capsules", "sites", "citations", "description", "notes",
+        "linkedFiles", "canvasFiles", "canvasComments", "folderRevealedAt",
+    ]
+    private static let widgetClassDrop: Set<String> = ["files", "description", "dates"]
+    private static let widgetProjectDrop: Set<String> = ["files", "cases", "dates", "description"]
+
     static func cacheEducationData(_ data: Data, reloadWidgets: Bool = true) {
         guard let defaults else { return }
-        defaults.set(data, forKey: educationDataKey)
+        let stored = widgetSnapshot(from: data) ?? data
+        guard stored.count < 3_500_000 else { return }
+        defaults.set(stored, forKey: educationDataKey)
+        defaults.synchronize()
         if reloadWidgets {
             Self.reloadWidgets()
         }
+    }
+
+    /// Copy the home JSON down to schedule + todo rows. Returns nil if `data` is not a JSON object.
+    static func widgetSnapshot(from data: Data) -> Data? {
+        guard var root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        if let todos = root["todos"] as? [Any] {
+            root["todos"] = todos.map { slimWidgetTodo($0) }
+        }
+        if let classes = root["classes"] as? [Any] {
+            root["classes"] = classes.map { slimWidgetClass($0) }
+        }
+        if let projects = root["projects"] as? [Any] {
+            root["projects"] = projects.map { slimWidgetProject($0) }
+        }
+        root.removeValue(forKey: "dates")
+        return try? JSONSerialization.data(withJSONObject: root)
+    }
+
+    private static func slimWidgetTodo(_ value: Any) -> Any {
+        guard var todo = value as? [String: Any] else { return value }
+        for key in widgetTodoDrop { todo.removeValue(forKey: key) }
+        return todo
+    }
+
+    private static func slimWidgetClass(_ value: Any) -> Any {
+        guard var cls = value as? [String: Any] else { return value }
+        for key in widgetClassDrop { cls.removeValue(forKey: key) }
+        if let todos = cls["todos"] as? [Any] {
+            cls["todos"] = todos.map { slimWidgetTodo($0) }
+        }
+        if let todos = cls["classOnlyTodos"] as? [Any] {
+            cls["classOnlyTodos"] = todos.map { slimWidgetTodo($0) }
+        }
+        return cls
+    }
+
+    private static func slimWidgetProject(_ value: Any) -> Any {
+        guard var project = value as? [String: Any] else { return value }
+        for key in widgetProjectDrop { project.removeValue(forKey: key) }
+        if let todos = project["todos"] as? [Any] {
+            project["todos"] = todos.map { slimWidgetTodo($0) }
+        }
+        return project
     }
 
     static func loadCachedEducationTree() -> EducationTreeResponse? {
