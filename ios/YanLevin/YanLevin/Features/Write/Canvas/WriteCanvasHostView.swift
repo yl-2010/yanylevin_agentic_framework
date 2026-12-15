@@ -398,11 +398,17 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     // MARK: Loading
 
     /// Rebuilds the drawing and object layer from the session's cache.
-    func reloadAll(scrollHome: Bool = false) {
+    /// Strokes already on the glass stay when the cache has an older tile.
+    /// Assigning the drawing is what flickers a stroke out and back, so a
+    /// reload that does not change the ink leaves the drawing alone.
+    func reloadAll(scrollHome: Bool = false, keepCanvasStrokes: Bool = true) {
         guard let session = controller?.session, bounds.width > 0 else { return }
         laidOut = true
         let started = CACurrentMediaTime()
         objectLayer.pageId = session.pageId
+        if keepCanvasStrokes {
+            session.retainLocalStrokes(strokesOnCanvas(missingFrom: session))
+        }
         let objects = session.cache.objects
         defer {
             if WriteCanvasDemo.spikeStrokes > 0 {
@@ -410,19 +416,23 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
                 NSLog("%@", "[write-spike] strokes=\(canvas.drawing.strokes.count) load_ms=\(ms) resident_mb=\(Self.residentMB())")
             }
         }
-        if scrollHome || extent == .zero {
+        let relayout = scrollHome || extent == .zero
+        if relayout {
             let union = objects.compactMap { WriteCanvasGeometry.rect($0.bbox) }.reduce(CGRect.null) { $0.union($1) }
             let bounds = WriteCanvasGeometry.rect(session.cache.page.bounds).map { $0.union(union) } ?? union
             let layout = WriteCanvasGeometry.initialLayout(pageBounds: bounds.isNull ? nil : bounds, viewport: self.bounds.size, fixed: fixedExtent)
             contentOrigin = layout.origin
             extent = layout.extent
         }
-        let (drawing, newTable) = WriteDrawingConverter.drawing(from: objects, contentOrigin: contentOrigin)
-        table = newTable
-        topZ = objects.compactMap(\.z).max()
-        pendingAgentStrokes = []
-        setDrawing(drawing)
-        refreshAgenticGlow()
+        let inkChanged = relayout || !sameInk(objects)
+        if inkChanged {
+            let (drawing, newTable) = WriteDrawingConverter.drawing(from: objects, contentOrigin: contentOrigin)
+            table = newTable
+            topZ = objects.compactMap(\.z).max()
+            pendingAgentStrokes = []
+            setDrawing(drawing)
+            refreshAgenticGlow()
+        }
         objectLayer.reload(objects.filter { $0.type != .stroke }, origin: contentOrigin)
         applyExtent()
         if scrollHome {
@@ -434,6 +444,39 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
             let c = WriteCanvasGeometry.canvasPoint(page: topLeft, origin: contentOrigin)
             canvas.contentOffset = CGPoint(x: c.x * zoom, y: c.y * zoom)
         }
+    }
+
+    /// Canvas strokes the cache is missing, or whose cached copy is older.
+    private func strokesOnCanvas(missingFrom session: WritePageSession) -> [WriteObject] {
+        var kept: [WriteObject] = []
+        for stroke in canvas.drawing.strokes {
+            guard let id = table.id(for: stroke), let local = table.objects[id],
+                  local.type == .stroke, local.faded != true else { continue }
+            if let cached = session.cache.object(id) {
+                if cached.isDeleted || cached.faded == true { continue }
+                if !WritePageSession.strokeIsNewer(local, than: cached) { continue }
+            }
+            kept.append(local)
+        }
+        return kept
+    }
+
+    /// The ink in `objects` is what the glass is already showing.
+    private func sameInk(_ objects: [WriteObject]) -> Bool {
+        func live(_ list: [WriteObject]) -> [String: WriteObject] {
+            var map: [String: WriteObject] = [:]
+            for o in list where o.type == .stroke && o.faded != true && !o.isDeleted {
+                map[o.id] = o
+            }
+            return map
+        }
+        let have = live(Array(table.objects.values))
+        let next = live(objects)
+        guard have.count == next.count else { return false }
+        for (id, o) in have {
+            guard let n = next[id], n.pts == o.pts, n.color == o.color, n.seed == o.seed, n.t0 == o.t0 else { return false }
+        }
+        return true
     }
 
     private func setDrawing(_ drawing: PKDrawing) {
@@ -664,7 +707,7 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
             return
         }
         if change.reloaded {
-            reloadAll()
+            reloadAll(keepCanvasStrokes: !change.authoritative)
             return
         }
         var strokes = canvas.drawing.strokes

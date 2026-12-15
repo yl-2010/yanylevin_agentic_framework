@@ -739,6 +739,33 @@ describe("notebook store", () => {
     }
   });
 
+  it("a stale tile file does not wipe a stroke still in memory", async () => {
+    const ctx = await tempPage();
+    try {
+      await ctx.store.applyOps(ctx.pageId, {
+        by: "ipad",
+        call: "c1",
+        ops: [{ op: "put", object: stroke("s1", 10, 10) }],
+      });
+      const pageDir = await ctx.store.pageDir(ctx.pageId);
+      const tilePath = join(pageDir, "tiles", "0_0.json");
+      const oldTile = await readFile(tilePath);
+      await ctx.store.applyOps(ctx.pageId, {
+        by: "ipad",
+        call: "c2",
+        ops: [{ op: "put", object: stroke("s2", 30, 30) }],
+      });
+      await writeFile(tilePath, oldTile);
+      const pagePath = join(pageDir, "page.json");
+      await writeFile(pagePath, await readFile(pagePath));
+      const ids = allObjects(await ctx.store.getPage(ctx.pageId)).map((obj) => obj.id);
+      assert.ok(ids.includes("s1"));
+      assert.ok(ids.includes("s2"));
+    } finally {
+      await ctx.cleanup();
+    }
+  });
+
   it("17 lists history newest first, filters agent calls, and flags an undo", async () => {
     const ctx = await tempPage();
     try {

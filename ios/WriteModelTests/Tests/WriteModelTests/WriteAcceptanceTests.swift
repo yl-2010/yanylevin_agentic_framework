@@ -314,6 +314,52 @@ final class WriteAcceptanceTests: XCTestCase {
         s.close()
     }
 
+    /// The tile came back, and it names the stroke, but the body is the copy from before this stroke.
+    @MainActor
+    func testStaleSnapshotDoesNotReplaceANewerStroke() async throws {
+        var newer = Self.stroke("01KEEP", x: 10, y: 10, color: "#00ff00")
+        newer.updated = "2026-12-02T03:00:00.000Z"
+        let tile = WriteTile(key: WriteTileKey(tx: 0, ty: 0), rev: 5, objects: [newer])
+        let fake = FakeSync(page: Self.page(rev: 5), tiles: [tile])
+        let s = WritePageSession(pageId: "p1", cache: WriteTileCache(snapshot: fake.snapshot), sync: fake, queue: WriteOpQueue(directory: dir), directory: dir, clientId: "c")
+        var older = newer
+        older.updated = "2026-12-01T03:00:00.000Z"
+        older.color = "#ff0000"
+        var fresh = tile
+        fresh.rev = 8
+        fresh.objects = [older]
+        fake.serverTiles["0_0"] = fresh
+        fake.page.rev = 8
+        fake.rev = 8
+        fake.sinceResponse = WriteOpsSince(rev: 8, ops: [], reload: nil, tiles: nil)
+        await s.catchUp()
+        XCTAssertEqual(s.cache.object("01KEEP")?.color, "#00ff00")
+        s.close()
+    }
+
+    /// A journal line can be the previous put of a stroke that is already on the page.
+    @MainActor
+    func testOlderJournalPutDoesNotReplaceANewerStroke() async throws {
+        var newer = Self.stroke("01KEEP", x: 10, y: 10, color: "#00ff00")
+        newer.updated = "2026-12-02T03:00:00.000Z"
+        let tile = WriteTile(key: WriteTileKey(tx: 0, ty: 0), rev: 5, objects: [newer])
+        let fake = FakeSync(page: Self.page(rev: 5), tiles: [tile])
+        let s = WritePageSession(pageId: "p1", cache: WriteTileCache(snapshot: fake.snapshot), sync: fake, queue: WriteOpQueue(directory: dir), directory: dir, clientId: "c")
+        var older = newer
+        older.updated = "2026-12-01T03:00:00.000Z"
+        older.color = "#ff0000"
+        fake.sinceResponse = WriteOpsSince(rev: 8, ops: [WriteJournalOp(rev: 8, call: "ipad:old", by: "ipad", op: .put(older))])
+        await s.catchUp()
+        XCTAssertEqual(s.cache.object("01KEEP")?.color, "#00ff00")
+        var remote = newer
+        remote.updated = "2026-12-03T03:00:00.000Z"
+        remote.color = "#0000ff"
+        fake.sinceResponse = WriteOpsSince(rev: 9, ops: [WriteJournalOp(rev: 9, call: "ipad:new", by: "ipad", op: .put(remote))])
+        await s.catchUp()
+        XCTAssertEqual(s.cache.object("01KEEP")?.color, "#0000ff")
+        s.close()
+    }
+
     // MARK: Undo
 
     @MainActor

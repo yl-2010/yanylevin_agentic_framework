@@ -713,6 +713,25 @@ export class NotebookStore extends EventEmitter {
     manifest.assets ??= {};
     manifest.agentic ??= [];
     manifest.rev ??= 0;
+    // OneDrive can change page.json's mtime after a write and still hand back
+    // the previous tile file. Reloading that file is the old tile: the stroke
+    // paints, disappears, then paints again once the new file shows up.
+    // A disk rev that is not newer than memory is that stale read.
+    if (cached && cached.dir === entry.dir && manifest.rev <= (cached.manifest.rev ?? 0)) {
+      cached.mtimeMs = st.mtimeMs;
+      cached.size = st.size;
+      const tilesDir = join(entry.dir, "tiles");
+      const copies = [];
+      for (const name of await listNames(tilesDir)) {
+        if (conflictCopyOf(name)) copies.push(join(tilesDir, name));
+      }
+      const pageCopies = (await listNames(entry.dir))
+        .filter((n) => conflictCopyOf(n) === "page.json")
+        .map((n) => join(entry.dir, n));
+      if (copies.length || pageCopies.length) await this._sweepLocked(cached, copies, pageCopies);
+      await this._maybeMaintain(cached);
+      return cached;
+    }
     if (typeof manifest.background !== "string" || !HEX_RE.test(manifest.background)) {
       manifest.background = DEFAULT_BACKGROUND;
     }
@@ -751,10 +770,42 @@ export class NotebookStore extends EventEmitter {
     const pageCopies = (await listNames(entry.dir))
       .filter((n) => conflictCopyOf(n) === "page.json")
       .map((n) => join(entry.dir, n));
+    if (cached && cached.dir === entry.dir) this._keepNewerTiles(cached, state);
     this.pageCache.set(pageId, state);
     if (copies.length || pageCopies.length) await this._sweepLocked(state, copies, pageCopies);
     await this._maybeMaintain(state);
     return state;
+  }
+
+  /** A tile still in memory wins when the file we just read is older. */
+  _keepNewerTiles(cached, state) {
+    for (const [key, mem] of cached.tiles) {
+      const disk = state.tiles.get(key);
+      if (disk && !this._memoryTileWins(mem, disk)) continue;
+      if (disk) {
+        for (const id of disk.objects.keys()) {
+          if (state.objIndex.get(id) === key) state.objIndex.delete(id);
+        }
+      }
+      state.tiles.set(key, mem);
+      for (const [id, o] of mem.objects) {
+        state.objIndex.set(id, key);
+        if (o.z && o.z > state.maxZ) state.maxZ = o.z;
+      }
+    }
+    for (const [day, hit] of cached.journalCache) {
+      if (hit?.partial) state.journalCache.set(day, hit);
+    }
+  }
+
+  _memoryTileWins(mem, disk) {
+    if ((mem.rev ?? 0) !== (disk.rev ?? 0)) return (mem.rev ?? 0) > (disk.rev ?? 0);
+    for (const [id, o] of mem.objects) {
+      const other = disk.objects.get(id);
+      if (!other) return true;
+      if (String(o.updated || "") > String(other.updated || "")) return true;
+    }
+    return false;
   }
 
   async _writeManifest(state) {
