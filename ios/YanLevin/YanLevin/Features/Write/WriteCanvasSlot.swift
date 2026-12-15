@@ -120,9 +120,7 @@ struct WriteCanvasSlot: View {
         .accessibilityLabel("Ask agent")
     }
 
-    private var notebookColor: Color { (model.notebook ?? context.notebook)?.color ?? YLTheme.accent }
-
-    /// Same square glass as Ask agent, tinted with the notebook.
+    /// Same square glass as Ask agent, in the agent accent.
     private var recenterButton: some View {
         Button { controller.recenter() } label: {
             Image(systemName: "scope")
@@ -132,7 +130,7 @@ struct WriteCanvasSlot: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .ylGlassRounded(cornerRadius: 13, tint: notebookColor.opacity(0.85))
+        .ylGlassRounded(cornerRadius: 13, tint: agentAccent.opacity(0.85))
         .accessibilityLabel("Back to content")
         .accessibilityIdentifier("write-recenter")
     }

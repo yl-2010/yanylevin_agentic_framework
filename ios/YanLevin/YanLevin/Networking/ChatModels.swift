@@ -97,12 +97,28 @@ struct ChatMessage: Identifiable, Equatable, Codable {
         role == "user" && !(mailFrom ?? "").isEmpty
     }
 
-    /// The Ask agent turn. The model still gets the full prompt and both
-    /// images. The bubble shows only the crop of the handwriting.
+    /// The Ask agent turn, including a later press in the same chat. The model
+    /// still gets the full prompt and both images. The bubble shows only the
+    /// crop of the handwriting.
     var isWriteInkPrompt: Bool {
         role == "user"
             && content.contains("Agentic strokes")
-            && allFiles.contains { $0.name == "batch.png" }
+            && allFiles.contains { Self.isWriteBatchImage($0.name) }
+    }
+
+    /// Handwriting crop. The first Ask agent in a chat is `batch.png`. A later
+    /// one is `batch-2.png`, `batch-3.png`, and so on, because the upload
+    /// folder already has those names.
+    static func isWriteBatchImage(_ name: String) -> Bool {
+        let file = (name as NSString).lastPathComponent.lowercased()
+        let ext = ".png"
+        let numbered = "batch-"
+        guard file.hasSuffix(ext) else { return false }
+        let stem = String(file.dropLast(ext.count))
+        if stem == "batch" { return true }
+        guard stem.hasPrefix(numbered) else { return false }
+        let suffix = stem.dropFirst(numbered.count)
+        return !suffix.isEmpty && suffix.allSatisfy(\.isNumber)
     }
 
     var bubbleText: String {
@@ -122,7 +138,7 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     var displayFiles: [ChatMessageFile] {
         let all = allFiles
         if isWriteInkPrompt {
-            return all.filter { $0.name == "batch.png" }
+            return all.filter { Self.isWriteBatchImage($0.name) }
         }
         return all
     }
