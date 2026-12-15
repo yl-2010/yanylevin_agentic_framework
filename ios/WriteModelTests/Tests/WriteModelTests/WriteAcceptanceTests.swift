@@ -227,6 +227,93 @@ final class WriteAcceptanceTests: XCTestCase {
         s.close()
     }
 
+    /// A stale page snapshot is missing the stroke that just left the queue.
+    /// Reloading it used to wipe that stroke off the canvas.
+    @MainActor
+    func testStaleSnapshotKeepsACanvasStrokeItNeverMentions() async throws {
+        let kept = Self.stroke("01KEEP", x: 10, y: 10)
+        let older = Self.stroke("01OLD", x: 40, y: 40, seed: 2, z: "a1")
+        let tile = WriteTile(key: WriteTileKey(tx: 0, ty: 0), rev: 5, objects: [kept, older])
+        let fake = FakeSync(page: Self.page(rev: 5), tiles: [tile])
+        let s = WritePageSession(pageId: "p1", cache: WriteTileCache(snapshot: fake.snapshot), sync: fake, queue: WriteOpQueue(directory: dir), directory: dir, clientId: "c")
+        var fresh = tile
+        fresh.rev = 8
+        fresh.objects = [older, Self.stroke("01NEW", x: 80, y: 80, seed: 3, z: "a2")]
+        fake.serverTiles["0_0"] = fresh
+        fake.page.rev = 8
+        fake.rev = 8
+        fake.sinceResponse = WriteOpsSince(rev: 8, ops: [], reload: nil, tiles: nil)
+        await s.catchUp()
+        XCTAssertEqual(s.rev, 8)
+        XCTAssertNotNil(s.cache.object("01KEEP"))
+        XCTAssertNotNil(s.cache.object("01NEW"))
+        XCTAssertNotNil(s.cache.object("01OLD"))
+        s.close()
+    }
+
+    /// The snapshot names the stroke, so its copy wins, including a delete.
+    @MainActor
+    func testStaleSnapshotWinsWhenItMentionsTheStroke() async throws {
+        let kept = Self.stroke("01KEEP", x: 10, y: 10)
+        let tile = WriteTile(key: WriteTileKey(tx: 0, ty: 0), rev: 5, objects: [kept])
+        let fake = FakeSync(page: Self.page(rev: 5), tiles: [tile])
+        let s = WritePageSession(pageId: "p1", cache: WriteTileCache(snapshot: fake.snapshot), sync: fake, queue: WriteOpQueue(directory: dir), directory: dir, clientId: "c")
+        var updated = kept
+        updated.color = "#ff0000"
+        var tomb = Self.stroke("01GONE", x: 40, y: 40, seed: 2, z: "a1")
+        let live = tomb
+        var withLive = tile
+        withLive.objects = [kept, live]
+        s.cache.replaceTiles([withLive])
+        tomb.deleted = true
+        var fresh = tile
+        fresh.rev = 8
+        fresh.objects = [updated, tomb]
+        fake.serverTiles["0_0"] = fresh
+        fake.page.rev = 8
+        fake.rev = 8
+        fake.sinceResponse = WriteOpsSince(rev: 8, ops: [], reload: nil, tiles: nil)
+        await s.catchUp()
+        XCTAssertEqual(s.cache.object("01KEEP")?.color, "#ff0000")
+        XCTAssertTrue(s.cache.object("01GONE")?.isDeleted ?? false)
+        XCTAssertFalse(s.cache.objects.contains { $0.id == "01GONE" })
+        s.close()
+    }
+
+    @MainActor
+    func testReloadKeepsAStrokeTheFreshTileOmits() async throws {
+        let kept = Self.stroke("01KEEP", x: 10, y: 10)
+        let tile = WriteTile(key: WriteTileKey(tx: 0, ty: 0), rev: 5, objects: [kept])
+        let fake = FakeSync(page: Self.page(rev: 5), tiles: [tile])
+        let s = WritePageSession(pageId: "p1", cache: WriteTileCache(snapshot: fake.snapshot), sync: fake, queue: WriteOpQueue(directory: dir), directory: dir, clientId: "c")
+        var fresh = tile
+        fresh.rev = 9
+        fresh.objects = [Self.stroke("01NEW", x: 80, y: 80, seed: 3, z: "a2")]
+        fake.serverTiles["0_0"] = fresh
+        fake.sinceResponse = WriteOpsSince(rev: 9, ops: nil, reload: true, tiles: ["0_0": 9])
+        await s.catchUp()
+        XCTAssertNotNil(s.cache.object("01KEEP"))
+        XCTAssertNotNil(s.cache.object("01NEW"))
+        s.close()
+    }
+
+    /// A refused stroke is already out of the queue. Putting it back would stick it on the page.
+    @MainActor
+    func testForceReloadDropsAStrokeTheSnapshotOmits() async throws {
+        let kept = Self.stroke("01KEEP", x: 10, y: 10)
+        let tile = WriteTile(key: WriteTileKey(tx: 0, ty: 0), rev: 5, objects: [kept])
+        let fake = FakeSync(page: Self.page(rev: 5), tiles: [tile])
+        let s = WritePageSession(pageId: "p1", cache: WriteTileCache(snapshot: fake.snapshot), sync: fake, queue: WriteOpQueue(directory: dir), directory: dir, clientId: "c")
+        var fresh = tile
+        fresh.rev = 6
+        fresh.objects = []
+        fake.serverTiles["0_0"] = fresh
+        fake.page.rev = 6
+        await s.catchUp(forceReload: true)
+        XCTAssertNil(s.cache.object("01KEEP"))
+        s.close()
+    }
+
     // MARK: Undo
 
     @MainActor

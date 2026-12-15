@@ -133,7 +133,6 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     /// Session changes that came in mid-stroke. Setting the drawing then cancels
     /// the stroke PencilKit is inking, so they wait for pen-up.
     private var changesAfterStroke: [(WriteChange, String?)] = []
-    private var drewInUse = false
     private var strokeLanding = false
     private var landingGeneration = 0
     /// The agentic stroke under the pen, for its glow only. PencilKit draws and
@@ -484,7 +483,9 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     private var growing = false
 
     private func growIfNeeded() {
-        guard !growing, !fixedExtent, extent != .zero, bounds.width > 0 else { return }
+        // Shifting the origin assigns the drawing, and that drops a stroke
+        // PencilKit has not finished adding after pen-up.
+        guard !growing, !strokeLanding, !fixedExtent, extent != .zero, bounds.width > 0 else { return }
         growing = true
         defer { growing = false }
         let margin = WriteCanvasGeometry.margin(viewport: bounds.size, zoom: zoom)
@@ -523,7 +524,8 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
 
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
         toolInUse = true
-        drewInUse = false
+        landingGeneration += 1
+        strokeLanding = false
         gestureCall = WriteCallID.newGesture()
         gestureTool = tools.tool
     }
@@ -531,17 +533,25 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
         toolInUse = false
         diffAndCommit()
-        // PencilKit usually adds the finished stroke a few ms after this call, and
-        // setting the drawing before then drops it. Wait for it, or give up after a
-        // beat for a touch that never inked.
-        strokeLanding = !drewInUse
+        // PencilKit adds the finished stroke a few ms after this returns, and
+        // assigning the drawing before then drops it. A stroke that already
+        // changed the drawing while the pen was down still lands after this
+        // call, so the wait covers that too. Give up after a beat when the
+        // touch never inks.
+        strokeLanding = true
         landingGeneration += 1
         let generation = landingGeneration
-        DispatchQueue.main.asyncAfter(deadline: .now() + (strokeLanding ? 0.5 : 0)) { [weak self] in
-            guard let self, self.landingGeneration == generation else { return }
-            self.strokeLanding = false
-            self.applyChangesAfterStroke()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, self.landingGeneration == generation, !self.toolInUse else { return }
+            self.finishStrokeLanding()
         }
+    }
+
+    private func finishStrokeLanding() {
+        strokeLanding = false
+        diffAndCommit()
+        applyChangesAfterStroke()
+        growIfNeeded()
     }
 
     private var inking: Bool { toolInUse || strokeLanding }
@@ -557,15 +567,13 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
         guard suppress == 0 else { return }
         // Replacing the drawing mid-stroke would cut the stroke PencilKit is still inking.
-        if toolInUse {
-            drewInUse = true
+        if toolInUse { return }
+        guard strokeLanding else {
+            diffAndCommit()
             return
         }
-        diffAndCommit()
-        if strokeLanding {
-            strokeLanding = false
-            applyChangesAfterStroke()
-        }
+        landingGeneration += 1
+        finishStrokeLanding()
     }
 
     private func diffAndCommit() {

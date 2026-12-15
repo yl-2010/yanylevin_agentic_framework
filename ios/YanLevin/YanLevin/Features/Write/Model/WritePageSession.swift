@@ -208,11 +208,17 @@ final class WritePageSession: ObservableObject {
                 let res = try await sync.opsSince(pageId, rev: cache.rev)
                 // The rev moved and the journal named nothing. A stale journal
                 // read does this. The page snapshot has the agent's text.
+                // A stroke already on the canvas that this snapshot never
+                // mentions stays. The snapshot is behind that stroke. A
+                // tombstone still removes it.
                 if (res.ops ?? []).isEmpty && res.pageSets.isEmpty && res.reload != true && res.rev > cache.rev {
                     let snap = try await sync.openPage(pageId)
+                    let mentioned = Set(snap.tiles.flatMap(\.objects).map(\.id))
+                    let keep = canvasStrokes(replacing: Set(cache.tiles.keys), mentioned: mentioned)
                     cache.removeTiles(Array(cache.tiles.keys))
                     cache.updateManifest(snap.page)
                     cache.replaceTiles(snap.tiles)
+                    restoreCanvasStrokes(keep)
                     rev = cache.rev
                     change.reloaded = true
                     change = mergeQueued(into: change)
@@ -224,8 +230,11 @@ final class WritePageSession: ObservableObject {
                     let serverRevs = res.tiles ?? [:]
                     let (stale, gone) = cache.staleKeys(serverRevs: serverRevs)
                     let fresh = stale.isEmpty ? [] : try await sync.tiles(pageId, keys: stale)
+                    let mentioned = Set(fresh.flatMap(\.objects).map(\.id))
+                    let keep = canvasStrokes(replacing: Set(stale), mentioned: mentioned)
                     cache.removeTiles(gone)
                     cache.replaceTiles(fresh)
+                    restoreCanvasStrokes(keep)
                     change.reloaded = true
                 } else {
                     let journal = res.ops ?? []
@@ -260,6 +269,27 @@ final class WritePageSession: ObservableObject {
             }
         } while catchUpAgain
         try? cache.save(directory: directory)
+    }
+
+    /// Live strokes on tiles this reload is about to replace, when the incoming
+    /// tile never mentions them. A tombstone counts as a mention, so a real
+    /// delete still drops the stroke. Strokes on a tile the server dropped
+    /// stay dropped.
+    private func canvasStrokes(replacing keys: Set<WriteTileKey>, mentioned: Set<String>) -> [WriteObject] {
+        guard !keys.isEmpty else { return [] }
+        return cache.objects.filter { object in
+            guard object.type == .stroke, object.faded != true, !mentioned.contains(object.id) else { return false }
+            let home = cache.tiles.first { pair in
+                pair.value.objects.contains { $0.id == object.id }
+            }?.key
+            guard let home else { return false }
+            return keys.contains(home)
+        }
+    }
+
+    private func restoreCanvasStrokes(_ strokes: [WriteObject]) {
+        guard !strokes.isEmpty else { return }
+        cache.apply(strokes.map { .put($0) })
     }
 
     /// Queued ops the server has not seen yet stay on top of remote state.
