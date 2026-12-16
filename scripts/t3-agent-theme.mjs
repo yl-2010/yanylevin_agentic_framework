@@ -178,14 +178,22 @@ function tintBackgrounds(colors, accent, amount) {
   return next;
 }
 
-// Working and Connecting are hardcoded sky blue. Completed stays emerald.
+// Sidebar Working and Setting up use the info blue (text and the dot),
+// which is not a theme role. Done uses the success green.
 function workingStatusCss(lightAccent, darkAccent) {
-  const labels = ['[role="img"][aria-label="Working"]', '[role="img"][aria-label="Connecting"]'];
-  const paint = (scope, accent) => {
-    const nodes = labels.map((label) => `${scope} ${label}`).join(",\n");
-    const dots = labels.map((label) => `${scope} ${label} span`).join(",\n");
-    return `${nodes} { color: ${accent} !important; }\n${dots} { background-color: ${accent} !important; }`;
-  };
+  const text = [
+    '[data-slot="sidebar"] .text-info-foreground',
+    '[data-thread-item] .text-info-foreground',
+  ];
+  const fill = [
+    '[data-slot="sidebar"] .bg-info',
+    '[data-thread-item] .bg-info',
+    '[data-slot="sidebar"] .border-info',
+    '[data-thread-item] .border-info',
+  ];
+  const list = (scope, selectors) => selectors.map((selector) => `${scope} ${selector}`).join(",\n");
+  const paint = (scope, accent) =>
+    `${list(scope, text)} { color: ${accent} !important; }\n${list(scope, fill)} { background-color: ${accent} !important; border-color: ${accent} !important; }`;
   return `
 ${paint(":root:not(.dark)", lightAccent)}
 ${paint(".dark", darkAccent)}
