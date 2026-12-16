@@ -167,8 +167,8 @@ const BACKGROUND_ROLES = [
   "input",
 ];
 
-const LIGHT_TINT = 0.05;
-const DARK_TINT = 0.08;
+const LIGHT_TINT = 0.11;
+const DARK_TINT = 0.14;
 
 function tintBackgrounds(colors, accent, amount) {
   const next = { ...colors };
@@ -176,6 +176,20 @@ function tintBackgrounds(colors, accent, amount) {
     if (typeof next[role] === "string") next[role] = mixHex(next[role], accent, amount);
   }
   return next;
+}
+
+// Working and Connecting are hardcoded sky blue. Completed stays emerald.
+function workingStatusCss(lightAccent, darkAccent) {
+  const labels = ['[role="img"][aria-label="Working"]', '[role="img"][aria-label="Connecting"]'];
+  const paint = (scope, accent) => {
+    const nodes = labels.map((label) => `${scope} ${label}`).join(",\n");
+    const dots = labels.map((label) => `${scope} ${label} span`).join(",\n");
+    return `${nodes} { color: ${accent} !important; }\n${dots} { background-color: ${accent} !important; }`;
+  };
+  return `
+${paint(":root:not(.dark)", lightAccent)}
+${paint(".dark", darkAccent)}
+`.trim();
 }
 
 function sendStopCss(lightAccent, darkAccent) {
@@ -214,7 +228,7 @@ export function t3AgentTheme(source = palette) {
     accent: light.accent,
     colors: light,
     variants: { dark },
-    css: `${sendStopCss(lightAccent, darkAccent)}\n${projectIconCss(lightAccent, darkAccent)}`,
+    css: `${sendStopCss(lightAccent, darkAccent)}\n${workingStatusCss(lightAccent, darkAccent)}\n${projectIconCss(lightAccent, darkAccent)}`,
   };
 }
 
