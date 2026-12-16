@@ -1,10 +1,8 @@
-// T3 Code theme that matches the stock T3 Code palette, with the accent
-// following brand/palette.mjs agent.accent. `npm run brand` rewrites the
-// theme file. T3 watches that folder, so an open app picks up the new accent
-// without a separate theme edit.
+// T3 Code theme that keeps the stock palette. Only the composer send and
+// stop circles follow brand/palette.mjs agent.accent. `npm run brand`
+// rewrites the theme file, and T3 reloads that folder.
 //
-// scripts/t3-code-stock.json is the built-in T3 Code palette (light and dark).
-// The roles that are the stock blue move to the agent accent. Neutrals stay.
+// scripts/t3-code-stock.json is the built-in T3 Code palette.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -63,56 +61,44 @@ function foreground(fill) {
   return options.toSorted((a, b) => contrast(fill, b) - contrast(fill, a))[0];
 }
 
-function inkOn(fill, surface) {
-  if (contrast(fill, surface) >= 4.5) return fill;
-  return foreground(surface);
+// Send and stop only. The composer footer also carries
+// data-chat-composer-transition-actions, and the model chip lives in there,
+// so a descendant selector paints that chip too.
+const SEND_STOP_SELECTORS = [
+  "button[data-chat-composer-transition-actions]",
+  "[data-chat-composer-compact-send] > :last-child button",
+  "[data-chat-composer-collapsed-controls] button",
+  'button[aria-label="Send message"]',
+  'button[aria-label="Sending when ready"]',
+  'button[aria-label="Resume thread"]',
+  'button[aria-label="Open composer to compact and send"]',
+  'button[aria-label="Update queued message"]',
+  'button[aria-label="Compact and send"]',
+  'button[aria-label="Queue message"]',
+  'button[aria-label="Steer message"]',
+  'button[aria-label="Submit message"]',
+  'button[aria-label="Stop generation"]',
+  'button[aria-label="Stopping"]',
+];
+
+function scopeSelectors(scope, extra = "") {
+  return SEND_STOP_SELECTORS.map((selector) => `${scope} ${selector}${extra}`).join(",\n");
 }
 
-// Stock T3 Code uses the same blue for the accent, focus ring, update mark,
-// and primary action. Hover is that blue nudged toward the canvas. The update
-// wash is a small mix of the accent into the canvas.
-function paintAccent(colors, accent, mode) {
-  const next = {
-    ...colors,
-    accent,
-    focus: accent,
-    update: accent,
-    messageAction: accent,
-  };
-  const ink = foreground(accent);
-  next.accentForeground = ink;
-  next.messageActionForeground = ink;
-  next.messageActionHover = mixHex(accent, colors.canvas, 0.1);
-  next.updateSurface = mixHex(colors.canvas, accent, mode === "dark" ? 0.18 : 0.13);
-  next.updateForeground = inkOn(accent, next.updateSurface);
-  return next;
-}
-
-// The composer stop control is a filled circle on the error red
-// (bg-destructive), with white text. The send button next to it uses
-// message-action. This paints the stop circle with that same pair.
-const STOP_BUTTON_CSS = `
-[data-chat-composer-transition-actions] button,
-button[aria-label="Stop generation"],
-button[aria-label="Stopping"] {
-  background-color: var(--message-action) !important;
-  color: var(--message-action-foreground) !important;
-  --tw-shadow-color: color-mix(in oklab, var(--message-action) 24%, transparent) !important;
-}
-[data-chat-composer-transition-actions] button:hover,
-button[aria-label="Stop generation"]:hover,
-button[aria-label="Stopping"]:hover {
-  background-color: var(--message-action-hover) !important;
-}
-[data-chat-composer-transition-actions] button:disabled,
-[data-chat-composer-transition-actions] button:disabled:hover,
-button[aria-label="Stop generation"]:disabled,
-button[aria-label="Stop generation"]:disabled:hover,
-button[aria-label="Stopping"]:disabled,
-button[aria-label="Stopping"]:disabled:hover {
-  background-color: var(--message-action) !important;
-}
+function sendStopCss(lightAccent, darkAccent) {
+  const lightInk = foreground(lightAccent);
+  const darkInk = foreground(darkAccent);
+  const lightHover = mixHex(lightAccent, STOCK.light.canvas, 0.1);
+  const darkHover = mixHex(darkAccent, STOCK.dark.canvas, 0.1);
+  const paint = (accent, ink) =>
+    `background-color: ${accent} !important; color: ${ink} !important; --tw-shadow-color: color-mix(in oklab, ${accent} 24%, transparent) !important;`;
+  return `
+${scopeSelectors(":root:not(.dark)")} { ${paint(lightAccent, lightInk)} }
+${scopeSelectors(":root:not(.dark)", ":hover:not(:disabled)")} { background-color: ${lightHover} !important; }
+${scopeSelectors(".dark")} { ${paint(darkAccent, darkInk)} }
+${scopeSelectors(".dark", ":hover:not(:disabled)")} { background-color: ${darkHover} !important; }
 `.trim();
+}
 
 export function t3AgentTheme(source = palette) {
   const lightAccent = source.agent?.accent?.light;
@@ -120,17 +106,17 @@ export function t3AgentTheme(source = palette) {
   if (!HEX.test(lightAccent ?? "") || !HEX.test(darkAccent ?? "")) {
     throw new Error("agent.accent light and dark must be lowercase #rrggbb");
   }
-  const light = paintAccent(STOCK.light, lightAccent, "light");
-  const dark = paintAccent(STOCK.dark, darkAccent, "dark");
+  const light = STOCK.light;
+  const dark = STOCK.dark;
   return {
     version: 1,
     name: THEME_NAME,
     appearance: "light",
     canvas: light.canvas,
-    accent: lightAccent,
+    accent: light.accent,
     colors: light,
     variants: { dark },
-    css: STOP_BUTTON_CSS,
+    css: sendStopCss(lightAccent, darkAccent),
   };
 }
 
@@ -155,6 +141,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const theme = t3AgentTheme();
   const file = syncT3AgentTheme() ?? t3AgentThemePath();
   console.log(
-    `${file}\nlight ${theme.accent} on ${theme.colors.accentForeground}\ndark ${theme.variants.dark.accent} on ${theme.variants.dark.accentForeground}`,
+    `${file}\ntheme accent ${theme.colors.accent} / ${theme.variants.dark.accent}\nsend ${palette.agent.accent.light} / ${palette.agent.accent.dark}`,
   );
 }
