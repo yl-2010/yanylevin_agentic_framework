@@ -61,7 +61,7 @@ describe("briefing model specs", () => {
   it("news uses grok-4.7 high", () => {
     assert.equal(BRIEFING_NEWS_MODEL_SPEC.id, "grok-4.7");
     assert.deepEqual(BRIEFING_NEWS_MODEL_SPEC.params, [
-      { id: "context", value: "256k" },
+      { id: "context", value: "500k" },
       { id: "reasoning_effort", value: "high" },
       { id: "fast", value: "false" },
     ]);

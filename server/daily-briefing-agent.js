@@ -112,7 +112,7 @@ export const BRIEFING_NEWS_MODEL_SPEC = {
     process.env.CURSOR_HOME_ATTACHMENT_MODEL ||
     "grok-4.7",
   params: [
-    { id: "context", value: "256k" },
+    { id: "context", value: "500k" },
     { id: "reasoning_effort", value: "high" },
     { id: "fast", value: "false" },
   ],

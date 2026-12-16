@@ -18,7 +18,7 @@ chat title refresh and life-state cleanup at 01:30. They already had the 5-minut
 (`/tmp/yanylevin-context-life-state.json`), cleaned. Daily briefing is a separate 06:00
 job; do not compile news.
 
-Model: **grok-4.7 high** (reasoning_effort=high, fast=false, context=256k).
+Model: **grok-4.7 high** (reasoning_effort=high, fast=false, context=500k).
 
 ## Goal
 

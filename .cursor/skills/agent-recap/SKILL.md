@@ -8,7 +8,7 @@ description: >-
 
 # Agent recap
 
-Yan-only (`home/you@example.com/`). Local Cursor agent, never cloud. Model: **grok-4.7 high** (reasoning_effort=high, fast=false, context=256k).
+Yan-only (`home/you@example.com/`). Local Cursor agent, never cloud. Model: **grok-4.7 high** (reasoning_effort=high, fast=false, context=500k).
 
 Phase 2 of the morning pipeline (`server/daily-briefing-agent.js`), after the news draft and before unslop.
 

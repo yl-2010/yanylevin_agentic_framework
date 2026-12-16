@@ -51,7 +51,7 @@ describe("context synthesis model", () => {
   it("uses grok-4.7 high with Fast off", () => {
     assert.equal(CONTEXT_SYNTHESIS_MODEL_SPEC.id, "grok-4.7");
     assert.deepEqual(contextSynthesisModelSpec().params, [
-      { id: "context", value: "256k" },
+      { id: "context", value: "500k" },
       { id: "reasoning_effort", value: "high" },
       { id: "fast", value: "false" },
     ]);

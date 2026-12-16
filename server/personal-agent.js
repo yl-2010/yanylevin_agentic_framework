@@ -463,7 +463,7 @@ function personalModelSpec(envId, fallbackId) {
   const params = id.startsWith("composer")
     ? [{ id: "fast", value: "false" }]
     : [
-        { id: "context", value: "256k" },
+        { id: "context", value: "500k" },
         { id: "reasoning_effort", value: "high" },
         { id: "fast", value: "false" },
       ];
@@ -492,7 +492,7 @@ export const VOICE_LIVE_MODEL_SPEC = {
 export const VOICE_HARD_MODEL_SPEC = {
   id: "grok-4.7",
   params: [
-    { id: "context", value: "256k" },
+    { id: "context", value: "500k" },
     { id: "reasoning_effort", value: "high" },
     { id: "fast", value: "true" },
   ],
@@ -505,7 +505,7 @@ export const VOICE_HARD_MODEL_SPEC = {
 export const WRITE_MODEL_SPEC = {
   id: "grok-4.7",
   params: [
-    { id: "context", value: "256k" },
+    { id: "context", value: "500k" },
     { id: "reasoning_effort", value: "high" },
     { id: "fast", value: "true" },
   ],

@@ -98,7 +98,7 @@ Agent tools use `Authorization: Bearer <loopback token>` and `X-Write-By: agent:
 `POST /agent/start` renders two PNGs. One is the agentic batch bbox plus 200 pt of padding at scale 2. The other is the viewport at scale 1. The first message carries both, named `batch.png` and `viewport.png`, plus the page, section, and notebook names, the stroke ids, the batch bbox, the viewport, and any typed note. The session starts with `workspace: "write"`, `origin: "write"`, and `model: "write"`. That model is Grok 4.7, reasoning high, Fast on, and it stays there when the turn has images. The worker logs one line:
 
 ```
-[personal-agent] write turn model grok-4.7 context=256k reasoning_effort=high fast=true files=2
+[personal-agent] write turn model grok-4.7 context=500k reasoning_effort=high fast=true files=2
 ```
 
 `files=2` is those two PNGs. The log file on the Studio is `~/Library/Logs/personal-agent/personal-agent-worker.log`.

@@ -89,7 +89,7 @@ export const PIPELINE_PHASES = [
 export const CONTEXT_SYNTHESIS_MODEL_SPEC = {
   id: process.env.CURSOR_CONTEXT_SYNTHESIS_MODEL || "grok-4.7",
   params: [
-    { id: "context", value: "256k" },
+    { id: "context", value: "500k" },
     { id: "reasoning_effort", value: "high" },
     { id: "fast", value: "false" },
   ],

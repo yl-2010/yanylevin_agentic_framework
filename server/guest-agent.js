@@ -182,7 +182,7 @@ export const GUEST_FRIEND_COMPOSER_SPEC = {
 export const GUEST_GROK_SPEC = {
   id: "grok-4.7",
   params: [
-    { id: "context", value: "256k" },
+    { id: "context", value: "500k" },
     { id: "reasoning_effort", value: "high" },
     { id: "fast", value: "false" },
   ],
