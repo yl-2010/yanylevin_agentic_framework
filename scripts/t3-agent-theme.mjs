@@ -88,6 +88,32 @@ function paintAccent(colors, accent, mode) {
   return next;
 }
 
+// The composer stop control is a filled circle on the error red
+// (bg-destructive), with white text. The send button next to it uses
+// message-action. This paints the stop circle with that same pair.
+const STOP_BUTTON_CSS = `
+[data-chat-composer-transition-actions] button,
+button[aria-label="Stop generation"],
+button[aria-label="Stopping"] {
+  background-color: var(--message-action) !important;
+  color: var(--message-action-foreground) !important;
+  --tw-shadow-color: color-mix(in oklab, var(--message-action) 24%, transparent) !important;
+}
+[data-chat-composer-transition-actions] button:hover,
+button[aria-label="Stop generation"]:hover,
+button[aria-label="Stopping"]:hover {
+  background-color: var(--message-action-hover) !important;
+}
+[data-chat-composer-transition-actions] button:disabled,
+[data-chat-composer-transition-actions] button:disabled:hover,
+button[aria-label="Stop generation"]:disabled,
+button[aria-label="Stop generation"]:disabled:hover,
+button[aria-label="Stopping"]:disabled,
+button[aria-label="Stopping"]:disabled:hover {
+  background-color: var(--message-action) !important;
+}
+`.trim();
+
 export function t3AgentTheme(source = palette) {
   const lightAccent = source.agent?.accent?.light;
   const darkAccent = source.agent?.accent?.dark;
@@ -104,6 +130,7 @@ export function t3AgentTheme(source = palette) {
     accent: lightAccent,
     colors: light,
     variants: { dark },
+    css: STOP_BUTTON_CSS,
   };
 }
 
