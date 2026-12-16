@@ -52,6 +52,8 @@ export const SCHOOL_ONEDRIVE_ROOT =
   "$HOME/Documents";
 export const SCHOOL_GRADE_DIR = join(SCHOOL_ONEDRIVE_ROOT, "11th Grade");
 export const COLLEGE_PREP_DIR = join(PERSONAL_PROJECTS, "College Prep");
+export const INDEPENDENT_STUDY_DIR = join(PERSONAL_PROJECTS, "Independent Study");
+export const SOCKETHR_DIR = join(PERSONAL_PROJECTS, "sockethr");
 
 /** Whole trees copied hourly: backend, both home trees, and fitness. */
 export const BACKUP_FULL_DIRS = [
@@ -61,8 +63,19 @@ export const BACKUP_FULL_DIRS = [
   FITNESS_DIR,
 ];
 
-/** Json, markdown, jsonl, and .chat-history only. */
-export const BACKUP_PROJECT_DIRS = [JYPE_DIR, COLLEGE_PREP_DIR, SCHOOL_PROJECTS];
+/**
+ * Json, markdown, jsonl, and .chat-history only.
+ * A project missing here drops off /home when OneDrive reads time out.
+ */
+export const BACKUP_PROJECT_DIRS = [
+  JYPE_DIR,
+  COLLEGE_PREP_DIR,
+  INDEPENDENT_STUDY_DIR,
+  SOCKETHR_DIR,
+  join(PERSONAL_PROJECTS, ".YanYLevin"),
+  join(PERSONAL_PROJECTS, ".eStore"),
+  SCHOOL_PROJECTS,
+];
 
 function backupLatestDir() {
   const root =
@@ -93,6 +106,7 @@ export function cloudBackupPath(path) {
     { live: FITNESS_DIR, backup: join(latest, "personal", ".fitness") },
     { live: JYPE_DIR, backup: join(latest, "personal", "JYPE") },
     { live: COLLEGE_PREP_DIR, backup: join(latest, "personal", "College Prep") },
+    { live: PERSONAL_PROJECTS, backup: join(latest, "personal") },
     { live: SCHOOL_GRADE_DIR, backup: join(latest, "school", "11th Grade") },
     { live: SCHOOL_PROJECTS, backup: join(latest, "school", "Projects") },
   ];

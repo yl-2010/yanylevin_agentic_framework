@@ -9,6 +9,7 @@ import {
   listTopLevelProjects,
   normalizeTier,
   stableProjectId,
+  PERSONAL_PROJECTS,
   YAN_HOME_DIR,
 } from "./onedrive-projects.js";
 
@@ -23,6 +24,17 @@ describe("onedrive backup paths", () => {
       )
     );
     assert.equal(cloudBackupPath("/tmp/not-cloud"), null);
+  });
+
+  it("maps Independent Study onto the hourly copy", () => {
+    const live = join(PERSONAL_PROJECTS, "Independent Study", "project.json");
+    assert.equal(
+      cloudBackupPath(live),
+      join(
+        homedir(),
+        "Library/Application Support/yanylevin/onedrive-backup/latest/personal/Independent Study/project.json"
+      )
+    );
   });
 });
 
