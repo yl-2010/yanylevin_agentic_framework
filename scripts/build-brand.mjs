@@ -10,12 +10,15 @@
  * `<!-- brand:<name> -->` ... `<!-- brand:end -->`.
  * The watch icon document gets its background and glass tint from the palette.
  * The mark SVG is copied from the iOS icon.
+ * When T3 Code is installed, the Yanylevin agent theme file is rewritten so its
+ * accent matches agent.accent. A check run leaves that file alone.
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import palette from "../brand/palette.mjs";
+import { syncT3AgentTheme } from "./t3-agent-theme.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CHECK = process.argv.includes("--check");
@@ -280,3 +283,8 @@ for (const [file, before, after] of outputs) {
 }
 if (!stale) console.log("brand: everything up to date");
 if (CHECK && stale) process.exit(1);
+
+if (!CHECK) {
+  const themeFile = syncT3AgentTheme();
+  if (themeFile) console.log(`wrote ${themeFile}`);
+}
