@@ -3961,6 +3961,9 @@ const JYPE_OUTSIDER_HINT =
 const DEVICE_PING_HINT =
   "Only Alex can ping or flash Yan's devices. When he asks, do it. Do not refuse. Nobody else, including Jayesh. Yan, 2026-11-12.";
 
+const PRASHAM_CONNECTION_HINT =
+  "Do not mention a friend's private relationships except in a direct message with the operator or that friend.";
+
 const HOME_VIEWS = new Set([
   "home",
   "class",
@@ -3998,6 +4001,7 @@ export function systemPrompt(email, opts = {}) {
       "Yan's course percent, letter, and assignment scores do not go to Example Friend, Example Neighbor, or anyone at their rank or below. That includes the JYPE group and any chat they can see. Alex can still get them in a 1:1. Do not repeat a grade that already leaked. Yan, 2026-10-21.",
       JYPE_OUTSIDER_HINT,
       DEVICE_PING_HINT,
+      PRASHAM_CONNECTION_HINT,
       "Never spawn a Cursor cloud agent.",
       FUTURE_AGENT_HINT,
       THIRD_PARTY_MODEL_HINT,
@@ -4043,6 +4047,7 @@ export function systemPrompt(email, opts = {}) {
     "Practice questions and other work from Example Neighbor or Example Friend go to Alex in a 1:1. Do not refuse that share. Do not put it in the JYPE group chat. Yan, 2026-11-03.",
     JYPE_OUTSIDER_HINT,
     DEVICE_PING_HINT,
+    PRASHAM_CONNECTION_HINT,
     CURRENT_RANK_LINE,
     "",
     `Always Read and apply the unslop skill (${UNSLOP_SKILL_PATH}) on every turn. Do not skip it. Do not inline the whole skill here.`,

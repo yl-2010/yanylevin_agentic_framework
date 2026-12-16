@@ -124,6 +124,9 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     private var fixedExtent = WriteCanvasDemo.fixedExtent
 
     private var table = WriteStrokeTable()
+    /// Page the glass is showing. A reload of this page may keep a stroke the
+    /// cache has not caught up with. A different page must not inherit it.
+    private var inkPageId: String?
     private var topZ: String?
     private var suppress = 0
     private var gestureCall = WriteCallID.newGesture()
@@ -398,7 +401,8 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     // MARK: Loading
 
     /// Rebuilds the drawing and object layer from the session's cache.
-    /// Strokes already on the glass stay when the cache has an older tile.
+    /// Strokes already on the glass stay when this is the same page and the
+    /// cache has an older tile. A different page starts from its own ink.
     /// Assigning the drawing is what flickers a stroke out and back, so a
     /// reload that does not change the ink leaves the drawing alone.
     func reloadAll(scrollHome: Bool = false, keepCanvasStrokes: Bool = true) {
@@ -406,7 +410,8 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
         laidOut = true
         let started = CACurrentMediaTime()
         objectLayer.pageId = session.pageId
-        if keepCanvasStrokes {
+        let samePage = inkPageId == session.pageId
+        if keepCanvasStrokes && samePage {
             session.retainLocalStrokes(strokesOnCanvas(missingFrom: session))
         }
         let objects = session.cache.objects
@@ -424,7 +429,7 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
             contentOrigin = layout.origin
             extent = layout.extent
         }
-        let inkChanged = relayout || !sameInk(objects)
+        let inkChanged = !samePage || relayout || !sameInk(objects)
         if inkChanged {
             let (drawing, newTable) = WriteDrawingConverter.drawing(from: objects, contentOrigin: contentOrigin)
             table = newTable
@@ -433,6 +438,7 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
             setDrawing(drawing)
             refreshAgenticGlow()
         }
+        inkPageId = session.pageId
         objectLayer.reload(objects.filter { $0.type != .stroke }, origin: contentOrigin)
         applyExtent()
         if scrollHome {
@@ -617,6 +623,14 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
         }
         landingGeneration += 1
         finishStrokeLanding()
+    }
+
+    /// Saves ink that is on the glass but not yet in the open page. Page
+    /// changes call this before the session closes, so the stroke stays on
+    /// the page that was showing and is not copied onto the next one.
+    func commitOpenInk() {
+        guard !toolInUse else { return }
+        diffAndCommit()
     }
 
     private func diffAndCommit() {

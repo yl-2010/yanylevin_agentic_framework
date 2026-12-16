@@ -137,6 +137,7 @@ final class WriteCanvasController: ObservableObject {
     }
 
     func closeSession() {
+        host?.commitOpenInk()
         session?.close()
         session = nil
         agentic = WriteAgenticTracker()

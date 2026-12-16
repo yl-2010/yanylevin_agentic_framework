@@ -12,10 +12,12 @@ const ROOT = new URL("..", import.meta.url).pathname.replace(/\/$/, "");
 const DEFAULT_STATE = join(ROOT, "tmp", "prasham-gb-playwatch-state.json");
 
 function parseArgs(argv) {
-  const out = { event: "", state: DEFAULT_STATE };
+  const out = { event: "", state: DEFAULT_STATE, fantasy: false, bootstrap: false };
   for (let i = 2; i < argv.length; i++) {
     if (argv[i] === "--event" && argv[i + 1]) out.event = argv[++i];
     else if (argv[i] === "--state" && argv[i + 1]) out.state = argv[++i];
+    else if (argv[i] === "--fantasy") out.fantasy = true;
+    else if (argv[i] === "--bootstrap") out.bootstrap = true;
   }
   return out;
 }
@@ -35,6 +37,35 @@ function watsonCatch(text) {
   const t = String(text || "");
   if (!/\bC\.Watson\b/i.test(t)) return false;
   return /\bpass\b/i.test(t) || /\breception\b/i.test(t);
+}
+
+/** Completions, TDs, and Love runs. Skips incompletions. */
+function loveFantasyGood(text) {
+  const t = String(text || "");
+  if (!/\bJ\.Love\b/i.test(t)) return false;
+  if (/pass incomplete/i.test(t)) return false;
+  if (/\bpass\b/i.test(t) && !/No Play/i.test(t)) return true;
+  if (/(?:rush|scramble|run|right end|left end|up the middle)/i.test(t)) return true;
+  return false;
+}
+
+/** Watson catches and TDs only. */
+function watsonFantasyGood(text) {
+  const t = String(text || "");
+  if (!/\bC\.Watson\b/i.test(t)) return false;
+  if (/pass incomplete/i.test(t)) return false;
+  return watsonCatch(t);
+}
+
+function playLine(text, fantasy) {
+  if (fantasy) {
+    if (watsonFantasyGood(text)) return `Watson fantasy: ${text}`;
+    if (loveFantasyGood(text)) return `Love fantasy: ${text}`;
+    return "";
+  }
+  if (loveThrow(text)) return `Love: ${text}`;
+  if (watsonCatch(text)) return `Watson: ${text}`;
+  return "";
 }
 
 async function loadState(path) {
@@ -90,9 +121,11 @@ async function allPlayRefs(eventId) {
 }
 
 async function main() {
-  const { event, state: statePath } = parseArgs(process.argv);
+  const { event, state: statePath, fantasy, bootstrap } = parseArgs(process.argv);
   if (!event) {
-    console.error("Usage: node server/nfl-play-watch.js --event <espnEventId>");
+    console.error(
+      "Usage: node server/nfl-play-watch.js --event <espnEventId> [--fantasy] [--bootstrap] [--state path]"
+    );
     process.exit(2);
   }
 
@@ -104,7 +137,7 @@ async function main() {
   const newLines = [];
 
   for (const { ref, id } of refs) {
-    if (!id || state.seenIds.has(id)) continue;
+    if (!id) continue;
     let play;
     try {
       play = await fetchJson(ref);
@@ -113,13 +146,11 @@ async function main() {
     }
     const text = play.text || "";
     const pid = String(play.id || id);
+    if (state.seenIds.has(pid)) continue;
     state.seenIds.add(pid);
-
-    if (loveThrow(text)) {
-      newLines.push(`Love: ${text}`);
-    } else if (watsonCatch(text)) {
-      newLines.push(`Watson: ${text}`);
-    }
+    if (bootstrap) continue;
+    const line = playLine(text, fantasy);
+    if (line) newLines.push(line);
   }
 
   if (status.state !== state.gameState) state.gameState = status.state;

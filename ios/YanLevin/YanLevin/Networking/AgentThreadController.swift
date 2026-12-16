@@ -821,7 +821,12 @@ final class AgentThreadController: ObservableObject {
         noteLiveToken(token)
         let sid = sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !sid.isEmpty else { return }
-        if self.sessionId == sid { return }
+        // Already on this chat. Refresh the open transcript so Working
+        // shows when a turn is running.
+        if self.sessionId == sid {
+            await refreshAgentState(token: token, sessionId: sid)
+            return
+        }
         startingNewChat = false
         agentViewGen += 1
         let gen = agentViewGen
