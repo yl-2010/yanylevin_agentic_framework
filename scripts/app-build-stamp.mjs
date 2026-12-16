@@ -2,7 +2,7 @@
  * Xcode run script. Hashes the app source, writes YanSourceHash into the
  * built Info.plist, and tells the local listener when the destination is a
  * real iPhone, iPad, or Watch. Port 3004 is the Studio API. Port 3016 is
- * the MacBook listener, which is the machine Yan builds from.
+ * the MacBook listener. Each machine publishes its own checkout.
  *
  *   node scripts/app-build-stamp.mjs --role ios
  *   node scripts/app-build-stamp.mjs --role watch

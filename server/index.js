@@ -45,9 +45,11 @@ import {
   appBuildAllowed,
   appDeviceCards,
   ensureAppBuildToken,
+  isLocalAppBuild,
   recordAppEvent,
   recordAppSource,
 } from "./app-devices.js";
+import { noteStudioInstall, startStudioSourceLoop } from "./app-build-studio.js";
 import { healthTokenMatches, writeHealthDump } from "./phone-health.js";
 import { writeLifeStateIntent } from "./life-state-intent.js";
 import { briefingRunner, startDailyBriefingScheduler } from "./daily-briefing-agent.js";
@@ -816,6 +818,13 @@ app.post("/api/home/app-build", async (req, res) => {
   }
   try {
     const saved = await recordAppEvent("built", req.body);
+    if (isLocalAppBuild(req)) {
+      try {
+        await noteStudioInstall(req.body);
+      } catch (err) {
+        console.error("[app-build] studio install", err instanceof Error ? err.message : err);
+      }
+    }
     res.setHeader("Cache-Control", "no-store");
     res.json({ ok: true, slot: req.body?.slot, at: saved.at });
   } catch (err) {
@@ -1967,6 +1976,7 @@ app.listen(PORT, HOST, () => {
     startAgentWorkerWatchdog();
   }
   if (schedulersOn) {
+    startStudioSourceLoop();
     startDailyBriefingScheduler();
     startApStudyScheduler();
     startLocationHistoryScheduler();

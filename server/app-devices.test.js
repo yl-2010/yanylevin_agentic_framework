@@ -19,6 +19,7 @@ import {
   recordAppEvent,
   recordAppSource,
 } from "./app-devices.js";
+import { noteStudioInstall } from "./app-build-studio.js";
 
 const HASH = "a".repeat(64);
 const OTHER = "b".repeat(64);
@@ -191,6 +192,13 @@ describe("deviceCard", () => {
       "Yans-MacBook-Pro"
     );
     assert.match(macbook.detail, /MacBook Xcode is ahead/);
+    const studio = deviceCard(
+      "iphone",
+      slotState(report(OTHER, at), report(OTHER, at)),
+      HASH,
+      "Yans-Mac-Studio"
+    );
+    assert.match(studio.detail, /Studio Xcode is ahead/);
 
     const openedOnly = deviceCard("iphone", slotState(null, report(HASH, at)), HASH);
     assert.equal(openedOnly.status, "current");
@@ -282,6 +290,66 @@ describe("app device store", () => {
     const iphone = cards.find((card) => card.slot === "iphone");
     assert.equal(iphone.status, "rebuild");
     assert.match(iphone.detail, /MacBook Xcode is ahead/);
+  });
+
+  it("follows the Mac that last changed each role, and a Studio install counts", async () => {
+    const root = await mkdtemp(join(tmpdir(), "yl-studio-"));
+    const swift = join(root, "ios/YanLevin/YanLevin/App/A.swift");
+    await mkdir(join(swift, ".."), { recursive: true });
+    await writeFile(swift, "let x = 1\n");
+    await mkdir(join(root, "ios/YanLevin/YanLevinWidgets"), { recursive: true });
+    await mkdir(join(root, "ios/YanLevin/YanLevinWatch"), { recursive: true });
+    await mkdir(join(root, "ios/YanLevin/ThinkingOrbsKit"), { recursive: true });
+    const storePath = join(root, "app-devices.json");
+    const hash = await sourceFingerprint(root, "ios");
+    const watch = await sourceFingerprint(root, "watch");
+    const macbookAt = "2026-12-15T18:00:00.000Z";
+    await recordAppSource(
+      { ios: hash, watch, host: "Yans-MacBook-Pro", iosAt: macbookAt, watchAt: macbookAt },
+      { path: storePath }
+    );
+    await recordAppEvent(
+      "opened",
+      { slot: "iphone", hash, version: "1.0.0", build: "2", deviceName: "Yan iPhone" },
+      { path: storePath }
+    );
+
+    await recordAppSource(
+      { ios: OTHER, watch: OTHER, host: "Yans-Mac-Studio" },
+      { path: storePath }
+    );
+    let cards = await appDeviceCards({ root, path: storePath, ttlMs: 0 });
+    assert.equal(cards.find((card) => card.slot === "iphone").status, "current");
+
+    const newer = "c".repeat(64);
+    await recordAppSource(
+      {
+        ios: newer,
+        watch,
+        host: "Yans-Mac-Studio",
+        iosAt: "2026-12-15T19:00:00.000Z",
+        watchAt: "2026-12-15T17:00:00.000Z",
+      },
+      { path: storePath }
+    );
+    cards = await appDeviceCards({ root, path: storePath, ttlMs: 0 });
+    const behind = cards.find((card) => card.slot === "iphone");
+    assert.equal(behind.status, "rebuild");
+    assert.match(behind.detail, /Studio Xcode is ahead/);
+
+    await recordAppEvent(
+      "built",
+      { slot: "iphone", hash, version: "1.0.0", build: "2", deviceName: "Yan iPhone" },
+      { path: storePath }
+    );
+    await noteStudioInstall(
+      { slot: "iphone", hash, version: "1.0.0", build: "2", deviceName: "Yan iPhone" },
+      { path: storePath, root, force: true, host: "Yans-Mac-Studio" }
+    );
+    cards = await appDeviceCards({ root, path: storePath, ttlMs: 0 });
+    const installed = cards.find((card) => card.slot === "iphone");
+    assert.equal(installed.status, "current");
+    assert.doesNotMatch(installed.detail, /ahead/);
   });
 
   it("accepts the MacBook token and rejects a tunnel request without it", async () => {

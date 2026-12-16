@@ -50,6 +50,7 @@ export function appDevicesPath(override) {
 export function emptyAppDevices() {
   return {
     source: null,
+    sources: {},
     iphone: { built: null, opened: null },
     ipad: { built: null, opened: null },
     watch: { built: null, opened: null },
@@ -182,7 +183,15 @@ export function parseSourceReport(raw) {
     ios,
     watch,
     host: clip(body.host, 80),
+    iosAt: parseTime(body.iosAt),
+    watchAt: parseTime(body.watchAt),
   };
+}
+
+function parseTime(value) {
+  const text = clip(value, 40);
+  if (!text || Number.isNaN(Date.parse(text))) return "";
+  return new Date(text).toISOString();
 }
 
 function blankReport(report) {
@@ -216,7 +225,8 @@ async function readStore(file) {
       opened: cleanSaved(row.opened),
     };
   }
-  store.source = cleanSource(parsed?.source);
+  store.sources = cleanSources(parsed);
+  store.source = newestSource(store.sources);
   return store;
 }
 
@@ -235,19 +245,87 @@ function cleanSaved(row) {
   };
 }
 
-function cleanSource(row) {
+function cleanHostSource(row, fallbackHost = "") {
   if (!row || typeof row !== "object") return null;
   const ios = clip(row.ios, 80).toLowerCase();
   const watch = clip(row.watch, 80).toLowerCase();
-  const at = clip(row.at, 40);
   if (!HASH_RE.test(ios) || !HASH_RE.test(watch)) return null;
-  if (!at || Number.isNaN(Date.parse(at))) return null;
+  const host = clip(row.host, 80) || clip(fallbackHost, 80);
+  if (!host) return null;
+  const at = parseTime(row.at);
+  const iosAt = parseTime(row.iosAt) || at;
+  const watchAt = parseTime(row.watchAt) || at;
+  if (!iosAt || !watchAt) return null;
   return {
     ios,
     watch,
-    host: clip(row.host, 80),
-    at: new Date(at).toISOString(),
+    host,
+    iosAt,
+    watchAt,
+    at: laterIso(iosAt, watchAt),
   };
+}
+
+function cleanSources(parsed) {
+  const sources = {};
+  const raw = parsed?.sources;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    for (const [key, row] of Object.entries(raw)) {
+      const cleaned = cleanHostSource(row, key);
+      if (cleaned) sources[cleaned.host] = cleaned;
+    }
+  }
+  if (!Object.keys(sources).length) {
+    const legacy = cleanHostSource(parsed?.source, parsed?.source?.host || "macbook");
+    if (legacy) sources[legacy.host] = legacy;
+  }
+  return sources;
+}
+
+function laterIso(a, b) {
+  return Date.parse(a) >= Date.parse(b) ? a : b;
+}
+
+function newestSource(sources) {
+  let best = null;
+  let bestTime = -1;
+  for (const row of Object.values(sources || {})) {
+    const time = Date.parse(row.at) || 0;
+    if (time >= bestTime) {
+      best = row;
+      bestTime = time;
+    }
+  }
+  return best;
+}
+
+function otherRoleTime(sources, host, role) {
+  let best = "";
+  let bestTime = 0;
+  for (const row of Object.values(sources || {})) {
+    if (row.host === host) continue;
+    const at = role === "watch" ? row.watchAt : row.iosAt;
+    const time = Date.parse(at) || 0;
+    if (time > bestTime) {
+      best = at;
+      bestTime = time;
+    }
+  }
+  return best;
+}
+
+/**
+ * A repeat of the same hash keeps its old time, so a heartbeat cannot
+ * steal the lead. The first report from a machine, with no time of its
+ * own, sits just behind whoever is already publishing.
+ */
+function roleTime(reported, prevHash, nextHash, prevTime, otherIso, force = false) {
+  if (force) return reported || new Date().toISOString();
+  if (prevHash === nextHash && prevTime) return prevTime;
+  if (prevHash && prevHash !== nextHash) return reported || new Date().toISOString();
+  if (reported) return reported;
+  if (otherIso) return new Date(Date.parse(otherIso) - 1).toISOString();
+  return new Date().toISOString();
 }
 
 async function writeStore(file, store) {
@@ -279,24 +357,53 @@ export async function recordAppEvent(kind, raw, opts = {}) {
 }
 
 /**
- * Fingerprint of the checkout Xcode is building. The MacBook listener
- * publishes this. A Studio checkout is only the fallback.
+ * Fingerprint of a checkout Xcode is building. The MacBook listener and the
+ * Studio loop each publish their own host. Cards follow the machine whose
+ * copy of that role changed last. With no report, the local checkout is
+ * the fallback.
  * @param {unknown} raw
- * @param {{ path?: string }} [opts]
+ * @param {{ path?: string, touch?: "ios"|"watch"|"both" }} [opts]
  */
 export async function recordAppSource(raw, opts = {}) {
   const report = parseSourceReport(raw);
+  if (!report.host) {
+    const err = new Error("host is required");
+    err.status = 400;
+    throw err;
+  }
   const file = appDevicesPath(opts.path);
   return enqueue(async () => {
     const store = await readStore(file);
-    store.source = {
+    const prev = store.sources[report.host] || null;
+    const touch = opts.touch === "both" || opts.touch === "ios" || opts.touch === "watch" ? opts.touch : "";
+    const iosAt = roleTime(
+      report.iosAt,
+      prev?.ios,
+      report.ios,
+      prev?.iosAt,
+      otherRoleTime(store.sources, report.host, "ios"),
+      touch === "ios" || touch === "both"
+    );
+    const watchAt = roleTime(
+      report.watchAt,
+      prev?.watch,
+      report.watch,
+      prev?.watchAt,
+      otherRoleTime(store.sources, report.host, "watch"),
+      touch === "watch" || touch === "both"
+    );
+    const saved = {
       ios: report.ios,
       watch: report.watch,
       host: report.host,
-      at: new Date().toISOString(),
+      iosAt,
+      watchAt,
+      at: laterIso(iosAt, watchAt),
     };
+    store.sources[report.host] = saved;
+    store.source = newestSource(store.sources);
     await writeStore(file, store);
-    return store.source;
+    return saved;
   });
 }
 
@@ -358,9 +465,7 @@ export function deviceDetail(status, { built, opened }, sourceHost = "") {
   const openedWhen = whenText(opened);
   const builtWhen = whenText(built);
   const name = (status === "built" ? built?.deviceName : opened?.deviceName || built?.deviceName) || "";
-  const ahead = /macbook/i.test(sourceHost)
-    ? " MacBook Xcode is ahead of this device."
-    : "";
+  const ahead = sourceAheadLine(sourceHost);
 
   if (status === "missing") return "No build on this device yet.";
 
@@ -389,6 +494,30 @@ export function deviceDetail(status, { built, opened }, sourceHost = "") {
   }
   if (ahead) return ahead.trim();
   return "The build on this device is behind the Mac source.";
+}
+
+export function sourceAheadLine(sourceHost) {
+  const host = String(sourceHost || "");
+  if (/macbook/i.test(host)) return " MacBook Xcode is ahead of this device.";
+  if (/studio/i.test(host)) return " Studio Xcode is ahead of this device.";
+  return "";
+}
+
+/**
+ * The host whose copy of this role changed last.
+ * @param {Record<string, { ios?: string, watch?: string, host?: string, iosAt?: string, watchAt?: string }>} sources
+ * @param {"ios"|"watch"} role
+ */
+export function activeSource(sources, role) {
+  let best = null;
+  for (const row of Object.values(sources || {})) {
+    const hash = role === "watch" ? row.watch : row.ios;
+    const at = role === "watch" ? row.watchAt : row.iosAt;
+    const time = Date.parse(at || "") || 0;
+    if (!HASH_RE.test(hash || "")) continue;
+    if (!best || time > best.time) best = { hash, host: row.host || "", time };
+  }
+  return best;
 }
 
 let printCache = { at: 0, root: "", ios: "", watch: "" };
@@ -421,13 +550,12 @@ export async function appDeviceCards(opts = {}) {
   const root = opts.root || repoRoot();
   const file = appDevicesPath(opts.path);
   const store = await readStore(file);
-  const reported = store.source;
-  const hashes = reported
-    ? { ios: reported.ios, watch: reported.watch }
-    : await currentSourceHashes(root, opts.ttlMs ?? 5000);
-  const host = reported?.host || "";
+  const reported = store.sources && Object.keys(store.sources).length ? store.sources : null;
+  const fallback = reported ? null : await currentSourceHashes(root, opts.ttlMs ?? 5000);
   return APP_SLOTS.map((slot) => {
-    const source = slot === "watch" ? hashes.watch : hashes.ios;
-    return deviceCard(slot, store[slot], source, host);
+    const role = slot === "watch" ? "watch" : "ios";
+    const picked = reported ? activeSource(reported, role) : null;
+    const source = picked?.hash || fallback?.[role] || "";
+    return deviceCard(slot, store[slot], source, picked?.host || "");
   });
 }
