@@ -1,8 +1,8 @@
 // T3 Code theme that keeps the stock palette. The composer send and stop
 // circles follow brand/palette.mjs agent.accent. So does the yanylevin
 // project mark, once T3 is pointed at brand/t3-project-icon.svg.
-// `npm run brand` rewrites the theme file, and T3 reloads that folder,
-// so the mark picks up a new agent accent without a new icon file.
+// Background fills get a light tint of personal.accent, the main site
+// color. `npm run brand` rewrites the theme file, and T3 reloads that folder.
 //
 // scripts/t3-code-stock.json is the built-in T3 Code palette.
 
@@ -141,6 +141,43 @@ ${projectIconSelectors(".dark")} { background-color: ${darkAccent} !important; }
 `.trim();
 }
 
+// Fills only. Text, borders, and the stock blue accents stay put.
+// One mix amount for every fill, so the sidebar stays darker than the
+// chat surface by the same kind of step as the stock palette.
+const BACKGROUND_ROLES = [
+  "canvas",
+  "chrome",
+  "toolbar",
+  "toolbarControl",
+  "toolbarControlHover",
+  "surface",
+  "surfaceRaised",
+  "surfaceOverlay",
+  "secondary",
+  "muted",
+  "sidebar",
+  "sidebarControlSurface",
+  "sidebarRowHover",
+  "sidebarRowActive",
+  "sidebarRowSelected",
+  "codeBackground",
+  "messageSurface",
+  "accentSurface",
+  "terminalBackground",
+  "input",
+];
+
+const LIGHT_TINT = 0.05;
+const DARK_TINT = 0.08;
+
+function tintBackgrounds(colors, accent, amount) {
+  const next = { ...colors };
+  for (const role of BACKGROUND_ROLES) {
+    if (typeof next[role] === "string") next[role] = mixHex(next[role], accent, amount);
+  }
+  return next;
+}
+
 function sendStopCss(lightAccent, darkAccent) {
   const lightInk = foreground(lightAccent);
   const darkInk = foreground(darkAccent);
@@ -159,11 +196,16 @@ ${scopeSelectors(".dark", ":hover:not(:disabled)")} { background-color: ${darkHo
 export function t3AgentTheme(source = palette) {
   const lightAccent = source.agent?.accent?.light;
   const darkAccent = source.agent?.accent?.dark;
+  const mainLight = source.personal?.accent?.light;
+  const mainDark = source.personal?.accent?.dark;
   if (!HEX.test(lightAccent ?? "") || !HEX.test(darkAccent ?? "")) {
     throw new Error("agent.accent light and dark must be lowercase #rrggbb");
   }
-  const light = STOCK.light;
-  const dark = STOCK.dark;
+  if (!HEX.test(mainLight ?? "") || !HEX.test(mainDark ?? "")) {
+    throw new Error("personal.accent light and dark must be lowercase #rrggbb");
+  }
+  const light = tintBackgrounds(STOCK.light, mainLight, LIGHT_TINT);
+  const dark = tintBackgrounds(STOCK.dark, mainDark, DARK_TINT);
   return {
     version: 1,
     name: THEME_NAME,
@@ -197,6 +239,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const theme = t3AgentTheme();
   const file = syncT3AgentTheme() ?? t3AgentThemePath();
   console.log(
-    `${file}\ntheme accent ${theme.colors.accent} / ${theme.variants.dark.accent}\nsend ${palette.agent.accent.light} / ${palette.agent.accent.dark}`,
+    `${file}\nlight canvas ${theme.colors.canvas} sidebar ${theme.colors.sidebar} surface ${theme.colors.surface}\ndark canvas ${theme.variants.dark.canvas} sidebar ${theme.variants.dark.sidebar} surface ${theme.variants.dark.surface}`,
   );
 }
