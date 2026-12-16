@@ -1653,6 +1653,15 @@ void main() {
     schemeQuery.addListener(onSchemeChange);
   }
 
+  // Public homepage keeps hover glass. Every other page uses the press spring:
+  // no hover squish, the shape follows while the button is down, and a
+  // link drag still carries the URL.
+  function isPublicHome() {
+    const path = location.pathname.replace(/\/+$/, "") || "/";
+    return path === "/" || path === "/index.html";
+  }
+  const pressMode = !isPublicHome();
+
   // Magnetic hover — logo / social / Google orbs follow the pointer slightly.
   // Shares _mx/_my/_bx/_by with page drag code (index.html applyT).
   function applyMagneticT(el) {
@@ -1849,6 +1858,7 @@ void main() {
     const clamp = !!(opts && opts.clamp);
     el._lgMagStrength = strength;
     el._lgMagClamp = clamp;
+    if (pressMode) return;
     el.addEventListener("pointerenter", () => {
       if (!el._lgMagClamp) return;
       el._lgMagLim = computeMagneticLimits(el);
@@ -1932,7 +1942,382 @@ void main() {
         bindMagnetic(el, 0.28 * STATIC_BOX_MAG_SCALE, { clamp: true });
       });
     }
+    if (pressMode) {
+      ensurePressGlass();
+      return;
+    }
     syncMagneticFromPointer();
+  }
+
+  let pressReady = false;
+
+  function ensurePressGlass() {
+    if (pressReady) return;
+    pressReady = true;
+    if (!document.getElementById("lg-press-styles")) {
+      const style = document.createElement("style");
+      style.id = "lg-press-styles";
+      style.textContent = `
+        .lg-press-spring {
+          transition-property: left, width, height, border-radius, box-shadow, opacity, filter, background-color, color !important;
+        }
+        a.corner[href]:not([href="#"]) {
+          -webkit-user-drag: element;
+        }
+        a.corner[href]:not([href="#"]) :is(svg, img) {
+          pointer-events: none;
+          -webkit-user-drag: none;
+        }
+      `;
+      document.head.appendChild(style);
+    }
+
+    const K = 400;
+    const D = 22;
+    const bodies = new Map();
+    let down = false;
+    let held = null;
+    let raf = 0;
+    let last = 0;
+
+    function body(el) {
+      let b = bodies.get(el);
+      if (b) return b;
+      b = {
+        mx: el._mx || 0,
+        my: el._my || 0,
+        vx: 0,
+        vy: 0,
+        along: el._lgAlong == null ? 1 : el._lgAlong,
+        perp: el._lgPerp == null ? 1 : el._lgPerp,
+        rot: el._lgRot || 0,
+        press: el._lgPress == null ? 1 : el._lgPress,
+        av: 0,
+        pv: 0,
+        rv: 0,
+        sv: 0,
+        tmx: 0,
+        tmy: 0,
+        talong: 1,
+        tperp: 1,
+        trot: 0,
+        tpress: 1,
+      };
+      bodies.set(el, b);
+      return b;
+    }
+
+    function spring(val, vel, target, dt, k, d) {
+      const acc = (target - val) * k - vel * d;
+      vel += acc * dt;
+      val += vel * dt;
+      return [val, vel];
+    }
+
+    function near(a, b) {
+      return Math.abs(a - b) < 0.012;
+    }
+
+    function still(v) {
+      return Math.abs(v) < 6;
+    }
+
+    function resting(b) {
+      return (
+        near(b.mx, 0) &&
+        near(b.my, 0) &&
+        near(b.along, 1) &&
+        near(b.perp, 1) &&
+        near(b.rot, 0) &&
+        near(b.press, 1) &&
+        near(b.tmx, 0) &&
+        near(b.tmy, 0) &&
+        near(b.talong, 1) &&
+        near(b.tperp, 1) &&
+        near(b.trot, 0) &&
+        near(b.tpress, 1) &&
+        still(b.vx) &&
+        still(b.vy) &&
+        still(b.av) &&
+        still(b.pv) &&
+        still(b.rv) &&
+        still(b.sv)
+      );
+    }
+
+    function paint(el, b) {
+      el._mx = b.mx;
+      el._my = b.my;
+      el._lgAlong = b.along;
+      el._lgPerp = b.perp;
+      el._lgRot = b.rot;
+      el._lgPress = b.press;
+      el.classList.add("lg-press-spring");
+      const bx = el._bx || 0;
+      const by = el._by || 0;
+      const along = b.along * b.press;
+      const perp = b.perp * b.press;
+      const rot = b.rot;
+      if (el._lgMagClamp || rot === 0) {
+        el.style.transform = `translate(${bx + b.mx}px, ${by + b.my}px) scale(${along}, ${perp})`;
+        return;
+      }
+      el.style.transform =
+        `translate(${bx + b.mx}px, ${by + b.my}px) ` +
+        `rotate(${rot}deg) scale(${along}, ${perp}) rotate(${-rot}deg)`;
+    }
+
+    function ensureLoop() {
+      if (raf) return;
+      last = 0;
+      raf = requestAnimationFrame(tick);
+    }
+
+    function tick(now) {
+      raf = 0;
+      const dt = Math.min(0.032, last ? (now - last) / 1000 : 0.016);
+      last = now;
+      let live = false;
+      bodies.forEach((b, el) => {
+        if (!el.isConnected) {
+          bodies.delete(el);
+          return;
+        }
+        const orb = el.classList.contains("c-tr");
+        const k = orb ? 360 : K;
+        const d = orb ? 26 : D;
+        [b.mx, b.vx] = spring(b.mx, b.vx, b.tmx, dt, k, d);
+        [b.my, b.vy] = spring(b.my, b.vy, b.tmy, dt, k, d);
+        [b.along, b.av] = spring(b.along, b.av, b.talong, dt, k, d);
+        [b.perp, b.pv] = spring(b.perp, b.pv, b.tperp, dt, k, d);
+        let rotDelta = b.trot - b.rot;
+        if (rotDelta > 180) rotDelta -= 360;
+        if (rotDelta < -180) rotDelta += 360;
+        [b.rot, b.rv] = spring(b.rot, b.rv, b.rot + rotDelta, dt, k, d);
+        if (b.rot > 180) b.rot -= 360;
+        if (b.rot < -180) b.rot += 360;
+        [b.press, b.sv] = spring(b.press, b.sv, b.tpress, dt, k, d);
+        if (el._drag || !resting(b)) {
+          paint(el, b);
+          live = true;
+          return;
+        }
+        b.mx = 0;
+        b.my = 0;
+        b.along = 1;
+        b.perp = 1;
+        b.rot = 0;
+        b.press = 1;
+        paint(el, b);
+        el.classList.remove("lg-press-spring");
+      });
+      if (live) ensureLoop();
+    }
+
+    function restTargets(el) {
+      if (!el) return;
+      const b = body(el);
+      b.tmx = 0;
+      b.tmy = 0;
+      b.talong = 1;
+      b.tperp = 1;
+      b.trot = 0;
+      b.tpress = 1;
+      ensureLoop();
+    }
+
+    function releaseAll() {
+      down = false;
+      held = null;
+      bodies.forEach((_, el) => restTargets(el));
+    }
+
+    function magneticOf(node) {
+      while (node && node !== document.documentElement) {
+        if (node._lgMagneticBound) return node;
+        node = node.parentElement;
+      }
+      return null;
+    }
+
+    function aimEl(el, x, y) {
+      const b = body(el);
+      const r = el.getBoundingClientRect();
+      const w = Math.max(r.width, 1);
+      const h = Math.max(r.height, 1);
+      const left = r.left - b.mx;
+      const top = r.top - b.my;
+      const cx = left + w / 2;
+      const cy = top + h / 2;
+      const clamp = !!el._lgMagClamp;
+      const strength = el._lgMagStrength || (clamp ? 0.168 : 0.28);
+      let tmx = (x - cx) * strength;
+      let tmy = (y - cy) * strength;
+      const cap = clamp ? 3.6 : 16;
+      tmx = Math.max(-cap, Math.min(cap, tmx));
+      tmy = Math.max(-cap, Math.min(cap, tmy));
+      b.tmx = tmx;
+      b.tmy = tmy;
+      const nx = Math.max(-1, Math.min(1, ((x - left) / w) * 2 - 1));
+      const ny = Math.max(-1, Math.min(1, ((y - top) / h) * 2 - 1));
+      if (clamp) {
+        const ax = Math.abs(nx);
+        const ay = Math.abs(ny);
+        const amount = 0.055;
+        b.talong = 1 + amount * ax - amount * 0.55 * ay;
+        b.tperp = 1 + amount * ay - amount * 0.55 * ax;
+        b.trot = 0;
+        b.tpress = 1;
+      } else {
+        const falloff = Math.min(1, Math.hypot(nx, ny));
+        const along = 1 + 0.07 * falloff;
+        b.talong = along;
+        b.tperp = 1 - (along - 1) * 0.62;
+        b.trot = (Math.atan2(ny, nx) * 180) / Math.PI;
+        b.tpress = 0.96;
+      }
+      ensureLoop();
+    }
+
+    function aimDrag(el) {
+      const b = body(el);
+      const bx = el._bx || 0;
+      const by = el._by || 0;
+      const vx = bx - (el._lgBx == null ? bx : el._lgBx);
+      const vy = by - (el._lgBy == null ? by : el._lgBy);
+      el._lgBx = bx;
+      el._lgBy = by;
+      const speed = Math.hypot(vx, vy);
+      const mag = Math.min(0.11, speed * 0.008);
+      const trail = Math.min(6, speed * 0.18);
+      const ang = speed > 0.6 ? Math.atan2(vy, vx) : 0;
+      b.tmx = speed > 0.8 ? -Math.cos(ang) * trail : 0;
+      b.tmy = speed > 0.8 ? -Math.sin(ang) * trail : 0;
+      if (speed > 0.8) {
+        b.talong = 1 + mag;
+        b.tperp = Math.max(0.92, 1 - mag * 0.4);
+        b.trot = (ang * 180) / Math.PI;
+        b.tpress = 0.99;
+      } else {
+        b.talong = 1;
+        b.tperp = 1;
+        b.trot = 0;
+        b.tpress = 1;
+      }
+      ensureLoop();
+    }
+
+    function themeOrb() {
+      return document.querySelector(".c-tr");
+    }
+
+    function realLinkUrl(node) {
+      const el = node && node.nodeType === 1 ? node : node && node.parentElement;
+      const a = el && el.closest && el.closest("a[href]");
+      if (!a) return "";
+      const raw = a.getAttribute("href") || "";
+      if (!raw || raw.charAt(0) === "#" || /^javascript:/i.test(raw)) return "";
+      let url;
+      try {
+        url = new URL(a.href);
+      } catch (err) {
+        return "";
+      }
+      if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+      return url.href;
+    }
+
+    function escapeHtml(s) {
+      return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+    }
+
+    document.addEventListener(
+      "pointerdown",
+      (e) => {
+        if (e.button !== 0) return;
+        down = true;
+        const orb = themeOrb();
+        if (orb && (e.target === orb || orb.contains(e.target))) return;
+        const el = magneticOf(e.target);
+        held = el;
+        if (el) aimEl(el, e.clientX, e.clientY);
+      },
+      true
+    );
+
+    document.addEventListener(
+      "pointermove",
+      (e) => {
+        const orb = themeOrb();
+        const draggingOrb = orb && orb._drag;
+        if (!down || (e.buttons & 1) !== 1) return;
+        if (draggingOrb || (orb && (e.target === orb || orb.contains(e.target)))) return;
+        const el = magneticOf(e.target);
+        if (held && held !== el) restTargets(held);
+        held = el;
+        if (el) aimEl(el, e.clientX, e.clientY);
+      },
+      true
+    );
+
+    document.addEventListener(
+      "pointermove",
+      () => {
+        const orb = themeOrb();
+        if (!orb || !orb._drag) return;
+        aimDrag(orb);
+        const b = bodies.get(orb);
+        if (b) paint(orb, b);
+      },
+      false
+    );
+
+    document.addEventListener(
+      "pointerleave",
+      (e) => {
+        if (!down) return;
+        const el = e.target;
+        if (!el || !el._lgMagneticBound || el._drag) return;
+        if (held === el) held = null;
+        restTargets(el);
+      },
+      true
+    );
+
+    document.addEventListener("pointerup", releaseAll, true);
+    document.addEventListener("pointercancel", releaseAll, true);
+    window.addEventListener("blur", releaseAll);
+
+    document.addEventListener(
+      "pointerup",
+      () => {
+        const orb = themeOrb();
+        const b = orb && bodies.get(orb);
+        if (!orb || !b) return;
+        restTargets(orb);
+        paint(orb, b);
+      },
+      false
+    );
+
+    document.addEventListener(
+      "dragstart",
+      (e) => {
+        if (e.target && e.target.closest && e.target.closest(".c-tr")) return;
+        const url = realLinkUrl(e.target);
+        const dt = e.dataTransfer;
+        if (url && dt) {
+          const safe = escapeHtml(url);
+          dt.effectAllowed = "copyLink";
+          dt.setData("text/uri-list", url);
+          dt.setData("text/plain", url);
+          dt.setData("text/html", '<a href="' + safe + '">' + safe + "</a>");
+        }
+        releaseAll();
+      },
+      true
+    );
+    document.addEventListener("dragend", releaseAll, true);
   }
 
   // Magnetic pull + press for elements created after load (chat attachment tiles).
