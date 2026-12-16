@@ -1,21 +1,19 @@
 import SwiftUI
 
-/// Shared Live Activity chrome: calmer palette than the app, YL mark, busy pulse.
+/// Shared Live Activity chrome. The lock screen uses the system clear glass.
 enum LiveActivityChrome {
     /// Dynamic Island expanded corner radius is 44pt. Keep content inside that curve.
     static let islandBottomPad: CGFloat = 16
     static let islandSidePad: CGFloat = 16
     static let islandEarPad: CGFloat = 20
     static let islandCompactLeadingPad: CGFloat = 8
-    static let lockScreenPad: CGFloat = 16
+    static let lockScreenPad: CGFloat = 14
 }
 
 /// Live Activity colors only. App `YLTheme` stays as-is.
 enum LiveActivityPalette {
     static let mark = Color.white
 
-    /// Dusty version of the personal accent.
-    private static let lightAccent = BrandPalette.personalLiveActivityLight
     private static let darkAccent = BrandPalette.personalLiveActivityDark
 
     /// Dusty version of the agent accent.
@@ -25,16 +23,6 @@ enum LiveActivityPalette {
     static let islandAccent = darkAccent
     static let islandFg = Color.white
     static let islandMuted = Color.white.opacity(0.58)
-
-    static func accent(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? darkAccent : lightAccent
-    }
-
-    static var adaptiveAccent: Color {
-        Color(uiColor: UIColor { trait in
-            UIColor(trait.userInterfaceStyle == .dark ? darkAccent : lightAccent)
-        })
-    }
 }
 
 struct LiveActivityYLMark: View {
@@ -108,45 +96,27 @@ struct LiveActivityWorkingLabel: View {
     }
 }
 
-struct LiveActivityBannerBackground: View {
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        YLTheme.pageFill(colorScheme)
-            .overlay(alignment: .top) {
-                LinearGradient(
-                    colors: [
-                        LiveActivityPalette.accent(colorScheme).opacity(0.14),
-                        LiveActivityPalette.accent(colorScheme).opacity(0)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 28)
-            }
-    }
-}
-
 extension View {
     func liveActivityLockScreenChrome() -> some View {
         modifier(LiveActivityLockScreenChrome())
     }
 
-    /// Tint the ActivityKit container, not an inner view wrapped by `widgetURL`.
+    /// Clear tint reveals the iOS 26 glass. Earlier systems keep the standard material.
+    /// Apply this outside `widgetURL`. A tint inside that wrapper never reaches the card.
+    @ViewBuilder
     func liveActivityRootChrome() -> some View {
-        activityBackgroundTint(YLTheme.bg0)
-            .activitySystemActionForegroundColor(LiveActivityPalette.adaptiveAccent)
+        if #available(iOS 26, *) {
+            activityBackgroundTint(.clear)
+                .activitySystemActionForegroundColor(.primary)
+        } else {
+            activityBackgroundTint(nil)
+                .activitySystemActionForegroundColor(.primary)
+        }
     }
 }
 
 private struct LiveActivityLockScreenChrome: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
-
     func body(content: Content) -> some View {
-        content
-            .foregroundStyle(YLTheme.fg(colorScheme))
-            .containerBackground(for: .widget) {
-                LiveActivityBannerBackground()
-            }
+        content.foregroundStyle(.primary)
     }
 }

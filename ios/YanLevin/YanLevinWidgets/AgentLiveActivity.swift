@@ -32,28 +32,12 @@ struct AgentLiveActivity: Widget {
 }
 
 private struct AgentLiveActivityBody: View {
-    @Environment(\.colorScheme) private var colorScheme
     let state: AgentActivityAttributes.ContentState
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                LiveActivityYLMark(size: 16)
-                Text(headerTitle)
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(LiveActivityPalette.accent(colorScheme))
-                Spacer(minLength: 0)
-                LiveActivityElapsed(start: state.pulseStart)
-            }
-            AgentLiveActivityRows(state: state)
-        }
-        .padding(LiveActivityChrome.lockScreenPad)
-        .liveActivityLockScreenChrome()
-    }
-
-    private var headerTitle: String {
-        let n = state.agents.count + state.overflowCount
-        return n == 1 ? "Agent" : "\(n) agents"
+        AgentLiveActivityRows(state: state)
+            .padding(LiveActivityChrome.lockScreenPad)
+            .liveActivityLockScreenChrome()
     }
 }
 
@@ -98,26 +82,26 @@ private struct AgentLiveActivityIslandBottom: View {
 }
 
 private struct AgentLiveActivityRows: View {
-    @Environment(\.colorScheme) private var colorScheme
     let state: AgentActivityAttributes.ContentState
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 4) {
             ForEach(state.agents, id: \.sessionId) { row in
                 Button(intent: OpenAgentChatIntent(sessionId: row.sessionId)) {
                     AgentLiveActivityLine(
                         row: row,
-                        titleColor: YLTheme.fg(colorScheme),
-                        labelColor: LiveActivityPalette.orange,
-                        showElapsed: true
+                        titleColor: .primary,
+                        labelColor: .secondary,
+                        showElapsed: true,
+                        showsPip: false
                     )
                 }
                 .buttonStyle(.plain)
             }
             if state.overflowCount > 0, state.agents.count >= 3 {
                 Text("+\(state.overflowCount) more")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(YLTheme.muted(colorScheme))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -128,12 +112,15 @@ private struct AgentLiveActivityLine: View {
     let titleColor: Color
     let labelColor: Color
     var showElapsed: Bool = true
+    var showsPip: Bool = true
 
     var body: some View {
         HStack(spacing: 8) {
-            Circle()
-                .fill(labelColor)
-                .frame(width: 5, height: 5)
+            if showsPip {
+                Circle()
+                    .fill(labelColor)
+                    .frame(width: 5, height: 5)
+            }
             Text(row.title)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(titleColor)
@@ -145,11 +132,5 @@ private struct AgentLiveActivityLine: View {
                 color: labelColor
             )
         }
-    }
-}
-
-private extension AgentActivityAttributes.ContentState {
-    var pulseStart: Date {
-        agents.map(\.startedAt).min() ?? .now
     }
 }

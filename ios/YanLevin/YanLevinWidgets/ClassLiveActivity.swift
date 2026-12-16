@@ -48,24 +48,23 @@ struct ClassLiveActivity: Widget {
 }
 
 private struct ClassLiveActivityBody: View {
-    @Environment(\.colorScheme) private var colorScheme
     let state: ClassActivityAttributes.ContentState
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(state.period)
-                    .font(.title3.weight(.bold))
-                    .foregroundStyle(LiveActivityPalette.accent(colorScheme))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
                 Text(state.className)
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(YLTheme.fg(colorScheme))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .layoutPriority(1)
                 if !state.scoreLabel.isEmpty {
                     Text(state.scoreLabel)
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(LiveActivityPalette.accent(colorScheme))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
                 Spacer(minLength: 8)
@@ -105,7 +104,6 @@ private struct ClassLiveActivityIslandBottom: View {
 }
 
 private struct ClassLiveActivityTimer: View {
-    @Environment(\.colorScheme) private var colorScheme
     let state: ClassActivityAttributes.ContentState
     var compact: Bool
     var compactIsland: Bool = false
@@ -121,7 +119,7 @@ private struct ClassLiveActivityTimer: View {
             }
         }
         .font(timerFont)
-        .foregroundStyle(compact ? LiveActivityPalette.islandAccent : LiveActivityPalette.accent(colorScheme))
+        .foregroundStyle(compact ? LiveActivityPalette.islandAccent : .primary)
         .minimumScaleFactor(compactIsland ? 0.6 : 0.7)
         .lineLimit(1)
         .monospacedDigit()
@@ -169,75 +167,126 @@ private struct ClassLiveActivityTimer: View {
         if compact {
             return .system(size: 15, weight: .bold).monospacedDigit()
         }
-        return .subheadline.monospacedDigit().weight(.bold)
+        return .subheadline.monospacedDigit().weight(.semibold)
     }
 }
 
 private struct ClassLiveActivityAssignments: View {
-    @Environment(\.colorScheme) private var colorScheme
     let state: ClassActivityAttributes.ContentState
     var island: Bool
 
     var body: some View {
         if state.assignments.isEmpty {
             EmptyView()
-        } else {
+        } else if island {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .top, spacing: 8) {
-                    ForEach(state.assignments, id: \.todoId) { item in
-                        Button(
-                            intent: OpenTodoIntent(
-                                todoId: item.todoId,
-                                classId: item.classId,
-                                projectId: nil
-                            )
-                        ) {
-                            ClassLiveActivityAssignmentTile(
-                                tag: item.tag,
-                                name: EducationTodo.stripTagPrefix(item.name),
-                                done: item.done == true,
-                                scoreLabel: item.scoreLabel,
-                                island: island
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
+                    assignmentButtons
                 }
-                if state.overflowCount > 0 {
-                    Text("+\(state.overflowCount)")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(island ? LiveActivityPalette.islandMuted : YLTheme.muted(colorScheme))
+                overflowLabel
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 3) {
+                assignmentButtons
+                overflowLabel
+            }
+        }
+    }
+
+    private var assignmentButtons: some View {
+        ForEach(state.assignments, id: \.todoId) { item in
+            Button(
+                intent: OpenTodoIntent(
+                    todoId: item.todoId,
+                    classId: item.classId,
+                    projectId: nil
+                )
+            ) {
+                if island {
+                    ClassLiveActivityAssignmentTile(
+                        tag: item.tag,
+                        name: EducationTodo.stripTagPrefix(item.name),
+                        done: item.done == true,
+                        scoreLabel: item.scoreLabel
+                    )
+                } else {
+                    ClassLiveActivityAssignmentLine(
+                        tag: item.tag,
+                        name: EducationTodo.stripTagPrefix(item.name),
+                        done: item.done == true,
+                        scoreLabel: item.scoreLabel
+                    )
                 }
             }
+            .buttonStyle(.plain)
+        }
+    }
+
+    @ViewBuilder
+    private var overflowLabel: some View {
+        if state.overflowCount > 0 {
+            Text("+\(state.overflowCount)")
+                .font(.caption2)
+                .foregroundStyle(island ? LiveActivityPalette.islandMuted : .secondary)
         }
     }
 }
 
-private struct ClassLiveActivityAssignmentTile: View {
-    @Environment(\.colorScheme) private var colorScheme
+private struct ClassLiveActivityAssignmentLine: View {
     let tag: String
     let name: String
     var done: Bool
     var scoreLabel: String
-    var island: Bool
 
-    private var tileHeight: CGFloat { island ? 54 : 58 }
-
-    private var tagColor: Color {
-        island ? YLTheme.darkAccent : YLTheme.accent(colorScheme)
+    var body: some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Text(tag)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Text(name)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .overlay {
+                // ActivityKit never paints Text.strikethrough.
+                if done {
+                    Rectangle()
+                        .fill(.secondary)
+                        .frame(height: 1)
+                }
+            }
+            Spacer(minLength: 4)
+            if !scoreLabel.isEmpty {
+                Text(scoreLabel)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+        }
+        .opacity(done ? 0.55 : 1)
+        .accessibilityLabel(scoreLabel.isEmpty ? "\(tag) \(name)" : "\(tag) \(name) \(scoreLabel)")
     }
+}
+
+private struct ClassLiveActivityAssignmentTile: View {
+    let tag: String
+    let name: String
+    var done: Bool
+    var scoreLabel: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(tag)
                     .font(.caption.weight(.bold))
-                    .foregroundStyle(tagColor)
+                    .foregroundStyle(YLTheme.darkAccent)
                     // ActivityKit never paints Text.strikethrough, so the done line is drawn here.
                     .overlay {
                         if done {
                             Rectangle()
-                                .fill(island ? LiveActivityPalette.islandMuted : YLTheme.muted(colorScheme))
+                                .fill(LiveActivityPalette.islandMuted)
                                 .frame(height: 1.5)
                         }
                     }
@@ -245,28 +294,23 @@ private struct ClassLiveActivityAssignmentTile: View {
                 if !scoreLabel.isEmpty {
                     Text(scoreLabel)
                         .font(.caption2.weight(.bold))
-                        .foregroundStyle(tagColor)
+                        .foregroundStyle(YLTheme.darkAccent)
                         .monospacedDigit()
                         .strikethrough(false)
                 }
             }
             Text(name)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(island ? LiveActivityPalette.islandFg : YLTheme.fg(colorScheme))
+                .foregroundStyle(LiveActivityPalette.islandFg)
                 .lineLimit(2)
                 .truncationMode(.tail)
                 .multilineTextAlignment(.leading)
         }
-        .padding(island ? 7 : 8)
-        .frame(maxWidth: .infinity, minHeight: tileHeight, maxHeight: tileHeight, alignment: .topLeading)
+        .padding(7)
+        .frame(maxWidth: .infinity, minHeight: 54, maxHeight: 54, alignment: .topLeading)
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(
-                    island
-                        ? LiveActivityPalette.islandAccent.opacity(0.4)
-                        : LiveActivityPalette.accent(colorScheme).opacity(0.35),
-                    lineWidth: 1
-                )
+                .stroke(LiveActivityPalette.islandAccent.opacity(0.4), lineWidth: 1)
         )
         .opacity(done ? 0.72 : 1)
         .accessibilityLabel(scoreLabel.isEmpty ? "\(tag) \(name)" : "\(tag) \(name) \(scoreLabel)")
