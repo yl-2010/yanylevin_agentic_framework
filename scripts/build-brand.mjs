@@ -10,15 +10,16 @@
  * `<!-- brand:<name> -->` ... `<!-- brand:end -->`.
  * The watch icon document gets its background and glass tint from the palette.
  * The mark SVG is copied from the iOS icon.
- * When T3 Code is installed, the Yanylevin agent theme file is rewritten so its
- * accent matches agent.accent. A check run leaves that file alone.
+ * When T3 Code is installed, the Yanylevin agent theme file is rewritten.
+ * Send, stop, and the project mark follow agent.accent. The mark file is
+ * brand/t3-project-icon.svg. A check run leaves the theme file alone.
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import palette from "../brand/palette.mjs";
-import { syncT3AgentTheme } from "./t3-agent-theme.mjs";
+import { syncT3AgentTheme, t3ProjectIconSvg } from "./t3-agent-theme.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CHECK = process.argv.includes("--check");
@@ -33,6 +34,7 @@ const SKILL_FILE = ".cursor/skills/object-html/SKILL.md";
 const WATCH_ICON = "ios/YanLevin/YanLevinWatch/AppIcon.icon/icon.json";
 const WATCH_SVG_SRC = "ios/YanLevin/YanLevin/My Logo.icon/Assets/Monochrome Logo Final.svg";
 const WATCH_SVG = "ios/YanLevin/YanLevinWatch/AppIcon.icon/Assets/Monochrome Logo Final.svg";
+const T3_PROJECT_ICON = "brand/t3-project-icon.svg";
 const SKILL_REGIONS = { "object-html-personal": "personal", "object-html-jype": "jype" };
 
 const HEX = /^#[0-9a-f]{6}$/;
@@ -258,6 +260,13 @@ for (const { file, brands } of CSS_TARGETS) {
   } catch {}
   const after = watchSvgText();
   outputs.push([WATCH_SVG, before, after]);
+}
+{
+  let before = "";
+  try {
+    before = readFileSync(join(ROOT, T3_PROJECT_ICON), "utf8");
+  } catch {}
+  outputs.push([T3_PROJECT_ICON, before, t3ProjectIconSvg()]);
 }
 
 function sameBytes(before, after) {
