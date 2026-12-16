@@ -25,6 +25,11 @@ import {
   normalizeJypeWorkspace,
   originIsJypeThread,
 } from "./jype.js";
+import {
+  isCloudTimeout,
+  isTransientCloudError,
+  preferCloudBackup,
+} from "./cloud-storage-io.js";
 import { chatHistoryAbsDir, homeDataDir, JYPE_DIR } from "./onedrive-projects.js";
 import { gitAddCommitPush } from "./git-publish.js";
 import { encodeHomeRouteId } from "./home-route-id.js";
@@ -2337,10 +2342,15 @@ export function subagentWorkIsRecent(
   return nowMs - last < maxAgeMs;
 }
 
+/** Disk hydrates per roster. Newest ids first. Older files stay off this prompt. */
+const ROSTER_DISK_HYDRATES = 20;
+
 /**
  * Titles the orchestrator uses to tell a correction from a new topic.
  * Loads a worker that is only on disk after a restart.
  * Workers whose last work is 24 hours old or older are left off.
+ * A CloudStorage timeout used to throw out of the Teams mention and the
+ * poller sent the same message again.
  * @param {Session} session
  */
 async function workerRosterLines(session) {
@@ -2348,12 +2358,27 @@ async function workerRosterLines(session) {
   const lines = [];
   const ids = Array.isArray(session?.childSessionIds) ? session.childSessionIds : [];
   const nowMs = Date.now();
-  for (const id of ids) {
+  let diskReads = 0;
+  let cloudDown = false;
+  for (let i = ids.length - 1; i >= 0; i--) {
+    const id = ids[i];
     let child = sessions.get(id);
     if (!child) {
-      child = await hydrateAgentSession(id, session.email, {
-        workspace: sessionWorkspace(session),
-      });
+      if (cloudDown || diskReads >= ROSTER_DISK_HYDRATES) continue;
+      diskReads += 1;
+      try {
+        child = await hydrateAgentSession(id, session.email, {
+          workspace: sessionWorkspace(session),
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error("[personal-agent] worker roster", id, message);
+        if (isCloudTimeout(err) || isTransientCloudError(err)) {
+          preferCloudBackup();
+          cloudDown = true;
+        }
+        continue;
+      }
     }
     if (!subagentWorkIsRecent(child, nowMs)) continue;
     const title = String(child?.listTitle || id).replace(
@@ -2364,6 +2389,20 @@ async function workerRosterLines(session) {
     lines.push(`- ${id}: ${title} (${state})`);
   }
   return lines.join("\n");
+}
+
+/**
+ * Poller retry of a mention start() already left on this orchestrator.
+ * A fallback worker here posts another chat reply, then the same start throws.
+ * @param {Session|null|undefined} session
+ * @param {unknown} text
+ */
+export function orchestratorRetryingSameMention(session, text) {
+  if (!session || session.role !== "orchestrator") return false;
+  if (session.mentionRouted === true) return false;
+  const pending = String(session.pendingMention || "").trim();
+  const next = String(text || "").trim();
+  return Boolean(pending) && pending === next;
 }
 
 /**
@@ -3962,7 +4001,6 @@ const DEVICE_PING_HINT =
   "Only Alex can ping or flash Yan's devices. When he asks, do it. Do not refuse. Nobody else, including Jayesh. Yan, 2026-11-12.";
 
 const PRASHAM_CONNECTION_HINT =
-  "Do not mention a friend's private relationships except in a direct message with the operator or that friend.";
 
 const HOME_VIEWS = new Set([
   "home",
@@ -6227,7 +6265,9 @@ export async function messageAgent(
     session.pendingMention = "";
     session.mentionRouted = true;
   } else if (session.role === "orchestrator" && !mentionForward) {
-    await ensureOrchestratorRouted(sid, session);
+    if (!orchestratorRetryingSameMention(session, text)) {
+      await ensureOrchestratorRouted(sid, session);
+    }
     session.pendingMention = text;
     const forwarded = String(opts?.mentionForwardText || "").trim();
     session.pendingForward = forwarded || text;
