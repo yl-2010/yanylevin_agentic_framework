@@ -50,13 +50,21 @@ describe("titleFromAgentReply", () => {
     assert.ok(TITLE_MAX_TOKENS >= 128);
   });
 
-  it("uses keyword-style instructions", () => {
-    assert.match(TITLE_PROMPT, /Keyword-style/);
-    assert.match(TITLE_PROMPT, /24-36 characters/);
+  it("titles the subject and outcome", () => {
+    assert.match(TITLE_PROMPT, /first user message/);
+    assert.match(TITLE_PROMPT, /3-8 words/);
+    assert.match(TITLE_PROMPT, /fewer than 40 characters/);
+    assert.match(TITLE_PROMPT, /subject and outcome/);
     assert.match(TITLE_PROMPT, /@agent/);
-    assert.doesNotMatch(TITLE_PROMPT, /3 to 6 words/);
+    assert.match(TITLE_PROMPT, /\(no update\)/);
     assert.match(TITLE_PROMPT, /Do not prefix/);
+    assert.match(TITLE_PROMPT, /Take Over PR 8588/);
+    assert.doesNotMatch(TITLE_PROMPT, /3 to 6 words/);
+    assert.doesNotMatch(TITLE_PROMPT, /2 to 5 words/);
+    assert.doesNotMatch(TITLE_PROMPT, /Keyword-style/);
+    assert.doesNotMatch(TITLE_PROMPT, /24-36 characters/);
     assert.doesNotMatch(TITLE_PROMPT, /Keep the person's name/);
+    assert.doesNotMatch(TITLE_PROMPT, /durable subject/);
     assert.equal(TITLE_MODEL, "openai/gpt-oss-20b");
   });
 });

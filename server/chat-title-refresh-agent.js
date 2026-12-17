@@ -7,7 +7,7 @@
 import { open, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { CHAT_TITLE_STYLE } from "./chat-title.js";
+import { CHAT_TITLE_REFRESH_RULES, CHAT_TITLE_STYLE } from "./chat-title.js";
 import {
   briefingNow,
   chatTitleRefreshHm,
@@ -247,6 +247,7 @@ export function buildChatTitleRefreshPrompt({
     `Today's date key: ${dateKey} (timezone ${timezone}). Batch ${batch} of ${batchCount}.`,
     window,
     CHAT_TITLE_STYLE,
+    CHAT_TITLE_REFRESH_RULES,
     "Read each listed file. Rewrite only the title: line. Keep visibility, writeVisibility, ephemeral, starter, and workspace. Do not change messages. Do not glob .chat-history/. Do not git commit.",
     "Listed chats:",
     lines.join("\n") || "(none)",

@@ -41,7 +41,7 @@ describe("chat title refresh model", () => {
 });
 
 describe("chat title refresh prompt", () => {
-  it("points at the skill, keyword style, and listed paths", () => {
+  it("points at the skill, title rules, and listed paths", () => {
     const prompt = buildChatTitleRefreshPrompt({
       dateKey: "2026-08-18",
       timezone: "America/Chicago",
@@ -59,10 +59,16 @@ describe("chat title refresh prompt", () => {
     assert.match(prompt, /Never spawn a Cursor cloud agent/);
     assert.match(prompt, /\.chat-history\/aaaa1111-bbbb-4ccc-8ddd-eeeeffff0001\.md/);
     assert.match(prompt, /Nearby Places to Eat/);
-    assert.match(prompt, /Keyword-style/);
+    assert.match(prompt, /3-8 words/);
+    assert.match(prompt, /fewer than 40 characters/);
+    assert.match(prompt, /subject and outcome/);
+    assert.match(prompt, /durable subject/);
+    assert.match(prompt, /Keep the current title/);
     assert.match(prompt, /Do not glob/);
     assert.doesNotMatch(prompt, /Backfill:/);
-    assert.match(prompt, /Keyword-style/);
+    assert.doesNotMatch(prompt, /Keyword-style/);
+    assert.doesNotMatch(prompt, /24-36 characters/);
+    assert.doesNotMatch(prompt, /2 to 5 words/);
   });
 
   it("marks backfill vs nightly window", () => {
@@ -189,10 +195,17 @@ describe("chat title refresh emails", () => {
 });
 
 describe("live title prompt style", () => {
-  it("asks for keyword titles", () => {
-    assert.match(TITLE_PROMPT, /Keyword-style/);
+  it("asks for a subject and outcome title", () => {
+    assert.match(TITLE_PROMPT, /3-8 words/);
+    assert.match(TITLE_PROMPT, /fewer than 40 characters/);
+    assert.match(TITLE_PROMPT, /subject and outcome/);
     assert.match(TITLE_PROMPT, /first user message/);
+    assert.match(TITLE_PROMPT, /@agent/);
+    assert.match(TITLE_PROMPT, /Do not prefix/);
+    assert.match(TITLE_PROMPT, /\(no update\)/);
     assert.doesNotMatch(TITLE_PROMPT, /3 to 6 words/);
+    assert.doesNotMatch(TITLE_PROMPT, /Keep the person's name/);
+    assert.doesNotMatch(TITLE_PROMPT, /durable subject/);
   });
 });
 
