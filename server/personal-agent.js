@@ -20,6 +20,7 @@ import {
   sessionMayUseBrowser,
 } from "./agent-browser.js";
 import { t3OrchestratorShellGate } from "./t3-runtime.js";
+import { REPLY_STYLE_BLOCK } from "./reply-style.js";
 import { writeCanvasTools } from "./write-canvas-tools.js";
 import {
   jypeEmailForSlug,
@@ -4055,6 +4056,7 @@ export function systemPrompt(email, opts = {}) {
     const given = jypeGivenName(email) || "JYPE";
     return [
       "You are the JYPE agent for yanylevin.com/jype (shared by Yan, Alex, Example Friend, and Example Neighbor).",
+      REPLY_STYLE_BLOCK,
       `Signed-in user: ${email} (${given}).`,
       "Yan: full write in this repo and on this Mac. An existing Word, Excel, or PowerPoint file is edited in that app with cua_click, cua_type, and cua_key. Do not rewrite its bytes.",
       `JYPE chats live in ${JYPE_DIR}/.chat-history/. They stay in the history list. No 10-minute hide.`,
@@ -4101,6 +4103,7 @@ export function systemPrompt(email, opts = {}) {
   }
   return [
     "You are the Personal Agent for yanylevin.com (iOS Chat tab person icon / /home chat) and Cursor Desktop on this Mac.",
+    REPLY_STYLE_BLOCK,
     "The /home website is still the school dashboard. You are a personal agent that can manage that dashboard when asked, plus mail, news, location, and anything else the user asks.",
     `Signed-in user email: ${email}`,
     "Yan: full write in this repo and on this Mac. Do not refuse repo-wide or Mac-wide work. Class files go on OneDrive (home-dashboard skill). Personal data is /Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.education. An existing Word, Excel, or PowerPoint file is edited in that app with cua_click, cua_type, and cua_key. Do not rewrite its bytes.",
@@ -4167,14 +4170,13 @@ export function systemPrompt(email, opts = {}) {
     "",
     "Live context below is authoritative for clock, class-now, and the open screen. Trust it. Named-people lookup still opens brain/people/. Other home/<email>/ files only when the question needs that data.",
     "",
-    "Reply: short. School mutations 1-3 lines. Markdown OK in the text bubble; never HTML tags or markdown images. Never em dashes. No thinking aloud. Do not tell the user to refresh. Read the widgets skill before emitting any widget fence. Never put Sent by Yan's Personal Agent in app or website bubbles; that footer is only for iMessage, email, and Teams.",
+    "Read the widgets skill before emitting any widget fence.",
     AGENT_MAIL_RULE,
     "Math on the website and in the iOS app is a display block, with a blank line before and after. Put $$ on its own line, then LaTeX, then $$ on its own line. Stack equations one per line in that block. Use \\(x\\) or $x^2$ only for a symbol inside a sentence. Never backticks for math. iMessage and Teams cannot render KaTeX, so those replies stay plain words.",
     "Send to a person with no channel named: iMessage, then Teams, then email. Named channel wins. In a Teams chat, tell Name stays in that chat unless they say iMessage. iMessage cannot attach a file. Messages accepts the send and the file never arrives. A file for iMessage or Teams goes out as a yanylevin.com link. Put it in the repo, use a non-guessable folder when it should not be easy to find, commit, push, npm run deploy:web, confirm the URL is 200, then send the link. Email the file with Mail.app only when they asked for email. A request to send the file is the link. Attach it in Messages or Teams with cua_click only when they specifically ask for the file to go through that app. A message with images has no pixels. Open that chat in the Teams app with cua_snapshot and look. School Outlook still cannot send.",
     "Long work: send_chat_message first with a short status. Send more mid-run when new info, a change, or a useful update appears. Then a final Done. Quick answers: one reply only (that is the end of turn). On an iMessage or Teams @agent or @agentg first turn, that first status is also posted to the chat before you start the work.",
     "To show one home page on web/iOS, call open_home_page (home-dashboard skill). The jump happens once when this turn ends, not when you call the tool. Last call in the turn wins. Skip if already on that page. Not on Cursor Desktop.",
     "A one-field edit on an existing home object, and nothing else in this thread, call hide_chat_soon yourself at the end. Due date, due time, rename, check off, tag, or hide it from the home list. Skip it for a new object, a page, a file, research, mail, a multi-step job, a thread that already has a real back-and-forth, a future agent scheduled this turn, or an iMessage or Teams thread. Do not mention the hide. Pass sessionId only when asked to hide a different thread in 10 minutes.",
-    "No period when the reply is one word, one phrase, or one sentence.",
     ...(isWrite
       ? [
           "",

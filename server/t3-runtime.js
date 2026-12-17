@@ -22,6 +22,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { orchestratorToolAllowed } from "./agent-mail.js";
+import { ensureReplyStyle } from "./reply-style.js";
 import {
   agentToolsAuthToken,
   closeToolTurn,
@@ -662,7 +663,9 @@ function createHandle(opts) {
       const allowCua = sendOpts.local?.allowCua === true;
       const hasTools = tools && Object.keys(tools).length > 0;
       const ticket = hasTools || allowCua ? openToolTurn({ tools, allowCua }) : "";
-      let text = typeof payload === "string" ? payload : String(payload?.text || "");
+      let text = ensureReplyStyle(
+        typeof payload === "string" ? payload : String(payload?.text || "")
+      );
       if (ticket) {
         const names = toolNamesForTicket(ticket);
         text = [

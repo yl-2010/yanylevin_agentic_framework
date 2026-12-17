@@ -609,7 +609,24 @@ describe("t3 runtime", () => {
       );
       assert.ok(unarchiveAt >= 0 && unarchiveAt < sendAt);
       assert.ok(archiveAt > sendAt);
-      assert.match(String(fake.threads.get(agent.agentId).lastMessage), /ping/);
+      const sent = String(fake.threads.get(agent.agentId).lastMessage);
+      assert.match(sent, /ping/);
+      assert.match(sent, /No period when the reply is one word/);
+      assert.match(sent, /Never use em dashes/);
+    });
+  });
+
+  it("leaves reply style in place when the prompt already includes it", async () => {
+    await withT3(async (fake) => {
+      const agent = await createLocalCursorAgent({
+        model: { id: "grok-4.7", params: [] },
+        cwd: "/tmp",
+      });
+      const run = await agent.send("No period when the reply is one word. User: hi");
+      await run.wait();
+      const sent = String(fake.threads.get(agent.agentId).lastMessage);
+      assert.equal((sent.match(/No period when the reply is one word/g) || []).length, 1);
+      assert.match(sent, /User: hi/);
     });
   });
 
