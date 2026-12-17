@@ -10,9 +10,7 @@
  * router never keeps a shell. Their custom tools are still only
  * message_agent, list_agent_threads, and start_subagent.
  *
- * AP video stays on the SDK until a cua_click has been proven. Callers
- * pass runtime "sdk". AP packets stay on the SDK when the cursor catalog
- * has no 300k context.
+ * AP packets stay on the SDK when the cursor catalog has no 300k context.
  */
 
 import { spawn } from "node:child_process";
