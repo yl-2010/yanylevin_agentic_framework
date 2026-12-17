@@ -16,6 +16,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -522,12 +523,16 @@ export function resultFromT3(waitResult, items, cancelled) {
   } else if (/unauth|invalid_api_key/.test(code) || code === "401") {
     kind = "auth";
   }
+  // The wait payload is the turn's real final text. Activity items are a
+  // window of the thread, oldest first, and the last assistant line in that
+  // window is often an earlier status. Do not let that replace the final.
   let text = "";
-  if (typeof waitResult?.output === "string") text = waitResult.output;
-  else if (typeof waitResult?.result === "string") text = waitResult.result;
-  for (const item of items || []) {
-    if (item?.type === "assistant_message" && item.text) text = String(item.text);
+  if (typeof waitResult?.output === "string" && waitResult.output.trim()) {
+    text = waitResult.output;
+  } else if (typeof waitResult?.result === "string" && waitResult.result.trim()) {
+    text = waitResult.result;
   }
+  if (!text) text = latestAssistantText(items);
   if (kind === "completed") {
     return { status: "finished", t3Status: "completed", result: text };
   }
@@ -535,13 +540,93 @@ export function resultFromT3(waitResult, items, cancelled) {
 }
 
 /**
+ * Final text when the wait payload had none. A timed line beats an earlier
+ * one that happens to sit last in a newest-first or partial window.
+ * @param {any[]} items
+ */
+function latestAssistantText(items) {
+  let best = "";
+  let bestAt = -Infinity;
+  let sawTime = false;
+  for (const item of items || []) {
+    if (item?.type !== "assistant_message" || item.streaming === true || !item.text) continue;
+    const at = Date.parse(item.startedAt || item.at || "");
+    if (Number.isFinite(at)) {
+      sawTime = true;
+      if (at >= bestAt) {
+        bestAt = at;
+        best = String(item.text);
+      }
+    } else if (!sawTime) {
+      best = String(item.text);
+    }
+  }
+  return best;
+}
+
+/**
+ * Assistant lines and send_chat_message calls, oldest first.
+ * Each row is the moment that text was sent, not when the transcript stored it.
+ * @param {string} threadId
+ * @param {string} [dbPath]
+ * @returns {{ text: string, at: string }[]}
+ */
+export function loadT3ChatSendEvents(threadId, dbPath) {
+  const id = String(threadId || "").trim();
+  if (!id) return [];
+  const file = dbPath || join(T3_AGENT_HOME, "userdata", "statev2.sqlite");
+  /** @type {DatabaseSync|null} */
+  let db = null;
+  try {
+    db = new DatabaseSync(file, { readOnly: true });
+    const rows = db
+      .prepare(
+        `SELECT type, payload_json
+         FROM orchestration_v2_projection_turn_items
+         WHERE thread_id = ? AND type IN ('assistant_message', 'dynamic_tool')
+         ORDER BY ordinal ASC`
+      )
+      .all(id);
+    /** @type {{ text: string, at: string }[]} */
+    const events = [];
+    for (const row of rows) {
+      let payload;
+      try {
+        payload = JSON.parse(String(row.payload_json || ""));
+      } catch {
+        continue;
+      }
+      const at = String(payload?.startedAt || payload?.updatedAt || "");
+      if (row.type === "assistant_message") {
+        const text = String(payload?.text || "").trim();
+        if (text && payload?.streaming !== true) events.push({ text, at });
+      } else if (String(payload?.toolName || "").includes("send_chat_message")) {
+        const text = String(payload?.input?.text || "").trim();
+        if (text) events.push({ text, at });
+      }
+    }
+    return events;
+  } catch {
+    return [];
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      /* already closed */
+    }
+  }
+}
+
+/**
  * @param {any} item
  */
 function mapActivityItem(item) {
   if (!item || typeof item !== "object") return null;
-  if (item.type === "assistant_message" && item.text) {
+  if (item.type === "assistant_message" && item.text && item.streaming !== true) {
+    const startedAt = item.startedAt || item.at || "";
     return {
       type: "assistant",
+      startedAt: startedAt ? String(startedAt) : "",
       message: { content: [{ type: "text", text: String(item.text) }] },
     };
   }
@@ -720,11 +805,13 @@ function createRun(opts) {
         const read = await t3.call("t3_thread_read", {
           threadId,
           view: "activity",
-          limit: 50,
+          limit: 200,
           runLimit: 1,
         });
         lastItems = read?.items || lastItems;
         for (const item of lastItems) {
+          // A streaming row is replaced by the finished line under the same id.
+          if (item?.type === "assistant_message" && item.streaming === true) continue;
           const id = String(item?.id || "");
           if (id && seen.has(id)) continue;
           if (id) seen.add(id);

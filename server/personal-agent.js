@@ -19,7 +19,7 @@ import {
   closeAgentBrowser,
   sessionMayUseBrowser,
 } from "./agent-browser.js";
-import { t3OrchestratorShellGate } from "./t3-runtime.js";
+import { loadT3ChatSendEvents, t3OrchestratorShellGate } from "./t3-runtime.js";
 import { REPLY_STYLE_BLOCK } from "./reply-style.js";
 import { writeCanvasTools } from "./write-canvas-tools.js";
 import {
@@ -673,6 +673,7 @@ function wireMessage(m, extra) {
     role: m?.role === "assistant" ? "assistant" : "user",
     content: shown.content,
   };
+  if (m?.at) row.at = String(m.at);
   if (Array.isArray(m?.widgets) && m.widgets.length) row.widgets = m.widgets;
   if (files.length) row.files = files;
   if (extra?.queued || m?.queued) row.queued = true;
@@ -685,7 +686,86 @@ function wireMessage(m, extra) {
   return row;
 }
 
+/**
+ * Index of the first assistant line in the current turn.
+ * @param {ChatMessage[]} messages
+ */
+function turnAssistantStart(messages) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.role === "user") return i + 1;
+  }
+  return 0;
+}
+
+/**
+ * Put assistant lines in a run back into send order. User lines stay put.
+ * Equal times keep the order they already have.
+ * @param {ChatMessage[]|undefined|null} messages
+ */
+export function orderAssistantRunsBySendTime(messages) {
+  if (!Array.isArray(messages)) return messages;
+  let i = 0;
+  while (i < messages.length) {
+    if (messages[i]?.role !== "assistant") {
+      i += 1;
+      continue;
+    }
+    let j = i + 1;
+    while (j < messages.length && messages[j]?.role === "assistant") j += 1;
+    const run = messages.slice(i, j).map((message, index) => ({
+      message,
+      index,
+      at: Date.parse(message?.at || ""),
+    }));
+    const distinct = new Set(run.map((row) => row.at).filter((at) => Number.isFinite(at)));
+    if (distinct.size > 1) {
+      run.sort((a, b) => {
+        const aOk = Number.isFinite(a.at);
+        const bOk = Number.isFinite(b.at);
+        if (aOk && bOk && a.at !== b.at) return a.at - b.at;
+        if (aOk && !bOk) return -1;
+        if (!aOk && bOk) return 1;
+        return a.index - b.index;
+      });
+      for (let k = 0; k < run.length; k += 1) messages[i + k] = run[k].message;
+    }
+    i = j;
+  }
+  return messages;
+}
+
+/**
+ * Stamp assistant lines with the time they were sent, then sort each run.
+ * `events` is oldest first. A repeated line takes the next unused time.
+ * @param {ChatMessage[]} messages
+ * @param {{ text: string, at: string }[]} events
+ */
+export function applySendEventTimes(messages, events) {
+  if (!Array.isArray(messages) || !events?.length) return messages;
+  /** @type {Map<string, string[]>} */
+  const queues = new Map();
+  const sorted = events
+    .filter((event) => event && String(event.text || "").trim() && event.at)
+    .slice()
+    .sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  for (const event of sorted) {
+    const key = String(event.text).trim();
+    const queue = queues.get(key);
+    if (queue) queue.push(String(event.at));
+    else queues.set(key, [String(event.at)]);
+  }
+  for (const message of messages) {
+    if (message?.role !== "assistant") continue;
+    const queue = queues.get(String(message.content || "").trim());
+    const at = queue?.shift();
+    const sent = Date.parse(at || "");
+    if (Number.isFinite(sent)) message.at = new Date(sent).toISOString();
+  }
+  return orderAssistantRunsBySendTime(messages);
+}
+
 export function snapshotMessages(session) {
+  orderAssistantRunsBySendTime(session.messages);
   /** @type {ChatMessage[]} */
   const out = (session.messages || [])
     .filter((m) => !m?.scratch)
@@ -928,31 +1008,97 @@ export function resolveIncomingTurnMode(
 }
 
 /**
- * Skip a duplicate EOT when the last send_chat_message already has this text.
+ * Skip a duplicate end-of-turn bubble when this turn already has that text.
+ * A status line can land after the reply. The reply is still not posted twice.
  * @param {ChatMessage[]|undefined|null} messages
  * @param {string} content
  * @param {object[]} [widgets]
  */
 export function shouldAppendEndOfTurn(messages, content, widgets) {
-  const last = Array.isArray(messages) ? messages[messages.length - 1] : null;
-  if (!last || last.role !== "assistant") return true;
+  const list = Array.isArray(messages) ? messages : [];
   const next = String(content || "").trim();
-  const prev = String(last.content || "").trim();
-  if (prev !== next) return true;
-  return JSON.stringify(last.widgets || []) !== JSON.stringify(widgets || []);
+  const widgetKey = JSON.stringify(widgets || []);
+  const start = turnAssistantStart(list);
+  for (let i = list.length - 1; i >= start; i -= 1) {
+    const row = list[i];
+    if (!row || row.role !== "assistant") continue;
+    if (String(row.content || "").trim() !== next) continue;
+    if (JSON.stringify(row.widgets || []) === widgetKey) return false;
+  }
+  return true;
+}
+
+/**
+ * A mid-turn assistant line from the T3 activity feed. send_chat_message
+ * may already have posted different text. This one keeps its send time
+ * so a late poll still sorts ahead of the reply.
+ * @param {Session} session
+ * @param {string} sid
+ * @param {string} text
+ * @param {string} [at]
+ */
+function noteStreamedAssistant(session, sid, text, at) {
+  if (!session || session.role === "orchestrator") return;
+  const raw = String(text || "").trim();
+  if (!raw) return;
+  const parsed = parseAgentReply(raw);
+  const content = stripAgentSentFooter(
+    parsed.content || (parsed.widgets.length ? "" : raw)
+  );
+  if (!content && !(parsed.widgets || []).length) return;
+  if (!Array.isArray(session.messages)) session.messages = [];
+  const sent = Date.parse(at || "");
+  if (!shouldAppendEndOfTurn(session.messages, content, parsed.widgets)) {
+    if (!Number.isFinite(sent)) return;
+    const start = turnAssistantStart(session.messages);
+    for (let i = session.messages.length - 1; i >= start; i -= 1) {
+      const row = session.messages[i];
+      if (row?.role !== "assistant") continue;
+      if (String(row.content || "").trim() !== String(content || "").trim()) continue;
+      const have = Date.parse(row.at || "");
+      if (Number.isFinite(have) && sent >= have) return;
+      row.at = new Date(sent).toISOString();
+      orderAssistantRunsBySendTime(session.messages);
+      persistSessionHistory(sid, session);
+      notifyHomeClients(session.email, "change", {
+        source: "agent",
+        sessionId: sid,
+        status: session.status || "running",
+      });
+      return;
+    }
+    return;
+  }
+  session.messages.push(
+    stampMessage("assistant", content, parsed.widgets, {
+      at: Number.isFinite(sent) ? new Date(sent).toISOString() : undefined,
+    })
+  );
+  orderAssistantRunsBySendTime(session.messages);
+  persistSessionHistory(sid, session);
+  notifyHomeClients(session.email, "change", {
+    source: "agent",
+    sessionId: sid,
+    status: session.status || "running",
+  });
 }
 
 /**
  * @param {'user'|'assistant'} role
  * @param {string} content
  * @param {object[]} [widgets]
- * @param {{ endOfTurn?: boolean, files?: { name: string, mimeType: string }[], scratch?: boolean, mailFrom?: string }} [extra]
+ * @param {{ endOfTurn?: boolean, files?: { name: string, mimeType: string }[], scratch?: boolean, mailFrom?: string, at?: string }} [extra]
  */
 export function stampMessage(role, content, widgets, extra) {
   const text =
     role === "assistant" ? stripAgentSentFooter(content) : content;
+  const sentAt = Date.parse(extra?.at || "");
   /** @type {ChatMessage} */
-  const row = { role, content: text, at: new Date().toISOString() };
+  const row = {
+    role,
+    content: text,
+    at: Number.isFinite(sentAt) ? new Date(sentAt).toISOString() : new Date().toISOString(),
+  };
   if (Array.isArray(widgets) && widgets.length) row.widgets = widgets;
   const files = normalizeChatFiles(extra?.files);
   if (files.length) row.files = files;
@@ -5679,6 +5825,7 @@ export async function resumeAgent(sessionId, email, opts = {}) {
     ));
   /** @type {ChatMessage[]} */
   const messages = (loaded.messages || []).map((m) => messageFromHistory(m));
+  applySendEventTimes(messages, loadT3ChatSendEvents(loaded.cursorAgent || ""));
 
   const uploadRoot = chatUploadDir(normalized, sessionWs, sid);
   const resumedRole = loaded.role || "";
@@ -5960,6 +6107,7 @@ async function executeAgentTurn(sid, session, opts) {
                 for (const block of event.message.content) {
                   if (block?.type === "text" && typeof block.text === "string") {
                     chunks.push(block.text);
+                    noteStreamedAssistant(session, sid, block.text, event.startedAt);
                   }
                 }
               }
@@ -6816,6 +6964,7 @@ async function hydrateAgentSession(sid, email, opts = {}) {
     ? WRITE_WORKSPACE
     : normalizeJypeWorkspace(loaded.workspace || hinted);
   const messages = (loaded.messages || []).map((m) => messageFromHistory(m));
+  applySendEventTimes(messages, loadT3ChatSendEvents(loaded.cursorAgent || ""));
   const role = loaded.role || "";
   let lastMailFromSessionId = "";
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -7304,6 +7453,7 @@ export async function runScheduledAgent(record) {
         return;
       }
       const messages = (loaded.messages || []).map((m) => messageFromHistory(m));
+      applySendEventTimes(messages, loadT3ChatSendEvents(loaded.cursorAgent || ""));
       const uploadRoot = chatUploadDir(email, workspace, sid);
       session = {
         agent: null,
