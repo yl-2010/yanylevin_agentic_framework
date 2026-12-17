@@ -252,6 +252,7 @@ const PA_ERROR_REPLY =
  *   channelReplyOwed?: ''|'imessage'|'teams'|'whatsapp',
  *   role?: ''|'orchestrator'|'subagent',
  *   cursorAgentId?: string,
+ *   projectedTailSynced?: boolean,
  *   parentSessionId?: string,
  *   mailScope?: ''|'family'|'open',
  *   modelLock?: ''|'composer'|'grok'|'grok-fast',
@@ -1026,6 +1027,68 @@ export function shouldAppendEndOfTurn(messages, content, widgets) {
     if (JSON.stringify(row.widgets || []) === widgetKey) return false;
   }
   return true;
+}
+
+/**
+ * Projection sends that are not already in the transcript.
+ * The last unmatched suffix is the final the turn closed without storing.
+ * @param {ChatMessage[]|undefined|null} messages
+ * @param {{ text?: string, at?: string }[]} events
+ * @returns {{ text: string, at: string }[]}
+ */
+export function projectedTailToAppend(messages, events) {
+  /** @type {Set<string>} */
+  const have = new Set();
+  for (const row of messages || []) {
+    if (row?.role !== "assistant") continue;
+    const text = stripAgentSentFooter(row.content || "").trim();
+    if (text) have.add(text);
+  }
+  /** @type {{ text: string, at: string }[]} */
+  const rows = [];
+  for (const event of events || []) {
+    const text = stripAgentSentFooter(event?.text || "").trim();
+    if (!text) continue;
+    rows.push({ text, at: String(event?.at || "") });
+  }
+  let lastMatch = -1;
+  for (let i = 0; i < rows.length; i++) {
+    if (have.has(rows[i].text)) lastMatch = i;
+  }
+  /** @type {{ text: string, at: string }[]} */
+  const tail = [];
+  for (let i = lastMatch + 1; i < rows.length; i++) {
+    if (have.has(rows[i].text)) continue;
+    tail.push(rows[i]);
+  }
+  return tail;
+}
+
+/**
+ * Store projection lines the turn finished without. Returns the last one.
+ * @param {Session} session
+ */
+function syncProjectedTail(session) {
+  if (!session || session.role === "orchestrator") return "";
+  const id = String(session.cursorAgentId || "");
+  if (!id) return "";
+  const tail = projectedTailToAppend(session.messages, loadT3ChatSendEvents(id));
+  if (!tail.length) return "";
+  if (!Array.isArray(session.messages)) session.messages = [];
+  let last = "";
+  for (let i = 0; i < tail.length; i++) {
+    const row = tail[i];
+    if (!shouldAppendEndOfTurn(session.messages, row.text)) continue;
+    session.messages.push(
+      stampMessage("assistant", row.text, undefined, {
+        at: row.at,
+        endOfTurn: i === tail.length - 1,
+      })
+    );
+    last = row.text;
+  }
+  orderAssistantRunsBySendTime(session.messages);
+  return last;
 }
 
 /**
@@ -5971,6 +6034,7 @@ async function executeAgentTurn(sid, session, opts) {
   const usageStartedAt = new Date().toISOString();
   const turnId = mintNavigateId();
   session.activeTurnId = turnId;
+  session.projectedTailSynced = false;
   const progress = channelProgressKind(opts);
   session.channelProgress = progress === "whatsapp" ? "whatsapp" : "";
   if (!opts.channelWatchSince) opts.channelWatchSince = Date.now();
@@ -6245,6 +6309,12 @@ async function executeAgentTurn(sid, session, opts) {
     if (applyVoiceOrchestratorHistoryReply(session)) {
       await persistSessionHistory(sid, session);
     }
+    const projected = syncProjectedTail(session);
+    if (projected) {
+      content = projected;
+      await persistSessionHistory(sid, session);
+    }
+    session.projectedTailSynced = true;
     const heard = content;
     if (session.voiceRouteReply) content = session.voiceRouteReply;
     if (opts.voiceUtteranceId) {
@@ -7084,6 +7154,11 @@ export async function getAgentState(sessionId, email, opts = {}) {
     throw err;
   }
   session.lastUsedAt = Date.now();
+  if (session.status !== "running" && !session.projectedTailSynced) {
+    session.projectedTailSynced = true;
+    const added = syncProjectedTail(session);
+    if (added) await persistSessionHistory(sid, session);
+  }
   /** @type {Record<string, unknown>} */
   const out = {
     ok: true,

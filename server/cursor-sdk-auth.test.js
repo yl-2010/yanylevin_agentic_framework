@@ -35,6 +35,7 @@ import {
 } from "./cursor-sdk-auth.js";
 import {
   createMemoryT3Client,
+  createT3LocalAgent,
   selectAgentRuntime,
   setT3CatalogLookupForTests,
   setT3ClientForTests,
@@ -548,6 +549,25 @@ describe("t3 runtime", () => {
     );
   });
 
+  it("drops the SDK-only cyber param that T3 rejects", () => {
+    assert.deepEqual(
+      t3ModelSelection({
+        id: "claude-opus-5-5",
+        params: [
+          { id: "cyber", value: "false" },
+          { id: "context", value: "300k" },
+          { id: "effort", value: "high" },
+          { id: "fast", value: "false" },
+        ],
+      }),
+      {
+        instanceId: "cursor",
+        model: "claude-opus-5-5",
+        options: { contextWindow: "300k", effort: "high", fastMode: false },
+      }
+    );
+  });
+
   it("keeps orchestrators and forced SDK jobs off T3", () => {
     const prev = process.env.AGENT_RUNTIME;
     process.env.AGENT_RUNTIME = "t3";
@@ -614,6 +634,84 @@ describe("t3 runtime", () => {
       assert.match(sent, /No period when the reply is one word/);
       assert.match(sent, /Never use em dashes/);
     });
+  });
+
+  it("reads the final line after the run completes, before the next send", async () => {
+    const statusLine = {
+      id: "m1",
+      type: "assistant_message",
+      text: "Turning in the Word doc only",
+      startedAt: "2026-12-17T20:31:48.227Z",
+      streaming: false,
+    };
+    const finalLine = {
+      id: "m2",
+      type: "assistant_message",
+      text: "Turned in the submission form with the YouTube link, videos left off",
+      startedAt: "2026-12-17T20:33:17.843Z",
+      streaming: false,
+    };
+    let waits = 0;
+    let completed = false;
+    let sends = 0;
+    const calls = [];
+    setT3ClientForTests({
+      registerTools: false,
+      seesToolCalls: true,
+      async call(name, args) {
+        calls.push(name);
+        if (name === "t3_project_list") {
+          return { projects: [{ projectId: "proj", workspaceRoot: "/tmp" }] };
+        }
+        if (name === "t3_project_create") return { projectId: "proj" };
+        if (name === "t3_thread_launch") return { threadId: "thread-final" };
+        if (name === "t3_thread_configure" || name === "t3_thread_organize") return { ok: true };
+        if (name === "t3_thread_send") {
+          sends += 1;
+          return { ok: true };
+        }
+        if (name === "t3_thread_read") {
+          return {
+            thread: { id: args.threadId, pendingRequestCount: 0 },
+            recentRuns: [],
+            items: completed ? [statusLine, finalLine] : [statusLine],
+          };
+        }
+        if (name === "t3_thread_wait") {
+          waits += 1;
+          if (waits < 2) return { timedOut: true, status: "running" };
+          completed = true;
+          return { timedOut: false, status: "completed", output: "" };
+        }
+        throw new Error(`unexpected t3 call ${name}`);
+      },
+    });
+    try {
+      const agent = await createT3LocalAgent({
+        model: { id: "grok-4.7" },
+        cwd: "/tmp",
+      });
+      const run = await agent.send("turn in just the word doc");
+      /** @type {string[]} */
+      const streamed = [];
+      const streaming = (async () => {
+        for await (const event of run.stream()) {
+          const blocks = event?.message?.content || [];
+          for (const block of blocks) {
+            if (block?.type === "text" && block.text) streamed.push(block.text);
+          }
+        }
+      })();
+      const result = await run.wait();
+      await streaming;
+      assert.equal(sends, 1);
+      assert.equal(result.status, "finished");
+      assert.equal(result.result, finalLine.text);
+      assert.ok(streamed.includes(finalLine.text));
+      assert.equal(calls.filter((name) => name === "t3_thread_send").length, 1);
+    } finally {
+      setT3ClientForTests(null);
+    }
   });
 
   it("leaves reply style in place when the prompt already includes it", async () => {

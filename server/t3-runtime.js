@@ -39,6 +39,9 @@ const OPTION_TO_T3 = {
   fast: "fastMode",
 };
 
+/** SDK-only params. The T3 cursor provider rejects them ("Unknown option cyber"). */
+const SDK_ONLY_PARAMS = new Set(["cyber"]);
+
 /** @type {import("./t3-runtime.js").T3Client|null} */
 let testClient = null;
 /** @type {((modelId: string, contextValue: string) => Promise<boolean>)|null} */
@@ -151,6 +154,7 @@ export function t3ModelSelection(model) {
   /** @type {Record<string, string|boolean>} */
   const options = {};
   for (const param of model?.params || []) {
+    if (SDK_ONLY_PARAMS.has(param.id)) continue;
     const id = OPTION_TO_T3[param.id] || param.id;
     if (id === "fastMode") options[id] = param.value === true || param.value === "true";
     else options[id] = param.value;
@@ -540,6 +544,44 @@ export function resultFromT3(waitResult, items, cancelled) {
 }
 
 /**
+ * The activity window often closes on an earlier status. The projection's
+ * last send is the final line when it comes after that status. A wait
+ * payload that is not one of those sends stays, since that text is the
+ * turn's own final.
+ * @param {string} current
+ * @param {{ text?: string }[]} events
+ */
+export function finalTextAfterProjection(current, events) {
+  const have = String(current || "").trim();
+  /** @type {string[]} */
+  const rows = [];
+  for (const event of events || []) {
+    const text = String(event?.text || "").trim();
+    if (text) rows.push(text);
+  }
+  if (!rows.length) return have;
+  const last = rows[rows.length - 1];
+  if (!have || have === last) return have || last;
+  const idx = rows.lastIndexOf(have);
+  if (idx >= 0 && idx < rows.length - 1) return last;
+  return have;
+}
+
+/**
+ * @param {any} waitResult
+ * @param {any[]} items
+ * @param {boolean} cancelled
+ * @param {string} threadId
+ */
+function settleTurnResult(waitResult, items, cancelled, threadId) {
+  const result = resultFromT3(waitResult, items, cancelled);
+  if (cancelled || result.status !== "finished") return result;
+  const text = finalTextAfterProjection(result.result, loadT3ChatSendEvents(threadId));
+  if (text === result.result) return result;
+  return { ...result, result: text };
+}
+
+/**
  * Final text when the wait payload had none. A timed line beats an earlier
  * one that happens to sit last in a newest-first or partial window.
  * @param {any[]} items
@@ -799,6 +841,46 @@ function createRun(opts) {
   let lastItems = [];
   const seen = new Set();
 
+  function wake() {
+    const fn = notify;
+    notify = () => {};
+    fn();
+  }
+
+  /**
+   * Queue new activity rows. The final assistant line is written as the
+   * run completes, so a read that started earlier does not have it.
+   * @param {any} read
+   * @returns {Promise<boolean>} true when this run must stop
+   */
+  async function takeActivity(read) {
+    lastItems = read?.items || lastItems;
+    for (const item of lastItems) {
+      // A streaming row is replaced by the finished line under the same id.
+      if (item?.type === "assistant_message" && item.streaming === true) continue;
+      const id = String(item?.id || "");
+      if (id && seen.has(id)) continue;
+      if (id) seen.add(id);
+      const event = mapActivityItem(item);
+      if (!event) continue;
+      queue.push(event);
+      wake();
+      if (
+        role === "orchestrator" &&
+        event.type === "tool_call" &&
+        event.status === "running" &&
+        !orchestratorToolAllowed(event.name)
+      ) {
+        cancelled = true;
+        await interruptAndWait(threadId, t3);
+        closed = true;
+        wake();
+        return true;
+      }
+    }
+    return false;
+  }
+
   const pump = (async () => {
     try {
       while (!closed) {
@@ -808,38 +890,24 @@ function createRun(opts) {
           limit: 200,
           runLimit: 1,
         });
-        lastItems = read?.items || lastItems;
-        for (const item of lastItems) {
-          // A streaming row is replaced by the finished line under the same id.
-          if (item?.type === "assistant_message" && item.streaming === true) continue;
-          const id = String(item?.id || "");
-          if (id && seen.has(id)) continue;
-          if (id) seen.add(id);
-          const event = mapActivityItem(item);
-          if (!event) continue;
-          queue.push(event);
-          notify();
-          if (
-            role === "orchestrator" &&
-            event.type === "tool_call" &&
-            event.status === "running" &&
-            !orchestratorToolAllowed(event.name)
-          ) {
-            cancelled = true;
-            await interruptAndWait(threadId, t3);
-            closed = true;
-            notify();
-            return;
-          }
-        }
+        if (await takeActivity(read)) return;
         const waited = await t3.call("t3_thread_wait", { threadId, timeoutMs: 2000 });
         if (turnFinished(waited)) {
           finalWait = waited;
           if (pendingInput(waited) || String(waited.status || "") === "needs_input") {
             finalWait = { ...waited, status: "needs_input" };
           }
+          // Read again before closing. Otherwise the final line stays in
+          // the thread until the next send, and this turn goes idle without it.
+          const tail = await t3.call("t3_thread_read", {
+            threadId,
+            view: "activity",
+            limit: 200,
+            runLimit: 1,
+          });
+          if (await takeActivity(tail)) return;
           closed = true;
-          notify();
+          wake();
           return;
         }
         if (!waited?.timedOut) await new Promise((resolve) => setTimeout(resolve, 200));
@@ -851,7 +919,7 @@ function createRun(opts) {
         message: err instanceof Error ? err.message : String(err),
       };
       closed = true;
-      notify();
+      wake();
     }
   })();
 
@@ -863,13 +931,14 @@ function createRun(opts) {
         if (closed) return;
         await new Promise((resolve) => {
           notify = resolve;
+          if (closed || queue.length) wake();
         });
       }
     },
     async wait() {
       await pump;
       if (ticket) closeToolTurn(ticket);
-      const result = resultFromT3(finalWait, lastItems, cancelled);
+      const result = settleTurnResult(finalWait, lastItems, cancelled, threadId);
       await archive(threadId, t3);
       return result;
     },
@@ -978,10 +1047,17 @@ export async function t3OneShotPrompt(prompt, opts) {
     }
     waited = await t3.call("t3_thread_wait", { threadId, timeoutMs: 20000 });
     if (!turnFinished(waited)) continue;
+    const tail = await t3.call("t3_thread_read", {
+      threadId,
+      view: "activity",
+      limit: 200,
+      runLimit: 1,
+    });
+    items = tail?.items || items;
     if (pendingInput(waited)) waited = { ...waited, status: "needs_input" };
     break;
   }
-  const result = resultFromT3(waited, items, false);
+  const result = settleTurnResult(waited, items, false, threadId);
   await archive(threadId, t3);
   return result;
 }
