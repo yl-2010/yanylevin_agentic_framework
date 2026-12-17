@@ -110,7 +110,11 @@ import {
   parseAgentReply,
 } from "./chat-widgets.js";
 import { recentThread } from "./imessage-read.js";
-import { sendIMessage, takeIMessageReplyFiles } from "./imessage-send.js";
+import {
+  logIMessageIfAlreadyInThread,
+  sendIMessage,
+  takeIMessageReplyFiles,
+} from "./imessage-send.js";
 import { sendWhatsApp } from "./whatsapp-send.js";
 import {
   applyAgentSentFooter,
@@ -3663,6 +3667,20 @@ async function remindChannelSend(session, sid, content, opts, model, channel) {
     });
   } catch (err) {
     console.error("[personal-agent] channel send check", err);
+  }
+  if (!sent && channel === "imessage") {
+    const body = applyAgentSentFooter(content, origin) || String(content || "").trim();
+    try {
+      sent = await logIMessageIfAlreadyInThread({
+        text: body,
+        to: String(origin?.to || origin?.chat || origin?.handle || "").trim(),
+        chatGuid: String(origin?.chatGuid || "").trim(),
+        ids: callingThreadKeys(origin),
+        sinceMs,
+      });
+    } catch (err) {
+      console.error("[personal-agent] imessage thread check", err);
+    }
   }
   const remind = shouldRemindChannelSend({
     role: session?.role,

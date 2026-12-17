@@ -10,6 +10,7 @@ import {
   normalizeSendFiles,
   queueIMessageReplyFiles,
   resetIMessageReplyFiles,
+  logIMessageIfAlreadyInThread,
   resolveHandle,
   sendIMessage,
   takeIMessageReplyFiles,
@@ -312,5 +313,156 @@ describe("imessage-send", () => {
         }),
       /yanylevin.com/
     );
+  });
+
+  it("treats a timed-out osascript as sent when the text is already in the thread", async () => {
+    const body = "keeping this one quiet";
+    /** @type {string[]} */
+    const queries = [];
+    /** @type {object[]} */
+    const logged = [];
+    let sends = 0;
+    const result = await sendIMessage(
+      {
+        to: "+14255550100",
+        text: body,
+        chatGuid: "iMessage;-;+14255550100",
+      },
+      {
+        execFile: async () => {
+          sends += 1;
+          const err = new Error(
+            "Command failed: osascript imessage-send.applescript +14255550100 /tmp/body.txt iMessage;-;+14255550100"
+          );
+          err.killed = true;
+          err.signal = "SIGTERM";
+          err.code = null;
+          err.stdout = "";
+          err.stderr = "";
+          throw err;
+        },
+        queryMessages: async (sql) => {
+          queries.push(sql);
+          return [{ text: `${body}\n\n// Sent by Yan's Personal Agent` }];
+        },
+        recordChannelSend: async (entry) => {
+          logged.push(entry);
+          return true;
+        },
+      }
+    );
+    assert.equal(sends, 1);
+    assert.equal(queries.length, 1);
+    assert.equal(queries[0].includes("is_from_me = 1"), true);
+    assert.equal(queries[0].includes("iMessage;-;+14255550100"), true);
+    assert.equal(result.ok, true);
+    assert.equal(result.via, "already-in-chat");
+    assert.equal(result.to, "+14255550100");
+    assert.equal(logged.length, 1);
+    assert.equal(logged[0].kind, "imessage");
+    assert.equal(logged[0].ids.includes("+14255550100"), true);
+    assert.equal(logged[0].ids.includes("iMessage;-;+14255550100"), true);
+  });
+
+  it("still fails a timeout when the thread does not have that text", async () => {
+    /** @type {object[]} */
+    const logged = [];
+    await assert.rejects(
+      () =>
+        sendIMessage(
+          {
+            to: "+14255550100",
+            text: "keeping this one quiet",
+            chatGuid: "iMessage;-;+14255550100",
+          },
+          {
+            execFile: async () => {
+              const err = new Error(
+                "Command failed: osascript imessage-send.applescript +14255550100 /tmp/body.txt iMessage;-;+14255550100"
+              );
+              err.killed = true;
+              err.signal = "SIGTERM";
+              throw err;
+            },
+            queryMessages: async () => [{ text: "keeping this one quiet later" }],
+            recordChannelSend: async (entry) => {
+              logged.push(entry);
+              return true;
+            },
+          }
+        ),
+      /Messages send timed out/
+    );
+    assert.equal(logged.length, 0);
+  });
+
+  it("does not treat an Automation denial as delivered", async () => {
+    let queries = 0;
+    await assert.rejects(
+      () =>
+        sendIMessage(
+          {
+            to: "+14255550100",
+            text: "keeping this one quiet",
+            chatGuid: "iMessage;-;+14255550100",
+          },
+          {
+            execFile: async () => {
+              throw new Error("osascript is not allowed to send keystrokes (-1743)");
+            },
+            queryMessages: async () => {
+              queries += 1;
+              return [{ text: "keeping this one quiet" }];
+            },
+            recordChannelSend: async () => {
+              throw new Error("should not log");
+            },
+          }
+        ),
+      /Automation denied/
+    );
+    assert.equal(queries, 0);
+  });
+
+  it("logs one channel row when the reply is already in the thread", async () => {
+    /** @type {object[]} */
+    const logged = [];
+    const ok = await logIMessageIfAlreadyInThread(
+      {
+        text: "keeping this one quiet",
+        to: "+14255550100",
+        chatGuid: "iMessage;-;+14255550100",
+        ids: ["+14255550100", "iMessage;-;+14255550100"],
+      },
+      {
+        queryMessages: async () => [
+          { text: "keeping this one quiet\n\n// Sent by Yan's Personal Agent" },
+        ],
+        recordChannelSend: async (entry) => {
+          logged.push(entry);
+          return true;
+        },
+      }
+    );
+    assert.equal(ok, true);
+    assert.equal(logged.length, 1);
+    assert.equal(logged[0].kind, "imessage");
+    const missing = await logIMessageIfAlreadyInThread(
+      {
+        text: "keeping this one quiet",
+        to: "+14255550100",
+        chatGuid: "iMessage;-;+14255550100",
+        ids: ["+14255550100"],
+      },
+      {
+        queryMessages: async () => [{ text: "a different line" }],
+        recordChannelSend: async (entry) => {
+          logged.push(entry);
+          return true;
+        },
+      }
+    );
+    assert.equal(missing, false);
+    assert.equal(logged.length, 1);
   });
 });

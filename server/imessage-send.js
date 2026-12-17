@@ -9,7 +9,8 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { applyAgentSentFooter } from "./imessage-mention.js";
+import { applyAgentSentFooter, stripAgentSentFooter } from "./imessage-mention.js";
+import { textFromAttributedBody } from "./imessage-read.js";
 import { refuseWorkerShellSend } from "./calling-thread.js";
 import { recordChannelSend } from "./channel-send-log.js";
 
@@ -417,6 +418,193 @@ export async function resolveIMessageTarget(opts = {}, deps = {}) {
   return { to: handle, chatGuid: chatGuid || "" };
 }
 
+const APPLE_EPOCH_S = 978_307_200;
+/** How far back a timeout may look for this same body. */
+const RECENT_OUTBOUND_MS = 15 * 60 * 1000;
+
+/**
+ * Node's execFile timeout is "Command failed: osascript" with no
+ * AppleScript error. killed is set. Messages may already have the text.
+ * @param {unknown} err
+ */
+export function osascriptDeliveryUncertain(err) {
+  if (!err) return false;
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/not authorized|(-1743)|osascript is not allowed/i.test(msg)) return false;
+  const killed =
+    /** @type {{ killed?: boolean, signal?: string, code?: unknown }} */ (err);
+  if (killed.killed === true || killed.signal === "SIGTERM" || killed.signal === "SIGKILL") {
+    return true;
+  }
+  if (killed.code === "ETIMEDOUT") return true;
+  if (/timed out|ETIMEDOUT/i.test(msg)) return true;
+  if (
+    /Command failed:\s*\S*osascript\b/i.test(msg) &&
+    !/\(-\d+\)/.test(msg) &&
+    !/execution error/i.test(msg)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * @param {unknown} err
+ */
+function osascriptAcceptedToken(err) {
+  const stdout = String(
+    /** @type {{ stdout?: unknown }} */ (err || {}).stdout || ""
+  )
+    .trim()
+    .split(/\s+/)[0];
+  if (stdout === "sent-chat" || stdout === "sent-participant" || stdout === "sent-buddy") {
+    return stdout;
+  }
+  return "";
+}
+
+/**
+ * @param {unknown} left
+ * @param {unknown} right
+ */
+export function sameOutboundText(left, right) {
+  const a = stripAgentSentFooter(String(left || "")).trim();
+  const b = stripAgentSentFooter(String(right || "")).trim();
+  return Boolean(a) && a === b;
+}
+
+/**
+ * @param {unknown} row
+ */
+function rowOutboundText(row) {
+  const plain = String(/** @type {{ text?: unknown }} */ (row || {}).text || "").trim();
+  if (plain) return plain;
+  const hex =
+    /** @type {{ attributed_body_hex?: unknown, attributedBody?: unknown }} */ (row || {});
+  return textFromAttributedBody(hex.attributed_body_hex || hex.attributedBody || "");
+}
+
+/**
+ * @param {{ sinceMs?: number, withinMs?: number }} [opts]
+ */
+function threadSinceUnixMs(opts = {}) {
+  const since = Number(opts.sinceMs);
+  if (Number.isFinite(since) && since > 0) return since - 30_000;
+  const within = Number(opts.withinMs);
+  const window = Number.isFinite(within) && within > 0 ? within : RECENT_OUTBOUND_MS;
+  return Date.now() - window;
+}
+
+/**
+ * @param {number} unixMs
+ */
+function appleBound(unixMs) {
+  const sec = Math.floor(Number(unixMs) / 1000) - APPLE_EPOCH_S;
+  if (!Number.isFinite(sec)) return 0;
+  return Math.max(0, Math.trunc(sec));
+}
+
+/**
+ * True when this body is already a recent from-me message in that chat.
+ * Reads chat.db through the same query the send uses to resolve a guid.
+ * @param {{
+ *   text?: string,
+ *   to?: string,
+ *   chatGuid?: string,
+ *   sinceMs?: number,
+ *   withinMs?: number,
+ * }} opts
+ * @param {{
+ *   queryMessages?: (sql: string, queryOpts?: object) => Promise<object[]>,
+ *   db?: string,
+ * }} [deps]
+ */
+export async function outboundTextInThread(opts = {}, deps = {}) {
+  const text = String(opts.text || "");
+  if (!text.trim()) return false;
+  const chatGuid = String(opts.chatGuid || "").trim();
+  const handle = String(opts.to || "").trim();
+  /** @type {string[]} */
+  const clauses = [];
+  if (chatGuid) clauses.push(`c.guid = ${sqlLiteral(chatGuid)}`);
+  if (handle) {
+    clauses.push(`c.chat_identifier = ${sqlLiteral(handle)}`);
+    clauses.push(`h.id = ${sqlLiteral(handle)}`);
+    clauses.push(`lower(trim(c.display_name)) = ${sqlLiteral(handle.toLowerCase())}`);
+  }
+  if (!clauses.length) return false;
+  const query =
+    deps.queryMessages || (await import("./imessage-read.js")).queryMessages;
+  const sinceApple = appleBound(threadSinceUnixMs(opts));
+  const sql = `
+    SELECT m.text as text,
+           hex(substr(m.attributedBody, 1, 32000)) as attributed_body_hex
+    FROM message m
+    JOIN chat_message_join cmj ON cmj.message_id = m.ROWID
+    JOIN chat c ON c.ROWID = cmj.chat_id
+    LEFT JOIN handle h ON h.ROWID = m.handle_id
+    WHERE m.is_from_me = 1
+      AND IFNULL(m.associated_message_type, 0) NOT BETWEEN 2000 AND 3007
+      AND m.date/1000000000 >= ${sinceApple}
+      AND (${clauses.join(" OR ")})
+    ORDER BY m.date DESC
+    LIMIT 40
+  `;
+  let rows = [];
+  try {
+    rows = await query(sql, { db: deps.db, timeout: 8000 });
+  } catch {
+    return false;
+  }
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (sameOutboundText(text, rowOutboundText(row))) return true;
+  }
+  return false;
+}
+
+/**
+ * @param {unknown[]} ids
+ * @param {{
+ *   recordChannelSend?: typeof recordChannelSend,
+ *   channelLogPath?: string,
+ *   sentAt?: string,
+ * }} [deps]
+ */
+async function recordIMessageSend(ids, deps = {}) {
+  const record = deps.recordChannelSend || recordChannelSend;
+  await record({
+    kind: "imessage",
+    ids,
+    path: deps.channelLogPath,
+    at: deps.sentAt,
+  }).catch((err) => console.error("[channel-send] imessage", err));
+}
+
+/**
+ * The turn ended with an empty channel log. If the reply is already in the
+ * chat, record the send so the worker does not ask for another copy.
+ * @param {{
+ *   text?: string,
+ *   to?: string,
+ *   chatGuid?: string,
+ *   ids?: unknown[],
+ *   sinceMs?: number,
+ * }} opts
+ * @param {{
+ *   queryMessages?: (sql: string, queryOpts?: object) => Promise<object[]>,
+ *   recordChannelSend?: typeof recordChannelSend,
+ *   channelLogPath?: string,
+ *   db?: string,
+ * }} [deps]
+ */
+export async function logIMessageIfAlreadyInThread(opts = {}, deps = {}) {
+  const found = await outboundTextInThread(opts, deps);
+  if (!found) return false;
+  const ids = Array.isArray(opts.ids) ? opts.ids : [opts.to, opts.chatGuid];
+  await recordIMessageSend(ids, deps);
+  return true;
+}
+
 /**
  * @param {{
  *   to?: string,
@@ -431,7 +619,9 @@ export async function resolveIMessageTarget(opts = {}, deps = {}) {
  *   findChatGuid?: typeof findChatGuid,
  *   findNamedChat?: typeof findNamedChat,
  *   listContacts?: () => Promise<unknown>,
- *   queryMessages?: (sql: string) => Promise<object[]>,
+ *   queryMessages?: (sql: string, queryOpts?: object) => Promise<object[]>,
+ *   recordChannelSend?: typeof recordChannelSend,
+ *   channelLogPath?: string,
  * }} [deps]
  */
 export async function sendIMessage(opts = {}, deps = {}) {
@@ -468,6 +658,7 @@ export async function sendIMessage(opts = {}, deps = {}) {
   await writeFile(bodyPath, text.trim() ? text : "", "utf8");
   const exec = deps.execFile || execFileAsync;
   const args = [IMESSAGE_SEND_SCRIPT, handle, bodyPath, chatGuid || ""];
+  const ids = [handle, chatGuid, opts.to, opts.chat, opts.chatGuid];
   try {
     const { stdout, stderr } = await exec("osascript", args, {
       timeout: 45_000,
@@ -476,10 +667,7 @@ export async function sendIMessage(opts = {}, deps = {}) {
     const how = String(stdout || "")
       .trim()
       .split(/\s+/)[0];
-    await recordChannelSend({
-      kind: "imessage",
-      ids: [handle, chatGuid, opts.to, opts.chat, opts.chatGuid],
-    }).catch((err) => console.error("[channel-send] imessage", err));
+    await recordIMessageSend(ids, deps);
     return {
       ok: true,
       to: handle,
@@ -489,10 +677,27 @@ export async function sendIMessage(opts = {}, deps = {}) {
       warning: String(stderr || "").trim() || undefined,
     };
   } catch (err) {
+    const uncertain = osascriptDeliveryUncertain(err);
+    if (uncertain) {
+      const via = osascriptAcceptedToken(err);
+      const inThread = via
+        ? true
+        : await outboundTextInThread({ text, to: handle, chatGuid }, deps);
+      if (via || inThread) {
+        await recordIMessageSend(ids, deps);
+        return {
+          ok: true,
+          to: handle,
+          via: via || "already-in-chat",
+          chatGuid: chatGuid || undefined,
+          files: [],
+        };
+      }
+    }
     const msg = err instanceof Error ? err.message : String(err);
     const friendly = /not authorized|(-1743)|osascript is not allowed/i.test(msg)
       ? "Messages Automation denied. Grant node control of Messages (System Settings > Privacy & Security > Automation)."
-      : /timed out/i.test(msg)
+      : uncertain
         ? "Messages send timed out. If a permission prompt is on the Studio, click Allow."
         : msg;
     throw statusError(friendly, 500);
