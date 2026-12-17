@@ -5,6 +5,7 @@ description: >-
   Append or delete weight entries under OneDrive Projects/.fitness/<email>/machines/, parse typed
   numbers like "100, 105, 105", and create machines when asked. Use when the
   user mentions gym, fitness, machines, weights, or /fitness.
+disable-model-invocation: true
 ---
 
 # Fitness OS

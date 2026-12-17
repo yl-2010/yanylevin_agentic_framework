@@ -4,6 +4,7 @@ description: >-
   Watch one Canvas assignment until a grade is posted, then send the iMessage
   and Teams texts written when the watch was created. Use when Yan or Alex
   asks to be told the moment a specific assignment is graded.
+disable-model-invocation: true
 ---
 
 # Grade watch

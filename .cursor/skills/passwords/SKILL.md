@@ -2,7 +2,7 @@
 name: passwords
 description: >-
   Yan's local password vault on this Mac. List accounts, log a reason, and
-  fill a login in Ardia or Chrome. Never print a password or send one.
+  fill a login in Ardia. Never print a password or send one.
 disable-model-invocation: true
 ---
 
@@ -29,16 +29,10 @@ The reason is one sentence about why this login is happening. It goes on the sam
 
 Each fill, one-time code, and Mac dialog unlock shows up on the dashboard Actions row. The card says Personal agent unless you pass `--via` with another agent id, such as `--via nightly-actions`.
 
-Ardia, on a Yan turn. The ref is the snapshot ref, such as `e11`.
+The agent fill is Ardia, not Chrome. The ref is the snapshot ref, such as `e11`.
 
 ```bash
 node server/passwords.js fill --id ID --reason "Sign in to GitHub to read the repo" --browser ardia --ref e11
-```
-
-Dedicated Chrome, when the browser skill says to use it. The ref is the snapshot number.
-
-```bash
-node server/passwords.js fill --id ID --reason "Sign in to the family portal" --browser chrome --ref 4
 ```
 
 Stdout is `filled`. If that fails, say the login failed. Do not retry by finding a way to print the password.

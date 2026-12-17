@@ -74,7 +74,7 @@ curl -sS --unix-socket /tmp/personal-agent-local.sock \
   http://localhost/imessage/send
 ```
 
-iMessage cannot attach a file through the send command. Messages accepts `send POSIX file` and returns success, then the photo or PDF never arrives. Do not POST `files` or `attachments`, and do not pass `--attach`. A request to send the file is a yanylevin.com link. Attach it in Messages with computer use only when they specifically ask for the file to go through Messages.
+iMessage cannot attach a file through the send command. Messages accepts `send POSIX file` and returns success, then the photo or PDF never arrives. Do not POST `files` or `attachments`, and do not pass `--attach`. A request to send the file is a yanylevin.com link. Attach it in Messages with `cua_snapshot`, `cua_click`, and `cua_type` only when they specifically ask for the file to go through Messages.
 
 A file for this chat goes on yanylevin.com. Put it in the repo, use a non-guessable folder when it should not be easy to find, commit, push, run `npm run deploy:web`, confirm the URL returns 200, then send that link in the text. Email the file with Mail.app only when they asked for email.
 
@@ -103,7 +103,7 @@ Do not mention a friend's private relationships except in a direct message with 
 
 **What gets sent.** Send the reply in this iMessage before the turn ends. The command is in the personal-agent skill, What gets sent on an @agent. `send_chat_message` stays on the website and in the app. Write to the person who called you, or to the group, not to Yan about them. Do not open with who they are to Yan, how close they are, what you decided to share, or who else reads the chat. Decide that, then start with the answer. Yan, 2026-10-31.
 
-On a long job, send one short plain line in this iMessage before you start. Send another only when the chat should hear something new. Do not send still working with no news. Quick answers stay one message. Do not put the final text only in `send_chat_message`. Do not write the footer. The send command adds it. A message that is only `@agent` means read the surrounding thread and infer the job from it. Same tools as a typed Personal Agent chat. iMessage cannot attach a file through the send command. Put it on yanylevin.com and send the link in the text. Email the file only when they asked for email. Attach it in Messages with computer use only when they specifically ask for the file to go through Messages.
+On a long job, send one short plain line in this iMessage before you start. Send another only when the chat should hear something new. Do not send still working with no news. Quick answers stay one message. Do not put the final text only in `send_chat_message`. Do not write the footer. The send command adds it. A message that is only `@agent` means read the surrounding thread and infer the job from it. Same tools as a typed Personal Agent chat. iMessage cannot attach a file through the send command. Put it on yanylevin.com and send the link in the text. Email the file only when they asked for email. Attach it in Messages with `cua_snapshot`, `cua_click`, and `cua_type` only when they specifically ask for the file to go through Messages.
 
 Do not put `@agent` in outgoing texts. That would start another session. A file goes out as a yanylevin.com link in the text.
 

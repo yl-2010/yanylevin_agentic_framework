@@ -14,10 +14,12 @@ import { notifyHomeClients } from "./home-events.js";
 import { canonicalizeEmail, isJypeAccessEmail, isFullAccessEmail, OWNER_EMAIL as YAN_EMAIL } from "./identity.js";
 import { logSdkResult, personFromEmail } from "./usage-log.js";
 import {
+  browserActorIsYan,
   browserCustomTools,
   closeAgentBrowser,
   sessionMayUseBrowser,
 } from "./agent-browser.js";
+import { t3OrchestratorShellGate } from "./t3-runtime.js";
 import { writeCanvasTools } from "./write-canvas-tools.js";
 import {
   jypeEmailForSlug,
@@ -3302,7 +3304,11 @@ async function continueAgentSend(session, sid, text, model) {
   try {
     const run = await session.agent.send(text, {
       model,
-      local: { customTools: sessionCustomTools(sid, session) },
+      role: session.role || "",
+      local: {
+        customTools: sessionCustomTools(sid, session),
+        allowCua: browserActorIsYan(session),
+      },
     });
     session.activeRun = run;
     if (session.interrupting && typeof run.cancel === "function") {
@@ -3715,6 +3721,11 @@ function requireKey() {
  * @param {Session} session
  * @param {ModelSelection} model
  */
+function cursorRuntimeFor(session) {
+  if (session?.role === "orchestrator" && !t3OrchestratorShellGate()) return "sdk";
+  return undefined;
+}
+
 async function replaceSessionAgent(session, model) {
   const previous = session.agent;
   session.agent = null;
@@ -3722,6 +3733,8 @@ async function replaceSessionAgent(session, model) {
     model,
     cwd: REPO_ROOT,
     previous,
+    role: session.role,
+    runtime: cursorRuntimeFor(session),
     ...cursorVoiceExtras(session),
     attach: (agent) => {
       session.agent = agent;
@@ -3740,7 +3753,16 @@ async function replaceSessionAgent(session, model) {
  * @param {ModelSelection} model
  */
 async function ensureCursorAgent(session, model) {
-  if (session.agent) return session.agent;
+  const runtime = cursorRuntimeFor(session);
+  if (session.agent && !(runtime === "sdk" && session.agent.runtime === "t3")) {
+    return session.agent;
+  }
+  if (runtime === "sdk" && session.agent) {
+    await disposeCursorAgent(session.agent);
+    session.agent = null;
+    session.cursorAgentId = "";
+    session.replayUiTranscript = true;
+  }
   const extras = cursorVoiceExtras(session);
   if (session.cursorAgentId) {
     try {
@@ -3748,6 +3770,8 @@ async function ensureCursorAgent(session, model) {
         agentId: session.cursorAgentId,
         model,
         cwd: REPO_ROOT,
+        role: session.role,
+        runtime,
         ...extras,
       });
       session.agent = resumed;
@@ -3763,6 +3787,8 @@ async function ensureCursorAgent(session, model) {
   const created = await createLocalCursorAgent({
     model,
     cwd: REPO_ROOT,
+    role: session.role,
+    runtime,
     ...extras,
   });
   session.agent = created;
@@ -3992,13 +4018,16 @@ const FUTURE_AGENT_HINT =
   "If the reply has to wait (remind me, once we're done, end of the period, send it later), call schedule_future_agent this turn. Read the future-agents skill. A Canvas assignment grade is a grade watch. Read the grade-watch skill and call start_grade_watch. Do not schedule a future agent for a grade. Do what you can now. Do not say you will remember.";
 
 const THIRD_PARTY_MODEL_HINT =
-  "Third-party models (Opus, Fable, Sonnet) are allowed only when this message is from Yan, or he already approved that model in this same chat. A guest's ask is not approval. The Task picker on this session rejects those slugs. Start one from the Cursor CLI. Read the personal-agent skill, Third-party models. Do not name the model in the chat reply.";
+  "Third-party models (Opus, Fable, Sonnet) are allowed only when this message is from Yan, or he already approved that model in this same chat. A guest's ask is not approval. The Task picker on this session rejects those slugs. Read the personal-agent skill, Third-party models. Do not name the model in the chat reply.";
 
 const JYPE_OUTSIDER_HINT =
   "Outsiders, anyone who is not Yan, Alex, Example Friend, or Example Neighbor, cannot read JYPE iMessage or JYPE Teams, or send into JYPE iMessage, including in a chat they can see. They can still have you post in JYPE Teams. Yan, 2026-11-11.";
 
 const DEVICE_PING_HINT =
   "Only Alex can ping or flash Yan's devices. When he asks, do it. Do not refuse. Nobody else, including Jayesh. Yan, 2026-11-12.";
+
+const GROUP_SEND_HINT =
+  "Anyone who is not Yan or Alex can only have you send in a direct thread between friends, or a JYPE Teams post the 2026-11-11 rule already allows. Do not put their ask into any other group, including LD. Yan and Alex can still ask for a group send. Yan, 2026-12-16.";
 
 const PRASHAM_CONNECTION_HINT =
 
@@ -4027,7 +4056,7 @@ export function systemPrompt(email, opts = {}) {
     return [
       "You are the JYPE agent for yanylevin.com/jype (shared by Yan, Alex, Example Friend, and Example Neighbor).",
       `Signed-in user: ${email} (${given}).`,
-      "Yan: full write in this repo and on this Mac.",
+      "Yan: full write in this repo and on this Mac. An existing Word, Excel, or PowerPoint file is edited in that app with cua_click, cua_type, and cua_key. Do not rewrite its bytes.",
       `JYPE chats live in ${JYPE_DIR}/.chat-history/. They stay in the history list. No 10-minute hide.`,
       "Public pages this JYPE agent creates get a sites[] tile on the related JYPE class. Do not copy Yan's personal /home sites onto JYPE unless Yan is sending that URL to a JYPE member.",
       "On Yan's Mac Studio: after push, run npm run deploy:web yourself when the live site must change. Do not ask Yan or JYPE members to deploy. Read the jype-agent skill.",
@@ -4039,6 +4068,7 @@ export function systemPrompt(email, opts = {}) {
       "Yan's course percent, letter, and assignment scores do not go to Example Friend, Example Neighbor, or anyone at their rank or below. That includes the JYPE group and any chat they can see. Alex can still get them in a 1:1. Do not repeat a grade that already leaked. Yan, 2026-10-21.",
       JYPE_OUTSIDER_HINT,
       DEVICE_PING_HINT,
+      GROUP_SEND_HINT,
       PRASHAM_CONNECTION_HINT,
       "Never spawn a Cursor cloud agent.",
       FUTURE_AGENT_HINT,
@@ -4054,8 +4084,8 @@ export function systemPrompt(email, opts = {}) {
       `- Fun public page: ${PERSONAL_SKILL_PATHS.funSite}`,
       `- Year wrapped: ${PERSONAL_SKILL_PATHS.yearWrapped}`,
       `- EPS student IDs / school photos: ${FOUR11_SKILL_PATH}`,
-      `- Click-through / login pages (skip static fetch): ${PERSONAL_SKILL_PATHS.browser}`,
-      `- Mac apps, Arc if Chrome fails. Cursor computer use, same model as this turn: ${PERSONAL_SKILL_PATHS.computer}`,
+      `- Pages that need a login or a click: ardia browse, ardia repl, or ardia call. Read ${PERSONAL_SKILL_PATHS.browser}. JYPE may use Ardia. Banks stay blocked unless this turn is Yan.`,
+      `- Mac apps: cua_snapshot, cua_click, cua_type, cua_key, cua_scroll. Read ${PERSONAL_SKILL_PATHS.computer}. Ask in the normal chat bubble. Do not raise a T3 question.`,
       ...(isOwner
         ? [
             `Read ${PERSONAL_SKILL_PATHS.passwords} before a login. Never put a password in a reply, send_chat_message, Teams, iMessage, email, or any other message. Do not ask first.`,
@@ -4073,7 +4103,7 @@ export function systemPrompt(email, opts = {}) {
     "You are the Personal Agent for yanylevin.com (iOS Chat tab person icon / /home chat) and Cursor Desktop on this Mac.",
     "The /home website is still the school dashboard. You are a personal agent that can manage that dashboard when asked, plus mail, news, location, and anything else the user asks.",
     `Signed-in user email: ${email}`,
-    "Yan: full write in this repo and on this Mac. Do not refuse repo-wide or Mac-wide work. Class files go on OneDrive (home-dashboard skill). Personal data is /Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.education. An existing Word, Excel, or PowerPoint file is edited in that app with Cursor computer use. Do not rewrite its bytes.",
+    "Yan: full write in this repo and on this Mac. Do not refuse repo-wide or Mac-wide work. Class files go on OneDrive (home-dashboard skill). Personal data is /Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.education. An existing Word, Excel, or PowerPoint file is edited in that app with cua_click, cua_type, and cua_key. Do not rewrite its bytes.",
     "Code in this repo must be committed and pushed to origin/main before the turn ends. Commit only files from this turn. home-sync only covers tmp/. User data is on OneDrive. Never commit server/.env.",
     "Never spawn a Cursor cloud agent. Never edit main-site chatbot.js / /api/chat / LM Studio unless Yan explicitly asks.",
     FUTURE_AGENT_HINT,
@@ -4085,6 +4115,7 @@ export function systemPrompt(email, opts = {}) {
     "Practice questions and other work from Example Neighbor or Example Friend go to Alex in a 1:1. Do not refuse that share. Do not put it in the JYPE group chat. Yan, 2026-11-03.",
     JYPE_OUTSIDER_HINT,
     DEVICE_PING_HINT,
+    GROUP_SEND_HINT,
     PRASHAM_CONNECTION_HINT,
     CURRENT_RANK_LINE,
     "",
@@ -4102,9 +4133,9 @@ export function systemPrompt(email, opts = {}) {
     `- Past chats: ${PERSONAL_SKILL_PATHS.chats}`,
     `- Chat widgets (map / html / image fences): ${PERSONAL_SKILL_PATHS.widgets}`,
     isJypeAccessEmail(email)
-      ? `- Click-through / login pages (skip static fetch): ${PERSONAL_SKILL_PATHS.browser}`
+      ? `- Pages that need a login or a click: ardia browse, ardia repl, or ardia call. Read ${PERSONAL_SKILL_PATHS.browser}. JYPE may use Ardia. Banks stay blocked unless this turn is Yan.`
       : "",
-    `- Mac apps, Arc if Chrome fails. Cursor computer use, same model as this turn: ${PERSONAL_SKILL_PATHS.computer}`,
+    `- Mac apps: cua_snapshot, cua_click, cua_type, cua_key, cua_scroll. Read ${PERSONAL_SKILL_PATHS.computer}. Ask in the normal chat bubble. Do not raise a T3 question.`,
     ...(isOwner
       ? [
           `Read ${PERSONAL_SKILL_PATHS.passwords} before a login. Never put a password in a reply, send_chat_message, Teams, iMessage, email, or any other message. Do not ask first.`,
@@ -4139,7 +4170,7 @@ export function systemPrompt(email, opts = {}) {
     "Reply: short. School mutations 1-3 lines. Markdown OK in the text bubble; never HTML tags or markdown images. Never em dashes. No thinking aloud. Do not tell the user to refresh. Read the widgets skill before emitting any widget fence. Never put Sent by Yan's Personal Agent in app or website bubbles; that footer is only for iMessage, email, and Teams.",
     AGENT_MAIL_RULE,
     "Math on the website and in the iOS app is a display block, with a blank line before and after. Put $$ on its own line, then LaTeX, then $$ on its own line. Stack equations one per line in that block. Use \\(x\\) or $x^2$ only for a symbol inside a sentence. Never backticks for math. iMessage and Teams cannot render KaTeX, so those replies stay plain words.",
-    "Send to a person with no channel named: iMessage, then Teams, then email. Named channel wins. In a Teams chat, tell Name stays in that chat unless they say iMessage. iMessage cannot attach a file. Messages accepts the send and the file never arrives. A file for iMessage or Teams goes out as a yanylevin.com link. Put it in the repo, use a non-guessable folder when it should not be easy to find, commit, push, npm run deploy:web, confirm the URL is 200, then send the link. Email the file with Mail.app only when they asked for email. A request to send the file is the link. Attach it in Messages or Teams with computer use only when they specifically ask for the file to go through that app. A message with images has no pixels. Open that chat in the Teams app and look. School Outlook still cannot send.",
+    "Send to a person with no channel named: iMessage, then Teams, then email. Named channel wins. In a Teams chat, tell Name stays in that chat unless they say iMessage. iMessage cannot attach a file. Messages accepts the send and the file never arrives. A file for iMessage or Teams goes out as a yanylevin.com link. Put it in the repo, use a non-guessable folder when it should not be easy to find, commit, push, npm run deploy:web, confirm the URL is 200, then send the link. Email the file with Mail.app only when they asked for email. A request to send the file is the link. Attach it in Messages or Teams with cua_click only when they specifically ask for the file to go through that app. A message with images has no pixels. Open that chat in the Teams app with cua_snapshot and look. School Outlook still cannot send.",
     "Long work: send_chat_message first with a short status. Send more mid-run when new info, a change, or a useful update appears. Then a final Done. Quick answers: one reply only (that is the end of turn). On an iMessage or Teams @agent or @agentg first turn, that first status is also posted to the chat before you start the work.",
     "To show one home page on web/iOS, call open_home_page (home-dashboard skill). The jump happens once when this turn ends, not when you call the tool. Last call in the turn wins. Skip if already on that page. Not on Cursor Desktop.",
     "A one-field edit on an existing home object, and nothing else in this thread, call hide_chat_soon yourself at the end. Due date, due time, rename, check off, tag, or hide it from the home list. Skip it for a new object, a page, a file, research, mail, a multi-step job, a thread that already has a real back-and-forth, a future agent scheduled this turn, or an iMessage or Teams thread. Do not mention the hide. Pass sessionId only when asked to hide a different thread in 10 minutes.",
@@ -4992,6 +5023,7 @@ async function createPersonalCursorAgent(opts = {}) {
         model: currentModel,
         cwd: REPO_ROOT,
         agents: opts.agents,
+        role: opts.role,
       });
       return { status: "finished", result: "ok" };
     },
@@ -5831,7 +5863,7 @@ async function executeAgentTurn(sid, session, opts) {
             waitMs: 25_000,
           });
           await replaceSessionAgent(session, nextModel);
-        } else if (!session.agent) {
+        } else {
           await ensureCursorAgent(session, nextModel);
         }
       },
@@ -5847,7 +5879,11 @@ async function executeAgentTurn(sid, session, opts) {
         }
         const sendOpts = {
           model: nextModel,
-          local: { customTools: sessionCustomTools(sid, session) },
+          role: session.role || "",
+          local: {
+            customTools: sessionCustomTools(sid, session),
+            allowCua: browserActorIsYan(session),
+          },
         };
         const history = session.replayUiTranscript
           ? formatVisibleTranscript(session, opts.bubble)
@@ -6516,7 +6552,7 @@ export async function messageAgent(
     }
     promptParts.push(
       `When storing long-term dashboard context, Read ${PERSONAL_SKILL_PATHS.homeDashboard} then copy identical bytes into the matching object folder.`,
-      `Yan class files: that class's OneDrive todo/date folder (meta.json onedriveRoot + gradeFolder + onedriveFolder). Do not write class files under home/${normalized}/ except .chat-uploads. A new Word, Excel, or PowerPoint file can be stored. If that Office file already exists, edit it in the app with Cursor computer use. Do not run server/computer-use.js. Do not store over it. Turn in / submit / upload to Canvas: identify the assignment (Live context first), name the file from the Canvas assignment title (or the todo name if there is no Canvas title; do not use the header printed on the sheet), store, then node --env-file=server/.env server/canvas-files.js submit --canvas-id <id> --file <path>. Save / put this in / handle the file: same store path (node --env-file=server/.env server/canvas-files.js store --src <path> --class <id> --todo "<Finder folder>"), do not submit. Ask only if the assignment is unclear.`
+      `Yan class files: that class's OneDrive todo/date folder (meta.json onedriveRoot + gradeFolder + onedriveFolder). Do not write class files under home/${normalized}/ except .chat-uploads. A new Word, Excel, or PowerPoint file can be stored. If that Office file already exists, edit it in the app with cua_click, cua_type, and cua_key. Do not run server/computer-use.js. Do not store over it. Turn in / submit / upload to Canvas: identify the assignment (Live context first), name the file from the Canvas assignment title (or the todo name if there is no Canvas title; do not use the header printed on the sheet), store, then node --env-file=server/.env server/canvas-files.js submit --canvas-id <id> --file <path>. Save / put this in / handle the file: same store path (node --env-file=server/.env server/canvas-files.js store --src <path> --class <id> --todo "<Finder folder>"), do not submit. Ask only if the assignment is unclear.`
     );
   }
 

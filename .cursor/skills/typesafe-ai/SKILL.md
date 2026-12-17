@@ -5,6 +5,7 @@ description: >-
   yes/no decisions. Use when adding Jev, TypeSafe, system-one, or replacing
   an LLM prompt-and-parse step with a structured judgment. Not for chat,
   code, titles, or summaries.
+disable-model-invocation: true
 ---
 
 # TypeSafe / Jev (this repo)

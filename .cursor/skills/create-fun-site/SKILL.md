@@ -8,6 +8,7 @@ description: >-
   page, or a secret page to open after an event. A professional,
   serious, or important topic uses yanylevin-webpage-create, which
   already picks the personal or JYPE theme from the chat.
+disable-model-invocation: true
 ---
 
 # Fun site

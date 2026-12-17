@@ -8,6 +8,7 @@ description: >-
   Todo / date / project HTML still sits next to todo.json / date.json /
   project.json. Not a public yanylevin.com page. Serious public pages
   are yanylevin-webpage-create. A joke or for-fun public page is create-fun-site.
+disable-model-invocation: true
 ---
 
 # Static HTML in an object

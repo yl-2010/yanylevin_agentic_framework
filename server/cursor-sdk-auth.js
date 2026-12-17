@@ -13,12 +13,26 @@
  * the usual error so the user can resend. Nightly Grok jobs: try Grok
  * eight times, then Auto twice. If Auto is still overloaded, wait 5 min
  * three times, then back off (10 / 20 / 40 / 60) until the load clears.
+ *
+ * AGENT_RUNTIME=t3 runs those same calls as top-level threads on the
+ * agent-home server (127.0.0.1:4773). sdk stays the default.
  */
 
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { kindFromPrefix, logSdkResult } from "./usage-log.js";
+import {
+  agentHomeCatalogHasContext,
+  agentRuntime,
+  createT3LocalAgent,
+  interruptT3Thread,
+  modelAsksForOpus300k,
+  resumeT3LocalAgent,
+  selectAgentRuntime,
+  t3OneShotPrompt,
+  t3OrchestratorShellGate,
+} from "./t3-runtime.js";
 
 const DEFAULT_ENV_PATH = join(dirname(fileURLToPath(import.meta.url)), ".env");
 
@@ -76,6 +90,27 @@ export const BRIEFING_LATER_RETRY_MS = CAPACITY_LATER_RETRY_MS;
 
 const AUTH_RE = /authentication error|not logged in|logging out and back in|invalid api key|unauthori[sz]ed|\b401\b/i;
 
+/**
+ * T3 runs carry t3Status. Capacity and auth come from that field.
+ * SDK errors still match the old sentences.
+ * @param {unknown} err
+ * @param {unknown} [result]
+ */
+export function t3StatusOf(err, result) {
+  const fromErr =
+    err && typeof err === "object"
+      ? /** @type {{ t3Status?: string, name?: string }} */ (err).t3Status ||
+        (/** @type {{ name?: string }} */ (err).name === "ThreadNeedsInput"
+          ? "needs_input"
+          : "")
+      : "";
+  const fromResult =
+    result && typeof result === "object"
+      ? /** @type {{ t3Status?: string }} */ (result).t3Status || ""
+      : "";
+  return String(fromErr || fromResult || "");
+}
+
 const CAPACITY_RE =
   /high load|high demand|experiencing high demand|try again in a few moments|resource.?exhausted|overloaded|too many requests|\b429\b|model unavailable|capacity/i;
 
@@ -129,6 +164,7 @@ export function isAgentBusyError(err) {
 export async function cancelActiveLocalRuns(agentId, cwd) {
   const id = String(agentId || "").trim();
   if (!id) return 0;
+  if (agentRuntime() === "t3") return interruptT3Thread(id);
   const { Agent } = await import("@cursor/sdk");
   const listed = await Agent.listRuns(id, { runtime: "local", cwd });
   const items = Array.isArray(listed?.items) ? listed.items : [];
@@ -179,6 +215,8 @@ export async function sendLocalAgentTurn(opts) {
  * @param {unknown} [result]
  */
 export function isCursorCapacityFailure(err, result) {
+  const t3Status = t3StatusOf(err, result);
+  if (t3Status) return t3Status === "capacity";
   if (
     err &&
     typeof err === "object" &&
@@ -207,6 +245,8 @@ export function isCursorCapacityFailure(err, result) {
  * @param {number} [elapsedMs]
  */
 export function isCursorAuthFailure(err, result, elapsedMs) {
+  const t3Status = t3StatusOf(err, result);
+  if (t3Status) return t3Status === "auth";
   if (isCursorCapacityFailure(err, result)) return false;
 
   if (
@@ -256,6 +296,8 @@ export function isCursorAuthFailure(err, result, elapsedMs) {
  * @param {number} [elapsedMs]
  */
 export function isCursorRetryableFailure(err, result, elapsedMs) {
+  const t3Status = t3StatusOf(err, result);
+  if (t3Status) return t3Status === "capacity" || t3Status === "auth" || t3Status === "failed";
   if (
     err instanceof Error &&
     /CURSOR_API_KEY missing|@cursor\/sdk not installed/i.test(err.message)
@@ -643,6 +685,7 @@ export async function runWithModelFallback({
  * @param {number[]} [opts.fallbackDelaysMs]
  * @param {number[]} [opts.laterDelaysMs]
  * @param {(apiKey: string, model?: { id: string, params?: { id: string, value: string }[] }) => Promise<any>} [opts.promptFn]
+ * @param {"sdk"|"t3"} [opts.runtime]
  * @param {false|{ person?: string, kind?: string, threadId?: string, prompt?: string }} [opts.usage]
  * @returns {Promise<{
  *   result: any,
@@ -665,6 +708,7 @@ export async function promptWithAuthRetry({
   fallbackDelaysMs,
   laterDelaysMs,
   promptFn,
+  runtime,
   usage,
 }) {
   const startedAt = new Date().toISOString();
@@ -678,8 +722,22 @@ export async function promptWithAuthRetry({
       ? NIGHTLY_FALLBACK_DELAYS_MS
       : INTERACTIVE_FALLBACK_DELAYS_MS);
 
+  let useT3 = runtime !== "sdk" && agentRuntime() === "t3";
+  if (useT3 && modelAsksForOpus300k(preferred)) {
+    const has300k = await agentHomeCatalogHasContext(preferred.id, "300k");
+    if (!has300k) {
+      useT3 = false;
+      console.warn(
+        "[cursor-sdk] AP packets stay on the SDK. The agent-home cursor catalog has no 300k context for claude-opus-5-5."
+      );
+    }
+  }
+
   let runPrompt = promptFn;
-  if (!runPrompt) {
+  if (useT3) {
+    runPrompt = (_apiKey, currentModel) =>
+      t3OneShotPrompt(prompt, { model: currentModel, cwd });
+  } else if (!runPrompt) {
     let Agent;
     try {
       ({ Agent } = await import("@cursor/sdk"));
@@ -880,6 +938,16 @@ export function logCursorCapacityFailure(
 /** @type {Set<any>} */
 const liveLocalAgents = new Set();
 
+/** @type {((opts: object) => Promise<any>)|null} */
+let sdkFactoryForTests = null;
+
+/**
+ * @param {((opts: object) => Promise<any>)|null} fn
+ */
+export function setLocalSdkFactoryForTests(fn) {
+  sdkFactoryForTests = fn;
+}
+
 /** @type {Set<() => void>} */
 const executorEvictListeners = new Set();
 
@@ -1011,7 +1079,27 @@ function localAgents(extra) {
  *   agents?: Record<string, object>,
  * }} opts
  */
-export async function createLocalCursorAgent({ model, cwd, agents }) {
+export async function createLocalCursorAgent({ model, cwd, agents, role, runtime }) {
+  const choice = selectAgentRuntime({
+    runtime,
+    role,
+    shellGate: t3OrchestratorShellGate(),
+  });
+  if (choice === "sdk" && role === "orchestrator" && agentRuntime() === "t3") {
+    console.warn(
+      "[cursor-sdk] orchestrators stay on the SDK. T3 activity did not expose a shell tool to interrupt."
+    );
+  }
+  if (choice === "t3") {
+    const agent = await createT3LocalAgent({ model, cwd, role });
+    liveLocalAgents.add(agent);
+    return agent;
+  }
+  if (sdkFactoryForTests) {
+    const agent = await sdkFactoryForTests({ model, cwd, agents, role });
+    liveLocalAgents.add(agent);
+    return agent;
+  }
   await reloadCursorApiKeyFromEnv();
   const apiKey = requireCursorApiKey();
   const { Agent } = await import("@cursor/sdk");
@@ -1034,9 +1122,19 @@ export async function createLocalCursorAgent({ model, cwd, agents }) {
  *   agents?: Record<string, object>,
  * }} opts
  */
-export async function resumeLocalCursorAgent({ agentId, model, cwd, agents }) {
+export async function resumeLocalCursorAgent({ agentId, model, cwd, agents, role, runtime }) {
   if (typeof agentId !== "string" || !agentId.trim()) {
     throw new Error("agentId is required");
+  }
+  const choice = selectAgentRuntime({
+    runtime,
+    role,
+    shellGate: t3OrchestratorShellGate(),
+  });
+  if (choice === "t3") {
+    const agent = await resumeT3LocalAgent({ agentId, model, cwd });
+    liveLocalAgents.add(agent);
+    return agent;
   }
   await reloadCursorApiKeyFromEnv();
   const apiKey = requireCursorApiKey();
@@ -1066,13 +1164,21 @@ export async function resumeLocalCursorAgent({ agentId, model, cwd, agents }) {
  *   agents?: Record<string, object>,
  * }} opts
  */
-export async function recreateLocalCursorAgent({ model, cwd, attach, previous, agents }) {
+export async function recreateLocalCursorAgent({
+  model,
+  cwd,
+  attach,
+  previous,
+  agents,
+  role,
+  runtime,
+}) {
   const run = evictChain.then(async () => {
     if (previous) {
       liveLocalAgents.delete(previous);
       await disposeAgentHandle(previous);
     }
-    const agent = await createLocalCursorAgent({ model, cwd, agents });
+    const agent = await createLocalCursorAgent({ model, cwd, agents, role, runtime });
     if (typeof attach === "function") attach(agent);
     return agent;
   });

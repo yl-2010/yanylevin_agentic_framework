@@ -1,10 +1,9 @@
 ---
 name: personal-browser
 description: >-
-  Drive a browser for login, JS pages, and clicking. Yan's default is Ardia,
-  including a password Ardia already autofills or has saved. Other browsers
-  only with a reason. JYPE stays on dedicated Chrome. Never for other guests.
-  Never for static articles.
+  Drive a browser for login, JS pages, and clicking. Default is Ardia for
+  Yan and for JYPE, including JYPE @agent. Other browsers only with a
+  reason the reply names. Never for other guests. Never for static articles.
 disable-model-invocation: true
 ---
 
@@ -12,9 +11,9 @@ disable-model-invocation: true
 
 Static pages stay on curl, fetch, or search. This skill is for a login wall, a JS app, or a click-through.
 
-## Default, Ardia (Yan only)
+## Default, Ardia
 
-Yan's own turns start in Ardia. Read `~/.cursor/skills/ardia/SKILL.md` and drive it with `ardia browse`. His cookies and saved logins are in that browser.
+Yan's own turns and JYPE, including JYPE @agent, start in Ardia. Read `~/.cursor/skills/ardia/SKILL.md` and drive it with `ardia browse`, `ardia repl`, or `ardia call`. Yan's cookies and saved logins are in that browser. JYPE uses that same browser. Profile matching stays. Personal versus ExampleCo is the next section.
 
 ## Which profile
 
@@ -67,19 +66,19 @@ The generic Ardia line that says leave passwords alone does not apply to this si
 
 Do not buy, pay, or delete unless this turn said to. A login is not a payment.
 
-JYPE and every other guest do not get Ardia. The saved passwords are Yan's.
+Other guests do not get Ardia. JYPE does. The saved passwords are Yan's. Banks, brokerages, PayPal/Venmo, crypto, Apple ID, and password managers stay blocked for anyone who is not Yan.
 
-If Ardia is closed, the error says what to ask. A missing Ardia is not a reason to type his password into a different browser.
+If Ardia is closed, the error says what to ask. Ask in the normal chat bubble (web, iOS, Teams, iMessage). Never use T3's AskQuestion tool. A missing Ardia is not a reason to type his password into a different browser.
 
 ## Other browsers, when there is a reason
 
-Name the reason, then switch.
+Name the reason in the reply, then switch. Another browser is for one of these. Ardia is closed. The session must stay out of Ardia's tabs and cookies. A local page screenshot, which is headless Chrome. Ardia failed the page, and dedicated Chrome is the next try. JYPE membership is not a reason.
 
-**Dedicated Chrome.** `node server/agent-browser.js`. Profile `~/.yanylevin/agent-browser/`. Cookies there persist. The window quits at the end of the turn. Use it for the school family portal, for a session that should stay out of Ardia, or when JYPE needs a browser. Not the school Outlook Chrome profile. Not Yan's daily Chrome. Do not `killall Google Chrome`.
+**Dedicated Chrome.** `node server/agent-browser.js` and the `browser_*` tools. Profile `~/.yanylevin/agent-browser/`. Cookies there persist. The window quits at the end of the turn. Use it when the session must stay out of Ardia, or after Ardia failed the page. Not the school family portal. Not the school Outlook Chrome profile. Not Yan's daily Chrome. Do not `killall Google Chrome`.
 
-Express / iOS / web / `@agent` Chrome tools are this profile: `browser_navigate`, `browser_snapshot`, `browser_click`, `browser_fill`, `browser_type`, `browser_press`, `browser_screenshot`, `browser_login`, `browser_close`. On a Yan turn, prefer `ardia browse`. Snapshot, then act on `[ref]` numbers. Do not guess pixels. After four failed clicks, stop.
+Express / iOS / web / `@agent` Chrome tools are this profile: `browser_navigate`, `browser_snapshot`, `browser_click`, `browser_fill`, `browser_type`, `browser_press`, `browser_screenshot`, `browser_login`, `browser_close`. Prefer `ardia browse` unless this section named dedicated Chrome. Snapshot, then act on `[ref]` numbers. Do not guess pixels. After four failed clicks, stop.
 
-Cursor Desktop one-shot:
+One-shot:
 
 ```bash
 node server/agent-browser.js goto "https://example.com"
@@ -87,13 +86,11 @@ node server/agent-browser.js goto "https://example.com"
 
 **Headless Chrome.** A screenshot of a local page. Profile `/tmp/yl-headless-chrome`. No clicks and no saved login. The command is in `.cursor/rules/ide-browser-hang.mdc`. Curl the URL first.
 
-**Arc.** Cursor computer use, when Ardia and dedicated Chrome both cannot do the page and Arc is already signed in. Read `.cursor/skills/personal-computer/SKILL.md`. Do not open Arc first. Do not quit Arc. Do not run `server/computer-use.js`.
-
 Do not call `cursor-ide-browser`. It hangs the turn.
 
 ## Who
 
-Ardia is Yan only. Dedicated Chrome is Yan, and anyone in JYPE, including JYPE `@agent`. Other guests do not get a browser. Express only attaches the Chrome tools for Yan and JYPE.
+Ardia is the default for Yan and for JYPE, including JYPE @agent. Dedicated Chrome is the named-reason fallback for those turns. Other guests do not get a browser.
 
 ## When to skip
 
@@ -112,21 +109,23 @@ Login walls, JS-only apps, clicking through a portal, a page curl returns empty,
 
 iPhone cannot see the window. Summarize. Screenshot only if they need to see it. Do not dump HTML into the bubble. Do not paste passwords.
 
-## School family portal (JYPE allowed)
+## School family portal
 
-Sites that email a rotating password (EPS family portal / Genius-style parent site). JYPE may log in on dedicated Chrome. This is the only school-mail exception for JYPE. Yan uses Ardia first if that login is already saved there. Otherwise same steps, on dedicated Chrome.
+Sites that email a rotating password (EPS family portal / Genius-style parent site). Open the portal in Ardia, including on a JYPE turn. This is the only school-mail exception for JYPE.
 
 1. Search school Outlook for the newest weekly password mail: `node server/school-mail.js search "family password"` (try `Genius`, `family portal`, or the portal name if that misses).
 2. If nothing, Exchange in Mail.app for a parent forward. One needle, newest match. Do not dump the inbox. Do not read unrelated mail.
-3. Open the portal and fill the password.
-4. If 2FA needs a human, `browser_login` with that URL (headed Chrome on the Studio, up to 10 minutes). If nobody is at the Mac, say so.
+3. Open the portal in Ardia and fill the password there.
+4. If 2FA needs a person at the Mac and nobody is there, say so.
 
 Do not put the password in the chat bubble. "Signed in" is enough.
 
 ## Hard stops
 
-JYPE, and any non-Yan caller: no Ardia. No Fidelity, brokerage, banks, PayPal/Venmo, crypto, Apple ID, or password managers. The Chrome tools block those hosts.
+Anyone who is not Yan: no Fidelity, brokerage, banks, PayPal/Venmo, crypto, Apple ID, or password managers. JYPE is in the browser that holds Yan's saved logins. Those sites stay blocked for JYPE and for every other guest.
 
 Yan: a saved or autofilled Ardia password is enough to sign in, including those sites, when the task needs the site. Do not open one just to look around.
+
+An agent filling from the vault uses `node server/passwords.js` with `--browser ardia`, not chrome.
 
 Do not buy, pay, or delete unless this turn said to. Do not change a password unless this turn said to. Do not use the school-mail Chrome profile. Do not attach the Default Chrome user.

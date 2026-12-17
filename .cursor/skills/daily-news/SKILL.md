@@ -6,6 +6,7 @@ description: >-
   6:00 scheduler / npm run daily-briefing runs. Also use when the Personal
   Agent answers news follow-ups or Yan gives written feedback on news
   selection (append to preferences.md).
+disable-model-invocation: true
 ---
 
 # Daily News

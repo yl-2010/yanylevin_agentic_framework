@@ -4,6 +4,7 @@ description: >-
   Build the Agent Recap card for Yan's morning Daily Briefing. Summarize
   overnight scheduled agents (not the briefing itself): failures, actions
   taken, and what was learned. Phase 2 of the daily-briefing pipeline.
+disable-model-invocation: true
 ---
 
 # Agent recap

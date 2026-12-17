@@ -1,11 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   isCursorAuthFailure,
   isCursorCapacityFailure,
+  isCursorRetryableFailure,
   isAgentBusyError,
   sendLocalAgentTurn,
   promptWithAuthRetry,
@@ -28,7 +29,18 @@ import {
   beginScheduledCursorWork,
   endScheduledCursorWork,
   scheduledCursorWorkCount,
+  createLocalCursorAgent,
+  resumeLocalCursorAgent,
+  setLocalSdkFactoryForTests,
 } from "./cursor-sdk-auth.js";
+import {
+  createMemoryT3Client,
+  selectAgentRuntime,
+  setT3CatalogLookupForTests,
+  setT3ClientForTests,
+  t3ModelSelection,
+} from "./t3-runtime.js";
+import { dispatchAgentTool, openToolTurn, resetAgentToolsForTests } from "./t3-agent-tools.js";
 
 describe("isCursorAuthFailure", () => {
   it("matches the SDK logout-and-back-in error_code", () => {
@@ -482,5 +494,271 @@ describe("evictLocalCursorExecutor", () => {
       endScheduledCursorWork();
       stop();
     }
+  });
+});
+
+describe("t3 runtime", () => {
+  const prevRuntime = process.env.AGENT_RUNTIME;
+  const prevKey = process.env.CURSOR_API_KEY;
+
+  async function withT3(run) {
+    process.env.AGENT_RUNTIME = "t3";
+    process.env.CURSOR_API_KEY = process.env.CURSOR_API_KEY || "cursor_test_t3";
+    const fake = createMemoryT3Client({ cwd: "/tmp" });
+    setT3ClientForTests(fake);
+    try {
+      await run(fake);
+    } finally {
+      setT3ClientForTests(null);
+      setT3CatalogLookupForTests(null);
+      setLocalSdkFactoryForTests(null);
+      resetAgentToolsForTests();
+      if (prevRuntime == null) delete process.env.AGENT_RUNTIME;
+      else process.env.AGENT_RUNTIME = prevRuntime;
+      if (prevKey == null) delete process.env.CURSOR_API_KEY;
+      else process.env.CURSOR_API_KEY = prevKey;
+    }
+  }
+
+  it("mints through the full-access local session", async () => {
+    const src = await readFile(new URL("./t3-runtime.js", import.meta.url), "utf8");
+    assert.match(src, /t3-mint-full-access\.mjs/);
+    assert.doesNotMatch(src, /"auth",\s*"session",\s*"issue"/);
+  });
+
+  it("maps the existing model params onto T3 option ids", () => {
+    assert.deepEqual(
+      t3ModelSelection({
+        id: "grok-4.7",
+        params: [
+          { id: "context", value: "500k" },
+          { id: "reasoning_effort", value: "high" },
+          { id: "fast", value: "false" },
+        ],
+      }),
+      {
+        instanceId: "cursor",
+        model: "grok-4.7",
+        options: {
+          contextWindow: "500k",
+          reasoning_effort: "high",
+          fastMode: false,
+        },
+      }
+    );
+  });
+
+  it("keeps orchestrators and forced SDK jobs off T3", () => {
+    const prev = process.env.AGENT_RUNTIME;
+    process.env.AGENT_RUNTIME = "t3";
+    try {
+      assert.equal(selectAgentRuntime({ runtime: "sdk" }), "sdk");
+      assert.equal(selectAgentRuntime({ role: "orchestrator", shellGate: false }), "sdk");
+      assert.equal(selectAgentRuntime({ role: "orchestrator", shellGate: true }), "t3");
+    } finally {
+      if (prev == null) delete process.env.AGENT_RUNTIME;
+      else process.env.AGENT_RUNTIME = prev;
+    }
+  });
+
+  it("classifies T3 status without the old SDK sentences", () => {
+    assert.equal(
+      isCursorCapacityFailure(null, {
+        status: "error",
+        t3Status: "capacity",
+        result: "authentication error",
+      }),
+      true
+    );
+    assert.equal(
+      isCursorAuthFailure(null, {
+        status: "error",
+        t3Status: "capacity",
+        result: "authentication error",
+      }),
+      false
+    );
+    assert.equal(
+      isCursorRetryableFailure(null, { status: "error", t3Status: "needs_input" }),
+      false
+    );
+    assert.equal(
+      isCursorRetryableFailure(null, { status: "error", t3Status: "failed" }),
+      true
+    );
+  });
+
+  it("sends on a T3 thread, then archives", async () => {
+    await withT3(async (fake) => {
+      const agent = await createLocalCursorAgent({
+        model: { id: "grok-4.7", params: [{ id: "fast", value: "false" }] },
+        cwd: "/tmp",
+      });
+      assert.equal(agent.agentId, "thread-1");
+      const run = await agent.send("ping", { role: "" });
+      const result = await run.wait();
+      assert.equal(result.status, "finished");
+      assert.equal(result.result, "hello");
+      const names = fake.calls.map((call) => call.name);
+      const sendAt = names.indexOf("t3_thread_send");
+      const unarchiveAt = fake.calls.findIndex(
+        (call) => call.name === "t3_thread_organize" && call.args.action === "unarchive"
+      );
+      const archiveAt = fake.calls.findIndex(
+        (call) => call.name === "t3_thread_organize" && call.args.action === "archive"
+      );
+      assert.ok(unarchiveAt >= 0 && unarchiveAt < sendAt);
+      assert.ok(archiveAt > sendAt);
+      assert.match(String(fake.threads.get(agent.agentId).lastMessage), /ping/);
+    });
+  });
+
+  it("fails resume on an old Cursor agent id", async () => {
+    await withT3(async () => {
+      await assert.rejects(
+        () =>
+          resumeLocalCursorAgent({
+            agentId: "bc-old-cursor-agent",
+            model: { id: "grok-4.7", params: [] },
+            cwd: "/tmp",
+          }),
+        /resume failed/
+      );
+    });
+  });
+
+  it("interrupts a live run before the next prompt", async () => {
+    await withT3(async (fake) => {
+      const agent = await createLocalCursorAgent({
+        model: { id: "composer-2.5", params: [] },
+        cwd: "/tmp",
+      });
+      fake.threads.get(agent.agentId).running = true;
+      const run = await agent.send("next");
+      await run.wait();
+      const names = fake.calls.map((call) => call.name);
+      const interruptAt = names.indexOf("t3_thread_interrupt");
+      const sendAt = names.lastIndexOf("t3_thread_send");
+      assert.ok(interruptAt >= 0 && interruptAt < sendAt);
+    });
+  });
+
+  it("does not send the user's message as the answer to a T3 question", async () => {
+    await withT3(async (fake) => {
+      const agent = await createLocalCursorAgent({
+        model: { id: "grok-4.7", params: [] },
+        cwd: "/tmp",
+      });
+      fake.threads.get(agent.agentId).pending = 1;
+      await assert.rejects(() => agent.send("not the answer"), /waiting for an answer/);
+      assert.equal(
+        fake.calls.some((call) => call.name === "t3_thread_send"),
+        false
+      );
+    });
+  });
+
+  it("interrupts a shell tool on an orchestrator turn", async () => {
+    await withT3(async (fake) => {
+      const agent = await createLocalCursorAgent({
+        model: { id: "composer-2.5", params: [] },
+        cwd: "/tmp",
+        role: "orchestrator",
+      });
+      fake.threads.get(agent.agentId).items = [
+        { id: "shell-1", type: "command_execution", status: "running" },
+      ];
+      const run = await agent.send("route this", { role: "orchestrator" });
+      const result = await run.wait();
+      assert.equal(result.t3Status, "cancelled");
+      assert.ok(fake.calls.some((call) => call.name === "t3_thread_interrupt"));
+    });
+  });
+
+  it("keeps an orchestrator on the SDK when tool calls are invisible", async () => {
+    await withT3(async (fake) => {
+      fake.seesToolCalls = false;
+      let sdkCreates = 0;
+      setLocalSdkFactoryForTests(async () => {
+        sdkCreates += 1;
+        return { agentId: "sdk-orch", runtime: "sdk" };
+      });
+      const agent = await createLocalCursorAgent({
+        model: { id: "composer-2.5", params: [] },
+        cwd: "/tmp",
+        role: "orchestrator",
+      });
+      assert.equal(agent.agentId, "sdk-orch");
+      assert.equal(sdkCreates, 1);
+      assert.equal(
+        fake.calls.some((call) => call.name === "t3_thread_launch"),
+        false
+      );
+    });
+  });
+
+  it("runs a one-shot on T3 and keeps AP packets on the SDK without 300k", async () => {
+    await withT3(async (fake) => {
+      const shot = await promptWithAuthRetry({
+        prefix: "test",
+        prompt: "nightly",
+        model: { id: "grok-4.7", params: [{ id: "fast", value: "false" }] },
+        cwd: "/tmp",
+        delaysMs: [0],
+        laterDelaysMs: [],
+        fallbackModel: null,
+      });
+      assert.equal(shot.result.status, "finished");
+      assert.ok(fake.calls.some((call) => call.name === "t3_thread_launch"));
+
+      fake.calls.length = 0;
+      setT3CatalogLookupForTests(async () => false);
+      let sdk = 0;
+      const packet = await promptWithAuthRetry({
+        prefix: "test",
+        prompt: "packet",
+        model: {
+          id: "claude-opus-5-5",
+          params: [
+            { id: "context", value: "300k" },
+            { id: "effort", value: "high" },
+          ],
+        },
+        cwd: "/tmp",
+        delaysMs: [0],
+        laterDelaysMs: [],
+        fallbackModel: null,
+        promptFn: async () => {
+          sdk += 1;
+          return { status: "finished", result: "sdk" };
+        },
+      });
+      assert.equal(sdk, 1);
+      assert.equal(packet.result.result, "sdk");
+      assert.equal(
+        fake.calls.some((call) => call.name === "t3_thread_launch"),
+        false
+      );
+    });
+  });
+
+  it("rejects a custom tool call with the wrong ticket", async () => {
+    const ticket = openToolTurn({
+      tools: {
+        message_agent: {
+          async execute() {
+            return "mailed";
+          },
+        },
+      },
+    });
+    const ok = await dispatchAgentTool("message_agent", { ticket, sessionId: "a" });
+    assert.equal(ok.ok, true);
+    const missing = await dispatchAgentTool("message_agent", { sessionId: "a" });
+    assert.match(missing.error, /ticket/);
+    const other = await dispatchAgentTool("browser_navigate", { ticket, url: "https://bank.example" });
+    assert.match(other.error, /not on this turn/);
+    const cua = await dispatchAgentTool("cua_click", { ticket, element_token: "s1:1" });
+    assert.match(cua.error, /not on this turn/);
   });
 });

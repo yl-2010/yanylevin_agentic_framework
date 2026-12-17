@@ -4,6 +4,7 @@ description: >-
   How a Write agent works on Yan's notebook pages. Answer in the chat.
   Mark the page only when he asked, or to show something the chat cannot.
   Use on every Write chat. Grok 4.7, high, Fast on.
+disable-model-invocation: true
 ---
 
 # Write notebooks

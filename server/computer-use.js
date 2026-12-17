@@ -636,7 +636,7 @@ export async function runComputerUse(argv) {
 const isCli = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
 if (isCli) {
   console.error(
-    "server/computer-use.js is off. Use Cursor computer use. That step uses this turn's model."
+    "server/computer-use.js is off. Mac apps use cua_snapshot, cua_click, cua_type, cua_key, and cua_scroll."
   );
   process.exit(1);
 }

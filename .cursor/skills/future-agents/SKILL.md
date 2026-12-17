@@ -4,6 +4,7 @@ description: >-
   Schedule a one-time future agent when someone wants a reminder, a message
   after something finishes, or anything that has to wait. Use on Personal
   Agent, JYPE, @agent, @agentg, and Cursor Desktop turns.
+disable-model-invocation: true
 ---
 
 # Future agents

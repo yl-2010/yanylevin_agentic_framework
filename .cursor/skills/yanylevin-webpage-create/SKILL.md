@@ -7,6 +7,7 @@ description: >-
   a plan, a report, a liquid-glass page, or a site that should match
   privacy / dashboard chrome. A joke, something for
   fun, or a topic that is not serious uses create-fun-site instead.
+disable-model-invocation: true
 ---
 
 # Create a yanylevin.com page

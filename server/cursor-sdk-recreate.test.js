@@ -75,4 +75,36 @@ describe("recreateLocalCursorAgent", () => {
       stop();
     }
   });
+
+  it("archives the previous T3 thread when that runtime is on", async () => {
+    const { createMemoryT3Client, setT3ClientForTests } = await import("./t3-runtime.js");
+    const prev = process.env.AGENT_RUNTIME;
+    process.env.AGENT_RUNTIME = "t3";
+    const fake = createMemoryT3Client({ cwd: "/tmp" });
+    setT3ClientForTests(fake);
+    const disposedBefore = sdk.disposed.length;
+    try {
+      const model = { id: "grok-4.7", params: [] };
+      const first = await auth.createLocalCursorAgent({ model, cwd: "/tmp" });
+      const next = await auth.recreateLocalCursorAgent({
+        model,
+        cwd: "/tmp",
+        previous: first,
+      });
+      assert.notEqual(next.agentId, first.agentId);
+      assert.equal(sdk.disposed.length, disposedBefore);
+      assert.ok(
+        fake.calls.some(
+          (call) =>
+            call.name === "t3_thread_organize" &&
+            call.args.action === "archive" &&
+            call.args.threadId === first.agentId
+        )
+      );
+    } finally {
+      setT3ClientForTests(null);
+      if (prev == null) delete process.env.AGENT_RUNTIME;
+      else process.env.AGENT_RUNTIME = prev;
+    }
+  });
 });

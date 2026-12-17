@@ -1,0 +1,986 @@
+/**
+ * T3 Code driver for the Personal Agent worker.
+ * Talks to the agent-home server at 127.0.0.1:4773 (T3CODE_HOME ~/.t3-agent).
+ * Never the desktop home ~/.t3 on port 3773.
+ * Calls are async HTTP. The worker keeps serving custom tools while a turn runs.
+ *
+ * Mention routers stay on T3 only while activity items name a shell
+ * (command_execution) and t3_thread_interrupt can kill that turn. If the
+ * client cannot see those events, orchestrators stay on the SDK so a
+ * router never keeps a shell. Their custom tools are still only
+ * message_agent, list_agent_threads, and start_subagent.
+ *
+ * AP video stays on the SDK until a cua_click has been proven. Callers
+ * pass runtime "sdk". AP packets stay on the SDK when the cursor catalog
+ * has no 300k context.
+ */
+
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { orchestratorToolAllowed } from "./agent-mail.js";
+import {
+  agentToolsAuthToken,
+  closeToolTurn,
+  openToolTurn,
+  startAgentToolsServer,
+  toolNamesForTicket,
+} from "./t3-agent-tools.js";
+
+export const T3_AGENT_HOME = process.env.T3_AGENT_HOME || "/Users/you/.t3-agent";
+export const T3_AGENT_ORIGIN = process.env.T3_AGENT_ORIGIN || "http://127.0.0.1:4773";
+export const T3_PROVIDER_ID = "cursor";
+
+const OPTION_TO_T3 = {
+  context: "contextWindow",
+  fast: "fastMode",
+};
+
+/** @type {import("./t3-runtime.js").T3Client|null} */
+let testClient = null;
+/** @type {((modelId: string, contextValue: string) => Promise<boolean>)|null} */
+let catalogLookup = null;
+/** @type {Promise<string>|null} */
+let projectPromise = null;
+let projectCwd = "";
+let toolsRegisteredFor = "";
+
+/**
+ * @typedef {{
+ *   seesToolCalls?: boolean,
+ *   registerTools?: boolean,
+ *   call: (name: string, args: Record<string, unknown>) => Promise<any>,
+ * }} T3Client
+ */
+
+export function agentRuntime() {
+  return String(process.env.AGENT_RUNTIME || "sdk").trim().toLowerCase() === "t3"
+    ? "t3"
+    : "sdk";
+}
+
+/**
+ * @param {T3Client|null} client
+ */
+export function setT3ClientForTests(client) {
+  testClient = client;
+  projectPromise = null;
+  projectCwd = "";
+  toolsRegisteredFor = "";
+}
+
+/**
+ * @param {((modelId: string, contextValue: string) => Promise<boolean>)|null} fn
+ */
+export function setT3CatalogLookupForTests(fn) {
+  catalogLookup = fn;
+}
+
+/**
+ * Live activity includes command_execution. A test client can say it cannot
+ * see tool calls. Orchestrators then stay on the SDK.
+ */
+export function t3OrchestratorShellGate() {
+  if (testClient && testClient.seesToolCalls === false) return false;
+  return true;
+}
+
+/**
+ * @param {{
+ *   runtime?: string,
+ *   forceSdk?: boolean,
+ *   role?: string,
+ *   shellGate?: boolean,
+ * }} [opts]
+ */
+export function selectAgentRuntime(opts = {}) {
+  if (opts.runtime === "sdk" || opts.forceSdk) return "sdk";
+  if (agentRuntime() !== "t3") return "sdk";
+  const gate = opts.shellGate == null ? t3OrchestratorShellGate() : opts.shellGate;
+  if (opts.role === "orchestrator" && gate === false) return "sdk";
+  return "t3";
+}
+
+/**
+ * @param {{ id?: string, params?: { id: string, value: string }[] }|null|undefined} model
+ */
+export function modelAsksForOpus300k(model) {
+  if (String(model?.id || "") !== "claude-opus-5-5") return false;
+  return (model?.params || []).some((p) => p.id === "context" && p.value === "300k");
+}
+
+/**
+ * The agent-home cursor catalog. Missing or failed lookup means no 300k.
+ * @param {string} modelId
+ * @param {string} contextValue
+ */
+export async function agentHomeCatalogHasContext(modelId, contextValue) {
+  if (catalogLookup) return catalogLookup(modelId, contextValue);
+  try {
+    const key = String(process.env.CURSOR_API_KEY || "").trim();
+    if (!key) return false;
+    const { Cursor } = await import("@cursor/sdk");
+    const models = await Cursor.models.list({ apiKey: key });
+    const listed = (models || []).find((m) => m?.id === modelId);
+    const variants = listed?.variants || [];
+    return variants.some((variant) =>
+      (variant?.params || []).some(
+        (p) =>
+          (p.id === "context" || p.id === "contextWindow") &&
+          String(p.value) === contextValue
+      )
+    );
+  } catch (err) {
+    console.warn(
+      "[cursor-sdk] agent-home cursor catalog lookup failed",
+      err instanceof Error ? err.message : err
+    );
+    return false;
+  }
+}
+
+/**
+ * Same ModelSelection the SDK already uses. Option ids are the T3 names
+ * for those params. Model ids are unchanged.
+ * @param {{ id: string, params?: { id: string, value: string }[] }} model
+ */
+export function t3ModelSelection(model) {
+  /** @type {Record<string, string|boolean>} */
+  const options = {};
+  for (const param of model?.params || []) {
+    const id = OPTION_TO_T3[param.id] || param.id;
+    if (id === "fastMode") options[id] = param.value === true || param.value === "true";
+    else options[id] = param.value;
+  }
+  return {
+    instanceId: T3_PROVIDER_ID,
+    model: String(model?.id || "auto"),
+    options,
+  };
+}
+
+export class ThreadNeedsInputError extends Error {
+  /**
+   * @param {string} threadId
+   */
+  constructor(threadId) {
+    super(`Thread ${threadId} is waiting for an answer`);
+    this.name = "ThreadNeedsInput";
+    this.t3Status = "needs_input";
+  }
+}
+
+function t3DesktopBinary() {
+  const launcherPath = process.env.T3CODE_CLI_PATH || join(homedir(), ".t3", "bin", "t3");
+  const text = readFileSync(launcherPath, "utf8");
+  const found = text.match(/^app='([^']+)'/m);
+  if (!found) throw new Error("t3 launcher does not name the desktop app");
+  return found[1];
+}
+
+/**
+ * Full-access local session, same mint as `t3 thread`. An approval-capped
+ * bearer from `t3 auth session issue` cannot launch or interrupt those threads.
+ * @returns {Promise<{ token: string, exp: number }>}
+ */
+function issueMcpToken() {
+  const script = join(dirname(fileURLToPath(import.meta.url)), "t3-mint-full-access.mjs");
+  const app = t3DesktopBinary();
+  return new Promise((resolve, reject) => {
+    const child = spawn(app, [script], {
+      env: {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: "1",
+        T3_AGENT_HOME: T3_AGENT_HOME,
+        T3CODE_HOME: T3_AGENT_HOME,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let out = "";
+    let err = "";
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error("t3 full-access mint timed out"));
+    }, 45000);
+    child.stdout.on("data", (chunk) => {
+      out += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      err += chunk;
+    });
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code !== 0) {
+        const detail = err.trim().split("\n").slice(-4).join(" ");
+        reject(new Error(detail || `t3 full-access mint exited ${code}`));
+        return;
+      }
+      const line = out
+        .trim()
+        .split("\n")
+        .findLast((row) => row.startsWith("{") && row.includes('"token"'));
+      if (!line) {
+        reject(new Error("t3 full-access mint returned no token"));
+        return;
+      }
+      try {
+        const parsed = JSON.parse(line);
+        if (!parsed?.token || typeof parsed.exp !== "number") {
+          reject(new Error("t3 full-access mint returned no token"));
+          return;
+        }
+        resolve({ token: String(parsed.token), exp: parsed.exp });
+      } catch {
+        reject(new Error("t3 full-access mint returned no token"));
+      }
+    });
+  });
+}
+
+/**
+ * @param {string} text
+ */
+function parseMcpBody(text) {
+  const raw = String(text || "").trim();
+  if (!raw) return null;
+  if (raw.startsWith("{")) return JSON.parse(raw);
+  const chunks = [];
+  for (const line of raw.split(/\r?\n/)) {
+    if (line.startsWith("data:")) chunks.push(line.slice(5).trim());
+  }
+  const joined = chunks.join("\n").trim();
+  return joined ? JSON.parse(joined) : null;
+}
+
+export function createLiveT3Client() {
+  /** @type {{ token: string, session: string, exp: number }|null} */
+  let auth = null;
+  let nextId = 1;
+
+  async function token() {
+    if (auth && auth.exp > Date.now()) return auth;
+    const issued = await issueMcpToken();
+    auth = {
+      token: issued.token,
+      session: "",
+      exp: Math.min(issued.exp - 60 * 60 * 1000, Date.now() + 29 * 24 * 60 * 60 * 1000),
+    };
+    return auth;
+  }
+
+  /**
+   * @param {Record<string, unknown>} payload
+   * @param {boolean} [retry]
+   */
+  async function post(payload, retry = true) {
+    const cred = await token();
+    const headers = {
+      Authorization: `Bearer ${cred.token}`,
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+    };
+    if (cred.session) headers["mcp-session-id"] = cred.session;
+    const res = await fetch(`${T3_AGENT_ORIGIN}/mcp`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+    });
+    if (res.status === 401 && retry) {
+      auth = null;
+      return post(payload, false);
+    }
+    const session = res.headers.get("mcp-session-id");
+    if (session) cred.session = session;
+    const text = await res.text();
+    if (!res.ok) {
+      const err = new Error(text || `t3 mcp ${res.status}`);
+      err.status = res.status;
+      throw err;
+    }
+    return parseMcpBody(text);
+  }
+
+  return {
+    seesToolCalls: true,
+    registerTools: true,
+    /**
+     * @param {string} name
+     * @param {Record<string, unknown>} args
+     */
+    async call(name, args) {
+      if (!auth?.session) {
+        await post({
+          jsonrpc: "2.0",
+          id: nextId++,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-06-18",
+            capabilities: {},
+            clientInfo: { name: "yanylevin-agent-worker", version: "1" },
+          },
+        });
+        await post({ jsonrpc: "2.0", method: "notifications/initialized" });
+      }
+      const body = await post({
+        jsonrpc: "2.0",
+        id: nextId++,
+        method: "tools/call",
+        params: { name, arguments: args },
+      });
+      if (body?.error) {
+        const err = new Error(body.error.message || "t3 tool failed");
+        err.t3Status = "failed";
+        throw err;
+      }
+      const result = body?.result;
+      const text = result?.content?.find((part) => part?.type === "text")?.text;
+      if (result?.isError) {
+        const err = new Error(text || "t3 tool error");
+        err.t3Status = "failed";
+        throw err;
+      }
+      if (!text) return result ?? {};
+      try {
+        return JSON.parse(text);
+      } catch {
+        return { text };
+      }
+    },
+  };
+}
+
+let liveClient = null;
+function client() {
+  if (testClient) return testClient;
+  if (!liveClient) liveClient = createLiveT3Client();
+  return liveClient;
+}
+
+/**
+ * t3_thread_wait returns immediately when the thread is idle. A terminal
+ * status is the only signal that the turn we just sent is over.
+ * @param {any} waited
+ */
+function turnFinished(waited) {
+  if (!waited || waited.timedOut === true) return false;
+  const status = String(waited.status || "").toLowerCase();
+  return (
+    status === "completed" ||
+    status === "finished" ||
+    status === "failed" ||
+    status === "error" ||
+    status === "cancelled" ||
+    status === "canceled" ||
+    status === "needs_input"
+  );
+}
+
+/**
+ * @param {any} listed
+ * @param {string} cwd
+ */
+function projectIdFromList(listed, cwd) {
+  const projects = listed?.projects || listed?.items || [];
+  const want = cwd.replace(/\/$/, "");
+  for (const project of projects) {
+    const root = String(project.workspaceRoot || project.workspace_root || "").replace(/\/$/, "");
+    if (root && root === want) return String(project.projectId || project.id || "");
+  }
+  return "";
+}
+
+/**
+ * @param {any} created
+ */
+function projectIdFromCreate(created) {
+  return String(
+    created?.projectId ||
+      created?.id ||
+      created?.project?.projectId ||
+      created?.project?.id ||
+      ""
+  );
+}
+
+/**
+ * @param {T3Client} t3
+ * @param {string} cwd
+ */
+async function ensureProject(t3, cwd) {
+  if (projectPromise && projectCwd === cwd) return projectPromise;
+  projectCwd = cwd;
+  projectPromise = (async () => {
+    const listed = await t3.call("t3_project_list", {});
+    const existing = projectIdFromList(listed, cwd);
+    if (existing) return existing;
+    const created = await t3.call("t3_project_create", {
+      title: "yanylevin",
+      workspaceRoot: cwd,
+    });
+    const id = projectIdFromCreate(created);
+    if (!id) throw new Error("t3 project create returned no id");
+    return id;
+  })().catch((err) => {
+    projectPromise = null;
+    throw err;
+  });
+  return projectPromise;
+}
+
+/**
+ * @param {T3Client} t3
+ * @param {string} projectId
+ */
+async function ensureToolsRegistered(t3, projectId) {
+  if (t3.registerTools === false) return;
+  if (toolsRegisteredFor === projectId) return;
+  const started = await startAgentToolsServer();
+  await t3.call("t3_mcp_server_update", {
+    projectId,
+    name: "yanylevin-agent-tools",
+    server: {
+      enabled: true,
+      url: started.url,
+      headers: { Authorization: `Bearer ${agentToolsAuthToken()}` },
+    },
+  });
+  toolsRegisteredFor = projectId;
+}
+
+/**
+ * @param {any} launched
+ */
+function threadIdFromLaunch(launched) {
+  return String(
+    launched?.threadId || launched?.id || launched?.thread?.threadId || launched?.thread?.id || ""
+  );
+}
+
+/**
+ * @param {any} read
+ */
+function threadIsMissing(read) {
+  if (!read || read.missing === true) return true;
+  if (read.thread == null && !read.threadId && !read.id) return true;
+  return false;
+}
+
+/**
+ * @param {any} read
+ */
+function pendingInput(read) {
+  const count = Number(read?.thread?.pendingRequestCount ?? read?.pendingRequestCount ?? 0);
+  return count > 0;
+}
+
+/**
+ * @param {any} read
+ */
+function runIsLive(read) {
+  const runs = read?.recentRuns || read?.runs || [];
+  return runs.some((run) => {
+    const status = String(run?.status || "").toLowerCase();
+    return status === "running" || status === "in_progress";
+  });
+}
+
+/**
+ * @param {string} status
+ */
+function t3Kind(status) {
+  const value = String(status || "").toLowerCase();
+  if (value === "completed" || value === "finished" || value === "success") return "completed";
+  if (value === "cancelled" || value === "canceled" || value === "interrupted") return "cancelled";
+  if (value === "needs_input" || value === "needs-input") return "needs_input";
+  return "failed";
+}
+
+/**
+ * @param {any} waitResult
+ * @param {any[]} items
+ * @param {boolean} cancelled
+ */
+export function resultFromT3(waitResult, items, cancelled) {
+  if (cancelled) {
+    return { status: "error", t3Status: "cancelled", result: "" };
+  }
+  const code = String(
+    waitResult?.error?.code || waitResult?.code || waitResult?.failure?.code || ""
+  ).toLowerCase();
+  let kind = t3Kind(waitResult?.status);
+  if (pendingInput({ thread: { pendingRequestCount: waitResult?.pendingRequestCount } })) {
+    kind = "needs_input";
+  }
+  if (/resource_exhausted|rate_limited|usage_limit/.test(code) || waitResult?.status === 429) {
+    kind = "capacity";
+  } else if (/unauth|invalid_api_key/.test(code) || code === "401") {
+    kind = "auth";
+  }
+  let text = "";
+  if (typeof waitResult?.output === "string") text = waitResult.output;
+  else if (typeof waitResult?.result === "string") text = waitResult.result;
+  for (const item of items || []) {
+    if (item?.type === "assistant_message" && item.text) text = String(item.text);
+  }
+  if (kind === "completed") {
+    return { status: "finished", t3Status: "completed", result: text };
+  }
+  return { status: "error", t3Status: kind, result: text };
+}
+
+/**
+ * @param {any} item
+ */
+function mapActivityItem(item) {
+  if (!item || typeof item !== "object") return null;
+  if (item.type === "assistant_message" && item.text) {
+    return {
+      type: "assistant",
+      message: { content: [{ type: "text", text: String(item.text) }] },
+    };
+  }
+  if (item.type === "command_execution") {
+    const status = String(item.status || "").toLowerCase() === "completed" ? "completed" : "running";
+    return { type: "tool_call", name: "Shell", status };
+  }
+  if (item.type === "dynamic_tool") {
+    const status = String(item.status || "").toLowerCase() === "completed" ? "completed" : "running";
+    return {
+      type: "tool_call",
+      name: String(item.toolName || item.name || "tool"),
+      status,
+    };
+  }
+  return null;
+}
+
+/**
+ * @param {string} threadId
+ * @param {T3Client} t3
+ */
+async function interruptAndWait(threadId, t3) {
+  await t3.call("t3_thread_interrupt", {
+    threadId,
+    stop: true,
+    reason: "worker queue",
+  });
+  for (let i = 0; i < 30; i++) {
+    const read = await t3.call("t3_thread_read", {
+      threadId,
+      view: "activity",
+      limit: 5,
+      runLimit: 1,
+    });
+    if (!runIsLive(read)) return 1;
+    const waited = await t3.call("t3_thread_wait", { threadId, timeoutMs: 1000 });
+    if (!waited?.timedOut && !runIsLive({ recentRuns: [waited] })) return 1;
+  }
+  throw new Error(`thread ${threadId} still running after interrupt`);
+}
+
+/**
+ * @param {string} threadId
+ * @param {T3Client} t3
+ */
+async function unarchive(threadId, t3) {
+  try {
+    await t3.call("t3_thread_organize", { threadId, action: "unarchive" });
+  } catch {
+    /* already active */
+  }
+}
+
+/**
+ * @param {string} threadId
+ * @param {T3Client} t3
+ */
+async function archive(threadId, t3) {
+  try {
+    await t3.call("t3_thread_organize", { threadId, action: "archive" });
+  } catch (err) {
+    console.warn(
+      "[t3] archive",
+      err instanceof Error ? err.message : err
+    );
+  }
+}
+
+/**
+ * @param {{
+ *   threadId: string,
+ *   client: T3Client,
+ *   model: { id: string, params?: { id: string, value: string }[] },
+ *   cwd: string,
+ * }} opts
+ */
+function createHandle(opts) {
+  const { threadId, client: t3, cwd } = opts;
+  const handle = {
+    agentId: threadId,
+    runtime: "t3",
+    cwd,
+    /**
+     * @param {unknown} payload
+     * @param {{
+     *   model?: { id: string, params?: { id: string, value: string }[] },
+     *   role?: string,
+     *   local?: { customTools?: Record<string, object>, allowCua?: boolean },
+     * }} [sendOpts]
+     */
+    async send(payload, sendOpts = {}) {
+      const read = await t3.call("t3_thread_read", {
+        threadId,
+        view: "activity",
+        limit: 20,
+        runLimit: 3,
+      });
+      if (threadIsMissing(read)) {
+        throw new Error(`resume failed for ${threadId}`);
+      }
+      if (pendingInput(read)) throw new ThreadNeedsInputError(threadId);
+      if (runIsLive(read)) await interruptAndWait(threadId, t3);
+      await unarchive(threadId, t3);
+      if (sendOpts.model?.id) {
+        try {
+          await t3.call("t3_thread_configure", {
+            threadId,
+            modelSelection: t3ModelSelection(sendOpts.model),
+          });
+        } catch (err) {
+          console.warn("[t3] configure", err instanceof Error ? err.message : err);
+        }
+      }
+
+      const tools = sendOpts.local?.customTools;
+      const allowCua = sendOpts.local?.allowCua === true;
+      const hasTools = tools && Object.keys(tools).length > 0;
+      const ticket = hasTools || allowCua ? openToolTurn({ tools, allowCua }) : "";
+      let text = typeof payload === "string" ? payload : String(payload?.text || "");
+      if (ticket) {
+        const names = toolNamesForTicket(ticket);
+        text = [
+          `Custom tool ticket ${ticket}.`,
+          `Pass ticket on every custom tool call. This turn may call: ${names.join(", ") || "none"}.`,
+          "Ask in the normal chat bubble. Do not raise a T3 question.",
+          "",
+          text,
+        ].join("\n");
+      }
+      if (payload && typeof payload === "object" && Array.isArray(payload.images) && payload.images.length) {
+        text += `\n\n${payload.images.length} image attachment(s) are on disk at the paths above.`;
+      }
+
+      const role = String(sendOpts.role || "");
+      await t3.call("t3_thread_send", {
+        threadId,
+        message: text,
+        mode: "auto",
+        clientRequestId: randomUUID(),
+      });
+
+      return createRun({ threadId, client: t3, role, ticket });
+    },
+    async close() {
+      await archive(threadId, t3);
+    },
+    async [Symbol.asyncDispose]() {
+      await handle.close();
+    },
+  };
+  return handle;
+}
+
+/**
+ * @param {{ threadId: string, client: T3Client, role: string, ticket: string }} opts
+ */
+function createRun(opts) {
+  const { threadId, client: t3, role, ticket } = opts;
+  /** @type {any[]} */
+  const queue = [];
+  let notify = () => {};
+  let closed = false;
+  let cancelled = false;
+  /** @type {any} */
+  let finalWait = null;
+  /** @type {any[]} */
+  let lastItems = [];
+  const seen = new Set();
+
+  const pump = (async () => {
+    try {
+      while (!closed) {
+        const read = await t3.call("t3_thread_read", {
+          threadId,
+          view: "activity",
+          limit: 50,
+          runLimit: 1,
+        });
+        lastItems = read?.items || lastItems;
+        for (const item of lastItems) {
+          const id = String(item?.id || "");
+          if (id && seen.has(id)) continue;
+          if (id) seen.add(id);
+          const event = mapActivityItem(item);
+          if (!event) continue;
+          queue.push(event);
+          notify();
+          if (
+            role === "orchestrator" &&
+            event.type === "tool_call" &&
+            event.status === "running" &&
+            !orchestratorToolAllowed(event.name)
+          ) {
+            cancelled = true;
+            await interruptAndWait(threadId, t3);
+            closed = true;
+            notify();
+            return;
+          }
+        }
+        const waited = await t3.call("t3_thread_wait", { threadId, timeoutMs: 2000 });
+        if (turnFinished(waited)) {
+          finalWait = waited;
+          if (pendingInput(waited) || String(waited.status || "") === "needs_input") {
+            finalWait = { ...waited, status: "needs_input" };
+          }
+          closed = true;
+          notify();
+          return;
+        }
+        if (!waited?.timedOut) await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+    } catch (err) {
+      finalWait = {
+        status: "failed",
+        error: { code: err?.t3Status === "auth" ? "unauthenticated" : "" },
+        message: err instanceof Error ? err.message : String(err),
+      };
+      closed = true;
+      notify();
+    }
+  })();
+
+  return {
+    id: threadId,
+    async *stream() {
+      while (true) {
+        while (queue.length) yield queue.shift();
+        if (closed) return;
+        await new Promise((resolve) => {
+          notify = resolve;
+        });
+      }
+    },
+    async wait() {
+      await pump;
+      if (ticket) closeToolTurn(ticket);
+      const result = resultFromT3(finalWait, lastItems, cancelled);
+      await archive(threadId, t3);
+      return result;
+    },
+    async cancel() {
+      cancelled = true;
+      closed = true;
+      notify();
+      await interruptAndWait(threadId, t3).catch(() => {});
+      if (ticket) closeToolTurn(ticket);
+      await archive(threadId, t3);
+    },
+  };
+}
+
+/**
+ * @param {{
+ *   model: { id: string, params?: { id: string, value: string }[] },
+ *   cwd: string,
+ *   role?: string,
+ * }} opts
+ */
+export async function createT3LocalAgent({ model, cwd }) {
+  const t3 = client();
+  const projectId = await ensureProject(t3, cwd);
+  await ensureToolsRegistered(t3, projectId);
+  const launched = await t3.call("t3_thread_launch", {
+    projectId,
+    title: "Personal Agent",
+    modelSelection: t3ModelSelection(model),
+    runtimeMode: "full-access",
+    workspaceStrategy: { type: "root" },
+    clientRequestId: randomUUID(),
+  });
+  const threadId = threadIdFromLaunch(launched);
+  if (!threadId) throw new Error("t3 launch returned no thread id");
+  return createHandle({ threadId, client: t3, model, cwd });
+}
+
+/**
+ * @param {{
+ *   agentId: string,
+ *   model: { id: string, params?: { id: string, value: string }[] },
+ *   cwd: string,
+ * }} opts
+ */
+export async function resumeT3LocalAgent({ agentId, model, cwd }) {
+  const id = String(agentId || "").trim();
+  if (!id) throw new Error("agentId is required");
+  const t3 = client();
+  let read;
+  try {
+    read = await t3.call("t3_thread_read", {
+      threadId: id,
+      view: "messages",
+      limit: 1,
+      runLimit: 1,
+    });
+  } catch (err) {
+    const error = new Error(`resume failed for ${id}`);
+    error.cause = err;
+    throw error;
+  }
+  if (threadIsMissing(read)) {
+    throw new Error(`resume failed for ${id}`);
+  }
+  const projectId = await ensureProject(t3, cwd);
+  await ensureToolsRegistered(t3, projectId);
+  return createHandle({ threadId: id, client: t3, model, cwd });
+}
+
+/**
+ * One-shot prompt. No custom tools. Archive when the turn ends.
+ * @param {string} prompt
+ * @param {{ model: { id: string, params?: { id: string, value: string }[] }, cwd?: string }} opts
+ */
+export async function t3OneShotPrompt(prompt, opts) {
+  const t3 = client();
+  const cwd = opts.cwd || process.cwd();
+  const projectId = await ensureProject(t3, cwd);
+  const launched = await t3.call("t3_thread_launch", {
+    projectId,
+    title: "Scheduled agent",
+    message: String(prompt || ""),
+    modelSelection: t3ModelSelection(opts.model),
+    runtimeMode: "full-access",
+    workspaceStrategy: { type: "root" },
+    clientRequestId: randomUUID(),
+  });
+  const threadId = threadIdFromLaunch(launched);
+  if (!threadId) throw new Error("t3 launch returned no thread id");
+  /** @type {any[]} */
+  let items = [];
+  /** @type {any} */
+  let waited = null;
+  for (let i = 0; i < 2000; i++) {
+    const read = await t3.call("t3_thread_read", {
+      threadId,
+      view: "activity",
+      limit: 30,
+      runLimit: 1,
+    });
+    items = read?.items || items;
+    if (pendingInput(read)) {
+      waited = { status: "needs_input" };
+      break;
+    }
+    waited = await t3.call("t3_thread_wait", { threadId, timeoutMs: 20000 });
+    if (!turnFinished(waited)) continue;
+    if (pendingInput(waited)) waited = { ...waited, status: "needs_input" };
+    break;
+  }
+  const result = resultFromT3(waited, items, false);
+  await archive(threadId, t3);
+  return result;
+}
+
+/**
+ * @param {string} threadId
+ */
+/**
+ * In-memory T3 server for tests. No port 4773.
+ * @param {{ cwd?: string, seesToolCalls?: boolean }} [opts]
+ */
+export function createMemoryT3Client(opts = {}) {
+  const cwd = opts.cwd || "/tmp";
+  /** @type {Map<string, any>} */
+  const threads = new Map();
+  /** @type {{ name: string, args: Record<string, unknown> }[]} */
+  const calls = [];
+  let n = 0;
+  return {
+    seesToolCalls: opts.seesToolCalls !== false,
+    registerTools: false,
+    threads,
+    calls,
+    /**
+     * @param {string} name
+     * @param {Record<string, unknown>} args
+     */
+    async call(name, args) {
+      calls.push({ name, args });
+      if (name === "t3_project_list") {
+        return { projects: [{ projectId: "proj", workspaceRoot: cwd }] };
+      }
+      if (name === "t3_project_create") return { projectId: "proj" };
+      if (name === "t3_mcp_server_update") return { ok: true };
+      if (name === "t3_thread_configure") return { ok: true };
+      if (name === "t3_thread_launch") {
+        const id = `thread-${++n}`;
+        threads.set(id, {
+          pending: 0,
+          running: false,
+          items: [],
+          status: "completed",
+          result: "hello",
+        });
+        return { threadId: id };
+      }
+      if (name === "t3_thread_read") {
+        const thread = threads.get(String(args.threadId || ""));
+        if (!thread) return { missing: true };
+        return {
+          thread: { id: args.threadId, pendingRequestCount: thread.pending },
+          recentRuns: thread.running ? [{ status: "running", runId: "run-1" }] : [],
+          items: thread.items,
+        };
+      }
+      if (name === "t3_thread_send") {
+        const thread = threads.get(String(args.threadId || ""));
+        if (thread) thread.lastMessage = args.message;
+        return { ok: true };
+      }
+      if (name === "t3_thread_wait") {
+        const thread = threads.get(String(args.threadId || ""));
+        if (!thread || thread.running) return { timedOut: true, status: "running" };
+        return {
+          timedOut: false,
+          status: thread.status,
+          output: thread.result,
+        };
+      }
+      if (name === "t3_thread_interrupt") {
+        const thread = threads.get(String(args.threadId || ""));
+        if (thread) thread.running = false;
+        return { ok: true };
+      }
+      if (name === "t3_thread_organize") return { ok: true };
+      throw new Error(`unexpected t3 call ${name}`);
+    },
+  };
+}
+
+export async function interruptT3Thread(threadId) {
+  const id = String(threadId || "").trim();
+  if (!id) return 0;
+  try {
+    return await interruptAndWait(id, client());
+  } catch (err) {
+    console.warn("[t3] interrupt", err instanceof Error ? err.message : err);
+    return 0;
+  }
+}
