@@ -1072,6 +1072,149 @@ export function shouldAppendEndOfTurn(messages, content, widgets) {
   return true;
 }
 
+/** Near-duplicate website bubbles of one reply, a few seconds apart. */
+const WEBSITE_NEAR_DUP_MS = 8000;
+const WEBSITE_PREFIX_MIN = 80;
+
+function websiteNorm(text) {
+  return String(text || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function websiteTrigramDice(a, b) {
+  const grams = (value) => {
+    const t = ` ${websiteNorm(value)} `;
+    /** @type {string[]} */
+    const out = [];
+    for (let i = 0; i < t.length - 2; i += 1) out.push(t.slice(i, i + 3));
+    return out;
+  };
+  const left = grams(a);
+  const right = grams(b);
+  if (!left.length || !right.length) return 0;
+  /** @type {Map<string, number>} */
+  const counts = new Map();
+  for (const gram of left) counts.set(gram, (counts.get(gram) || 0) + 1);
+  let shared = 0;
+  for (const gram of right) {
+    const n = counts.get(gram) || 0;
+    if (!n) continue;
+    shared += 1;
+    counts.set(gram, n - 1);
+  }
+  return (2 * shared) / (left.length + right.length);
+}
+
+/**
+ * One website reply written twice with different wording, or a short
+ * prefix of a longer copy. This is not a cap on how many replies land.
+ * @param {string} a
+ * @param {string} b
+ */
+export function sameWebsiteReply(a, b) {
+  const left = String(a || "").trim();
+  const right = String(b || "").trim();
+  if (!left || !right) return false;
+  if (left === right) return true;
+  const short = left.length <= right.length ? left : right;
+  const long = left.length <= right.length ? right : left;
+  if (short.length >= WEBSITE_PREFIX_MIN && long.startsWith(short)) return true;
+  if (short.length / long.length < 0.7) return false;
+  return websiteTrigramDice(left, right) >= 0.55;
+}
+
+/**
+ * Status, channel recap, and skipped-send notes are not website bubbles.
+ * @param {string} text
+ */
+export function isChannelWebsiteNarration(text) {
+  const t = String(text || "").trim();
+  if (!t) return false;
+  if (/^sent on (instagram|tiktok|imessage|teams)\b/i.test(t)) return true;
+  if (t.length <= 400 && /skipped a second send/i.test(t)) return true;
+  if (t.length <= 400 && /\bno second send\b/i.test(t)) return true;
+  if (
+    t.length <= 180 &&
+    !t.includes("\n") &&
+    /^(checking|pulling|looking|reading|gathering|on it|got it|sending|starting)\b/i.test(t)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * @param {Session|null|undefined} session
+ */
+function sessionHasChannel(session) {
+  return Boolean(
+    session?.imessageOrigin ||
+      session?.teamsOrigin ||
+      session?.tiktokOrigin ||
+      session?.instagramOrigin
+  );
+}
+
+function websiteBubbleTimesClose(existingAt, incomingAt) {
+  const left = Date.parse(existingAt || "");
+  const right = Date.parse(incomingAt || "") || Date.now();
+  if (!Number.isFinite(left)) return true;
+  return Math.abs(left - right) <= WEBSITE_NEAR_DUP_MS;
+}
+
+/**
+ * Store one website bubble for this reply.
+ * Exact text already in the chat is skipped.
+ * A near-duplicate of the latest assistant bubble in this turn, a few
+ * seconds apart, replaces that bubble. A shorter prefix does not replace
+ * a longer copy. Latest wording wins when neither is a prefix.
+ * Channel status, recap, and skipped-send notes are not stored.
+ * Channel sends do not go through here.
+ * @param {ChatMessage[]} messages
+ * @param {string} content
+ * @param {{ widgets?: object[], at?: string, endOfTurn?: boolean, channel?: boolean }} [opts]
+ * @returns {"skip"|"append"|"replace"}
+ */
+export function placeWebsiteAssistantBubble(messages, content, opts = {}) {
+  const list = Array.isArray(messages) ? messages : [];
+  const text = stripAgentSentFooter(content || "").trim();
+  const widgets = Array.isArray(opts.widgets) ? opts.widgets : [];
+  if (!text && !widgets.length) return "skip";
+  if (opts.channel && isChannelWebsiteNarration(text)) return "skip";
+  if (!shouldAppendEndOfTurn(list, text, widgets)) return "skip";
+  const at = opts.at ? String(opts.at) : "";
+  const start = turnAssistantStart(list);
+  for (let i = list.length - 1; i >= start; i -= 1) {
+    const row = list[i];
+    if (!row || row.role !== "assistant") continue;
+    if (!websiteBubbleTimesClose(row.at, at)) break;
+    const have = stripAgentSentFooter(row.content || "").trim();
+    if (!have || !sameWebsiteReply(have, text)) break;
+    if (have === text && JSON.stringify(row.widgets || []) !== JSON.stringify(widgets)) {
+      break;
+    }
+    if (have.length > text.length && have.startsWith(text) && text.length >= WEBSITE_PREFIX_MIN) {
+      if (opts.endOfTurn) row.endOfTurn = true;
+      return "skip";
+    }
+    row.content = text;
+    if (widgets.length) row.widgets = widgets;
+    else delete row.widgets;
+    if (at) row.at = at;
+    if (opts.endOfTurn) row.endOfTurn = true;
+    return "replace";
+  }
+  list.push(
+    stampMessage("assistant", text, widgets, {
+      at: at || undefined,
+      endOfTurn: opts.endOfTurn,
+    })
+  );
+  return "append";
+}
+
 /**
  * Projection sends that are not already in the transcript.
  * A line already stored, including one from an earlier turn, stays out.
@@ -1123,13 +1266,12 @@ function syncProjectedTail(session) {
   let last = "";
   for (let i = 0; i < tail.length; i++) {
     const row = tail[i];
-    if (!shouldAppendEndOfTurn(session.messages, row.text)) continue;
-    session.messages.push(
-      stampMessage("assistant", row.text, undefined, {
-        at: row.at,
-        endOfTurn: i === tail.length - 1,
-      })
-    );
+    const placed = placeWebsiteAssistantBubble(session.messages, row.text, {
+      at: row.at,
+      endOfTurn: i === tail.length - 1,
+      channel: sessionHasChannel(session),
+    });
+    if (placed === "skip") continue;
     last = row.text;
   }
   orderAssistantRunsBySendTime(session.messages);
@@ -1156,7 +1298,13 @@ function noteStreamedAssistant(session, sid, text, at) {
   if (!content && !(parsed.widgets || []).length) return;
   if (!Array.isArray(session.messages)) session.messages = [];
   const sent = Date.parse(at || "");
-  if (!shouldAppendEndOfTurn(session.messages, content, parsed.widgets)) {
+  const atIso = Number.isFinite(sent) ? new Date(sent).toISOString() : undefined;
+  const placed = placeWebsiteAssistantBubble(session.messages, content, {
+    widgets: parsed.widgets,
+    at: atIso,
+    channel: sessionHasChannel(session),
+  });
+  if (placed === "skip") {
     if (!Number.isFinite(sent)) return;
     const start = turnAssistantStart(session.messages);
     for (let i = session.messages.length - 1; i >= start; i -= 1) {
@@ -1177,11 +1325,6 @@ function noteStreamedAssistant(session, sid, text, at) {
     }
     return;
   }
-  session.messages.push(
-    stampMessage("assistant", content, parsed.widgets, {
-      at: Number.isFinite(sent) ? new Date(sent).toISOString() : undefined,
-    })
-  );
   orderAssistantRunsBySendTime(session.messages);
   persistSessionHistory(sid, session);
   notifyHomeClients(session.email, "change", {
@@ -3267,7 +3410,7 @@ function sendChatMessageTool(sid, session) {
   return {
     send_chat_message: {
       description:
-        "Send a user-visible chat bubble on the website and in the app immediately, without ending the turn. This does not reach Teams, iMessage, TikTok, or Instagram. Before a long job (a new page, a study guide, a big write), send one short line of what you are about to do, then start the work. Send another only when the website should hear something new. Do not send still working with no news. A Teams, iMessage, TikTok, or Instagram reply is a real send from the personal-agent skill, not this tool. Do not call this for a short answer. On an iMessage, Teams, TikTok, or Instagram turn, the people in that chat get the reply. The website is not a second narration of the same send. On a long job, one short website status before the work is enough. Do not post a recap of what you just sent to that channel. Do not post a follow-up that the message is already there. A new thing the website should hear can still be its own bubble.",
+        "Send a user-visible chat bubble on the website and in the app immediately, without ending the turn. This does not reach Teams, iMessage, TikTok, or Instagram. Before a long job (a new page, a study guide, a big write), send one short line of what you are about to do, then start the work. Send another only when the website should hear something new. Do not send still working with no news. A Teams, iMessage, TikTok, or Instagram reply is a real send from the personal-agent skill, not this tool. Do not call this for a short answer. On an iMessage, Teams, TikTok, or Instagram turn, the people in that chat get the reply. The website is not a second narration of the same send. Do not put a mid-run status, a recap of what you sent, or a note that a second send was skipped on the website. A new thing the website should hear can still be its own bubble.",
       inputSchema: {
         type: "object",
         properties: {
@@ -3289,9 +3432,17 @@ function sendChatMessageTool(sid, session) {
           parsed.content || (parsed.widgets.length ? "" : raw);
         if (!content && !parsed.widgets.length) return "ignored empty";
         if (!Array.isArray(session.messages)) session.messages = [];
-        // The model chose this bubble. Do not drop it because an earlier
-        // call already ran. Stored-text dedupe lives on the activity feed.
-        session.messages.push(stampMessage("assistant", content, parsed.widgets));
+        const placed = placeWebsiteAssistantBubble(session.messages, content, {
+          widgets: parsed.widgets,
+          channel: sessionHasChannel(session),
+        });
+        if (placed === "skip") {
+          if (session.channelProgress && content) {
+            const sent = await deliverChannelProgress(session, content);
+            return channelSendToolResult(sent);
+          }
+          return "delivered";
+        }
         persistSessionHistory(sid, session);
         notifyHomeClients(session.email, "change", {
           source: "agent",
@@ -3988,9 +4139,12 @@ async function remindChannelSend(session, sid, content, opts, model, channel) {
   if (session.interrupting) return content;
   const parsed = parseAgentReply(next);
   const resumed = stripAgentSentFooter(parsed.content || "").trim();
-  if (resumed && shouldAppendEndOfTurn(session.messages, resumed, parsed.widgets)) {
-    session.messages.push(stampMessage("assistant", resumed, parsed.widgets));
-    await persistSessionHistory(sid, session);
+  if (resumed) {
+    const placed = placeWebsiteAssistantBubble(session.messages, resumed, {
+      widgets: parsed.widgets,
+      channel: sessionHasChannel(session),
+    });
+    if (placed !== "skip") await persistSessionHistory(sid, session);
   }
   return resumed || content;
 }
@@ -4051,9 +4205,10 @@ async function settleOutboundSend(session, sid, content, opts, model) {
     const resumed = stripAgentSentFooter(parsed.content || "").trim();
     if (!resumed) continue;
     content = resumed;
-    if (shouldAppendEndOfTurn(session.messages, content, parsed.widgets)) {
-      session.messages.push(stampMessage("assistant", content, parsed.widgets));
-    }
+    placeWebsiteAssistantBubble(session.messages, content, {
+      widgets: parsed.widgets,
+      channel: sessionHasChannel(session),
+    });
     await persistSessionHistory(sid, session);
   }
   return content;
@@ -4699,7 +4854,7 @@ export function systemPrompt(email, opts = {}) {
     AGENT_MAIL_RULE,
     "Math on the website and in the iOS app is a display block, with a blank line before and after. Put $$ on its own line, then LaTeX, then $$ on its own line. Stack equations one per line in that block. Use \\(x\\) or $x^2$ only for a symbol inside a sentence. Never backticks for math. iMessage and Teams cannot render KaTeX, so those replies stay plain words.",
     "Send to a person with no channel named: iMessage, then Teams, then email. Named channel wins. In a Teams chat, tell Name stays in that chat unless they say iMessage. iMessage cannot attach a file. Messages accepts the send and the file never arrives. A file for iMessage or Teams goes out as a yanylevin.com link. Put it in the repo, use a non-guessable folder when it should not be easy to find, commit, push, npm run deploy:web, confirm the URL is 200, then send the link. Email the file with Mail.app only when they asked for email. A request to send the file is the link. Attach it in Messages or Teams with cua_click only when they specifically ask for the file to go through that app. A message with images has no pixels. Open that chat in the Teams app with cua_snapshot and look. School Outlook still cannot send.",
-    "Long work: send_chat_message first with a short status. Send more mid-run when new info, a change, or a useful update appears. Then a final Done. Quick answers: one reply only (that is the end of turn). On an iMessage or Teams @agent or @agentg first turn, that first status is also posted to the chat before you start the work.",
+    "Long work: send_chat_message first with a short status. Send more mid-run when new info, a change, or a useful update appears. Then a final Done. Quick answers: one reply only (that is the end of turn). On an iMessage or Teams @agent or @agentg first turn, that first status is also posted to the chat before you start the work. On an iMessage, Teams, TikTok, or Instagram turn, do not put that status, a recap of the send, or a note that a second send was skipped on the website.",
     "To show one home page on web/iOS, call open_home_page (home-dashboard skill). The jump happens once when this turn ends, not when you call the tool. Last call in the turn wins. Skip if already on that page. Not on Cursor Desktop.",
     "A one-field edit on an existing home object, and nothing else in this thread, call hide_chat_soon yourself at the end. Due date, due time, rename, check off, tag, or hide it from the home list. Skip it for a new object, a page, a file, research, mail, a multi-step job, a thread that already has a real back-and-forth, a future agent scheduled this turn, or an iMessage or Teams thread. Do not mention the hide. Pass sessionId only when asked to hide a different thread in 10 minutes.",
     ...(isWrite
@@ -6689,15 +6844,14 @@ async function executeAgentTurn(sid, session, opts) {
     const routeLine = String(session.voiceRouteReply || "").trim();
     const historyContent = routeLine || content;
     const historyWidgets = routeLine ? undefined : parsed.widgets;
-    if (shouldAppendEndOfTurn(session.messages, historyContent, historyWidgets)) {
-      session.messages.push(
-        stampMessage("assistant", historyContent, historyWidgets, {
-          endOfTurn: true,
-        })
-      );
-    } else if (routeLine) {
+    const placed = placeWebsiteAssistantBubble(session.messages, historyContent, {
+      widgets: historyWidgets,
+      endOfTurn: true,
+      channel: sessionHasChannel(session),
+    });
+    if (placed === "skip" && routeLine) {
       applyVoiceOrchestratorHistoryReply(session);
-    } else {
+    } else if (placed === "skip") {
       const last = session.messages[session.messages.length - 1];
       if (last && last.role === "assistant") last.endOfTurn = true;
     }
