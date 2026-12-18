@@ -41,7 +41,7 @@ export function callingThreadKeys(origin) {
   /** @type {string[]} */
   const keys = [];
   const seen = new Set();
-  for (const field of ["chatId", "to", "chat", "chatGuid", "handle", "key", "chatJid"]) {
+  for (const field of ["chatId", "to", "chat", "chatGuid", "handle", "key"]) {
     const text = keyText(src[field]);
     if (!text || seen.has(text)) continue;
     seen.add(text);

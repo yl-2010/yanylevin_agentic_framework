@@ -11,7 +11,7 @@ disable-model-invocation: true
 
 A future agent is a full Personal Agent or JYPE agent that runs once, later. Same model as a normal Grok 4.7 high turn (Fast off). Same tools, same prompt, same history. It is not a note to yourself and it is not a nightly job.
 
-A shown thread shows up in chat history as soon as you schedule it. The title starts with `Scheduled:`. It uses the same hide rule as the chat that scheduled it. A thread from the app, the website, or JYPE stays in the list. A thread scheduled from an iMessage, Teams, or WhatsApp @agent drops off on that same timer, 10 minutes after it sits idle. A later message from the web or iOS app keeps it listed. If that scheduled agent schedules another one, the next thread follows the same rule. Do not mention this hide.
+A shown thread shows up in chat history as soon as you schedule it. The title starts with `Scheduled:`. It uses the same hide rule as the chat that scheduled it. A thread from the app, the website, or JYPE stays in the list. A thread scheduled from an iMessage or Teams @agent drops off on that same timer, 10 minutes after it sits idle. A later message from the web or iOS app keeps it listed. If that scheduled agent schedules another one, the next thread follows the same rule. Do not mention this hide.
 
 `history` is `shown` or `hidden` in the web and app chat list. Leave it out. That is shown. Pass `hidden` when the user says they do not want this thread in the chat list. Do not mention the list unless they asked. A hidden thread is still written. It does not appear in the list. If you are a hidden scheduled agent and you schedule another one, pass `hidden` again. The server also copies that onto a repeat, so the next run stays off the list. The tool's return field `history` is still `jype` or `personal`. That names the inbox, not whether the thread is listed.
 
@@ -86,7 +86,7 @@ You do not write that bubble. The server does. Your `prompt` is the second parag
 
 The future agent replies in the chat that scheduled it. A private Teams DM replies in that DM. The JYPE group replies in the group only when the mention was in the group. Intermediate `send_chat_message` lines post there too. Same for iMessage. A web or iOS schedule stays in the app unless the task says to send somewhere.
 
-A repeating check can stay silent. Say that in the prompt: reply only when something changed, and when nothing changed reply with exactly `(no update)`. `(no response)` is the same signal. The server does not post either line to Teams, iMessage, or WhatsApp, and it does not post a reply that ends with that line, or a `send_chat_message` that is only that line. A reminder or any task that asks for a message still posts the final reply. Alex's polls that already say `(no update)` use this on the next wake. Do not rewrite those records.
+A repeating check can stay silent. Say that in the prompt: reply only when something changed, and when nothing changed reply with exactly `(no update)`. `(no response)` is the same signal. The server does not post either line to Teams or iMessage, and it does not post a reply that ends with that line, or a `send_chat_message` that is only that line. A reminder or any task that asks for a message still posts the final reply. Alex's polls that already say `(no update)` use this on the next wake. Do not rewrite those records.
 
 It can schedule another future agent if the task needs a later step.
 

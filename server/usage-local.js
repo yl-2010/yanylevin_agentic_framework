@@ -82,7 +82,6 @@ export function classifyLocalPrompt(text, repo, fallbackPerson = "Yan") {
   if (kind === "personal-agent") {
     if (/\bon Teams:/i.test(raw)) kind = "teams-agent";
     else if (/\bon iMessage:/i.test(raw)) kind = "imessage-agent";
-    else if (/\bon WhatsApp:/i.test(raw)) kind = "whatsapp-agent";
   }
   // A repeating poll runs as Yan's signed-in email. The caller is the
   // "Called by" line, or "Alex asked in a private ..." on the scheduled block.
@@ -93,7 +92,6 @@ export function classifyLocalPrompt(text, repo, fallbackPerson = "Yan") {
     (kind === "personal-agent" ||
       kind === "teams-agent" ||
       kind === "imessage-agent" ||
-      kind === "whatsapp-agent" ||
       kind === "cursor-desktop")
   ) {
     kind = "future-agent";

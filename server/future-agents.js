@@ -26,7 +26,6 @@ import {
 } from "./home-chat-history.js";
 import { canonicalizeEmail, isJypeAccessEmail } from "./identity.js";
 import { LOCAL_SOCK } from "./local-ipc.js";
-import { WHATSAPP_AGENT_ENABLED } from "./whatsapp-mention.js";
 import { normalizeJypeWorkspace } from "./jype.js";
 import { zonedLocalToUtc } from "./local-clock.js";
 import { FUTURE_AGENTS_DIR } from "./onedrive-projects.js";
@@ -61,7 +60,7 @@ export function isQuietScheduledReply(text) {
 }
 
 const QUIET_CHECK_LINE =
-  "If the task says to stay quiet unless something changed, the whole reply is exactly (no update) or (no response) and nothing else. Do not call send_chat_message. The server does not post those lines to Teams, iMessage, or WhatsApp, and it does not post a reply that ends with one of them. That is the exception to the rule that everything you write is posted. A task that asks you to send a message still posts your final reply.";
+  "If the task says to stay quiet unless something changed, the whole reply is exactly (no update) or (no response) and nothing else. Do not call send_chat_message. The server does not post those lines to Teams or iMessage, and it does not post a reply that ends with one of them. That is the exception to the rule that everything you write is posted. A task that asks you to send a message still posts your final reply.";
 
 function httpError(message, status) {
   const err = new Error(message);
@@ -257,16 +256,6 @@ export function formatScheduledSystemBlock(record, opts = {}) {
         ? `This run answers in Teams chat ${origin.chatId}. Send a real update there yourself. Read the personal-agent skill, Teams @agent. A reply that is only (no update) or (no response), or that ends with that line, stays off Teams. Do not send on a quiet check.`
         : `The scheduled run was tied to Teams chat ${origin.chatId}. A later message typed in the app stays in the app unless this message asks you to post there.`
     );
-  } else if (kind === "whatsapp" && (origin.to || origin.chatJid || origin.chatId)) {
-    const target = origin.chat || origin.to || origin.chatJid || origin.chatId;
-    lines.push(
-      "",
-      WHATSAPP_AGENT_ENABLED
-        ? kickoff
-          ? `This run answers in the WhatsApp chat ${target}. The server posts your final reply there, except a reply that is only (no update) or (no response), or that ends with that line. send_chat_message posts there too while you work. Do not call it on a quiet check. Do not send that same final text yourself.`
-          : `The scheduled run was tied to WhatsApp chat ${target}. A later message typed in the app stays in the app unless this message asks you to send there.`
-        : "This run stays in the app and website chat. Do not send it out."
-    );
   } else if (kind === "imessage" && (origin.to || origin.chatGuid)) {
     const target = origin.chatGuid || origin.to;
     lines.push(
@@ -421,19 +410,6 @@ function cleanOrigin(raw) {
       text: String(origin.text || "").trim().slice(0, 500),
     };
   }
-  if (kind === "whatsapp") {
-    const to = String(origin.to || origin.chat || "").trim().slice(0, 200);
-    const chatJid = String(origin.chatJid || origin.chatId || "").trim().slice(0, 200);
-    if (!to && !chatJid) return { kind: "" };
-    return {
-      kind: "whatsapp",
-      to,
-      chat: String(origin.chat || to).trim().slice(0, 200),
-      chatId: chatJid,
-      chatJid,
-      text: String(origin.text || "").trim().slice(0, 500),
-    };
-  }
   if (kind === "imessage") {
     const to = String(origin.to || "").trim().slice(0, 200);
     const chatGuid = String(origin.chatGuid || "").trim().slice(0, 200);
@@ -577,7 +553,6 @@ export function scheduledThreadShouldInheritHide(record, loaded) {
   if (
     kind !== "imessage" &&
     kind !== "teams" &&
-    kind !== "whatsapp" &&
     kind !== "tiktok" &&
     kind !== "instagram"
   ) {

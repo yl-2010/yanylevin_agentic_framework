@@ -204,19 +204,16 @@ async function main() {
       { startTikTokAgentMentionScheduler },
       { startInstagramAgentMentionScheduler },
       { startTeamsAgentMentionScheduler },
-      { startWhatsAppAgentMentionScheduler },
     ] = await Promise.all([
       import("./imessage-agent-mentions.js"),
       import("./tiktok-agent-mentions.js"),
       import("./instagram-agent-mentions.js"),
       import("./teams-agent-mentions.js"),
-      import("./whatsapp-agent-mentions.js"),
     ]);
     startIMessageAgentMentionScheduler();
     startTikTokAgentMentionScheduler();
     startInstagramAgentMentionScheduler();
     startTeamsAgentMentionScheduler();
-    startWhatsAppAgentMentionScheduler();
     agent.startFutureAgentScheduler();
     // A kill mid-turn leaves the user line on disk and the mention already
     // marked seen. The poller will not ask again.

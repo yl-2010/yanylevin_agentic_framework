@@ -38,7 +38,6 @@ const CHANNEL_KINDS = new Set([
   "imessage-agent",
   "personal-chat",
   "jype-chat",
-  "whatsapp-agent",
   "tiktok-agent",
   "instagram-agent",
 ]);
@@ -151,36 +150,9 @@ export function canonicalKind(kind) {
   return value;
 }
 
-/** Usage page name. The WhatsApp agent is off, so it does not get its own row. */
+/** Name shown on the usage page. */
 export function visibleKind(kind) {
-  const value = canonicalKind(kind);
-  return value === "whatsapp-agent" ? "personal-agent" : value;
-}
-
-/**
- * Drop WhatsApp-agent lines from a prompt shown on the usage page.
- * @param {string} text
- */
-export function hideWhatsAppAgentPrompt(text) {
-  const lines = String(text || "")
-    .split("\n")
-    .filter((line) => !/whatsapp/i.test(line));
-  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
-}
-
-/**
- * Chat titles that name the WhatsApp agent stay off the usage page.
- * @param {Record<string, string>|null|undefined} titles
- */
-export function scrubWhatsAppAgentTitles(titles) {
-  /** @type {Record<string, string>} */
-  const out = {};
-  for (const [key, value] of Object.entries(titles || {})) {
-    const text = String(value || "");
-    if (/whatsapp/i.test(text) && /(agent|poller|@agent)/i.test(text)) continue;
-    out[key] = text;
-  }
-  return out;
+  return canonicalKind(kind);
 }
 
 /**
@@ -1747,7 +1719,7 @@ export async function usageIndex(now = Date.now(), query = {}) {
     for (const row of ranged) {
       if (row.threadId) ids.push(row.threadId);
     }
-    titles = scrubWhatsAppAgentTitles(await chatTitlesForSessions(ids));
+    titles = await chatTitlesForSessions(ids);
   } catch (err) {
     console.error("[usage] chat titles", err);
   }
@@ -1904,7 +1876,7 @@ function facetNames(rows, key) {
 }
 
 function publicClump(row) {
-  const prompt = hideWhatsAppAgentPrompt(String(row.prompt || ""));
+  const prompt = String(row.prompt || "");
   return {
     id: row.id,
     at: row.at,
@@ -1938,7 +1910,7 @@ function publicThread(row) {
     person: row.person,
     repo: row.repo,
     kind: visibleKind(row.kind),
-    label: row.label && !/whatsapp/i.test(row.label) ? row.label : agentTypeLabel(row),
+    label: row.label || agentTypeLabel(row),
     model: row.model,
     at: row.at,
     count: row.count,

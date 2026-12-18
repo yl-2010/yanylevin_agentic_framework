@@ -371,7 +371,6 @@ export function withVoiceTitlePrefix(title, kind) {
 const ORCHESTRATOR_PLATFORM_LABEL = {
   teams: "Teams",
   imessage: "iMessage",
-  whatsapp: "WhatsApp",
   tiktok: "TikTok",
   instagram: "Instagram",
 };
@@ -782,7 +781,6 @@ export function sanitizeRelayOrigin(raw) {
   if (
     kind !== "teams" &&
     kind !== "imessage" &&
-    kind !== "whatsapp" &&
     kind !== "tiktok" &&
     kind !== "instagram"
   ) {
@@ -795,7 +793,6 @@ export function sanitizeRelayOrigin(raw) {
     chat: clip(row.chat),
     to: clip(row.to),
     chatGuid: clip(row.chatGuid),
-    chatJid: clip(row.chatJid),
   };
   if (kind === "tiktok" || kind === "instagram") {
     out.key = clip(row.key);
@@ -807,7 +804,6 @@ export function sanitizeRelayOrigin(raw) {
   }
   if (kind === "teams" && !out.chatId && !out.to) return null;
   if (kind === "imessage" && !out.to && !out.chatGuid) return null;
-  if (kind === "whatsapp" && !out.to && !out.chatId && !out.chatJid) return null;
   if (
     (kind === "tiktok" || kind === "instagram") &&
     !out.chatId &&

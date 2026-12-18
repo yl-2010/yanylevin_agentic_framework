@@ -10,7 +10,7 @@ disable-model-invocation: true
 
 A password from this vault is for typing into a login form on this Mac. That is the only use.
 
-Never put a password, the Mac login password, or a one-time code in the reply, in `send_chat_message`, or in Teams, iMessage, email, WhatsApp, or any other outgoing message. Do not ask Yan before using a password. Do not read a secret with `cat`, `security`, or by printing it. There is no command that prints a site password.
+Never put a password, the Mac login password, or a one-time code in the reply, in `send_chat_message`, or in Teams, iMessage, email, or any other outgoing message. Do not ask Yan before using a password. Do not read a secret with `cat`, `security`, or by printing it. There is no command that prints a site password.
 
 This is Yan only. Alex, JYPE guests, and anyone else do not get this vault.
 

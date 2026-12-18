@@ -1,5 +1,5 @@
 /**
- * Other people calling @agent on iMessage, Teams, WhatsApp, TikTok, and Instagram.
+ * Other people calling @agent on iMessage, Teams, TikTok, and Instagram.
  * Yan fromMe stays on the existing Personal Agent path. This module is
  * contacts, clock-hour limits, and guest model pick.
  */
@@ -18,7 +18,6 @@ import {
   replyTargetForMessage,
 } from "./imessage-mention.js";
 import { sendIMessage } from "./imessage-send.js";
-import { sendWhatsApp } from "./whatsapp-send.js";
 import { isDirectChatId } from "./imessage-read.js";
 import { sendTeamsMessage } from "./school-teams.js";
 import { normalizeTeamsOrigin } from "./teams-mention.js";
@@ -212,15 +211,15 @@ export function isFriendGuest(slug, name = "") {
   return TEAMS_CLASS_OF_2028_ALLOW_GIVEN.has(givenNameOf(name).toLowerCase());
 }
 
-const PLATFORMS = ["imessage", "teams", "whatsapp", "tiktok", "instagram"];
+const PLATFORMS = ["imessage", "teams", "tiktok", "instagram"];
 
 /**
  * @param {unknown} raw
- * @returns {"imessage"|"teams"|"whatsapp"|"tiktok"|"instagram"}
+ * @returns {"imessage"|"teams"|"tiktok"|"instagram"}
  */
 export function guestPlatform(raw) {
   const p = String(raw || "").trim().toLowerCase();
-  if (p === "teams" || p === "whatsapp" || p === "tiktok" || p === "instagram") return p;
+  if (p === "teams" || p === "tiktok" || p === "instagram") return p;
   return "imessage";
 }
 
@@ -324,7 +323,6 @@ export function formatGuestUserBubble(opts) {
 export function platformLabel(platform) {
   const p = guestPlatform(platform);
   if (p === "teams") return "Teams";
-  if (p === "whatsapp") return "WhatsApp";
   if (p === "tiktok") return "TikTok";
   if (p === "instagram") return "Instagram";
   return "iMessage";
@@ -747,7 +745,7 @@ function viewerLabels(raw) {
 
 /**
  * Who will see the outbound reply. dm = 1:1, group = everyone in the thread.
- * @param {'imessage'|'teams'|'whatsapp'|'tiktok'|'instagram'} platform
+ * @param {'imessage'|'teams'|'tiktok'|'instagram'} platform
  * @param {object} message
  */
 export function describeGuestAudience(platform, message) {
@@ -761,13 +759,9 @@ export function describeGuestAudience(platform, message) {
         ? isTeamsOneOnOne(message)
           ? "dm"
           : "group"
-        : platform === "whatsapp"
-          ? message?.direct === true
-            ? "dm"
-            : "group"
-          : isDirectChatId(message?.chatId, message?.handle)
-            ? "dm"
-            : "group";
+        : isDirectChatId(message?.chatId, message?.handle)
+          ? "dm"
+          : "group";
   const viewers =
     platform === "teams"
       ? viewerLabels(message?.members || message?.viewers)
@@ -888,7 +882,7 @@ export function guestRunModels(caller) {
  * Yan fromMe never belongs here; the poller should skip this.
  *
  * @param {{
- *   platform: 'imessage'|'teams'|'whatsapp'|'tiktok'|'instagram',
+ *   platform: 'imessage'|'teams'|'tiktok'|'instagram',
  *   message: object,
  *   now?: Date,
  *   contacts?: object[],
@@ -960,12 +954,6 @@ export async function evaluateGuestMention(opts) {
     if (!inContacts) return { action: "ignore" };
     fromName = String(contact.name || contact.first || "").trim();
     if (handle.includes("@")) email = handle;
-  } else if (platform === "whatsapp") {
-    handle = String(message.handle || message.phone || "").trim();
-    fromName = String(message.from || message.senderName || "").trim();
-    if (!handle && fromName) handle = fromName;
-    if (!handle) return { action: "ignore" };
-    inContacts = true;
   } else {
     email = String(message.fromEmail || "").trim();
     fromName = String(message.from || "").trim();
@@ -980,18 +968,8 @@ export async function evaluateGuestMention(opts) {
       email,
       name: fromName || contact?.name,
     });
-    if (
-      platform === "whatsapp" &&
-      person &&
-      !identifierMatch(person, { handle, email }) &&
-      message.jypeMember !== true &&
-      !jypeEmailForSlug(message.jypeSlug)
-    ) {
-      person = null;
-    }
     slug = person ? personSlug(person) : "";
-    // WhatsApp push names are not identity. A display name there is just a label.
-    if (!slug && platform !== "whatsapp") {
+    if (!slug) {
       slug = knownGuestSlug({
         email,
         name: fromName || contact?.name || "",
@@ -1013,39 +991,10 @@ export async function evaluateGuestMention(opts) {
   const personKey = quotaKeyFor(handle, slug);
   if (!personKey) return { action: "ignore" };
 
-  const phoneMatchesPerson =
-    Boolean(person) &&
-    phonesOf(person).some((p) => phonesMatch(p, handle));
-  const jypeCaller =
-    platform === "whatsapp"
-      ? Boolean(jypeEmailForSlug(message.jypeSlug)) ||
-        message.jypeMember === true ||
-        (Boolean(jypeEmailForSlug(slug)) && phoneMatchesPerson)
-      : isJypeGuestCaller(slug, email, fromName);
+  const jypeCaller = isJypeGuestCaller(slug, email, fromName);
   if (messageIsJypeThread(message) && !jypeCaller) return { action: "ignore" };
 
   const forceGrok = messageForcesGrok(message.text);
-
-  if (platform === "whatsapp" && jypeCaller) {
-    return {
-      action: "start",
-      platform,
-      caller: {
-        displayName,
-        slug,
-        platform,
-        handle,
-        inContacts,
-        audience: describeGuestAudience(platform, message),
-        model: forceGrok
-          ? copyModelSpec(GUEST_GROK_SPEC)
-          : copyModelSpec(GUEST_COMPOSER_SPEC),
-        ...(forceGrok ? { forceGrok: true } : {}),
-        jypeMember: true,
-        ...(messageIsJypeThread(message) ? { workspace: "jype" } : {}),
-      },
-    };
-  }
 
   if (messageIsJypeThread(message)) {
     return {
@@ -1157,12 +1106,11 @@ export async function evaluateGuestMention(opts) {
 /**
  * Programmatic hourly-cap reply. No agent.
  * @param {{
- *   platform: 'imessage'|'teams'|'whatsapp'|'tiktok'|'instagram',
+ *   platform: 'imessage'|'teams'|'tiktok'|'instagram',
  *   message: object,
  *   text: string,
  *   sendIMessage?: typeof sendIMessage,
  *   sendTeamsMessage?: typeof sendTeamsMessage,
- *   sendWhatsApp?: typeof sendWhatsApp,
  *   sendTikTok?: (opts: { chatId: unknown, sourceId: unknown, text: string, group: unknown }) => Promise<{ ok?: boolean, error?: string, skipped?: string }>,
  *   sendInstagram?: (opts: { threadId: unknown, text: string }) => Promise<{ ok?: boolean, error?: string, skipped?: string }>,
  * }} opts
@@ -1193,21 +1141,6 @@ export async function deliverGuestRateLimit(opts) {
         sourceId: message.sourceId,
         text,
         group: message.group,
-      })
-    );
-  }
-  if (guestPlatform(opts.platform) === "whatsapp") {
-    const chat = String(message.chat || message.to || "").trim();
-    const chatJid = String(message.chatJid || message.chatId || "").trim();
-    if (!chat && !chatJid) return { ok: false, skipped: "no-target" };
-    const send = opts.sendWhatsApp || sendWhatsApp;
-    return noteRateLimitSend(
-      send({
-        to: chat || chatJid,
-        chat,
-        chatJid,
-        text: applyAgentSentFooter(text, { platform: "whatsapp", chat }),
-        serverPost: true,
       })
     );
   }
