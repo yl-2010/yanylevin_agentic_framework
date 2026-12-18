@@ -552,6 +552,10 @@ async function loadInbox(session, limit, fetchImpl) {
  * }} [opts]
  */
 export async function recentMessages(opts = {}) {
+  if (!opts.fetch || opts.web) {
+    const { recentWebMessages } = await import("./instagram-web.js");
+    return recentWebMessages(opts);
+  }
   const session = requireInstagramSession(opts.session);
   const limit = opts.limit == null ? PAGE_CAP : Math.max(0, Number(opts.limit) || 0);
   if (!limit) return [];
@@ -576,6 +580,10 @@ export async function recentMessages(opts = {}) {
  * }} opts
  */
 export async function threadMessages(opts = {}) {
+  if (!opts.fetch || opts.web) {
+    const { threadWebMessages } = await import("./instagram-web.js");
+    return threadWebMessages(opts);
+  }
   const session = requireInstagramSession(opts.session);
   const threadId = clean(opts.threadId);
   if (!threadId) throw new Error("threadId is required");

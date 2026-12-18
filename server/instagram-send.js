@@ -45,6 +45,10 @@ export async function sendInstagram(opts = {}) {
     ? textIn
     : applyAgentSentFooter(textIn, { platform: "instagram", chat: threadId });
   if (!text.trim()) throw new Error("text is required");
+  if (!opts.fetch || opts.web) {
+    const { sendInstagramWeb } = await import("./instagram-web.js");
+    return sendInstagramWeb({ ...opts, threadId, text, session });
+  }
   const clientContext = randomUUID();
   const body = new URLSearchParams({
     action: "send_item",

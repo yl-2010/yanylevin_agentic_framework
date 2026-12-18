@@ -4,6 +4,7 @@ import { mkdtemp, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  LOOKBACK_MS,
   loadMentionState,
   pollInstagramAgentMentions,
   saveMentionState,
@@ -312,5 +313,68 @@ describe("instagram-agent-mentions poller", () => {
     assert.equal(attempts, 2);
     const after = await loadMentionState(statePath);
     assert.equal(after.seenIds.includes("id:retry"), true);
+  });
+
+  it("starts a recent unanswered mention the watermark already passed", async () => {
+    const statePath = await tempState();
+    const watermark = "2026-12-17T20:00:00.000Z";
+    await saveMentionState({ lastAt: watermark, seenIds: [] }, statePath);
+    let since = "";
+    /** @type {string[]} */
+    const started = [];
+    const result = await pollInstagramAgentMentions({
+      statePath,
+      now: () => new Date("2026-12-17T20:20:00.000Z"),
+      loadInstagramSession: async () => ({ ok: true }),
+      recentMessages: async (opts) => {
+        since = String(opts.since || "");
+        return [
+          {
+            id: "late",
+            at: "2026-12-17T19:50:00.000Z",
+            text: "@agent still there",
+            fromMe: true,
+            threadId: "th",
+            chatId: "th",
+            group: true,
+          },
+        ];
+      },
+      evaluateGuestMention: async () => {
+        throw new Error("fromMe should not reach the guest gate");
+      },
+      startFromMessage: async (message) => {
+        started.push(message.id);
+      },
+    });
+    assert.equal(result.started, 1);
+    assert.deepEqual(started, ["late"]);
+    assert.ok(Date.parse(since) <= Date.parse(watermark) - LOOKBACK_MS);
+  });
+
+  it("does not replay a mention older than the lookback", async () => {
+    const statePath = await tempState();
+    await saveMentionState({ lastAt: "2026-12-17T20:00:00.000Z", seenIds: [] }, statePath);
+    let started = 0;
+    const result = await pollInstagramAgentMentions({
+      statePath,
+      now: () => new Date("2026-12-17T20:20:00.000Z"),
+      loadInstagramSession: async () => ({ ok: true }),
+      recentMessages: async () => [
+        {
+          id: "old",
+          at: "2026-12-17T17:00:00.000Z",
+          text: "@agent ancient",
+          fromMe: true,
+          threadId: "th",
+          chatId: "th",
+        },
+      ],
+      startFromMessage: async () => {
+        started += 1;
+      },
+    });
+    assert.equal(result.started, 0);
+    assert.equal(started, 0);
   });
 });

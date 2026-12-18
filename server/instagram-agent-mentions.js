@@ -22,6 +22,8 @@ export const POLL_MS = 4_000;
 export const POLL_LIMIT = 40;
 const SEEN_MAX = 400;
 const OVERLAP_MS = 5_000;
+/** Unanswered @agent in this window still starts after a restart watermark. */
+export const LOOKBACK_MS = 2 * 60 * 60 * 1000;
 
 /** @type {ReturnType<typeof setInterval>|null} */
 let timer = null;
@@ -147,8 +149,8 @@ export async function pollInstagramAgentMentions(deps = {}) {
     return { ok: true, skipped: "no-session", started: 0 };
   }
 
-  const sinceMs = Date.parse(state.lastAt) - OVERLAP_MS;
-  const since = new Date(Math.max(0, sinceMs)).toISOString();
+  const oldestMs = Date.parse(state.lastAt) - LOOKBACK_MS;
+  const since = new Date(Math.max(0, oldestMs)).toISOString();
   const recent = deps.recentMessages || defaultRecentMessages;
   let rows = [];
   try {
@@ -166,6 +168,7 @@ export async function pollInstagramAgentMentions(deps = {}) {
   for (const row of Array.isArray(rows) ? rows : []) {
     const at = messageAtIso(row);
     if (at && at <= nowIso && at > newest) newest = at;
+    if (at && Date.parse(at) < oldestMs) continue;
     if (!shouldTriggerInstagramAgent(row)) continue;
     const key = instagramMessageKey(row);
     if (!key || seen.has(key)) continue;
