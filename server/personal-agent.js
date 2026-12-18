@@ -4117,6 +4117,18 @@ async function remindChannelSend(session, sid, content, opts, model, channel) {
       console.error("[personal-agent] imessage thread check", err);
     }
   }
+  if (!sent && channel === "instagram") {
+    try {
+      const { logInstagramIfAlreadyInThread } = await import("./instagram-send.js");
+      sent = await logInstagramIfAlreadyInThread({
+        threadId: instagramThreadId(origin),
+        ids: callingThreadKeys(origin),
+        sinceMs,
+      });
+    } catch (err) {
+      console.error("[personal-agent] instagram thread check", err);
+    }
+  }
   const remind = shouldRemindChannelSend({
     role: session?.role,
     channel,

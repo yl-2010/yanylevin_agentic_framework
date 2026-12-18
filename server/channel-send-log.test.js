@@ -68,5 +68,27 @@ describe("channel send log", () => {
       }),
       false
     );
+    assert.equal(
+      await recordChannelSend({ kind: "instagram", ids: ["th-ada-1"], path }),
+      true
+    );
+    assert.equal(
+      await channelHadSend({
+        kind: "instagram",
+        ids: ["th-ada-1"],
+        sinceMs: since,
+        path,
+      }),
+      true
+    );
+    assert.equal(
+      await channelHadSend({
+        kind: "teams",
+        ids: ["th-ada-1"],
+        sinceMs: since,
+        path,
+      }),
+      false
+    );
   });
 });

@@ -1,5 +1,6 @@
 /**
- * Sends the agent makes with school-teams.js or imessage-send.js.
+ * Sends the agent makes with school-teams.js, imessage-send.js,
+ * instagram-send.js, or tiktok-send.js.
  * The Personal Agent turn reads this to see whether the chat got a message.
  * The CLI is a child process, so the note has to be a file.
  */
@@ -27,10 +28,22 @@ function sendId(value) {
 }
 
 /**
+ * @param {unknown} value
+ * @returns {"imessage"|"teams"|"tiktok"|"instagram"|""}
+ */
+function channelKind(value) {
+  const kind = String(value || "");
+  if (kind === "imessage" || kind === "teams" || kind === "tiktok" || kind === "instagram") {
+    return kind;
+  }
+  return "";
+}
+
+/**
  * @param {{ kind?: string, ids?: unknown[], at?: string, path?: string }} entry
  */
 export async function recordChannelSend(entry = {}) {
-  const kind = entry.kind === "imessage" ? "imessage" : entry.kind === "teams" ? "teams" : "";
+  const kind = channelKind(entry.kind);
   if (!kind) return false;
   /** @type {string[]} */
   const ids = [];
@@ -83,7 +96,7 @@ export function channelSendLogHas(raw, sinceMs, kind, wanted) {
  * @param {{ kind?: string, ids?: unknown[], sinceMs?: number, path?: string }} query
  */
 export async function channelHadSend(query = {}) {
-  const kind = query.kind === "imessage" ? "imessage" : query.kind === "teams" ? "teams" : "";
+  const kind = channelKind(query.kind);
   if (!kind) return false;
   const wanted = new Set();
   for (const raw of Array.isArray(query.ids) ? query.ids : []) {

@@ -89,6 +89,48 @@ describe("instagram web", () => {
     assert.equal(other.handle, "one");
   });
 
+  it("uses the other person in a 1:1 when the inbox row has no sender", () => {
+    const rows = rowsFromWebThread(
+      {
+        id: "dm-1",
+        is_group: false,
+        thread_title: "Ada",
+        users: [{ username: "ada", id: "222" }],
+        slide_messages: {
+          edges: [
+            {
+              node: {
+                message_id: "m-dm",
+                timestamp_ms: "1797580540000",
+                text_body: "@agent hi",
+                igd_snippet: "@agent hi",
+              },
+            },
+            {
+              node: {
+                message_id: "m-me",
+                timestamp_ms: "1797580541000",
+                text_body: "ok",
+                igd_snippet: "You: ok",
+              },
+            },
+          ],
+        },
+      },
+      session,
+      null
+    );
+    const theirs = rows.find((row) => row.id === "m-dm");
+    assert.equal(theirs.fromMe, false);
+    assert.equal(theirs.handle, "ada");
+    assert.equal(theirs.senderId, "222");
+    assert.equal(theirs.group, false);
+    const mine = rows.find((row) => row.id === "m-me");
+    assert.equal(mine.fromMe, true);
+    assert.equal(mine.handle, "");
+    assert.equal(mine.senderId, "111");
+  });
+
   it("posts text through the graphql send and not a seen url", async () => {
     /** @type {string[]} */
     const urls = [];

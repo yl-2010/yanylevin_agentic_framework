@@ -502,13 +502,24 @@ export function rowsFromWebThread(thread, session, sinceMs) {
     const media = parsed.media;
     if (!text && !media) continue;
     const fromMe = ownMessage(message, session, rawText) || ownMessage(message, session, text);
+    // Inbox rows for someone else have no sender object. A 1:1 lists only
+    // that person on the thread, and the snippet is the text with no name.
+    const counterpart = !group && users.length === 1 ? users[0] : null;
+    let handle = fromMe ? "" : otherHandle(message, text);
+    let senderId = fromMe
+      ? String(session.userId)
+      : clean(message?.sender?.user_dict?.id || message?.sender?.igid || message?.sender?.id);
+    if (!fromMe && counterpart) {
+      if (!handle) handle = clean(counterpart.username);
+      if (!senderId) senderId = clean(counterpart.id || counterpart.igid);
+    }
     rows.push({
       id,
       at: new Date(atMs).toISOString(),
       text,
       fromMe,
-      handle: fromMe ? "" : otherHandle(message, text),
-      senderId: fromMe ? String(session.userId) : clean(message?.sender?.user_dict?.id || message?.sender?.igid),
+      handle,
+      senderId,
       chatId: threadId,
       chat,
       group,

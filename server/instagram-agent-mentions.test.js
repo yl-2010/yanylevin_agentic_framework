@@ -106,6 +106,55 @@ describe("instagram-agent-mentions poller", () => {
     assert.equal(saved.seenIds.includes("id:unk"), true);
   });
 
+  it("does not keep an unidentified guest seen, then starts once the sender is known", async () => {
+    const statePath = await tempState();
+    await saveMentionState({ lastAt: WATERMARK, seenIds: [] }, statePath);
+    const hit = {
+      id: "blank",
+      at: "2026-12-17T20:01:05.000Z",
+      text: "@agent hello",
+      fromMe: false,
+      handle: "",
+      senderId: "",
+      chatId: "dm-1",
+      threadId: "th-1",
+      group: false,
+    };
+    let starts = 0;
+    const first = await pollInstagramAgentMentions({
+      statePath,
+      now: NOW,
+      loadInstagramSession: async () => ({ ok: true }),
+      recentMessages: async () => [hit],
+      evaluateGuestMention: async () => ({ action: "ignore" }),
+      startFromMessage: async () => {
+        starts += 1;
+      },
+    });
+    assert.equal(first.started, 0);
+    assert.equal(starts, 0);
+    const saved = await loadMentionState(statePath);
+    assert.equal(saved.seenIds.includes("id:blank"), false);
+
+    const second = await pollInstagramAgentMentions({
+      statePath,
+      now: () => new Date("2026-12-17T20:04:00.000Z"),
+      loadInstagramSession: async () => ({ ok: true }),
+      recentMessages: async () => [{ ...hit, handle: "ada", senderId: "222" }],
+      evaluateGuestMention: async (opts) => {
+        assert.equal(opts.message.handle, "ada");
+        return { action: "start", caller: { displayName: "Ada", slug: "ada" } };
+      },
+      startFromMessage: async () => {
+        starts += 1;
+      },
+    });
+    assert.equal(second.started, 1);
+    assert.equal(starts, 1);
+    const after = await loadMentionState(statePath);
+    assert.equal(after.seenIds.includes("id:blank"), true);
+  });
+
   it("rate-limits a guest without starting", async () => {
     const statePath = await tempState();
     await saveMentionState({ lastAt: WATERMARK, seenIds: [] }, statePath);

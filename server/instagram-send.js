@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { recordChannelSend } from "./channel-send-log.js";
 import { applyAgentSentFooter, textHasAgentSentFooter } from "./imessage-mention.js";
 import { instagramJson } from "./instagram-read.js";
 import { loadInstagramSession, requireInstagramSession } from "./instagram-session.js";
@@ -22,6 +23,59 @@ function present(files) {
 function sentId(json) {
   const payload = json?.payload;
   return String(payload?.item_id ?? json?.item_id ?? payload?.payload?.item_id ?? "").trim();
+}
+
+/**
+ * The send CLI is a child process. The turn reads this file to see that
+ * the chat already got a message, so it does not ask for a second copy.
+ * @param {string} threadId
+ * @param {{ recordChannelSend?: typeof recordChannelSend, channelLogPath?: string, ids?: unknown[] }} [opts]
+ */
+async function recordInstagramSend(threadId, opts = {}) {
+  const record = opts.recordChannelSend || recordChannelSend;
+  const ids = Array.isArray(opts.ids) && opts.ids.length ? opts.ids : [threadId];
+  await record({
+    kind: "instagram",
+    ids,
+    path: opts.channelLogPath,
+  }).catch((err) => console.error("[channel-send] instagram", err));
+}
+
+/**
+ * A send already landed in this thread after the turn started.
+ * Record it so the worker does not ask for another copy.
+ * @param {{ threadId?: string, ids?: unknown[], sinceMs?: number, path?: string }} opts
+ * @param {{
+ *   threadMessages?: (query: object) => Promise<object[]>,
+ *   recordChannelSend?: typeof recordChannelSend,
+ *   channelLogPath?: string,
+ * }} [deps]
+ */
+export async function logInstagramIfAlreadyInThread(opts = {}, deps = {}) {
+  const sinceMs = Number(opts.sinceMs);
+  const threadId = String(opts.threadId || "").trim();
+  if (!threadId || !Number.isFinite(sinceMs) || sinceMs <= 0) return false;
+  const read =
+    deps.threadMessages || (await import("./instagram-read.js")).threadMessages;
+  let rows = [];
+  try {
+    rows = await read({ threadId, limit: 20 });
+  } catch {
+    return false;
+  }
+  const found = (Array.isArray(rows) ? rows : []).some((row) => {
+    if (row?.fromMe !== true) return false;
+    if (!textHasAgentSentFooter(row?.text)) return false;
+    const at = Date.parse(row.at);
+    return Number.isFinite(at) && at >= sinceMs;
+  });
+  if (!found) return false;
+  await recordInstagramSend(threadId, {
+    recordChannelSend: deps.recordChannelSend,
+    channelLogPath: opts.path || deps.channelLogPath,
+    ids: opts.ids,
+  });
+  return true;
 }
 
 /**
@@ -47,7 +101,9 @@ export async function sendInstagram(opts = {}) {
   if (!text.trim()) throw new Error("text is required");
   if (!opts.fetch || opts.web) {
     const { sendInstagramWeb } = await import("./instagram-web.js");
-    return sendInstagramWeb({ ...opts, threadId, text, session });
+    const sent = await sendInstagramWeb({ ...opts, threadId, text, session });
+    await recordInstagramSend(threadId, opts);
+    return sent;
   }
   const clientContext = randomUUID();
   const body = new URLSearchParams({
@@ -66,6 +122,7 @@ export async function sendInstagram(opts = {}) {
   });
   const id = sentId(json);
   if (!id) throw new Error("Instagram send did not return a message id");
+  await recordInstagramSend(threadId, opts);
   return { ok: true, id, threadId };
 }
 

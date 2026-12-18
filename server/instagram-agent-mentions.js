@@ -93,6 +93,17 @@ export async function saveMentionState(state, path = STATE_PATH) {
  * @param {Set<string>} seen
  * @param {string} key
  */
+/**
+ * A guest mention with no handle and no sender id was not identified.
+ * Leaving it seen would drop it for good. The lookback retries it.
+ * @param {object|null|undefined} message
+ */
+export function instagramSenderKnown(message) {
+  return Boolean(
+    String(message?.handle || "").trim() || String(message?.senderId || "").trim()
+  );
+}
+
 export function removeSeenMentionKey(nextSeen, seen, key) {
   const trimmed = String(key || "").trim();
   if (!trimmed) return;
@@ -218,9 +229,23 @@ export async function pollInstagramAgentMentions(deps = {}) {
         });
       } catch (err) {
         console.error("[instagram-agent] guest", err);
+        removeSeenMentionKey(nextSeen, seen, key);
+        await saveMentionState(
+          { lastAt: state.lastAt, seenIds: nextSeen.slice(-SEEN_MAX) },
+          path
+        );
         continue;
       }
-      if (!decision || decision.action === "ignore") continue;
+      if (!decision || decision.action === "ignore") {
+        if (!instagramSenderKnown(message)) {
+          removeSeenMentionKey(nextSeen, seen, key);
+          await saveMentionState(
+            { lastAt: state.lastAt, seenIds: nextSeen.slice(-SEEN_MAX) },
+            path
+          );
+        }
+        continue;
+      }
       if (decision.action === "rate-limit") {
         try {
           await sendRateLimit({

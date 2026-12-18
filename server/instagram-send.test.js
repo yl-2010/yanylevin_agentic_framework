@@ -5,9 +5,11 @@ import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { mkdtemp } from "node:fs/promises";
 import { applyAgentSentFooter } from "./imessage-mention.js";
+import { channelHadSend } from "./channel-send-log.js";
 import { assertSafeInstagramPath, INSTAGRAM_APP_ID, INSTAGRAM_USER_AGENT } from "./instagram-read.js";
-import { INSTAGRAM_NO_FILES, sendInstagram } from "./instagram-send.js";
+import { INSTAGRAM_NO_FILES, logInstagramIfAlreadyInThread, sendInstagram } from "./instagram-send.js";
 
 const session = {
   ok: true,
@@ -141,6 +143,61 @@ describe("instagram send", () => {
     } finally {
       globalThis.fetch = previous;
     }
+  });
+
+  it("records a send so a later check sees that thread", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ig-send-log-"));
+    const path = join(dir, "sends.jsonl");
+    const sinceMs = Date.now();
+    const sent = await sendInstagram({
+      threadId: "th-1",
+      text: "hi",
+      session,
+      channelLogPath: path,
+      fetch: async () =>
+        jsonResponse({ status: "ok", payload: { item_id: "77", thread_id: "th-1" } }),
+    });
+    assert.equal(sent.ok, true);
+    assert.equal(
+      await channelHadSend({ kind: "instagram", ids: ["th-1"], sinceMs, path }),
+      true
+    );
+  });
+
+  it("records a footer already in the thread after the turn started", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ig-send-seen-"));
+    const path = join(dir, "sends.jsonl");
+    const sinceMs = Date.parse("2026-12-18T15:01:20.000Z");
+    const found = await logInstagramIfAlreadyInThread(
+      { threadId: "th-1", ids: ["th-1"], sinceMs, path },
+      {
+        threadMessages: async () => [
+          {
+            fromMe: true,
+            at: "2026-12-18T15:01:46.000Z",
+            text: "yup\n\n// Sent by Yan's Personal Agent",
+          },
+        ],
+      }
+    );
+    assert.equal(found, true);
+    assert.equal(
+      await channelHadSend({ kind: "instagram", ids: ["th-1"], sinceMs, path }),
+      true
+    );
+    const missed = await logInstagramIfAlreadyInThread(
+      { threadId: "th-1", sinceMs, path },
+      {
+        threadMessages: async () => [
+          {
+            fromMe: true,
+            at: "2026-12-18T15:00:00.000Z",
+            text: "earlier\n\n// Sent by Yan's Personal Agent",
+          },
+        ],
+      }
+    );
+    assert.equal(missed, false);
   });
 
   it("exits non-zero when the session is missing", async () => {

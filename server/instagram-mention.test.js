@@ -110,6 +110,7 @@ describe("instagram-mention", () => {
     assert.match(dm, /node server\/instagram-watch\.js --message <message id>/);
     assert.match(dm, /not a substitute for watching/);
     assert.match(dm, /View once stays a note/);
+    assert.match(dm, /A short question is one message/);
     assert.match(dm, /one short line in that chat before the work/);
     assert.match(dm, /send_chat_message does not reach Instagram/);
 
