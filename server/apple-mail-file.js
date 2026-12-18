@@ -27,7 +27,6 @@ export const POLL_MS = undefined;
 export const POLL_LIMIT = undefined;
 export const POLL_LIST_LIMIT = undefined;
 export const POLL_PIN_OLDEST = undefined;
-export const MOVE_TIMEOUT_MS = undefined;
 export const MOVE_BACKOFF_MS = undefined;
 export const MOVE_BACKOFF_CAP_MS = undefined;
 export const LATE_SYNC_OVERLAP_MS = undefined;
