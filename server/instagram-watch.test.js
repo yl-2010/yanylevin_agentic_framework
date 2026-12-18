@@ -97,6 +97,42 @@ describe("instagram watch", () => {
     }
   });
 
+  it("uses the reel page url from the graphql share", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ig-watch-"));
+    /** @type {string[][]} */
+    const calls = [];
+    try {
+      await offline(async () => {
+        await watchInstagram(["node", "instagram-watch.js", "--item", "4001152955888343417"], {
+          session,
+          root,
+          findInstagramMedia: async () => ({
+            kind: "video",
+            author: "clipper",
+            caption: "",
+            itemId: "4001152955888343417",
+            pageUrl: "https://www.instagram.com/reel/DeG82oTupl5",
+            coverUrl: "https://scontent.cdninstagram.com/v/cover.jpg",
+            urls: [],
+            messageId: "reel-1",
+          }),
+          fetch: async (url) => {
+            assert.equal(String(url), "https://scontent.cdninstagram.com/v/cover.jpg");
+            return bytes([9]);
+          },
+          execFile: async (cmd, args) => {
+            calls.push([cmd, args]);
+            if (cmd === "yt-dlp") return;
+            throw new Error(`unexpected ${cmd}`);
+          },
+        });
+        assert.equal(calls[0][1].at(-1), "https://www.instagram.com/reel/DeG82oTupl5/");
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("uses a shortcode item id as the public reel url", async () => {
     const root = await mkdtemp(join(tmpdir(), "ig-watch-"));
     /** @type {string[][]} */

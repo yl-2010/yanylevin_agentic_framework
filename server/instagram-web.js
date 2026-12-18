@@ -6,6 +6,7 @@
  * It does not open /direct/inbox, and it does not mark a chat seen.
  */
 
+import { mediaPreviewLines } from "./instagram-mention.js";
 import { requireInstagramSession } from "./instagram-session.js";
 import { INSTAGRAM_APP_ID, INSTAGRAM_USER_AGENT } from "./instagram-read.js";
 
@@ -250,9 +251,227 @@ function otherHandle(message, text) {
   return head;
 }
 
+const SKIP_CONTENT = new Set(["REACTION_LOG_XMAT", "THEME_COLOR_XMAT", "CHANGE_THREAD_IMAGE_XMAT"]);
+
+function oneLine(value, max) {
+  const text = clean(value).replace(/\s+/g, " ").trim();
+  return max == null ? text : text.slice(0, max);
+}
+
+function pictureUrl(value) {
+  const text = clean(value);
+  if (!/^https?:\/\//i.test(text)) return "";
+  let host = "";
+  try {
+    host = new URL(text).hostname;
+  } catch {
+    return "";
+  }
+  if (/(^|\.)cdninstagram\.com$/i.test(host) || /(^|\.)fbcdn\.net$/i.test(host)) return text;
+  return "";
+}
+
+function pageUrlOf(target) {
+  const text = clean(target);
+  if (!text) return "";
+  const withScheme = /^https?:\/\//i.test(text) ? text : `https://${text}`;
+  try {
+    const url = new URL(withScheme);
+    if (!/(^|\.)instagram\.com$/i.test(url.hostname)) return "";
+    if (!/\/(reel|p|tv|stories)\//i.test(url.pathname)) return "";
+    url.search = "";
+    url.hash = "";
+    return url.toString();
+  } catch {
+    return "";
+  }
+}
+
+function shortcodeOf(url) {
+  const match = String(url || "").match(/\/(?:reel|p|tv)\/([^/?#]+)/);
+  return match ? match[1] : "";
+}
+
+function emptyMedia(kind) {
+  return {
+    kind,
+    caption: "",
+    author: "",
+    itemId: "",
+    shortcode: "",
+    coverUrl: "",
+    urls: [],
+    pageUrl: "",
+  };
+}
+
+function isViewOnceMessage(message, content) {
+  const type = clean(message?.content_type).toLowerCase();
+  if (type.includes("raven") || type.includes("view_once") || type.includes("view-once")) return true;
+  const mode = clean(content?.view_mode || content?.visual_media?.view_mode).toLowerCase();
+  if (mode === "once" || mode === "view_once" || mode === "raven") return true;
+  const name = clean(content?.__typename);
+  return /raven|viewonce|view_once/i.test(name);
+}
+
+function isUnavailableTitle(value) {
+  const text = oneLine(value).toLowerCase();
+  return text === "placeholder" || text === "message unavailable" || text === "story unavailable";
+}
+
+function stripAuthor(value, author) {
+  const text = oneLine(value, 180);
+  const name = oneLine(author);
+  if (!text || isUnavailableTitle(text)) return "";
+  if (name && text.toLowerCase().startsWith(`${name.toLowerCase()} `)) {
+    const rest = text.slice(name.length).trim();
+    return isUnavailableTitle(rest) ? "" : rest;
+  }
+  return text;
+}
+
+function pictureKey(url) {
+  try {
+    const parsed = new URL(url);
+    return `${parsed.hostname}${parsed.pathname}`;
+  } catch {
+    return url;
+  }
+}
+
+function pushUrl(urls, seen, value) {
+  const url = pictureUrl(value);
+  if (!url) return;
+  const key = pictureKey(url);
+  if (seen.has(key)) return;
+  seen.add(key);
+  urls.push(url);
+}
+
+function extraPictureUrls(info) {
+  /** @type {string[]} */
+  const urls = [];
+  const seen = new Set();
+  const list = Array.isArray(info) ? info : [];
+  for (const item of list) {
+    if (typeof item === "string") pushUrl(urls, seen, item);
+    else pushUrl(urls, seen, item?.url || item?.src);
+  }
+  return urls;
+}
+
+function attachmentPhotos(attachments) {
+  /** @type {string[]} */
+  const urls = [];
+  const seen = new Set();
+  for (const item of Array.isArray(attachments) ? attachments : []) {
+    pushUrl(urls, seen, item?.attachment_cdn_url);
+    pushUrl(urls, seen, item?.preview_cdn_url);
+  }
+  if (!urls.length) return null;
+  return { ...emptyMedia("photo"), coverUrl: urls[0], urls };
+}
+
+function animatedPhoto(raw) {
+  const items = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  /** @type {string[]} */
+  const urls = [];
+  const seen = new Set();
+  for (const item of items) {
+    pushUrl(urls, seen, item?.preview_cdn_url);
+    pushUrl(urls, seen, item?.attachment_webp_url);
+  }
+  if (!urls.length) return null;
+  return { ...emptyMedia("photo"), coverUrl: urls[0], urls };
+}
+
+function sharedCaption(content, xma, author) {
+  for (const candidate of [
+    xma?.caption_body_text,
+    xma?.header_subtitle_text,
+    xma?.subtitle_text,
+    xma?.title_text,
+    xma?.xmaTitle,
+    content?.xma_text_body,
+  ]) {
+    const text = stripAuthor(candidate, author);
+    if (text) return text;
+  }
+  return "";
+}
+
+function xmaMedia(content) {
+  const xma = content?.xma;
+  if (!xma || typeof xma !== "object") return { media: null, text: "" };
+  const typename = clean(xma.__typename);
+  if (typename === "SlideMessagePlaceholderXMA" || typename === "SlideMessageExpiredPlaceholderXMA") {
+    const text = oneLine(xma.title_text || xma.caption_body_text);
+    return { media: null, text };
+  }
+  const pageUrl = pageUrlOf(xma.target_url);
+  const decor = clean(xma.preview_image?.preview_image_decoration_type || xma.xmaPreviewImage?.preview_image_decoration_type);
+  const story = /\/stories\//i.test(pageUrl);
+  const video = decor === "REEL" || /\/(reel|tv)\//i.test(pageUrl);
+  const post = !video && (/\/p\//i.test(pageUrl) || typename === "SlideMessageStandardXMA");
+  const author = oneLine(xma.header_title_text || xma.xmaHeaderTitle);
+  const cover = pictureUrl(xma.preview_image?.url) || pictureUrl(xma.xmaPreviewImage?.url);
+  if (!video && !post && !(story && cover)) return { media: null, text: "" };
+  const kind = video ? "video" : story ? "photo" : "photos";
+  const itemId = kind === "photo" ? "" : postItemId(xma, pageUrl);
+  /** @type {string[]} */
+  const urls = [];
+  const seen = new Set();
+  if (kind !== "video") {
+    pushUrl(urls, seen, cover);
+    for (const url of extraPictureUrls(xma.preview_extra_urls_info)) pushUrl(urls, seen, url);
+  }
+  return {
+    text: "",
+    media: {
+      kind,
+      caption: sharedCaption(content, xma, author),
+      author,
+      itemId,
+      shortcode: shortcodeOf(pageUrl),
+      coverUrl: cover,
+      urls,
+      pageUrl: kind === "video" ? pageUrl : "",
+    },
+  };
+}
+
+function postItemId(xma, pageUrl) {
+  const id = clean(xma?.target_id);
+  if (/^\d+(?:_\d+)?$/.test(id)) return id;
+  return shortcodeOf(pageUrl);
+}
+
+/**
+ * GraphQL slide message into media the thread preview can show.
+ * A view-once payload keeps no picture URL.
+ * @param {object} message
+ * @returns {{ skip?: boolean, text: string, media: object|null }}
+ */
+export function slideMessageMedia(message) {
+  const type = clean(message?.content_type).toUpperCase();
+  if (SKIP_CONTENT.has(type)) return { skip: true, text: "", media: null };
+  const content = message?.content;
+  if (!content || typeof content !== "object") return { text: "", media: null };
+  if (isViewOnceMessage(message, content)) return { text: "", media: emptyMedia("view-once") };
+  if (type === "IMAGES" || content.__typename === "SlideMessageImageContent") {
+    return { text: "", media: attachmentPhotos(content.attachments) };
+  }
+  if (type === "INSTAGRAM_MESSAGING_ANIMATED_IMAGE" || content.__typename === "SlideMessageAnimatedMediaContent") {
+    return { text: "", media: animatedPhoto(content.animated_media) };
+  }
+  if (content.xma || content.__typename === "SlideMessageXMAContent") return xmaMedia(content);
+  return { text: "", media: null };
+}
+
 /**
  * One GraphQL thread into the same row shape the REST reader returns.
- * Text only. View-once and other media stay out of this page.
+ * A reel, a photo post, and a picture in the chat keep a short preview.
+ * View-once stays a note with no picture URL.
  * @param {object} thread
  * @param {{ userId: string }} session
  * @param {number|null} sinceMs
@@ -270,28 +489,32 @@ export function rowsFromWebThread(thread, session, sinceMs) {
   const edges = thread?.slide_messages?.edges || [];
   for (const edge of edges) {
     const message = edge?.node || {};
-    const rawText = String(message.text_body || "");
-    const text = rawText.trim();
-    if (!text || !threadId) continue;
+    if (!threadId) continue;
     const atMs = Number(message.timestamp_ms);
     if (!Number.isFinite(atMs)) continue;
     if (sinceMs != null && atMs < sinceMs) continue;
-    const fromMe = ownMessage(message, session, rawText) || ownMessage(message, session, text);
     const id = clean(message.message_id || message.id);
     if (!id) continue;
+    const parsed = slideMessageMedia(message);
+    if (parsed.skip) continue;
+    const rawText = String(message.text_body || "");
+    const text = rawText.trim() || parsed.text || "";
+    const media = parsed.media;
+    if (!text && !media) continue;
+    const fromMe = ownMessage(message, session, rawText) || ownMessage(message, session, text);
     rows.push({
       id,
       at: new Date(atMs).toISOString(),
       text,
       fromMe,
       handle: fromMe ? "" : otherHandle(message, text),
-      senderId: fromMe ? String(session.userId) : clean(message?.sender?.user_dict?.pk || message?.sender?.igid),
+      senderId: fromMe ? String(session.userId) : clean(message?.sender?.user_dict?.id || message?.sender?.igid),
       chatId: threadId,
       chat,
       group,
       threadId,
-      media: null,
-      mediaLines: [],
+      media,
+      mediaLines: mediaPreviewLines(media, text),
     });
   }
   return rows;
@@ -361,6 +584,70 @@ export async function threadWebMessages(opts = {}) {
   const thread = threadOf(json?.data?.get_slide_thread_nullable);
   if (!thread.thread_id && !thread.id) thread.thread_id = threadId;
   return capRows(rowsFromWebThread(thread, session, null), limit);
+}
+
+function sameMedia(media, itemId) {
+  if (!itemId || !media) return false;
+  if (clean(media.itemId) === itemId) return true;
+  if (clean(media.shortcode) === itemId) return true;
+  return false;
+}
+
+function mediaHit(rows, itemId, messageId) {
+  for (const row of rows) {
+    const media = row?.media;
+    if (!media) continue;
+    const sameItem = sameMedia(media, itemId);
+    const sameMessage = messageId !== "" && row.id === messageId;
+    if (!sameItem && !sameMessage) continue;
+    return { ...media, messageId: row.id };
+  }
+  return null;
+}
+
+/**
+ * Find a shared post or a picture in the GraphQL inbox, then in each thread.
+ * Does not mark a chat seen and does not open a view-once photo.
+ * @param {{ itemId?: string, messageId?: string, session?: object, fetch?: typeof fetch, tokens?: object }} [opts]
+ */
+export async function findWebInstagramMedia(opts = {}) {
+  const itemId = clean(opts.itemId);
+  const messageId = clean(opts.messageId);
+  if (!itemId && !messageId) return null;
+  const session = requireInstagramSession(opts.session);
+  const tokens = opts.tokens || (await loadInstagramWebTokens(session, opts));
+  const inbox = await instagramWebQuery(session, INBOX_QUERY, INBOX_DOC_ID, inboxVariables(tokens.deviceId), {
+    ...opts,
+    tokens,
+  });
+  const edges = inbox?.data?.get_slide_mailbox_for_iris_subscription?.threads_by_folder?.edges || [];
+  const threads = edges.map((edge) => threadOf(edge));
+  for (const thread of threads) {
+    const hit = mediaHit(rowsFromWebThread(thread, session, null), itemId, messageId);
+    if (hit) return hit;
+  }
+  for (const thread of threads) {
+    const threadId = clean(thread?.id || thread?.thread_fbid || thread?.thread_id);
+    if (!threadId) continue;
+    const json = await instagramWebQuery(
+      session,
+      THREAD_QUERY,
+      THREAD_DOC_ID,
+      {
+        min_uq_seq_id: null,
+        thread_fbid: threadId,
+        __relay_internal__pv__IGDEnableOffMsysChatThemesQErelayprovider: false,
+        __relay_internal__pv__IGDInitialMessagePageCountrelayprovider: 20,
+        __relay_internal__pv__PolarisAIGMAccountLabelEnabledrelayprovider: false,
+      },
+      { ...opts, tokens }
+    );
+    const full = threadOf(json?.data?.get_slide_thread_nullable);
+    if (!full.id && !full.thread_id) full.id = threadId;
+    const hit = mediaHit(rowsFromWebThread(full, session, null), itemId, messageId);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 function offlineId() {

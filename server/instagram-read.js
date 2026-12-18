@@ -602,6 +602,10 @@ export async function findInstagramMedia(opts = {}) {
   const itemId = clean(opts.itemId);
   const messageId = clean(opts.messageId);
   if (!itemId && !messageId) return null;
+  if (!opts.fetch || opts.web) {
+    const { findWebInstagramMedia } = await import("./instagram-web.js");
+    return findWebInstagramMedia(opts);
+  }
   const session = requireInstagramSession(opts.session);
   const threads = await loadInbox(session, PAGE_CAP, opts.fetch);
   for (const thread of threads) {

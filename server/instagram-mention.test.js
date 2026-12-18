@@ -106,7 +106,9 @@ describe("instagram-mention", () => {
     assert.match(dm, /Do not open instagram\.com\/direct/);
     assert.match(dm, /Do not mark the chat seen/);
     assert.match(dm, /Do not open a view-once photo/);
-    assert.match(dm, /node server\/instagram-watch\.js --item <id> or --message <id>/);
+    assert.match(dm, /node server\/instagram-watch\.js --item <id>/);
+    assert.match(dm, /node server\/instagram-watch\.js --message <message id>/);
+    assert.match(dm, /not a substitute for watching/);
     assert.match(dm, /View once stays a note/);
     assert.match(dm, /one short line in that chat before the work/);
     assert.match(dm, /send_chat_message does not reach Instagram/);
@@ -204,6 +206,7 @@ describe("instagram-mention", () => {
         "ada: Video from Poster [item 7123]",
         "ada: a clip",
         "Yan: Photo post from Poster [item 88]",
+        "Yan: No title",
         "ada: Photo post from Poster [item 44]",
         "ada: slides",
         "guest: Photo",

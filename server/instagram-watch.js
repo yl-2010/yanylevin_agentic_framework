@@ -58,8 +58,24 @@ function shortcodeFromItemId(itemId) {
   return code;
 }
 
-function publicVideoUrl(itemId) {
-  const code = shortcodeFromItemId(itemId);
+function publicVideoUrl(mediaOrId) {
+  const media = mediaOrId && typeof mediaOrId === "object" ? mediaOrId : { itemId: mediaOrId };
+  const page = oneLine(media.pageUrl);
+  if (page) {
+    const withScheme = /^https?:\/\//i.test(page) ? page : `https://${page}`;
+    try {
+      const url = new URL(withScheme);
+      if (/(^|\.)instagram\.com$/i.test(url.hostname) && /\/(reel|tv)\//.test(url.pathname)) {
+        url.search = "";
+        url.hash = "";
+        if (!url.pathname.endsWith("/")) url.pathname += "/";
+        return url.toString();
+      }
+    } catch {
+      // A bad page url falls through to the item id.
+    }
+  }
+  const code = shortcodeFromItemId(media.itemId);
   if (!code) return "";
   return `https://www.instagram.com/reel/${encodeURIComponent(code)}/`;
 }
@@ -82,6 +98,7 @@ function assertDownloadAllowed(url) {
     } catch {
       throw err;
     }
+    if (/(^|\.)cdninstagram\.com$/i.test(host) || /(^|\.)fbcdn\.net$/i.test(host)) return;
     if (/(^|\.)instagram\.com$/i.test(host)) throw err;
   }
 }
@@ -173,8 +190,8 @@ export async function watchInstagram(argv = process.argv, deps = {}) {
 
   if (media.coverUrl) await trySave(media.coverUrl, join(dir, "cover.jpg"));
 
-  if (kind === "video" && media.itemId) {
-    const page = publicVideoUrl(media.itemId);
+  if (kind === "video" && (media.itemId || media.pageUrl)) {
+    const page = publicVideoUrl(media);
     const downloaded = page
       ? await run(
           exec,

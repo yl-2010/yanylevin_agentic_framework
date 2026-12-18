@@ -102,7 +102,7 @@ export function formatInstagramOriginBlock(origin) {
     "Do not open instagram.com/direct.",
     "Do not mark the chat seen.",
     "Do not open a view-once photo.",
-    "A Video, Photo post, or Photo line is media. The item id is in brackets. To see the frames or the pictures, run node server/instagram-watch.js --item <id> or --message <id> and read the image files.",
+    "A Video, Photo post, or Photo line is media someone sent. The item id is in brackets. When the ask depends on that reel or picture, run node server/instagram-watch.js --item <id>. A Photo line with no item id is a picture sent in the chat. Watch that one with node server/instagram-watch.js --message <message id>. Read the image files it prints. A one-line preview is not a substitute for watching.",
     "View once stays a note.",
     "On a long job, one short line in that chat before the work, then the final reply the same way.",
     "send_chat_message does not reach Instagram.",
@@ -132,6 +132,7 @@ function isViewOnce(media) {
  * The item id is how a later watch command finds a post.
  * Message text is the caption when the media object has none.
  * The word placeholder is not a caption.
+ * A shared video or photo post with no caption says No title.
  * @param {object|null|undefined} media
  * @param {unknown} [fallbackText]
  * @returns {string[]}
@@ -154,6 +155,9 @@ export function mediaPreviewLines(media, fallbackText = "") {
   const item = String(media.itemId || "").trim();
   const head = author ? `${label} from ${author}` : label;
   const tag = item ? ` [item ${item}]` : "";
+  if (!caption && (kind === "video" || kind === "photos" || kind === "carousel")) {
+    return [`${head}${tag}`, "No title"];
+  }
   if (!caption) return [`${head}${tag}`];
   return [`${head}${tag}`, caption];
 }
