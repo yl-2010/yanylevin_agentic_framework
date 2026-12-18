@@ -18,6 +18,8 @@ import {
   isFiledMailbox,
   isWatchMailbox,
   listMailSince,
+  mailMessageKey,
+  orderUnseenMail,
   parseEmlx,
   shouldSkipMailbox,
   withWatchLabel,
@@ -339,5 +341,51 @@ describe("apple-mail dump end-to-end", () => {
     assert.equal(listed.messages[0].subject, "You shared some Google Account data with Redfin");
     assert.equal(listed.messages[0].folder, "INBOX");
     assert.equal(listed.messages[0].account, "Google");
+  });
+});
+
+describe("orderUnseenMail", () => {
+  function iso(seconds) {
+    return new Date(Date.UTC(2026, 11, 17, 0, 0, 0) + seconds * 1000).toISOString();
+  }
+
+  it("does not let seen rows fill the window", () => {
+    const seen = Array.from({ length: 400 }, (_, i) => ({
+      id: i + 1,
+      received: iso(i),
+      messageId: `<seen-${i}@x>`,
+    }));
+    const stuck = { id: 55854, received: iso(5000), messageId: "<stuck@x>" };
+    const newer = { id: 99, received: iso(9000), messageId: "<new@x>" };
+    const picked = orderUnseenMail([...seen, stuck, newer], {
+      limit: 400,
+      skipKeys: seen.map((row) => mailMessageKey(row)),
+      pinOldest: 5,
+    });
+    assert.ok(picked.some((row) => row.id === 99));
+    assert.ok(picked.some((row) => row.id === 55854));
+    assert.equal(picked.some((row) => row.id === 1), false);
+  });
+
+  it("keeps newest mail and pins oldest rows that fell outside the limit", () => {
+    const many = Array.from({ length: 30 }, (_, i) => ({
+      id: i + 1,
+      received: iso(i + 1),
+      messageId: `<m${i}@x>`,
+    }));
+    const picked = orderUnseenMail(many, { limit: 10, pinOldest: 2 });
+    assert.deepEqual(
+      picked.slice(0, 10).map((row) => row.id),
+      [30, 29, 28, 27, 26, 25, 24, 23, 22, 21]
+    );
+    assert.deepEqual(
+      picked.slice(10).map((row) => row.id),
+      [1, 2]
+    );
+    const backfill = orderUnseenMail(many, { limit: 5, newest: true, pinOldest: 5 });
+    assert.deepEqual(
+      backfill.map((row) => row.id),
+      [30, 29, 28, 27, 26]
+    );
   });
 });

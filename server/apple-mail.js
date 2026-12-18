@@ -651,9 +651,62 @@ async function snapshotEnvelopeDb(src) {
   return dest;
 }
 
+/** Message key the filer stores in seenIds. Prefer the RFC message-id. */
+export function mailMessageKey(row) {
+  const mid = String(row?.messageId || "").trim();
+  if (mid) return `mid:${mid}`;
+  const id = String(row?.id || "").trim();
+  const account = String(row?.account || "").trim();
+  if (id) return `id:${account}:${id}`;
+  return "";
+}
+
+/**
+ * Drop rows the caller already handled, then keep the newest `limit`.
+ * `pinOldest` appends that many oldest rows that did not fit, so one old
+ * row cannot push newer mail out of the window. `newest` is newest-first
+ * and does not pin.
+ * @param {object[]} rows
+ * @param {{ limit?: number, skipKeys?: string[], pinOldest?: number, newest?: boolean }} [opts]
+ */
+export function orderUnseenMail(rows, opts = {}) {
+  const limit = Math.min(Math.max(Number(opts.limit) || 40, 1), FILE_LIST_MAX);
+  const pinOldest = Math.max(0, Number(opts.pinOldest) || 0);
+  const newest = opts.newest === true;
+  const skip = new Set(
+    (Array.isArray(opts.skipKeys) ? opts.skipKeys : [])
+      .map((key) => String(key || "").trim())
+      .filter(Boolean)
+  );
+  /** @type {object[]} */
+  const unseen = [];
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const key = mailMessageKey(row);
+    if (key && skip.has(key)) continue;
+    unseen.push(row);
+  }
+  unseen.sort((a, b) => String(a.received || "").localeCompare(String(b.received || "")));
+  if (newest) return unseen.slice(-limit).reverse();
+  const head = unseen.slice(-limit);
+  if (!pinOldest) return head.slice().reverse();
+  /** @type {object[]} */
+  const pinned = [];
+  for (const row of unseen) {
+    if (pinned.length >= pinOldest) break;
+    if (head.includes(row)) continue;
+    pinned.push(row);
+  }
+  return head.slice().reverse().concat(pinned);
+}
+
+/** row id -> message key, so a later poll can skip seen mail before reading the body. */
+const messageKeyById = new Map();
+
 /**
  * Recent inbox/junk messages with plaintext bodies for the Jev filer.
- * @param {{ mailRoot?: string, envelopeDb?: string, since?: string, newest?: boolean, bodyMax?: number, limit?: number }} [opts]
+ * `skipKeys` are dropped before the limit, so already-handled mail does not
+ * use up the window. `pinOldest` keeps a few oldest unseen rows on the end.
+ * @param {{ mailRoot?: string, envelopeDb?: string, since?: string, newest?: boolean, bodyMax?: number, limit?: number, skipKeys?: string[], pinOldest?: number }} [opts]
  */
 export async function listRecentAppleMail(opts = {}) {
   const mailRoot = String(opts.mailRoot || "").trim() || defaultMailRoot();
@@ -686,47 +739,86 @@ export async function listRecentAppleMail(opts = {}) {
     if (sinceIso && row.received && row.received < sinceIso) continue;
     metas.push(row);
   }
-  if (newest) {
-    metas.sort((a, b) => String(b.received || "").localeCompare(String(a.received || "")));
-  } else {
-    metas.sort((a, b) => String(a.received).localeCompare(String(b.received)));
+  const live = new Set(metas.map((row) => row.id));
+  for (const id of messageKeyById.keys()) {
+    if (!live.has(id)) messageKeyById.delete(id);
   }
-  const picked = newest ? metas.slice(0, limit).reverse() : metas.slice(0, limit);
 
+  const skip = new Set(
+    (Array.isArray(opts.skipKeys) ? opts.skipKeys : [])
+      .map((key) => String(key || "").trim())
+      .filter(Boolean)
+  );
+  const pinOldest = newest ? 0 : Math.max(0, Number(opts.pinOldest) || 0);
   const emlxMap = await indexEmlxFiles(mailRoot);
   const uuidMap = await accountMapFromMailRoot(mailRoot);
-  /** @type {object[]} */
-  const out = [];
-  for (const row of picked) {
-    const account = resolveAccount(row.mailboxUrl, uuidMap);
-    const folder = folderFromMailbox(row.mailboxUrl, row.mailboxName);
-    const emlxPath = emlxMap.get(row.id);
-    let body = "";
-    let messageId = "";
-    if (emlxPath) {
-      try {
-        const raw = await readFile(emlxPath);
-        const rfc822 = parseEmlx(raw);
-        const headers = parseHeaderBlock(rfc822.slice(0, 8000));
-        messageId = String(headers["message-id"] || "").trim();
-        body = extractPlaintext(rfc822, bodyMax).text;
-      } catch {
-        body = "";
-      }
+  const taken = new Set();
+
+  /**
+   * @param {object[]} ordered
+   * @param {number} cap
+   */
+  async function take(ordered, cap) {
+    /** @type {object[]} */
+    const picked = [];
+    for (const row of ordered) {
+      if (picked.length >= cap) break;
+      if (taken.has(row.id)) continue;
+      const cached = messageKeyById.get(row.id);
+      if (cached && skip.has(cached)) continue;
+      const built = await buildListedMessage(row, emlxMap, uuidMap, bodyMax);
+      const key = mailMessageKey(built);
+      if (key) messageKeyById.set(row.id, key);
+      if (key && skip.has(key)) continue;
+      taken.add(row.id);
+      picked.push(built);
     }
-    out.push({
-      id: row.id,
-      received: row.received,
-      account,
-      folder,
-      from: row.from,
-      to: row.to,
-      subject: row.subject,
-      messageId,
-      body,
-    });
+    return picked;
   }
-  return out;
+
+  const newestFirst = [...metas].sort((a, b) =>
+    String(b.received || "").localeCompare(String(a.received || ""))
+  );
+  const head = await take(newestFirst, limit);
+  if (newest || !pinOldest) return head;
+  const pinned = await take([...newestFirst].reverse(), pinOldest);
+  return head.concat(pinned);
+}
+
+/**
+ * @param {object} row
+ * @param {Map<number, string>} emlxMap
+ * @param {Map<string, string>} uuidMap
+ * @param {number} bodyMax
+ */
+async function buildListedMessage(row, emlxMap, uuidMap, bodyMax) {
+  const account = resolveAccount(row.mailboxUrl, uuidMap);
+  const folder = folderFromMailbox(row.mailboxUrl, row.mailboxName);
+  const emlxPath = emlxMap.get(row.id);
+  let body = "";
+  let messageId = "";
+  if (emlxPath) {
+    try {
+      const raw = await readFile(emlxPath);
+      const rfc822 = parseEmlx(raw);
+      const headers = parseHeaderBlock(rfc822.slice(0, 8000));
+      messageId = String(headers["message-id"] || "").trim();
+      body = extractPlaintext(rfc822, bodyMax).text;
+    } catch {
+      body = "";
+    }
+  }
+  return {
+    id: row.id,
+    received: row.received,
+    account,
+    folder,
+    from: row.from,
+    to: row.to,
+    subject: row.subject,
+    messageId,
+    body,
+  };
 }
 
 /**

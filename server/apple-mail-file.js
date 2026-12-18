@@ -2,6 +2,9 @@
  * Private-only module. Not part of the public framework.
  * Imports resolve. There is no personal policy in this file.
  */
+export function isMoveTimeout(...args) { return args[0]; }
+export function noteMoveBackoff(...args) { return args[0]; }
+export function selectPollBatch(...args) { return args[0]; }
 export function parseFileState(...args) { return args[0]; }
 export function buildFileState(...args) { return args[0]; }
 export function decideFileAction(...args) { return args[0]; }
@@ -23,6 +26,10 @@ export const MOVE_SCRIPT = undefined;
 export const POLL_MS = undefined;
 export const POLL_LIMIT = undefined;
 export const POLL_LIST_LIMIT = undefined;
+export const POLL_PIN_OLDEST = undefined;
+export const MOVE_TIMEOUT_MS = undefined;
+export const MOVE_BACKOFF_MS = undefined;
+export const MOVE_BACKOFF_CAP_MS = undefined;
 export const LATE_SYNC_OVERLAP_MS = undefined;
 export const SEEN_MAX = undefined;
 export const MIN_CONFIDENCE = undefined;
