@@ -3,6 +3,7 @@
  * Inbox and thread fetches do not mark anything read.
  */
 
+import { mediaPreviewLines } from "./tiktok-mention.js";
 import { requireTikTokSession } from "./tiktok-session.js";
 import {
   buildInboxRequest,
@@ -134,10 +135,14 @@ async function shapeRow(msg, convo, session, fetchImpl) {
   let chat = "";
   if (group) chat = convo.title || "";
   else chat = await usernameFor(otherParticipant(convo, session.uid), session, fetchImpl);
+  const media = msg.media || null;
+  const mediaLines = mediaPreviewLines(media, msg.text);
   return {
     id: String(msg.id || ""),
     at: new Date(msg.atMs).toISOString(),
     text: String(msg.text || ""),
+    media,
+    mediaLines,
     fromMe: senderId !== "" && senderId === String(session.uid),
     handle,
     senderId,
@@ -237,4 +242,35 @@ export async function threadMessages(opts) {
   const rows = [];
   for (const msg of page) rows.push(await shapeRow(msg, convo, session, opts.fetch));
   return capRows(rows, limit);
+}
+
+/**
+ * Find a shared post or a picture in the recent inbox. Does not mark read.
+ * @param {{ itemId?: string, messageId?: string, session?: object, fetch?: typeof fetch }} opts
+ */
+export async function findTikTokMedia(opts = {}) {
+  const session = requireTikTokSession(opts.session);
+  const itemId = String(opts.itemId || "").trim();
+  const messageId = String(opts.messageId || "").trim();
+  if (!itemId && !messageId) return null;
+  const batches = [];
+  for (const sub of [10002, 10006]) {
+    const built = buildInboxRequest(session, sub);
+    const bytes = await tiktokPost(session, built.path, built.body, { fetch: opts.fetch });
+    batches.push(parseInboxResponse(bytes));
+  }
+  for (const convo of mergeConversations(batches)) {
+    if (!convo.id || !convo.sourceId) continue;
+    const page = await loadThread(session, convo, 40, opts.fetch);
+    for (const msg of page) {
+      const media = msg.media;
+      if (!media) continue;
+      const id = String(msg.id || "");
+      const sameItem = itemId !== "" && String(media.itemId || "") === itemId;
+      const sameMessage = messageId !== "" && id === messageId;
+      if (!sameItem && !sameMessage) continue;
+      return { ...media, messageId: id };
+    }
+  }
+  return null;
 }

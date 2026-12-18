@@ -15,10 +15,12 @@ import {
   encodeVarintField,
   fieldBytesList,
   fieldScalar,
+  mediaFromParsed,
   metadataPairs,
   parseInboxResponse,
   parseSendResponse,
   parseThreadResponse,
+  photoFromPrivateImage,
   tiktokPost,
 } from "./tiktok-wire.js";
 
@@ -443,5 +445,91 @@ describe("tiktok wire", () => {
       ),
       "from-6"
     );
+  });
+
+  it("reads a shared video, a photo post, and a picture in the chat", () => {
+    const video = {
+      aweType: 800,
+      subtype: "share_video",
+      itemId: "7123",
+      uid: "99",
+      content_name: "Ada",
+      content_title: "a caption",
+      content_thumb: { url_list: ["placeholder", "https://cdn.example/cover.jpg"] },
+      cover_url: { url_list: ["https://cdn.example/cover.jpg"] },
+    };
+    const photos = {
+      aweType: 810,
+      subtype: "share_video_photo",
+      itemId: "88",
+      content_name: "Bea",
+      content_thumb: { url_list: ["https://cdn.example/tile.jpg"] },
+      cover_url: { url_list: ["https://cdn.example/wide.jpg"] },
+    };
+    assert.equal(mediaFromParsed({ aweType: 4, text: "placeholder" }), null);
+    assert.equal(mediaFromParsed({ aweType: 4, pic: "placeholder" }), null);
+    assert.equal(mediaFromParsed({ aweType: 4, pic: "https://www.tiktok.com/messages" }), null);
+    assert.equal(mediaFromParsed({ aweType: 0, text: "https://cdn.example/a.jpg" }), null);
+    assert.equal(mediaFromParsed({ aweType: 700, text: "https://cdn.example/a.jpg" }), null);
+    assert.equal(mediaFromParsed({ aweType: 703, text: "https://cdn.example/a.jpg" }), null);
+    assert.deepEqual(mediaFromParsed({ aweType: 4, text: "placeholder", pic: "https://cdn.example/a.jpg" }), {
+      kind: "photo",
+      caption: "",
+      author: "",
+      itemId: "",
+      uid: "",
+      coverUrl: "https://cdn.example/a.jpg",
+      urls: ["https://cdn.example/a.jpg"],
+    });
+    assert.equal(photoFromPrivateImage(Buffer.from("placeholder")), null);
+    assert.equal(photoFromPrivateImage(encodeBytes(2, Buffer.from("placeholder"))), null);
+
+    function message(id, content, extra = Buffer.alloc(0)) {
+      return Buffer.concat([
+        encodeString(1, "0:1:111:222"),
+        encodeVarintField(3, id),
+        encodeVarintField(4, 10),
+        encodeVarintField(7, 222),
+        encodeBytes(8, Buffer.isBuffer(content) ? content : Buffer.from(JSON.stringify(content))),
+        extra,
+      ]);
+    }
+    const shot = "https://cdn.example/shot.jpg";
+    const thread = encodeBytes(
+      6,
+      encodeBytes(
+        301,
+        Buffer.concat(
+          [
+            message(1, video),
+            message(2, photos),
+            message(3, { aweType: 0, text: "look" }, encodeBytes(24, encodeBytes(2, encodeBytes(1, Buffer.from(shot))))),
+            message(4, Buffer.from("placeholder")),
+            message(5, { aweType: 0, text: "plain" }),
+          ].map((row) => encodeBytes(1, row))
+        )
+      )
+    );
+    const messages = parseThreadResponse(thread);
+    assert.equal(messages[0].text, "");
+    assert.equal(messages[0].media.kind, "video");
+    assert.equal(messages[0].media.author, "Ada");
+    assert.equal(messages[0].media.caption, "a caption");
+    assert.equal(messages[0].media.itemId, "7123");
+    assert.equal(messages[0].media.coverUrl, "https://cdn.example/cover.jpg");
+    assert.equal(messages[1].text, "");
+    assert.equal(messages[1].media.kind, "photos");
+    assert.equal(messages[1].media.caption, "");
+    assert.equal(messages[1].media.itemId, "88");
+    assert.deepEqual(messages[1].media.urls, ["https://cdn.example/tile.jpg", "https://cdn.example/wide.jpg"]);
+    assert.equal(messages[2].text, "look");
+    assert.equal(messages[2].media.kind, "photo");
+    assert.equal(messages[2].media.caption, "look");
+    assert.equal(messages[2].media.itemId, "");
+    assert.equal(messages[2].media.coverUrl, shot);
+    assert.equal(messages[3].text, "");
+    assert.equal(messages[3].media, null);
+    assert.equal(messages[4].text, "plain");
+    assert.equal(messages[4].media, null);
   });
 });

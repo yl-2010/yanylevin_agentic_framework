@@ -60,6 +60,7 @@ A fact on `people/<slug>/` with no "Yan said" reads as something they said. If `
 
 - Job clock is `daily-briefing/meta.json`: `America/Chicago` until 2026-08-27, then `America/Los_Angeles`.
 - iMessage and Teams JSON `at` is UTC ISO with Z. `atLocal` is already Pacific with weekday. Copy `atLocal`. If a row is missing `atLocal`, convert `at` before calling a time or journal day wrong.
+- TikTok DMs and group chats are `/tmp/yanylevin-context-tiktok.json`. A preview line that starts with `Yan:` is Yan. `latestAt` is UTC. Do not open tiktok.com/messages. Do not mark a chat read.
 - Health standing zone is `America/Los_Angeles`. Austin workouts after 2026-08-12 through 2026-08-26 use `America/Chicago`. `workouts.md` times are already adjusted; takeaways/identity must match that, not a second conversion.
 - `timezoneAfter` and Airbnb checkout are not a boarding pass. A travel date is the itinerary's fly day.
 

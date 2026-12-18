@@ -136,4 +136,46 @@ describe("tiktok-mention", () => {
     assert.equal(lines[39], "Yan: m44");
     assert.equal(formatTikTokThreadPreview(null), "");
   });
+
+  it("keeps video, photo post, and photo lines when text is empty", () => {
+    const preview = formatTikTokThreadPreview([
+      {
+        fromMe: false,
+        handle: "ada",
+        text: "",
+        media: { kind: "video", author: "Ada", caption: "a   clip", itemId: "7123" },
+      },
+      {
+        fromMe: true,
+        handle: "ada",
+        text: "   ",
+        media: { kind: "photos", author: "Bea", caption: "", itemId: "88" },
+      },
+      {
+        fromMe: false,
+        handle: "cee",
+        text: "look",
+        media: { kind: "photo", caption: "", author: "", itemId: "" },
+      },
+      {
+        fromMe: false,
+        handle: "cee",
+        text: "placeholder",
+        media: { kind: "photo", caption: "", itemId: "" },
+      },
+      { fromMe: false, handle: "cee", text: "placeholder" },
+    ]);
+    assert.equal(
+      preview,
+      [
+        "ada: Video from Ada [item 7123]",
+        "ada: a clip",
+        "Yan: Photo post from Bea [item 88]",
+        "cee: Photo",
+        "cee: look",
+        "cee: Photo",
+        "cee: placeholder",
+      ].join("\n")
+    );
+  });
 });

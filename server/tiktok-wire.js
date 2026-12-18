@@ -451,16 +451,170 @@ function ticketGuardHeaders(publicKeyB64) {
 /**
  * @param {Buffer|Uint8Array} bytes
  */
-export function textFromContent(bytes) {
-  let parsed;
+function parseContentJson(bytes) {
+  if (!bytes || !bytes.length) return null;
   try {
-    parsed = JSON.parse(Buffer.from(bytes).toString("utf8"));
+    const parsed = JSON.parse(Buffer.from(bytes).toString("utf8"));
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function isPlaceholderWord(value) {
+  return String(value ?? "").trim().toLowerCase() === "placeholder";
+}
+
+function safeHttpUrl(value) {
+  const text = String(value ?? "").trim();
+  if (!text.startsWith("http") || isPlaceholderWord(text)) return "";
+  try {
+    assertSafeTikTokPath(text);
   } catch {
     return "";
   }
-  const awe = Number(parsed?.aweType);
+  return text;
+}
+
+function collectHttpUrls(node, into, depth) {
+  if (node == null || depth > 6 || into.length >= 8) return;
+  if (typeof node === "string") {
+    const url = safeHttpUrl(node);
+    if (url && !into.includes(url)) into.push(url);
+    return;
+  }
+  if (Array.isArray(node)) {
+    for (const item of node) collectHttpUrls(item, into, depth + 1);
+    return;
+  }
+  if (typeof node === "object") {
+    for (const value of Object.values(node)) collectHttpUrls(value, into, depth + 1);
+  }
+}
+
+function firstHttpUrl(node) {
+  const found = [];
+  collectHttpUrls(node, found, 0);
+  return found[0] || "";
+}
+
+function listedUrls(node) {
+  const found = [];
+  collectHttpUrls(node, found, 0);
+  return found;
+}
+
+/**
+ * A shared video, a photo slideshow, or a picture sent in the chat.
+ * itemId is set when the post can be watched. The word placeholder is not a picture.
+ * @param {unknown} parsed
+ */
+export function mediaFromParsed(parsed) {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const awe = Number(parsed.aweType);
+  const caption = String(parsed.content_title || "").trim();
+  const author = String(parsed.content_name || "").trim();
+  const itemId = String(parsed.itemId || "").trim();
+  const uid = String(parsed.uid || "").trim();
+  const coverUrl = firstHttpUrl(parsed.content_thumb) || firstHttpUrl(parsed.cover_url);
+  if (awe === 800) {
+    return {
+      kind: "video",
+      caption,
+      author,
+      itemId,
+      uid,
+      coverUrl,
+      urls: coverUrl ? [coverUrl] : [],
+    };
+  }
+  if (awe === 810) {
+    const urls = [];
+    for (const url of [...listedUrls(parsed.content_thumb), ...listedUrls(parsed.cover_url)]) {
+      if (!urls.includes(url)) urls.push(url);
+    }
+    return {
+      kind: "photos",
+      caption,
+      author,
+      itemId,
+      uid,
+      coverUrl: coverUrl || urls[0] || "",
+      urls,
+    };
+  }
+  if (awe === 0 || awe === 700 || awe === 703 || itemId) return null;
+  const loose = [];
+  collectHttpUrls(parsed, loose, 0);
+  if (!loose.length) return null;
+  let looseCaption = String(parsed.text || "").trim();
+  if (isPlaceholderWord(looseCaption)) looseCaption = "";
+  return {
+    kind: "photo",
+    caption: looseCaption,
+    author,
+    itemId: "",
+    uid,
+    coverUrl: loose[0],
+    urls: loose.slice(0, 8),
+  };
+}
+
+/**
+ * Pictures attached on the message itself, not a shared post.
+ * Field 24 is the private image blob. URLs are http strings nested under it.
+ * @param {Buffer|Uint8Array|undefined} blob
+ */
+export function photoFromPrivateImage(blob) {
+  if (!blob || !blob.length) return null;
+  /** @type {string[]} */
+  const urls = [];
+  collectProtoUrls(blob, urls, 0);
+  if (!urls.length) return null;
+  return {
+    kind: "photo",
+    caption: "",
+    author: "",
+    itemId: "",
+    uid: "",
+    coverUrl: urls[0],
+    urls: urls.slice(0, 8),
+  };
+}
+
+function collectProtoUrls(buf, into, depth) {
+  if (!buf || depth > 8 || into.length >= 8) return;
+  let fields;
+  try {
+    fields = decodeProtobuf(buf);
+  } catch {
+    return;
+  }
+  for (const list of fields.values()) {
+    for (const part of list) {
+      if (part.wire !== 2 || !Buffer.isBuffer(part.value)) continue;
+      const text = part.value.toString("utf8");
+      if (isPlaceholderWord(text)) continue;
+      const url = safeHttpUrl(text);
+      if (url) {
+        if (!into.includes(url)) into.push(url);
+        continue;
+      }
+      collectProtoUrls(part.value, into, depth + 1);
+    }
+  }
+}
+
+export function textFromContent(bytes) {
+  const parsed = parseContentJson(bytes);
+  if (!parsed) return "";
+  const awe = Number(parsed.aweType);
   if (awe !== 0 && awe !== 700 && awe !== 703) return "";
-  return String(parsed?.text ?? "");
+  return String(parsed.text ?? "");
+}
+
+export function mediaFromContent(bytes) {
+  return mediaFromParsed(parseContentJson(bytes));
 }
 
 function parseTags(fields) {
@@ -536,12 +690,19 @@ function parseThreadMessage(buf) {
   const tags = parseTags(fields);
   if (hiddenByTags(tags)) return null;
   const content = fieldBytesList(fields, 8)[0];
+  const text = content ? textFromContent(content) : "";
+  let media = mediaFromContent(content) || photoFromPrivateImage(fieldBytesList(fields, 24)[0]);
+  const caption = text.trim();
+  if (media && !String(media.caption || "").trim() && caption && !isPlaceholderWord(caption)) {
+    media = { ...media, caption };
+  }
   return {
     id: fieldScalar(fields, 3),
     conversationId: fieldScalar(fields, 1),
     senderId: fieldScalar(fields, 7),
     atUs: fieldBig(fields, 4),
-    text: content ? textFromContent(content) : "",
+    text,
+    media,
   };
 }
 

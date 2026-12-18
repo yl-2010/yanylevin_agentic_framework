@@ -111,13 +111,46 @@ export function formatTikTokOriginBlock(origin) {
     "Do not open tiktok.com/messages.",
     "Do not mark the chat read.",
     "On a long job, one short line in that chat before the work, then the final reply the same way.",
+    "A Video, Photo post, or Photo line is media someone sent. The item id is in brackets. To see the frames or the pictures, run node server/tiktok-watch.js --item <id>. A Photo line with no item id is a picture sent in the chat. Watch that one with node server/tiktok-watch.js --message <message id>. Read the image files it prints.",
     "send_chat_message does not reach TikTok.",
   ].join("\n");
 }
 
+function oneLine(value, max) {
+  const text = String(value ?? "").replace(/\s+/g, " ").trim();
+  return max == null ? text : text.slice(0, max);
+}
+
 /**
- * Oldest first. `fromMe` speaks as Yan. Everyone else speaks as their handle.
- * Keeps the newest 40 non-empty lines.
+ * One or two lines for a video, a photo slideshow, or a picture in the chat.
+ * The item id is how a later watch command finds the post.
+ * Message text is the caption when the media object has none.
+ * The word placeholder is not a caption.
+ * @param {object|null|undefined} media
+ * @param {unknown} [fallbackText]
+ * @returns {string[]}
+ */
+export function mediaPreviewLines(media, fallbackText = "") {
+  if (!media || !media.kind) return [];
+  const label =
+    media.kind === "photos" ? "Photo post" : media.kind === "photo" ? "Photo" : "Video";
+  const author = oneLine(media.author);
+  let caption = oneLine(media.caption, 180);
+  if (!caption) {
+    const extra = oneLine(fallbackText, 180);
+    if (extra.toLowerCase() !== "placeholder") caption = extra;
+  }
+  const item = String(media.itemId || "").trim();
+  const head = author ? `${label} from ${author}` : label;
+  const tag = item ? ` [item ${item}]` : "";
+  if (!caption) return [`${head}${tag}`];
+  return [`${head}${tag}`, caption];
+}
+
+/**
+ * Oldest first. fromMe speaks as Yan. Everyone else speaks as their handle.
+ * A video, photo post, or photo stays even when the text is empty.
+ * Keeps the newest 40 lines.
  * @param {object[]|null|undefined} rows
  */
 export function formatTikTokThreadPreview(rows) {
@@ -125,10 +158,15 @@ export function formatTikTokThreadPreview(rows) {
   /** @type {string[]} */
   const lines = [];
   for (const row of list) {
-    const text = String(row?.text || "").replace(/\s+/g, " ").trim();
-    if (!text) continue;
     const speaker =
       row?.fromMe === true ? "Yan" : String(row?.handle || "").trim() || "unknown";
+    const media = mediaPreviewLines(row?.media, row?.text);
+    if (media.length) {
+      for (const line of media.slice(0, 2)) lines.push(`${speaker}: ${line}`);
+      continue;
+    }
+    const text = oneLine(row?.text);
+    if (!text) continue;
     lines.push(`${speaker}: ${text}`);
   }
   const kept = lines.length > THREAD_PREVIEW_MAX ? lines.slice(-THREAD_PREVIEW_MAX) : lines;
