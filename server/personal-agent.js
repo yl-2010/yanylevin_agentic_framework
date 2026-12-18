@@ -3572,9 +3572,8 @@ async function continueAgentSend(session, sid, text, model) {
 }
 
 /**
- * An iMessage turn ended without a real send. One follow-up asks the
- * agent to read the skill and send if the reply belongs in that chat.
- * Teams does not use this. The server posts that final itself.
+ * A Teams or iMessage turn ended without a real send. One follow-up
+ * asks the model to send. The worker does not post that final.
  * @param {{
  *   role?: string,
  *   channel?: string,
@@ -3587,17 +3586,17 @@ async function continueAgentSend(session, sid, text, model) {
 export function shouldRemindChannelSend(state) {
   if (!state) return false;
   if (state.role === "orchestrator") return false;
-  if (state.channel !== "imessage") return false;
+  if (state.channel !== "teams" && state.channel !== "imessage") return false;
   if (state.nudge || state.sent || state.quiet || state.error) return false;
   return true;
 }
 
 /**
  * What to do with the final bubble after a channel turn.
- * post: Teams, and the chat got nothing this turn. deliverTeamsFinalReply sends it.
+ * remind: Teams or iMessage, and the chat got nothing. The model sends.
  * confirm: WhatsApp. The server sends, and retries when the post fails.
- * remind: iMessage. The worker sends.
  * skip: a send already landed, or this reply should stay quiet.
+ * There is no post. A quiet Teams turn does not call deliverTeamsFinalReply.
  * @param {{
  *   role?: string,
  *   channel?: string,
@@ -3606,7 +3605,7 @@ export function shouldRemindChannelSend(state) {
  *   error?: boolean,
  *   content?: string,
  * }} state
- * @returns {"post"|"confirm"|"remind"|"skip"}
+ * @returns {"confirm"|"remind"|"skip"}
  */
 export function outboundSettlePlan(state) {
   const channel =
@@ -3616,13 +3615,8 @@ export function outboundSettlePlan(state) {
       ? state.channel
       : "";
   if (!channel || state?.role === "orchestrator") return "skip";
-  if (channel === "imessage") {
-    return shouldRemindChannelSend(state) ? "remind" : "skip";
-  }
   if (channel === "whatsapp") return "confirm";
-  if (state?.sent || state?.quiet || state?.error) return "skip";
-  if (!String(state?.content || "").trim()) return "skip";
-  return "post";
+  return shouldRemindChannelSend(state) ? "remind" : "skip";
 }
 
 /**
@@ -3637,9 +3631,13 @@ export function channelSendReminder(channel, content, origin) {
     channel === "teams"
       ? String(origin?.chatId || origin?.to || origin?.chat || "").trim()
       : String(origin?.to || origin?.chat || origin?.handle || "").trim();
+  const ask =
+    channel === "teams"
+      ? `Read .cursor/skills/personal-agent/SKILL.md, ${section}. Send this reply in that Teams chat now with node server/school-teams.js send. The website bubble is not that message. This turn is still open until that send returns.`
+      : `Read .cursor/skills/personal-agent/SKILL.md, ${section}. If this reply belongs in that chat, send it now. If it does not, stop.`;
   return [
     `You finished this turn and nothing was sent to ${where}.`,
-    `Read .cursor/skills/personal-agent/SKILL.md, ${section}. If this reply belongs in that chat, send it now. If it does not, stop.`,
+    ask,
     "Do not send a second copy of a message that already landed.",
     target ? `The ${where} target on this turn is ${target}.` : "",
     "",
@@ -3670,7 +3668,7 @@ function queueChannelReminder(session, content, opts, model, channel) {
     sessionAttachmentCount: 0,
     bubble:
       channel === "teams"
-        ? "You finished without a Teams send. Check the skill and send the reply if it belongs in that chat."
+        ? "You finished without a Teams send. Send the reply in that Teams chat with school-teams.js."
         : "You finished without an iMessage send. Check the skill and send the reply if it belongs in that chat.",
     files: [],
     channelNudge: true,
@@ -3746,9 +3744,8 @@ async function remindChannelSend(session, sid, content, opts, model, channel) {
 }
 
 /**
- * iMessage asks the worker to send when the chat is still empty.
- * Teams posts the final with deliverTeamsFinalReply when this turn
- * never sent. WhatsApp posts too, and retries a failed send.
+ * Teams and iMessage ask the model to send when the chat is still empty.
+ * The worker does not post that final. WhatsApp posts, and retries a failed send.
  * @param {Session} session
  * @param {string} sid
  * @param {string} content
@@ -3758,31 +3755,8 @@ async function remindChannelSend(session, sid, content, opts, model, channel) {
 async function settleOutboundSend(session, sid, content, opts, model) {
   const channel = channelProgressKind(opts);
   if (!channel || session?.role === "orchestrator") return content;
-  if (channel === "imessage") {
+  if (channel === "teams" || channel === "imessage") {
     return remindChannelSend(session, sid, content, opts, model, channel);
-  }
-  if (channel === "teams") {
-    const origin = originForChannel(session, "teams");
-    const sinceMs = Number(opts?.channelWatchSince) || 0;
-    let sent = false;
-    try {
-      sent = await channelHadSend({
-        kind: "teams",
-        ids: callingThreadKeys(origin),
-        sinceMs,
-      });
-    } catch (err) {
-      console.error("[personal-agent] channel send check", err);
-    }
-    const plan = outboundSettlePlan({
-      role: session?.role,
-      channel,
-      sent,
-      quiet: isQuietScheduledReply(content),
-      error: String(content || "").includes(PA_ERROR_REPLY),
-      content,
-    });
-    if (plan !== "post") return content;
   }
   let guidDropped = false;
   let resumes = 0;
