@@ -140,6 +140,47 @@ describe("local ipc", () => {
     assert.match(files.out.body.error, /cannot attach files/);
   });
 
+  it("reads and sends Instagram text through the local socket", async () => {
+    let sent = null;
+    const handler = createLocalIpcHandler({
+      recentInstagram: async ({ since }) => [{ text: "hey", since }],
+      instagramThread: async ({ threadId }) => [{ threadId, text: "line" }],
+      sendInstagram: async (opts) => {
+        sent = opts;
+        return { ok: true };
+      },
+    });
+    const recent = mockRes();
+    await handler(mockReq("GET", "/instagram/recent?since=2026-12-01"), recent);
+    assert.equal(recent.out.status, 200);
+    assert.equal(recent.out.body[0].text, "hey");
+    const thread = mockRes();
+    await handler(mockReq("GET", "/instagram/thread?thread=thread-1"), thread);
+    assert.equal(thread.out.body[0].threadId, "thread-1");
+    const send = mockRes();
+    await handler(
+      mockReq("POST", "/instagram/send", {
+        thread: "thread-1",
+        text: "hi",
+      }),
+      send
+    );
+    assert.equal(send.out.status, 200);
+    assert.equal(sent.threadId, "thread-1");
+    assert.equal(sent.text, "hi");
+    const files = mockRes();
+    await handler(
+      mockReq("POST", "/instagram/send", {
+        thread: "thread-1",
+        text: "look",
+        files: ["/tmp/a.jpg"],
+      }),
+      files
+    );
+    assert.equal(files.out.status, 400);
+    assert.match(files.out.body.error, /cannot attach files/);
+  });
+
   it("starts context synthesis in the background", async () => {
     let called = false;
     const handler = createLocalIpcHandler({

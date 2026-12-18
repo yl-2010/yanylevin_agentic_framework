@@ -1,0 +1,8 @@
+---
+description: Do not hard-code a limit on what an agent sends
+alwaysApply: true
+---
+
+# Agent sends
+
+Messaging and agent sends are not hard-coded blocks. Do not artificially limit what the agent decides to say. Guide it with the skill, the system prompt, and the tool description. A stored-text dedupe that stops the system from pasting a bubble it already saved is not that kind of limit.

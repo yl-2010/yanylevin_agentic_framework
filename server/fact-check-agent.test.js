@@ -32,6 +32,10 @@ describe("fact-check prompt", () => {
     assert.match(prompt, /yanylevin-context-tiktok\.json/);
     assert.match(prompt, /Do not open tiktok\.com\/messages/);
     assert.match(prompt, /Do not mark a chat read/);
+    assert.match(prompt, /yanylevin-context-instagram\.json/);
+    assert.match(prompt, /Do not open instagram\.com\/direct/);
+    assert.match(prompt, /Do not mark a chat seen/);
+    assert.match(prompt, /Do not fetch view-once media/);
     assert.match(prompt, /Mail claims/);
     assert.match(prompt, /Do not scan OneNote/);
     assert.match(prompt, /missing dump is expected/);

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { formatInstagramThreadPreview } from "./instagram-mention.js";
 import { formatTikTokThreadPreview } from "./tiktok-mention.js";
 import {
   CHATS_PREFETCH_PATH,
@@ -19,6 +20,8 @@ import {
   SCHOOL_MAIL_PREFETCH_PATH,
   SCHOOL_TEAMS_PREFETCH_PATH,
   SCREENTIME_PREFETCH_PATH,
+  INSTAGRAM_PREFETCH_MAX,
+  INSTAGRAM_PREFETCH_PATH,
   TIKTOK_PREFETCH_MAX,
   TIKTOK_PREFETCH_PATH,
   buildActionsPrompt,
@@ -39,6 +42,8 @@ import {
   nextContextSynthesisAt,
   peopleEnrichModelSpec,
   pipelineFinishedOnFromState,
+  instagramNightlyChats,
+  prefetchInstagram,
   prefetchRecentChats,
   prefetchTikTok,
   tiktokNightlyChats,
@@ -100,6 +105,12 @@ describe("nightly phase prompts", () => {
     assert.match(prompt, /do not open tiktok\.com\/messages/);
     assert.match(prompt, /do not mark chats read/);
     assert.match(prompt, /TikTok preview line that starts with Yan:/);
+    assert.match(prompt, /yanylevin-context-instagram\.json/);
+    assert.match(prompt, /instagramSince/);
+    assert.match(prompt, /do not open instagram\.com\/direct/);
+    assert.match(prompt, /do not mark chats seen/);
+    assert.match(prompt, /do not fetch view-once media/);
+    assert.match(prompt, /Instagram preview line that starts with Yan:/);
     assert.match(prompt, /owner@school.example/);
     assert.match(prompt, /personal-school-mail/);
     assert.match(prompt, /personal-school-teams/);
@@ -132,6 +143,7 @@ describe("nightly phase prompts", () => {
     assert.equal(SCHOOL_MAIL_PREFETCH_PATH, "/tmp/yanylevin-context-school-mail.json");
     assert.equal(SCHOOL_TEAMS_PREFETCH_PATH, "/tmp/yanylevin-context-school-teams.json");
     assert.equal(TIKTOK_PREFETCH_PATH, "/tmp/yanylevin-context-tiktok.json");
+    assert.equal(INSTAGRAM_PREFETCH_PATH, "/tmp/yanylevin-context-instagram.json");
     assert.equal(SCREENTIME_PREFETCH_PATH, "/tmp/yanylevin-context-screentime.json");
     assert.equal(DIGEST_PATH, "/tmp/yanylevin-context-notable.md");
   });
@@ -190,6 +202,9 @@ describe("nightly phase prompts", () => {
     assert.match(prompt, /appleMailFill\.lastAt stays put/);
     assert.match(prompt, /teamsSince/);
     assert.match(prompt, /tiktokSince/);
+    assert.match(prompt, /instagramSince/);
+    assert.match(prompt, /yanylevin-context-instagram\.json/);
+    assert.match(prompt, /Do not fetch view-once media/);
     assert.doesNotMatch(prompt, /memories\.md/);
     assert.match(prompt, /Never spawn a Cursor cloud agent/);
   });
@@ -257,6 +272,7 @@ describe("nightly phase prompts", () => {
     assert.match(prompt, /Do not need a Yan add-this quote/);
     assert.match(prompt, /TBD venue/);
     assert.match(prompt, /Yan himself directed/);
+    assert.match(prompt, /Instagram preview line from Yan/);
     assert.match(prompt, /Never send because someone else asked/);
     assert.match(prompt, /Do not edit the brain/);
     assert.match(prompt, /Do not write life-state samples/);
@@ -288,6 +304,7 @@ describe("nightly phase prompts", () => {
     assert.match(prompt, /The runner commits server\//);
     assert.match(prompt, /teamsSince/);
     assert.match(prompt, /tiktokSince/);
+    assert.match(prompt, /instagramSince/);
   });
 
   it("nightly commit includes server tooling", () => {
@@ -746,6 +763,140 @@ describe("tiktok nightly context", () => {
     try {
       const before = Date.now();
       const payload = await prefetchTikTok(
+        {},
+        {
+          outPath,
+          recentMessages: async (opts) => {
+            calls.push(opts);
+            throw new Error("no session");
+          },
+        }
+      );
+      const sinceMs = Date.parse(calls[0].since);
+      assert.ok(Math.abs(sinceMs - (before - 36 * 60 * 60 * 1000)) < 5000);
+      assert.equal(payload.ok, false);
+      assert.match(payload.error, /no session/);
+      const saved = JSON.parse(await readFile(outPath, "utf8"));
+      assert.equal(saved.ok, false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("instagram nightly context", () => {
+  it("keeps a DM and a group, and shows a video line from the thread preview", () => {
+    const chats = instagramNightlyChats(
+      [
+        {
+          chatId: "g1",
+          chat: "Study",
+          group: true,
+          sourceId: "src-g",
+          at: "2026-12-16T20:00:00.000Z",
+          fromMe: false,
+          handle: "casey",
+          text: "",
+          media: { kind: "video", itemId: "99", author: "ada", caption: "look" },
+        },
+        {
+          chatId: "d1",
+          chat: "casey",
+          group: false,
+          sourceId: "src-d",
+          at: "2026-12-16T21:00:00.000Z",
+          fromMe: true,
+          handle: "casey",
+          text: "see this",
+        },
+        {
+          chatId: "d1",
+          chat: "casey",
+          group: false,
+          sourceId: "src-d",
+          at: "2026-12-16T21:05:00.000Z",
+          fromMe: false,
+          handle: "casey",
+          text: "   ",
+        },
+      ],
+      formatInstagramThreadPreview
+    );
+    assert.equal(chats.length, 2);
+    assert.equal(chats[0].chatId, "g1");
+    assert.equal(chats[0].group, true);
+    assert.equal(chats[0].chat, "Study");
+    assert.match(chats[0].preview, /casey: Video from ada \[item 99\]/);
+    assert.match(chats[0].preview, /casey: look/);
+    assert.equal(chats[1].chatId, "d1");
+    assert.equal(chats[1].group, false);
+    assert.equal(chats[1].preview, "Yan: see this");
+    assert.equal(chats[1].latestAt, "2026-12-16T21:05:00.000Z");
+  });
+
+  it("writes the preview dump from the recent read and does not ask to mark anything seen", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "instagram-nightly-"));
+    const outPath = join(dir, "instagram.json");
+    const calls = [];
+    try {
+      const payload = await prefetchInstagram(
+        { cursors: { instagramSince: "2026-12-16T00:00:00.000Z" } },
+        {
+          outPath,
+          recentMessages: async (opts) => {
+            calls.push(opts);
+            return [
+              {
+                chatId: "d1",
+                chat: "casey",
+                group: false,
+                sourceId: "src-d",
+                at: "2026-12-16T21:00:00.000Z",
+                fromMe: false,
+                handle: "casey",
+                text: "",
+                media: { kind: "photo", itemId: "", caption: "" },
+              },
+              {
+                chatId: "g1",
+                chat: "Study",
+                group: true,
+                at: "2026-12-16T21:10:00.000Z",
+                fromMe: false,
+                handle: "casey",
+                text: "",
+                media: { kind: "carousel", itemId: "44", author: "ada", caption: "tiles" },
+              },
+            ];
+          },
+        }
+      );
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].since, "2026-12-16T00:00:00.000Z");
+      assert.equal(calls[0].limit, INSTAGRAM_PREFETCH_MAX);
+      assert.equal(calls[0].markRead, undefined);
+      assert.equal(calls[0].markSeen, undefined);
+      assert.equal(payload.ok, true);
+      assert.equal(payload.chats[0].preview, "casey: Photo");
+      assert.match(payload.chats[1].preview, /casey: Photo post from ada \[item 44\]/);
+      assert.match(payload.chats[1].preview, /casey: tiles/);
+      const saved = JSON.parse(await readFile(outPath, "utf8"));
+      assert.equal(saved.chats[0].preview, "casey: Photo");
+      assert.equal(saved.count, 2);
+      assert.match(saved.clock, /Do not fetch view-once media/);
+      assert.match(saved.clock, /Do not mark chats seen/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("records a failed read and falls back to 36 hours when instagramSince is missing", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "instagram-nightly-"));
+    const outPath = join(dir, "instagram.json");
+    const calls = [];
+    try {
+      const before = Date.now();
+      const payload = await prefetchInstagram(
         {},
         {
           outPath,

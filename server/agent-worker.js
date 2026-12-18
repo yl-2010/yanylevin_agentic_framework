@@ -202,16 +202,19 @@ async function main() {
     const [
       { startIMessageAgentMentionScheduler },
       { startTikTokAgentMentionScheduler },
+      { startInstagramAgentMentionScheduler },
       { startTeamsAgentMentionScheduler },
       { startWhatsAppAgentMentionScheduler },
     ] = await Promise.all([
       import("./imessage-agent-mentions.js"),
       import("./tiktok-agent-mentions.js"),
+      import("./instagram-agent-mentions.js"),
       import("./teams-agent-mentions.js"),
       import("./whatsapp-agent-mentions.js"),
     ]);
     startIMessageAgentMentionScheduler();
     startTikTokAgentMentionScheduler();
+    startInstagramAgentMentionScheduler();
     startTeamsAgentMentionScheduler();
     startWhatsAppAgentMentionScheduler();
     agent.startFutureAgentScheduler();

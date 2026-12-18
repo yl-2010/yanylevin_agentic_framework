@@ -1661,6 +1661,18 @@ describe("titles", () => {
       orchestratorListTitle("tiktok", { chat: "JYPE", group: "1" }, "agentg"),
       "Orchestrator: [grok] JYPE (TikTok)"
     );
+    assert.equal(channelOriginIsGroup("instagram", { group: "1" }), true);
+    assert.equal(channelOriginIsGroup("instagram", { group: "0" }), false);
+    assert.equal(channelOriginIsGroup("instagram", {}), null);
+    assert.equal(channelOriginIsGroup("instagram", { group: "yes" }), null);
+    assert.equal(
+      orchestratorListTitle("instagram", { chat: "Yan", group: "0" }),
+      "Orchestrator: Yan (Instagram)"
+    );
+    assert.equal(
+      orchestratorListTitle("instagram", { chat: "JYPE", group: "1" }, "agentg"),
+      "Orchestrator: [grok] JYPE (Instagram)"
+    );
     assert.equal(ORCHESTRATOR_GROK_MARK, "[grok] ");
     const grokLong = orchestratorListTitle(
       "imessage",

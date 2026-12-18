@@ -1,4 +1,4 @@
-// One orchestrator session per Teams, iMessage, or TikTok chat and agent kind.
+// One orchestrator session per Teams, iMessage, TikTok, or Instagram chat and agent kind.
 // Default file: data/agent-mentions/orchestrators.json (gitignored).
 // The object key is the whole platform:chatId:kind string. Chat ids can
 // contain colons, so nothing here splits a key.
@@ -65,7 +65,12 @@ function sanitizeRow(row) {
     workspace: asString(src.workspace) === "jype" ? "jype" : "",
     email: asString(src.email),
   };
-  if (platform === "teams" || platform === "imessage" || platform === "tiktok") {
+  if (
+    platform === "teams" ||
+    platform === "imessage" ||
+    platform === "tiktok" ||
+    platform === "instagram"
+  ) {
     out.platform = platform;
   }
   if (origin) out.origin = origin;
@@ -73,7 +78,8 @@ function sanitizeRow(row) {
 }
 
 /**
- * teams stays teams. tiktok stays tiktok. Every other platform is imessage.
+ * teams stays teams. tiktok stays tiktok. instagram stays instagram.
+ * Every other platform is imessage.
  * agentg and grok are agentg. Every other kind is agent.
  * An empty chat id returns "" so callers can skip the write.
  * @param {unknown} platform
@@ -84,7 +90,13 @@ export function orchestratorKey(platform, chatId, kind) {
   const id = asString(chatId);
   if (!id) return "";
   const plat =
-    platform === "teams" ? "teams" : platform === "tiktok" ? "tiktok" : "imessage";
+    platform === "teams"
+      ? "teams"
+      : platform === "tiktok"
+        ? "tiktok"
+        : platform === "instagram"
+          ? "instagram"
+          : "imessage";
   const agentKind = kind === "agentg" || kind === "grok" ? "agentg" : "agent";
   return `${plat}:${id}:${agentKind}`;
 }

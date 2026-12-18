@@ -1,0 +1,185 @@
+/**
+ * Instagram DM and group @agent / @agentg.
+ * fromMe and guests share the token and footer gates.
+ * Who may start a session is the poller's job.
+ */
+
+import {
+  messageMentionsAgent,
+  textHasAgentSentFooter,
+} from "./imessage-mention.js";
+
+const THREAD_PREVIEW_MAX = 40;
+
+function clip(raw, max = 200) {
+  if (raw == null) return "";
+  return String(raw).trim().slice(0, max);
+}
+
+/**
+ * @param {object|null|undefined} message
+ */
+export function shouldTriggerInstagramAgent(message) {
+  if (!message || typeof message !== "object") return false;
+  const text = String(message.text || "").trim();
+  if (!text) return false;
+  if (textHasAgentSentFooter(text)) return false;
+  return messageMentionsAgent(text);
+}
+
+/**
+ * Seen-set id. Empty when the row has no id, so the poller will not start it.
+ * @param {object|null|undefined} message
+ */
+export function instagramMessageKey(message) {
+  const id = message?.id;
+  if (id == null) return "";
+  const trimmed = String(id).trim();
+  if (!trimmed) return "";
+  return `id:${trimmed}`;
+}
+
+/**
+ * @param {object|null|undefined} message
+ */
+function groupFlag(message) {
+  const group = message?.group;
+  if (group === true || group === 1 || group === "1") return "1";
+  return "0";
+}
+
+/**
+ * Prompt origin for one Instagram chat.
+ * `to` and `key` are the thread id (`--thread`).
+ * Null when there is no thread id and no chat id.
+ * @param {object|null|undefined} message
+ */
+export function normalizeInstagramOrigin(message) {
+  if (!message || typeof message !== "object") return null;
+  const threadId = clip(message.threadId, 200);
+  const chatId = clip(message.chatId, 200);
+  if (!threadId && !chatId) return null;
+  const to = threadId || chatId;
+  return {
+    to,
+    chat: clip(message.chat, 200),
+    chatId: chatId || to,
+    handle: clip(message.handle, 120),
+    key: to,
+    text: String(message.text || "").trim().slice(0, 10_000),
+    group: groupFlag(message),
+  };
+}
+
+function quoteArg(value) {
+  return JSON.stringify(String(value ?? ""));
+}
+
+/**
+ * Worker prompt for a reply that has to land in this Instagram chat.
+ * @param {object|null|undefined} origin
+ */
+export function formatInstagramOriginBlock(origin) {
+  if (!origin || typeof origin !== "object") return "";
+  const chatId = String(origin.chatId || "").trim();
+  const threadId = String(origin.to || origin.key || "").trim();
+  const group = String(origin.group || "") === "1";
+  const room = group ? "that group" : "that DM";
+  const command = [
+    "node server/instagram-send.js",
+    "--thread",
+    quoteArg(threadId),
+    "--text",
+    quoteArg("<reply>"),
+  ].join(" ");
+  return [
+    `Your reply is one Instagram message in ${room}.`,
+    `Chat id: ${chatId}`,
+    `Thread id: ${threadId}`,
+    `Send with ${command}`,
+    "Footer is added by send.",
+    "Plain text.",
+    "Do not open instagram.com/direct.",
+    "Do not mark the chat seen.",
+    "Do not open a view-once photo.",
+    "A Video, Photo post, or Photo line is media. The item id is in brackets. To see the frames or the pictures, run node server/instagram-watch.js --item <id> or --message <id> and read the image files.",
+    "View once stays a note.",
+    "On a long job, one short line in that chat before the work, then the final reply the same way.",
+    "send_chat_message does not reach Instagram.",
+  ].join("\n");
+}
+
+function oneLine(value, max) {
+  const text = String(value ?? "").replace(/\s+/g, " ").trim();
+  return max == null ? text : text.slice(0, max);
+}
+
+function mediaKind(media) {
+  return String(media?.kind || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, "-");
+}
+
+function isViewOnce(media) {
+  const kind = mediaKind(media);
+  return kind === "view-once" || kind === "viewonce";
+}
+
+/**
+ * One or two lines for a video, a photo post, or a picture in the chat.
+ * View once is one line and stays a note. No item id on that line.
+ * The item id is how a later watch command finds a post.
+ * Message text is the caption when the media object has none.
+ * The word placeholder is not a caption.
+ * @param {object|null|undefined} media
+ * @param {unknown} [fallbackText]
+ * @returns {string[]}
+ */
+export function mediaPreviewLines(media, fallbackText = "") {
+  if (!media || !media.kind) return [];
+  if (isViewOnce(media)) {
+    const author = oneLine(media.author);
+    return [author ? `View once from ${author}` : "View once"];
+  }
+  const kind = mediaKind(media);
+  const label =
+    kind === "photos" || kind === "carousel" ? "Photo post" : kind === "photo" ? "Photo" : "Video";
+  const author = oneLine(media.author);
+  let caption = oneLine(media.caption, 180);
+  if (!caption) {
+    const extra = oneLine(fallbackText, 180);
+    if (extra.toLowerCase() !== "placeholder") caption = extra;
+  }
+  const item = String(media.itemId || "").trim();
+  const head = author ? `${label} from ${author}` : label;
+  const tag = item ? ` [item ${item}]` : "";
+  if (!caption) return [`${head}${tag}`];
+  return [`${head}${tag}`, caption];
+}
+
+/**
+ * Oldest first. fromMe speaks as Yan. Everyone else speaks as their handle.
+ * A video, photo post, photo, or view once stays even when the text is empty.
+ * Keeps the newest 40 lines.
+ * @param {object[]|null|undefined} rows
+ */
+export function formatInstagramThreadPreview(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  /** @type {string[]} */
+  const lines = [];
+  for (const row of list) {
+    const speaker =
+      row?.fromMe === true ? "Yan" : String(row?.handle || "").trim() || "unknown";
+    const media = mediaPreviewLines(row?.media, row?.text);
+    if (media.length) {
+      for (const line of media.slice(0, 2)) lines.push(`${speaker}: ${line}`);
+      continue;
+    }
+    const text = oneLine(row?.text);
+    if (!text) continue;
+    lines.push(`${speaker}: ${text}`);
+  }
+  const kept = lines.length > THREAD_PREVIEW_MAX ? lines.slice(-THREAD_PREVIEW_MAX) : lines;
+  return kept.join("\n");
+}

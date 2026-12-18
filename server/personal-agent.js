@@ -110,6 +110,7 @@ import {
   isQuietScheduledReply,
   listFutureAgentRecords,
   markFutureAgentEphemeral,
+  deliverScheduledInstagram,
   deliverScheduledTikTok,
   markFutureAgentStatus,
   readFutureAgent,
@@ -379,6 +380,7 @@ export function usageKind(session, opts) {
   if (session?.teamsOrigin) return "teams-agent";
   if (session?.imessageOrigin) return "imessage-agent";
   if (session?.tiktokOrigin) return "tiktok-agent";
+  if (session?.instagramOrigin) return "instagram-agent";
   if (session?.whatsappOrigin) return "whatsapp-agent";
   return "personal-chat";
 }
@@ -460,7 +462,9 @@ export function interruptClarificationNote(kind) {
           ? "WhatsApp"
           : kind === "tiktok"
             ? "TikTok"
-            : "";
+            : kind === "instagram"
+              ? "Instagram"
+              : "";
   if (!where) return INTERRUPT_NOTE;
   return `The user interrupted the unfinished @agent with a clarification. Treat this message as extra instructions for that same job. Disk changes from the cancelled turn may already be partial. Do not redo completed work unless this message asks. The final reply still goes to that ${where} chat unless this message says not to.`;
 }
@@ -847,6 +851,10 @@ const OWED_CHANNEL_LATER = {
     "This turn is on the website or app. The reply stays in this chat. Do not send it on TikTok. Do not run tiktok-send.js or POST /tiktok/send for this reply. send_chat_message stays in the app and website only.",
     "Send to that TikTok chat only when this message asks you to tell that chat, reply there, or send something those people should see. A follow-up on the same topic, typed here, stays here. The chat already got the first reply.",
   ].join("\n"),
+  instagram: [
+    "This turn is on the website or app. The reply stays in this chat. Do not send it on Instagram. Do not run instagram-send.js or POST /instagram/send for this reply. send_chat_message stays in the app and website only.",
+    "Send to that Instagram chat only when this message asks you to tell that chat, reply there, or send something those people should see. A follow-up on the same topic, typed here, stays here. The chat already got the first reply.",
+  ].join("\n"),
 };
 
 const OWED_CHANNEL_DELIVER = {
@@ -854,6 +862,7 @@ const OWED_CHANNEL_DELIVER = {
   imessage: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that iMessage. ${POSTED_TEXT_LINE} Plain words, no markdown. Send it in that iMessage before you finish. The personal-agent skill, iMessage @agent, is the rule. send_chat_message stays on the website.`,
   whatsapp: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that WhatsApp chat. ${POSTED_TEXT_LINE} Plain words, no markdown. The server delivers that bubble. Do not also send it yourself.`,
   tiktok: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that TikTok chat. ${POSTED_TEXT_LINE} Plain words, no markdown. Send it in that TikTok chat before you finish. The personal-agent skill, TikTok @agent, is the rule. send_chat_message stays on the website.`,
+  instagram: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that Instagram chat. ${POSTED_TEXT_LINE} Plain words, no markdown. Send it in that Instagram chat before you finish. The personal-agent skill, Instagram @agent, is the rule. send_chat_message stays on the website.`,
 };
 
 /**
@@ -882,8 +891,13 @@ export function restoreOwedChannelDelivery(session) {
   else if (kind === "teams") session.teamsDeliverFinal = true;
   else if (kind === "whatsapp") session.whatsappDeliverFinal = true;
   else if (kind === "tiktok") session.tiktokDeliverFinal = true;
-  return /** @type {''|'imessage'|'teams'|'whatsapp'|'tiktok'} */ (
-    kind === "imessage" || kind === "teams" || kind === "whatsapp" || kind === "tiktok"
+  else if (kind === "instagram") session.instagramDeliverFinal = true;
+  return /** @type {''|'imessage'|'teams'|'whatsapp'|'tiktok'|'instagram'} */ (
+    kind === "imessage" ||
+    kind === "teams" ||
+    kind === "whatsapp" ||
+    kind === "tiktok" ||
+    kind === "instagram"
       ? kind
       : ""
   );
@@ -902,10 +916,12 @@ export function claimChannelDelivery(session, turnOpts) {
   else if (kind === "teams") turnOpts.teamsDeliverFinal = true;
   else if (kind === "whatsapp") turnOpts.whatsappDeliverFinal = true;
   else if (kind === "tiktok") turnOpts.tiktokDeliverFinal = true;
+  else if (kind === "instagram") turnOpts.instagramDeliverFinal = true;
   session.imessageDeliverFinal = false;
   session.teamsDeliverFinal = false;
   session.whatsappDeliverFinal = false;
   session.tiktokDeliverFinal = false;
+  session.instagramDeliverFinal = false;
   session.channelReplyOwed = kind;
   return kind;
 }
@@ -918,13 +934,20 @@ export function claimChannelDelivery(session, turnOpts) {
 export function handOffOwedChannel(session, turn) {
   const kind = String(session?.channelReplyOwed || "");
   if (!kind || !turn) return "";
-  if (kind !== "imessage" && kind !== "teams" && kind !== "whatsapp" && kind !== "tiktok") {
+  if (
+    kind !== "imessage" &&
+    kind !== "teams" &&
+    kind !== "whatsapp" &&
+    kind !== "tiktok" &&
+    kind !== "instagram"
+  ) {
     return "";
   }
   turn.imessageDeliverFinal = kind === "imessage";
   turn.teamsDeliverFinal = kind === "teams";
   turn.whatsappDeliverFinal = kind === "whatsapp";
   turn.tiktokDeliverFinal = kind === "tiktok";
+  turn.instagramDeliverFinal = kind === "instagram";
   return kind;
 }
 
@@ -1047,21 +1070,22 @@ export function resolveIncomingTurnMode(
 }
 
 /**
- * Skip a duplicate end-of-turn bubble when this turn already has that text.
- * A status line can land after the reply. The reply is still not posted twice.
+ * Skip a bubble whose text is already stored anywhere in this chat.
+ * An earlier turn counts. A new sentence still lands. Same words with
+ * different widgets still land. This is not a cap on how many bubbles
+ * the model may send.
  * @param {ChatMessage[]|undefined|null} messages
  * @param {string} content
  * @param {object[]} [widgets]
  */
 export function shouldAppendEndOfTurn(messages, content, widgets) {
   const list = Array.isArray(messages) ? messages : [];
-  const next = String(content || "").trim();
+  const next = stripAgentSentFooter(content || "").trim();
   const widgetKey = JSON.stringify(widgets || []);
-  const start = turnAssistantStart(list);
-  for (let i = list.length - 1; i >= start; i -= 1) {
+  for (let i = list.length - 1; i >= 0; i -= 1) {
     const row = list[i];
     if (!row || row.role !== "assistant") continue;
-    if (String(row.content || "").trim() !== next) continue;
+    if (stripAgentSentFooter(row.content || "").trim() !== next) continue;
     if (JSON.stringify(row.widgets || []) === widgetKey) return false;
   }
   return true;
@@ -1069,7 +1093,9 @@ export function shouldAppendEndOfTurn(messages, content, widgets) {
 
 /**
  * Projection sends that are not already in the transcript.
+ * A line already stored, including one from an earlier turn, stays out.
  * The last unmatched suffix is the final the turn closed without storing.
+ * A new sentence after that still comes back.
  * @param {ChatMessage[]|undefined|null} messages
  * @param {{ text?: string, at?: string }[]} events
  * @returns {{ text: string, at: string }[]}
@@ -1839,6 +1865,21 @@ function relayOriginFromSession(session) {
       text: "",
     };
   }
+  if (relay.kind === "instagram") {
+    const threadId = instagramThreadId(relay);
+    if (!threadId) return { kind: "" };
+    const group = relay.group === "1" || relay.group === "0" ? String(relay.group) : "";
+    return {
+      kind: "instagram",
+      threadId,
+      key: String(relay.key || threadId).trim(),
+      chatId: String(relay.chatId || threadId).trim(),
+      to: String(relay.to || threadId).trim(),
+      chat: String(relay.chat || "").trim(),
+      ...(group ? { group } : {}),
+      text: "",
+    };
+  }
   if (relay.kind === "whatsapp") {
     const to = String(relay.to || relay.chat || "").trim();
     const chatJid = String(relay.chatJid || relay.chatId || "").trim();
@@ -1899,6 +1940,24 @@ function originFromSession(session) {
       };
     }
   }
+  const ig = session?.instagramOrigin;
+  if (ig && typeof ig === "object") {
+    const threadId = instagramThreadId(ig);
+    if (threadId) {
+      const group = ig.group === "1" || ig.group === "0" ? String(ig.group) : "";
+      return {
+        kind: "instagram",
+        threadId,
+        key: String(ig.key || threadId).trim(),
+        chatId: String(ig.chatId || threadId).trim(),
+        to: String(ig.to || threadId).trim(),
+        chat: String(ig.chat || "").trim(),
+        handle: String(ig.handle || "").trim(),
+        ...(group ? { group } : {}),
+        text: String(ig.text || "").slice(0, 500),
+      };
+    }
+  }
   const wa = session?.whatsappOrigin;
   if (wa && typeof wa === "object") {
     const to = String(wa.to || wa.chat || "").trim();
@@ -1919,7 +1978,7 @@ function originFromSession(session) {
 
 /**
  * Chat a future agent should answer in. A subagent does not store the
- * channel. Walk parent threads until one has Teams, iMessage, TikTok, or WhatsApp.
+ * channel. Walk parent threads until one has Teams, iMessage, TikTok, Instagram, or WhatsApp.
  * The session's own channel wins, so a scheduled run keeps the chat it
  * was given and does not get replaced by a parent.
  * @param {object|null|undefined} session
@@ -2005,6 +2064,18 @@ function attachScheduledToSession(session, record) {
       text: origin.text || "",
       ...(origin.group === "1" || origin.group === "0" ? { group: origin.group } : {}),
     };
+  } else if (origin.kind === "instagram" && (origin.threadId || origin.chatId || origin.to)) {
+    const threadId = instagramThreadId(origin);
+    session.instagramOrigin = {
+      threadId,
+      key: origin.key || threadId,
+      to: origin.to || threadId,
+      chatId: origin.chatId || threadId,
+      chat: origin.chat || "",
+      handle: origin.handle || "",
+      text: origin.text || "",
+      ...(origin.group === "1" || origin.group === "0" ? { group: origin.group } : {}),
+    };
   } else if (origin.kind === "whatsapp" && (origin.to || origin.chatJid || origin.chatId)) {
     session.whatsappOrigin = {
       platform: "whatsapp",
@@ -2047,7 +2118,7 @@ function futureAgentTools(sid, session) {
   return {
     schedule_future_agent: {
       description:
-        "Schedule a one-time future agent in this same chat history. Use it whenever the user wants a reminder, a message after something finishes, or anything that has to wait (end of a period, once we're done, send it later). A hint is enough. Pass an ISO time with a timezone offset, the task the future agent should do, and context it cannot re-derive (URLs, who asked, what you already did). For a repeat, pass repeatMinutes, such as 30 for every half hour. After a successful run the server schedules the next one. The wake calls cancel_future_agent when the updates should stop. A poll that should message only when something changed must say so in the prompt, and tell the wake to reply with exactly (no update) when nothing changed. The server does not post that line, or a reply that ends with it. The tool copies the Teams, iMessage, or TikTok chat that mentioned you, including a private DM. The JYPE group is only when the mention was in that group. Do not run future-agents.js. Do not schedule a second copy into a different chat. history is shown or hidden in the web and app chat list. Leave it out, or pass shown, unless the user asked for this thread to stay off that list. Then pass hidden. Do not mention the list unless they asked. If this thread is already hidden, leave history out and the next one stays hidden. Pass shown only when that next thread should appear. A shown thread shows up immediately. A hidden one is written and left off the list. Do the work that can happen now yourself. Schedule only the part that has to wait.",
+        "Schedule a one-time future agent in this same chat history. Use it whenever the user wants a reminder, a message after something finishes, or anything that has to wait (end of a period, once we're done, send it later). A hint is enough. Pass an ISO time with a timezone offset, the task the future agent should do, and context it cannot re-derive (URLs, who asked, what you already did). For a repeat, pass repeatMinutes, such as 30 for every half hour. After a successful run the server schedules the next one. The wake calls cancel_future_agent when the updates should stop. A poll that should message only when something changed must say so in the prompt, and tell the wake to reply with exactly (no update) when nothing changed. The server does not post that line, or a reply that ends with it. The tool copies the Teams, iMessage, TikTok, or Instagram chat that mentioned you, including a private DM. The JYPE group is only when the mention was in that group. Do not run future-agents.js. Do not schedule a second copy into a different chat. history is shown or hidden in the web and app chat list. Leave it out, or pass shown, unless the user asked for this thread to stay off that list. Then pass hidden. Do not mention the list unless they asked. If this thread is already hidden, leave history out and the next one stays hidden. Pass shown only when that next thread should appear. A shown thread shows up immediately. A hidden one is written and left off the list. Do the work that can happen now yourself. Schedule only the part that has to wait.",
       inputSchema: {
         type: "object",
         properties: {
@@ -2317,6 +2388,7 @@ function subagentTitleChannel(session) {
   if (session?.teamsOrigin) return "teams";
   if (session?.imessageOrigin) return "imessage";
   if (session?.tiktokOrigin) return "tiktok";
+  if (session?.instagramOrigin) return "instagram";
   const relay = String(session?.relayPlatform || "").trim().toLowerCase();
   if (relay === "teams" || relay === "imessage") return relay;
   return "";
@@ -2377,9 +2449,10 @@ function channelOriginRecord(session) {
   const teams = session?.teamsOrigin;
   const imessage = session?.imessageOrigin;
   const tiktok = session?.tiktokOrigin;
-  const kind = teams ? "teams" : imessage ? "imessage" : tiktok ? "tiktok" : "";
+  const instagram = session?.instagramOrigin;
+  const kind = teams ? "teams" : imessage ? "imessage" : tiktok ? "tiktok" : instagram ? "instagram" : "";
   if (!kind) return null;
-  const src = /** @type {Record<string, unknown>} */ (teams || imessage || tiktok);
+  const src = /** @type {Record<string, unknown>} */ (teams || imessage || tiktok || instagram);
   const clip = (value, max = 200) => String(value || "").trim().slice(0, max);
   const guest = session.guestCaller;
   const audience =
@@ -2400,6 +2473,7 @@ function channelOriginRecord(session) {
       text: clip(src.text, 2000),
       threadPreview: clip(src.threadPreview, 8000),
       ...(src.group === "1" || src.group === "0" ? { group: String(src.group) } : {}),
+      ...(clip(src.threadId) ? { threadId: clip(src.threadId) } : {}),
     },
     guest: guest
       ? {
@@ -2431,17 +2505,27 @@ export function applyStoredWorkerChannel(session, record) {
     session.teamsOrigin = origin;
     session.imessageOrigin = null;
     session.tiktokOrigin = null;
+    session.instagramOrigin = null;
   } else if (kind === "imessage" && origin) {
     session.imessageOrigin = origin;
     session.teamsOrigin = null;
     session.tiktokOrigin = null;
+    session.instagramOrigin = null;
   } else if (kind === "tiktok" && origin) {
     session.tiktokOrigin = origin;
     session.teamsOrigin = null;
     session.imessageOrigin = null;
+    session.instagramOrigin = null;
+  } else if (kind === "instagram" && origin) {
+    session.instagramOrigin = origin;
+    session.teamsOrigin = null;
+    session.imessageOrigin = null;
+    session.tiktokOrigin = null;
   }
   session.guestCaller = record.guest || null;
-  if (kind === "teams" || kind === "imessage" || kind === "tiktok") session.relayPlatform = kind;
+  if (kind === "teams" || kind === "imessage" || kind === "tiktok" || kind === "instagram") {
+    session.relayPlatform = kind;
+  }
 }
 
 /**
@@ -2456,7 +2540,10 @@ function channelReplyStillOwed(session) {
     const child = sessions.get(id);
     if (!child) continue;
     if (child.channelReplyOwed) return true;
-    if (child.status === "running" && (child.teamsOrigin || child.imessageOrigin || child.tiktokOrigin)) {
+    if (
+      child.status === "running" &&
+      (child.teamsOrigin || child.imessageOrigin || child.tiktokOrigin || child.instagramOrigin)
+    ) {
       return true;
     }
   }
@@ -2472,6 +2559,7 @@ function armWorkerDelivery(session) {
   if (session.teamsOrigin) session.teamsDeliverFinal = true;
   if (session.imessageOrigin) session.imessageDeliverFinal = true;
   if (session.tiktokOrigin) session.tiktokDeliverFinal = true;
+  if (session.instagramOrigin) session.instagramDeliverFinal = true;
 }
 
 /** How long a killed channel turn can sit unanswered and still be restarted. */
@@ -2488,7 +2576,9 @@ export const UNANSWERED_CHANNEL_MAX_AGE_MS = 8 * 60 * 60 * 1000;
 export function channelTurnNeedsResume(meta, messages, nowMs, maxAgeMs = UNANSWERED_CHANNEL_MAX_AGE_MS) {
   if (!meta || meta.role !== "subagent") return false;
   const kind = meta.channelOrigin && meta.channelOrigin.kind;
-  if (kind !== "teams" && kind !== "imessage" && kind !== "tiktok") return false;
+  if (kind !== "teams" && kind !== "imessage" && kind !== "tiktok" && kind !== "instagram") {
+    return false;
+  }
   const updated = Date.parse(meta.updated || "");
   if (!Number.isFinite(updated) || !Number.isFinite(nowMs)) return false;
   const age = nowMs - updated;
@@ -2610,6 +2700,7 @@ export async function startDelegatedWatch(sessionId, email, prompt = "") {
     imessageDeliverFinal: false,
     whatsappDeliverFinal: false,
     tiktokDeliverFinal: false,
+    instagramDeliverFinal: false,
   });
   notifyTurnFinished(session, sid, { status: "running" });
   console.log(`[personal-agent] delegate watch session=${sid} thread=${session.cursorAgentId}`);
@@ -2836,6 +2927,8 @@ async function createSubagentSession(parentSid, parent, text) {
     teamsDeliverFinal: Boolean(parent.teamsOrigin),
     tiktokOrigin: parent.tiktokOrigin ? { ...parent.tiktokOrigin } : null,
     tiktokDeliverFinal: Boolean(parent.tiktokOrigin),
+    instagramOrigin: parent.instagramOrigin ? { ...parent.instagramOrigin } : null,
+    instagramDeliverFinal: Boolean(parent.instagramOrigin),
     whatsappOrigin: null,
     whatsappDeliverFinal: false,
     guestCaller: parent.guestCaller || null,
@@ -2852,7 +2945,9 @@ async function createSubagentSession(parentSid, parent, text) {
         ? "imessage"
         : parent.tiktokOrigin
           ? "tiktok"
-          : parent.relayPlatform || "",
+          : parent.instagramOrigin
+            ? "instagram"
+            : parent.relayPlatform || "",
     relayOrigin: (() => {
       const relay = channelOriginForSchedule(parent, (id) => sessions.get(id));
       return relay.kind ? relay : null;
@@ -2902,6 +2997,7 @@ async function deliverMentionForward(fromSid, targetSid, bubble) {
       target.teamsDeliverFinal = false;
       target.imessageDeliverFinal = false;
       target.tiktokDeliverFinal = false;
+      target.instagramDeliverFinal = false;
     } else {
       armWorkerDelivery(target);
     }
@@ -2911,6 +3007,7 @@ async function deliverMentionForward(fromSid, targetSid, bubble) {
       target.teamsDeliverFinal = false;
       target.imessageDeliverFinal = false;
       target.tiktokDeliverFinal = false;
+      target.instagramDeliverFinal = false;
       if (!target.voiceModelSpec) target.voiceModelSpec = copyModelSpec(VOICE_LIVE_MODEL_SPEC);
     }
     const interrupt = agentMailInterrupts(
@@ -2927,7 +3024,13 @@ async function deliverMentionForward(fromSid, targetSid, bubble) {
       body,
       [],
       {
-        client: target.teamsOrigin ? "teams" : target.tiktokOrigin ? "tiktok" : "imessage",
+        client: target.teamsOrigin
+          ? "teams"
+          : target.tiktokOrigin
+            ? "tiktok"
+            : target.instagramOrigin
+              ? "instagram"
+              : "imessage",
         workspace,
       },
       interrupt,
@@ -3207,6 +3310,15 @@ export function sessionToolNames(session) {
 }
 
 /**
+ * The website bubble tool, for tests.
+ * @param {string} sid
+ * @param {Session} session
+ */
+export function sendChatMessageToolForTests(sid, session) {
+  return sendChatMessageTool(sid, session).send_chat_message;
+}
+
+/**
  * @param {string} sid
  * @param {Session} session
  */
@@ -3214,7 +3326,7 @@ function sendChatMessageTool(sid, session) {
   return {
     send_chat_message: {
       description:
-        "Send a user-visible chat bubble on the website and in the app immediately, without ending the turn. This does not reach Teams, iMessage, or TikTok. Before a long job (a new page, a study guide, a big write), send one short line of what you are about to do, then start the work. Send another only when the website should hear something new. Do not send still working with no news. A Teams, iMessage, or TikTok reply is a real send from the personal-agent skill, not this tool. Do not call this for a short answer.",
+        "Send a user-visible chat bubble on the website and in the app immediately, without ending the turn. This does not reach Teams, iMessage, TikTok, or Instagram. Before a long job (a new page, a study guide, a big write), send one short line of what you are about to do, then start the work. Send another only when the website should hear something new. Do not send still working with no news. A Teams, iMessage, TikTok, or Instagram reply is a real send from the personal-agent skill, not this tool. Do not call this for a short answer. On an iMessage, Teams, TikTok, or Instagram turn, the people in that chat get the reply. The website is not a second narration of the same send. On a long job, one short website status before the work is enough. Do not post a recap of what you just sent to that channel. Do not post a follow-up that the message is already there. A new thing the website should hear can still be its own bubble.",
       inputSchema: {
         type: "object",
         properties: {
@@ -3236,6 +3348,8 @@ function sendChatMessageTool(sid, session) {
           parsed.content || (parsed.widgets.length ? "" : raw);
         if (!content && !parsed.widgets.length) return "ignored empty";
         if (!Array.isArray(session.messages)) session.messages = [];
+        // The model chose this bubble. Do not drop it because an earlier
+        // call already ran. Stored-text dedupe lives on the activity feed.
         session.messages.push(stampMessage("assistant", content, parsed.widgets));
         persistSessionHistory(sid, session);
         notifyHomeClients(session.email, "change", {
@@ -3244,8 +3358,15 @@ function sendChatMessageTool(sid, session) {
           status: "running",
         });
         const owed = String(session.channelReplyOwed || "");
-        if (owed === "teams" || owed === "imessage" || owed === "tiktok") {
-          const where = owed === "teams" ? "Teams" : owed === "tiktok" ? "TikTok" : "iMessage";
+        if (owed === "teams" || owed === "imessage" || owed === "tiktok" || owed === "instagram") {
+          const where =
+            owed === "teams"
+              ? "Teams"
+              : owed === "tiktok"
+                ? "TikTok"
+                : owed === "instagram"
+                  ? "Instagram"
+                  : "iMessage";
           return `saved on the website. It was not sent to ${where}. Read the personal-agent skill and send it there if this chat should see it.`;
         }
         if (!session.channelProgress || !content) return "delivered";
@@ -3377,6 +3498,7 @@ export function channelProgressKind(opts) {
   if (opts?.teamsDeliverFinal) return "teams";
   if (opts?.whatsappDeliverFinal) return "whatsapp";
   if (opts?.tiktokDeliverFinal) return "tiktok";
+  if (opts?.instagramDeliverFinal) return "instagram";
   return "";
 }
 
@@ -3384,6 +3506,7 @@ function originForChannel(session, kind) {
   if (kind === "whatsapp") return session?.whatsappOrigin;
   if (kind === "teams") return session?.teamsOrigin;
   if (kind === "tiktok") return session?.tiktokOrigin;
+  if (kind === "instagram") return session?.instagramOrigin;
   return session?.imessageOrigin;
 }
 
@@ -3391,6 +3514,7 @@ function channelName(kind) {
   if (kind === "whatsapp") return "WhatsApp";
   if (kind === "teams") return "Teams";
   if (kind === "tiktok") return "TikTok";
+  if (kind === "instagram") return "Instagram";
   return "iMessage";
 }
 
@@ -3664,7 +3788,9 @@ export async function confirmOutboundDelivery(session, content, opts) {
           ? await deliverWhatsAppFinalReply(rawOrigin, content)
           : kind === "tiktok"
             ? await deliverScheduledTikTok(rawOrigin, content)
-            : await deliverTeamsFinalReply(rawOrigin, content);
+            : kind === "instagram"
+              ? await deliverScheduledInstagram(rawOrigin, content)
+              : await deliverTeamsFinalReply(rawOrigin, content);
     if (result?.skipped) return { ok: false, skipped: result.skipped };
     if (result?.ok === false) {
       return {
@@ -3769,7 +3895,12 @@ async function continueAgentSend(session, sid, text, model) {
 export function shouldRemindChannelSend(state) {
   if (!state) return false;
   if (state.role === "orchestrator") return false;
-  if (state.channel !== "teams" && state.channel !== "imessage" && state.channel !== "tiktok") {
+  if (
+    state.channel !== "teams" &&
+    state.channel !== "imessage" &&
+    state.channel !== "tiktok" &&
+    state.channel !== "instagram"
+  ) {
     return false;
   }
   if (state.nudge || state.sent || state.quiet || state.error) return false;
@@ -3797,12 +3928,13 @@ export function outboundSettlePlan(state) {
     state?.channel === "teams" ||
     state?.channel === "imessage" ||
     state?.channel === "whatsapp" ||
-    state?.channel === "tiktok"
+    state?.channel === "tiktok" ||
+    state?.channel === "instagram"
       ? state.channel
       : "";
   if (!channel || state?.role === "orchestrator") return "skip";
   if (channel === "whatsapp") return "confirm";
-  if (channel === "tiktok" && state?.scheduled) return "confirm";
+  if ((channel === "tiktok" || channel === "instagram") && state?.scheduled) return "confirm";
   return shouldRemindChannelSend(state) ? "remind" : "skip";
 }
 
@@ -3812,21 +3944,38 @@ export function outboundSettlePlan(state) {
  * @param {object|null|undefined} origin
  */
 export function channelSendReminder(channel, content, origin) {
-  const where = channel === "teams" ? "Teams" : channel === "tiktok" ? "TikTok" : "iMessage";
+  const where =
+    channel === "teams"
+      ? "Teams"
+      : channel === "tiktok"
+        ? "TikTok"
+        : channel === "instagram"
+          ? "Instagram"
+          : "iMessage";
   const section =
-    channel === "teams" ? "Teams @agent" : channel === "tiktok" ? "TikTok @agent" : "iMessage @agent";
+    channel === "teams"
+      ? "Teams @agent"
+      : channel === "tiktok"
+        ? "TikTok @agent"
+        : channel === "instagram"
+          ? "Instagram @agent"
+          : "iMessage @agent";
   const target =
     channel === "teams"
       ? String(origin?.chatId || origin?.to || origin?.chat || "").trim()
       : channel === "tiktok"
         ? [origin?.chatId || origin?.to, origin?.key].filter(Boolean).join(" source ")
-        : String(origin?.to || origin?.chat || origin?.handle || "").trim();
+        : channel === "instagram"
+          ? instagramThreadId(origin)
+          : String(origin?.to || origin?.chat || origin?.handle || "").trim();
   const ask =
     channel === "teams"
       ? `Read .cursor/skills/personal-agent/SKILL.md, ${section}. Send this reply in that Teams chat now with node server/school-teams.js send. The website bubble is not that message. This turn is still open until that send returns.`
       : channel === "tiktok"
         ? `Read .cursor/skills/personal-agent/SKILL.md, ${section}. Send this reply in that TikTok chat now with node server/tiktok-send.js. The website bubble is not that message. This turn is still open until that send returns.`
-        : `Read .cursor/skills/personal-agent/SKILL.md, ${section}. If this reply belongs in that chat, send it now. If it does not, stop.`;
+        : channel === "instagram"
+          ? `Read .cursor/skills/personal-agent/SKILL.md, ${section}. Send this reply in that Instagram chat now with node server/instagram-send.js. The website bubble is not that message. This turn is still open until that send returns.`
+          : `Read .cursor/skills/personal-agent/SKILL.md, ${section}. If this reply belongs in that chat, send it now. If it does not, stop.`;
   return [
     `You finished this turn and nothing was sent to ${where}.`,
     ask,
@@ -3863,12 +4012,15 @@ function queueChannelReminder(session, content, opts, model, channel) {
         ? "You finished without a Teams send. Send the reply in that Teams chat with school-teams.js."
         : channel === "tiktok"
           ? "You finished without a TikTok send. Check the skill and send the reply if it belongs in that chat."
-          : "You finished without an iMessage send. Check the skill and send the reply if it belongs in that chat.",
+          : channel === "instagram"
+            ? "You finished without an Instagram send. Check the skill and send the reply if it belongs in that chat."
+            : "You finished without an iMessage send. Check the skill and send the reply if it belongs in that chat.",
     files: [],
     channelNudge: true,
     teamsDeliverFinal: channel === "teams",
     imessageDeliverFinal: channel === "imessage",
     tiktokDeliverFinal: channel === "tiktok",
+    instagramDeliverFinal: channel === "instagram",
     whatsappDeliverFinal: false,
     channelWatchSince: Date.now(),
   });
@@ -3950,7 +4102,7 @@ async function remindChannelSend(session, sid, content, opts, model, channel) {
 async function settleOutboundSend(session, sid, content, opts, model) {
   const channel = channelProgressKind(opts);
   if (!channel || session?.role === "orchestrator") return content;
-  if (channel === "teams" || channel === "imessage" || (channel === "tiktok" && opts?.scheduledKickoff !== true)) {
+  if (channel === "teams" || channel === "imessage" || ((channel === "tiktok" || channel === "instagram") && opts?.scheduledKickoff !== true)) {
     return remindChannelSend(session, sid, content, opts, model, channel);
   }
   let guidDropped = false;
@@ -4024,7 +4176,13 @@ export function shouldKeepChatHistoryRead(session, messages) {
   if (session?.role === "orchestrator" || session?.role === "subagent") {
     return session.appSpoke !== true;
   }
-  if (!session?.imessageOrigin && !session?.teamsOrigin && !session?.tiktokOrigin && !session?.whatsappOrigin) {
+  if (
+    !session?.imessageOrigin &&
+    !session?.teamsOrigin &&
+    !session?.tiktokOrigin &&
+    !session?.instagramOrigin &&
+    !session?.whatsappOrigin
+  ) {
     return false;
   }
   const userTurns = (messages || []).filter((m) => m.role === "user").length;
@@ -4090,7 +4248,13 @@ export function shouldPersistChatEphemeral(session) {
   if (sessionWorkspace(session) === "jype") return false;
   if (session.agentDeferHide) return true;
   if (session.ephemeralPinned) return false;
-  if (session.imessageOrigin || session.teamsOrigin || session.tiktokOrigin || session.whatsappOrigin) {
+  if (
+    session.imessageOrigin ||
+    session.teamsOrigin ||
+    session.tiktokOrigin ||
+    session.instagramOrigin ||
+    session.whatsappOrigin
+  ) {
     return true;
   }
   return null;
@@ -5450,6 +5614,7 @@ export function guestTurnModelSpec(session, hasSessionFiles) {
   const mentionFirstTurn =
     Boolean(session.imessageDeliverFinal) ||
     Boolean(session.tiktokDeliverFinal) ||
+    Boolean(session.instagramDeliverFinal) ||
     Boolean(session.whatsappDeliverFinal);
   if (mentionFirstTurn) {
     const run = guestRunModels(session.guestCaller);
@@ -5604,6 +5769,8 @@ export async function startAgent(email, opts = {}) {
     teamsDeliverFinal: false,
     tiktokOrigin: null,
     tiktokDeliverFinal: false,
+    instagramOrigin: null,
+    instagramDeliverFinal: false,
     whatsappOrigin: null,
     whatsappDeliverFinal: false,
     guestCaller: null,
@@ -5668,22 +5835,26 @@ function applyStoredChannelOrigin(session, platform, origin) {
   if (!session || !origin) return;
   if (platform === "teams") session.teamsOrigin = origin;
   else if (platform === "tiktok") session.tiktokOrigin = origin;
+  else if (platform === "instagram") session.instagramOrigin = origin;
   else session.imessageOrigin = origin;
 }
 
 /**
  * One orchestrator per chat and kind. A later mention resumes that thread.
- * @param {'imessage'|'teams'|'tiktok'} platform
+ * @param {'imessage'|'teams'|'tiktok'|'instagram'} platform
  * @param {object} message
  */
 async function routeChannelMention(platform, message) {
   const teams = platform === "teams";
   const tiktok = platform === "tiktok";
+  const instagram = platform === "instagram";
   const origin = teams
     ? normalizeTeamsOrigin(message)
     : tiktok
       ? normalizeTikTokOrigin(message)
-      : normalizeIMessageOrigin(message);
+      : instagram
+        ? (await import("./instagram-mention.js")).normalizeInstagramOrigin(message)
+        : normalizeIMessageOrigin(message);
   const raw = String(origin?.text || message?.text || "").trim();
   const guest = message?.guestCaller || null;
   const text = guest
@@ -5699,20 +5870,32 @@ async function routeChannelMention(platform, message) {
         ? "teams @agent text required"
         : tiktok
           ? "tiktok @agent text required"
-          : "imessage @agent text required"
+          : instagram
+            ? "instagram @agent text required"
+            : "imessage @agent text required"
     );
     err.status = 400;
     throw err;
   }
+  if (instagram && origin) {
+    const threadId = instagramThreadId(origin);
+    if (threadId) {
+      if (!origin.to) origin.to = threadId;
+      if (!origin.key) origin.key = threadId;
+      if (!origin.chatId) origin.chatId = threadId;
+      if (!origin.threadId) origin.threadId = threadId;
+    }
+  }
   if (teams) await attachTeamsThreadPreview(origin);
   else if (tiktok) await attachTikTokThreadPreview(origin);
+  else if (instagram) await attachInstagramThreadPreview(origin);
   else await attachIMessageThreadPreview(origin);
   const workspace = originIsJypeThread(origin) ? "jype" : "";
   const tokenGrok = messageForcesGrok(raw);
   const useGrok = mentionRunUsesGrok(platform, guest, raw);
   const startEmail =
     workspace === "jype" ? jypeEmailForSlug(guest?.slug) || YAN_EMAIL : YAN_EMAIL;
-  const chatId = origin.chatId || origin.to;
+  const chatId = origin.chatId || origin.threadId || origin.thread || origin.to;
   const kind = tokenGrok ? "agentg" : "agent";
   const key = orchestratorKey(platform, chatId, kind);
 
@@ -5775,10 +5958,12 @@ async function routeChannelMention(platform, message) {
 
   if (teams) session.teamsOrigin = origin;
   else if (tiktok) session.tiktokOrigin = origin;
+  else if (instagram) session.instagramOrigin = origin;
   else session.imessageOrigin = origin;
   session.teamsDeliverFinal = false;
   session.imessageDeliverFinal = false;
   session.tiktokDeliverFinal = false;
+  session.instagramDeliverFinal = false;
   await registerCallingThread(origin).catch((err) => {
     console.error("[personal-agent] calling thread", err);
   });
@@ -5834,6 +6019,15 @@ export async function startAgentFromTikTokMention(message) {
 }
 
 /**
+ * Instagram @agent or @agentg. One orchestrator per thread id and kind.
+ * A later mention in that DM or group resumes it. The worker sends.
+ * @param {object} message
+ */
+export async function startAgentFromInstagramMention(message) {
+  return routeChannelMention("instagram", message);
+}
+
+/**
  * Recent TikTok lines for the orchestrator. A failed read is logged.
  * The mention still starts.
  * @param {object} origin
@@ -5864,6 +6058,48 @@ async function attachTikTokThreadPreview(origin) {
   } catch (err) {
     console.error(
       "[personal-agent] tiktok thread preview",
+      err instanceof Error ? err.message : err
+    );
+  }
+}
+
+function instagramThreadId(origin) {
+  return String(
+    origin?.to || origin?.key || origin?.threadId || origin?.thread || origin?.chatId || ""
+  ).trim();
+}
+
+/**
+ * Recent Instagram lines for the orchestrator. A failed read is logged.
+ * The mention still starts.
+ * @param {object} origin
+ */
+async function attachInstagramThreadPreview(origin) {
+  const threadId = instagramThreadId(origin);
+  if (!origin || !threadId || origin.threadPreview) return;
+  try {
+    const rows = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("timed out")), 8000);
+      import("./instagram-read.js")
+        .then(({ threadMessages }) => threadMessages({ threadId }))
+        .then(
+          (value) => {
+            clearTimeout(timer);
+            resolve(value);
+          },
+          (err) => {
+            clearTimeout(timer);
+            reject(err);
+          }
+        );
+    });
+    const { formatInstagramThreadPreview } = await import("./instagram-mention.js");
+    const list = Array.isArray(rows) ? rows : rows?.messages;
+    const preview = formatInstagramThreadPreview(list);
+    if (preview) origin.threadPreview = preview;
+  } catch (err) {
+    console.error(
+      "[personal-agent] instagram thread preview",
       err instanceof Error ? err.message : err
     );
   }
@@ -6232,6 +6468,8 @@ export async function resumeAgent(sessionId, email, opts = {}) {
     teamsDeliverFinal: false,
     tiktokOrigin: null,
     tiktokDeliverFinal: false,
+    instagramOrigin: null,
+    instagramDeliverFinal: false,
     whatsappOrigin: null,
     whatsappDeliverFinal: false,
     guestCaller: null,
@@ -6986,6 +7224,7 @@ export async function messageAgent(
       session.teamsOrigin?.chat ||
       session.imessageOrigin?.chat ||
       session.tiktokOrigin?.chat ||
+      session.instagramOrigin?.chat ||
       session.whatsappOrigin?.chat ||
       "this chat";
     const where = session.teamsOrigin
@@ -6994,7 +7233,9 @@ export async function messageAgent(
         ? "iMessage"
         : session.tiktokOrigin
           ? "TikTok"
-          : "chat";
+          : session.instagramOrigin
+            ? "Instagram"
+            : "chat";
     const client = String(uiContext?.client || "");
     promptParts.push(`The people are in ${chatName} on ${where}.`);
     const roster = await workerRosterLines(session);
@@ -7004,12 +7245,19 @@ export async function messageAgent(
         : "No worker on this chat has worked in the last 24 hours."
     );
     const showedThread =
-      !mail && Boolean(session.teamsOrigin || session.imessageOrigin || session.tiktokOrigin);
+      !mail &&
+      Boolean(
+        session.teamsOrigin ||
+          session.imessageOrigin ||
+          session.tiktokOrigin ||
+          session.instagramOrigin
+      );
     if (showedThread) {
       const preview = String(
         session.teamsOrigin?.threadPreview ||
           session.imessageOrigin?.threadPreview ||
           session.tiktokOrigin?.threadPreview ||
+          session.instagramOrigin?.threadPreview ||
           ""
       );
       promptParts.push(orchestratorThreadLines(preview));
@@ -7065,6 +7313,15 @@ export async function messageAgent(
     channelParts.push(tiktokBlock);
     if (!session.tiktokDeliverFinal) channelParts.push(OWED_CHANNEL_LATER.tiktok);
   }
+  let instagramBlock = "";
+  if (!orchestrator && session.instagramOrigin) {
+    const { formatInstagramOriginBlock } = await import("./instagram-mention.js");
+    instagramBlock = formatInstagramOriginBlock(session.instagramOrigin) || "";
+  }
+  if (instagramBlock) {
+    channelParts.push(instagramBlock);
+    if (!session.instagramDeliverFinal) channelParts.push(OWED_CHANNEL_LATER.instagram);
+  }
   const composerSchedule = orchestrator
     ? ""
     : jypeComposerScheduleLine(model, session.teamsOrigin);
@@ -7078,7 +7335,10 @@ export async function messageAgent(
   }
   if (interrupting && orchestrator && !mail) {
     const readThread =
-      session.teamsOrigin || session.imessageOrigin || session.tiktokOrigin
+      session.teamsOrigin ||
+      session.imessageOrigin ||
+      session.tiktokOrigin ||
+      session.instagramOrigin
         ? "Read the recent messages above. "
         : "";
     promptParts.push(
@@ -7423,6 +7683,8 @@ async function hydrateAgentSession(sid, email, opts = {}) {
     teamsDeliverFinal: false,
     tiktokOrigin: null,
     tiktokDeliverFinal: false,
+    instagramOrigin: null,
+    instagramDeliverFinal: false,
     whatsappOrigin: null,
     whatsappDeliverFinal: false,
     guestCaller: null,
@@ -7461,14 +7723,15 @@ async function hydrateAgentSession(sid, email, opts = {}) {
     session.orchestratorKey &&
     !session.imessageOrigin &&
     !session.teamsOrigin &&
-    !session.tiktokOrigin
+    !session.tiktokOrigin &&
+    !session.instagramOrigin
   ) {
     const row = await readOrchestrator(session.orchestratorKey);
     if (row?.origin) applyStoredChannelOrigin(session, row.platform || "", row.origin);
   }
   if (session.role === "orchestrator") {
     await registerCallingThread(
-      session.teamsOrigin || session.imessageOrigin || session.tiktokOrigin
+      session.teamsOrigin || session.imessageOrigin || session.tiktokOrigin || session.instagramOrigin
     ).catch((err) => {
       console.error("[personal-agent] calling thread", err);
     });
@@ -7798,6 +8061,9 @@ async function scheduledTurnPrompt(session, record, kickoff) {
   if (kickoff && record.origin?.kind === "tiktok") {
     session.tiktokDeliverFinal = true;
   }
+  if (kickoff && record.origin?.kind === "instagram") {
+    session.instagramDeliverFinal = true;
+  }
   const askedGuest = record?.askedBy?.name
     ? {
         displayName: record.askedBy.name,
@@ -7824,6 +8090,11 @@ async function scheduledTurnPrompt(session, record, kickoff) {
   if (whatsappBlock) parts.push("", whatsappBlock);
   const tiktokBlock = formatTikTokOriginBlock(session.tiktokOrigin);
   if (tiktokBlock) parts.push("", tiktokBlock);
+  if (session.instagramOrigin) {
+    const { formatInstagramOriginBlock } = await import("./instagram-mention.js");
+    const instagramBlock = formatInstagramOriginBlock(session.instagramOrigin);
+    if (instagramBlock) parts.push("", instagramBlock);
+  }
   parts.push("", formatScheduledSystemBlock(record, { kickoff }));
   if (kickoff) {
     parts.push(
@@ -7915,6 +8186,8 @@ export async function runScheduledAgent(record) {
         teamsDeliverFinal: false,
         tiktokOrigin: null,
         tiktokDeliverFinal: false,
+        instagramOrigin: null,
+        instagramDeliverFinal: false,
         whatsappOrigin: null,
         whatsappDeliverFinal: false,
         guestCaller: null,
@@ -8321,6 +8594,7 @@ export async function speakVoiceTranscript(email, info = {}) {
   session.teamsDeliverFinal = false;
   session.imessageDeliverFinal = false;
   session.tiktokDeliverFinal = false;
+  session.instagramDeliverFinal = false;
   const line = voiceRecordingLine(audioPath);
   const forward = line ? `${transcript}\n\n${line}` : transcript;
   const before = new Set(Array.isArray(session.childSessionIds) ? session.childSessionIds : []);

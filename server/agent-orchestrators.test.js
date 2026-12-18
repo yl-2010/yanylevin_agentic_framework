@@ -50,6 +50,9 @@ describe("orchestratorKey", () => {
     assert.equal(orchestratorKey("tiktok", "chat", "agent"), "tiktok:chat:agent");
     assert.equal(orchestratorKey("tiktok", "chat", "agentg"), "tiktok:chat:agentg");
     assert.equal(orchestratorKey("tiktok", "chat", "grok"), "tiktok:chat:agentg");
+    assert.equal(orchestratorKey("instagram", "thread", "agent"), "instagram:thread:agent");
+    assert.equal(orchestratorKey("instagram", "thread", "agentg"), "instagram:thread:agentg");
+    assert.equal(orchestratorKey("instagram", "thread", "grok"), "instagram:thread:agentg");
   });
 
   it("returns an empty string when the chat id is blank", () => {
@@ -209,6 +212,48 @@ describe("orchestrator index", () => {
     assert.equal(dm.platform, "tiktok");
     assert.equal(dm.origin.group, "0");
     assert.equal(dm.origin.key, "src-dm");
+  });
+
+  it("keeps instagram and the group flag on the stored origin", async () => {
+    const key = orchestratorKey("instagram", "thread", "agent");
+    const written = await writeOrchestrator(
+      key,
+      {
+        sessionId: "sess-ig",
+        cursorAgentId: "agent-ig",
+        workspace: "",
+        email: "yan@example.com",
+        platform: "instagram",
+        origin: {
+          to: "thread",
+          chatId: "thread",
+          chat: "Yan",
+          group: "1",
+          text: "this body should not be stored",
+        },
+      },
+      indexPath
+    );
+    assert.equal(written.platform, "instagram");
+    assert.equal(written.origin.group, "1");
+    assert.equal(written.origin.chatId, "thread");
+    assert.equal(written.origin.text, undefined);
+    const dmKey = orchestratorKey("instagram", "thread-dm", "agentg");
+    await writeOrchestrator(
+      dmKey,
+      {
+        sessionId: "sess-ig-dm",
+        cursorAgentId: "agent-ig-dm",
+        workspace: "",
+        email: "yan@example.com",
+        platform: "instagram",
+        origin: { to: "thread-dm", chatId: "thread-dm", group: "0" },
+      },
+      indexPath
+    );
+    const dm = await readOrchestrator(dmKey, indexPath);
+    assert.equal(dm.platform, "instagram");
+    assert.equal(dm.origin.group, "0");
   });
 
   it("drops a stored row that has no sessionId", async () => {

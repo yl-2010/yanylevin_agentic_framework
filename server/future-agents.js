@@ -214,7 +214,9 @@ export function formatScheduledSystemBlock(record, opts = {}) {
           ? "iMessage"
           : kind === "tiktok"
             ? "TikTok"
-            : "chat";
+            : kind === "instagram"
+              ? "Instagram"
+              : "chat";
     if (asked.kind === "dm") {
       lines.push(
         "",
@@ -282,6 +284,14 @@ export function formatScheduledSystemBlock(record, opts = {}) {
       kickoff
         ? `This run answers in the TikTok chat ${target}. The server sends a real update there with sendTikTok. A reply that is only (no update) or (no response), or that ends with that line, stays off TikTok. Do not send that same final text yourself.`
         : `The scheduled run was tied to TikTok chat ${target}. A later message typed in the app stays in the app unless this message asks you to send there.`
+    );
+  } else if (kind === "instagram" && (origin.threadId || origin.thread || origin.chatId || origin.to)) {
+    const thread = origin.to || origin.key || origin.threadId || origin.thread || origin.chatId;
+    lines.push(
+      "",
+      kickoff
+        ? `This run answers in the Instagram chat ${thread}. The server sends a real update there with sendInstagram. A reply that is only (no update) or (no response), or that ends with that line, stays off Instagram. Do not send that same final text yourself.`
+        : `The scheduled run was tied to Instagram chat ${thread}. A later message typed in the app stays in the app unless this message asks you to send there.`
     );
   } else if (kickoff) {
     lines.push(
@@ -450,6 +460,23 @@ function cleanOrigin(raw) {
       text: String(origin.text || "").trim().slice(0, 500),
     };
   }
+  if (kind === "instagram") {
+    const threadId = String(origin.to || origin.key || origin.threadId || origin.thread || origin.chatId || "")
+      .trim()
+      .slice(0, 200);
+    if (!threadId) return { kind: "" };
+    const group = origin.group === "1" || origin.group === true ? "1" : origin.group === "0" ? "0" : "";
+    return {
+      kind: "instagram",
+      threadId,
+      key: String(origin.key || threadId).trim().slice(0, 200),
+      chatId: String(origin.chatId || threadId).trim().slice(0, 200),
+      to: String(origin.to || threadId).trim().slice(0, 200),
+      chat: String(origin.chat || "").trim().slice(0, 200),
+      ...(group ? { group } : {}),
+      text: String(origin.text || "").trim().slice(0, 500),
+    };
+  }
   return { kind: "" };
 }
 
@@ -473,6 +500,23 @@ export async function deliverScheduledTikTok(origin, text) {
     text: body,
     group: origin?.group === "1" || origin?.group === true,
   });
+}
+
+/**
+ * Post one scheduled reply into the Instagram thread that asked.
+ * @param {object|null|undefined} origin
+ * @param {string} text
+ */
+export async function deliverScheduledInstagram(origin, text) {
+  if (isQuietScheduledReply(text)) return { ok: true, skipped: "quiet" };
+  const threadId = String(
+    origin?.to || origin?.key || origin?.threadId || origin?.thread || origin?.chatId || ""
+  ).trim();
+  if (!threadId) return { ok: false, skipped: "no-target" };
+  const body = String(text || "").trim();
+  if (!body) return { ok: false, skipped: "empty" };
+  const { sendInstagram } = await import("./instagram-send.js");
+  return sendInstagram({ threadId, text: body });
 }
 
 function normalizeWorkspace(raw) {
@@ -530,7 +574,13 @@ export function scheduledThreadShouldInheritHide(record, loaded) {
   if (normalizeJypeWorkspace(record.workspace) === "jype") return false;
   if (record.status === "canceled") return false;
   const kind = String(record.origin?.kind || "");
-  if (kind !== "imessage" && kind !== "teams" && kind !== "whatsapp" && kind !== "tiktok") {
+  if (
+    kind !== "imessage" &&
+    kind !== "teams" &&
+    kind !== "whatsapp" &&
+    kind !== "tiktok" &&
+    kind !== "instagram"
+  ) {
     return false;
   }
   if (!loaded || loaded.ephemeral || loaded.visibility === "hidden") return false;

@@ -140,6 +140,24 @@ export function createLocalIpcHandler(deps = {}) {
       const { sendTikTok } = await import("./tiktok-send.js");
       return sendTikTok(opts);
     });
+  const recentInstagram =
+    deps.recentInstagram ||
+    (async (opts) => {
+      const { recentMessages } = await import("./instagram-read.js");
+      return recentMessages(opts);
+    });
+  const instagramThread =
+    deps.instagramThread ||
+    (async (opts) => {
+      const { threadMessages } = await import("./instagram-read.js");
+      return threadMessages(opts);
+    });
+  const sendInstagramMsg =
+    deps.sendInstagram ||
+    (async (opts) => {
+      const { sendInstagram } = await import("./instagram-send.js");
+      return sendInstagram(opts);
+    });
   const screenSummary = deps.screenTimeSummary || screenTimeSummary;
   const screenRecent = deps.recentSessions || recentSessions;
   const contacts =
@@ -276,6 +294,40 @@ export function createLocalIpcHandler(deps = {}) {
           sourceId,
           text: payload?.text || payload?.body || "",
           group,
+        });
+        return sendJson(res, 200, result);
+      }
+      if (method === "GET" && path === "/instagram/recent") {
+        const rows = await recentInstagram({
+          since: q.get("since") || undefined,
+          limit: q.get("limit") || undefined,
+        });
+        return sendJson(res, 200, rows);
+      }
+      if (method === "GET" && path === "/instagram/thread") {
+        const rows = await instagramThread({
+          threadId:
+            q.get("threadId") || q.get("thread") || q.get("chatId") || q.get("chat") || "",
+          limit: q.get("limit") || undefined,
+        });
+        return sendJson(res, 200, rows);
+      }
+      if (method === "POST" && path === "/instagram/send") {
+        const payload = await readJsonBody(req);
+        const requestedFiles = payload?.files ?? payload?.attachments ?? payload?.file;
+        if (requestedFiles) {
+          const err = new Error(
+            "Instagram cannot attach files. Put the file on yanylevin.com and send the link."
+          );
+          err.status = 400;
+          throw err;
+        }
+        const threadId = String(
+          payload?.threadId || payload?.thread || payload?.chatId || payload?.chat || ""
+        ).trim();
+        const result = await sendInstagramMsg({
+          threadId,
+          text: payload?.text || payload?.body || "",
         });
         return sendJson(res, 200, result);
       }

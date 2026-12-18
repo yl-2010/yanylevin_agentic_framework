@@ -373,6 +373,7 @@ const ORCHESTRATOR_PLATFORM_LABEL = {
   imessage: "iMessage",
   whatsapp: "WhatsApp",
   tiktok: "TikTok",
+  instagram: "Instagram",
 };
 
 /**
@@ -385,7 +386,7 @@ export function channelOriginIsGroup(platform, origin) {
   const plat = String(platform || "").trim().toLowerCase();
   const chatId = String(origin?.chatId || origin?.to || "");
   const guid = String(origin?.chatGuid || "");
-  if (plat === "tiktok") {
+  if (plat === "tiktok" || plat === "instagram") {
     if (origin?.group === "1") return true;
     if (origin?.group === "0") return false;
     return null;
@@ -778,7 +779,13 @@ export function sanitizeRelayOrigin(raw) {
   if (!src || typeof src !== "object") return null;
   const row = /** @type {Record<string, unknown>} */ (src);
   const kind = String(row.kind || "").trim();
-  if (kind !== "teams" && kind !== "imessage" && kind !== "whatsapp" && kind !== "tiktok") {
+  if (
+    kind !== "teams" &&
+    kind !== "imessage" &&
+    kind !== "whatsapp" &&
+    kind !== "tiktok" &&
+    kind !== "instagram"
+  ) {
     return null;
   }
   const clip = (value) => String(value || "").trim().slice(0, 200);
@@ -790,14 +797,25 @@ export function sanitizeRelayOrigin(raw) {
     chatGuid: clip(row.chatGuid),
     chatJid: clip(row.chatJid),
   };
-  if (kind === "tiktok") {
+  if (kind === "tiktok" || kind === "instagram") {
     out.key = clip(row.key);
     if (row.group === "1" || row.group === "0") out.group = String(row.group);
+  }
+  if (kind === "instagram") {
+    const threadId = clip(row.threadId || row.thread);
+    if (threadId) out.threadId = threadId;
   }
   if (kind === "teams" && !out.chatId && !out.to) return null;
   if (kind === "imessage" && !out.to && !out.chatGuid) return null;
   if (kind === "whatsapp" && !out.to && !out.chatId && !out.chatJid) return null;
-  if (kind === "tiktok" && !out.chatId && !out.to) return null;
+  if (
+    (kind === "tiktok" || kind === "instagram") &&
+    !out.chatId &&
+    !out.to &&
+    !out.threadId
+  ) {
+    return null;
+  }
   return out;
 }
 
@@ -820,7 +838,9 @@ export function sanitizeChannelOrigin(raw) {
   if (!src || typeof src !== "object") return null;
   const row = /** @type {Record<string, unknown>} */ (src);
   const kind = String(row.kind || "");
-  if (kind !== "teams" && kind !== "imessage" && kind !== "tiktok") return null;
+  if (kind !== "teams" && kind !== "imessage" && kind !== "tiktok" && kind !== "instagram") {
+    return null;
+  }
   const originRaw = row.origin;
   if (!originRaw || typeof originRaw !== "object") return null;
   const origin = /** @type {Record<string, unknown>} */ (originRaw);
@@ -853,6 +873,8 @@ export function sanitizeChannelOrigin(raw) {
     threadPreview: clip(origin.threadPreview, 8000),
   };
   if (origin.group === "1" || origin.group === "0") storedOrigin.group = String(origin.group);
+  const threadId = clip(origin.threadId || origin.thread);
+  if (threadId) storedOrigin.threadId = threadId;
   return {
     kind,
     origin: storedOrigin,

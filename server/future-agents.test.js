@@ -540,3 +540,48 @@ describe("tiktok schedule origin", () => {
     }
   });
 });
+
+describe("instagram schedule origin", () => {
+  it("keeps the thread id and names sendInstagram", async () => {
+    const { deliverScheduledInstagram } = await import("./future-agents.js");
+    const root = await mkdtemp(join(tmpdir(), "future-instagram-"));
+    try {
+      const scheduled = await scheduleFutureAgent({
+        root,
+        now: NOW,
+        runAt: "2026-10-14T15:00:00-07:00",
+        prompt: "Check the chat.",
+        workspace: "personal",
+        email: YAN,
+        origin: {
+          kind: "instagram",
+          threadId: "thread-9",
+          chat: "Yan",
+          group: "1",
+        },
+      });
+      const stored = await readFutureAgent(scheduled.sessionId, { root });
+      assert.equal(stored.origin.kind, "instagram");
+      assert.equal(stored.origin.threadId, "thread-9");
+      assert.equal(stored.origin.chatId, "thread-9");
+      assert.equal(stored.origin.group, "1");
+      const block = formatScheduledSystemBlock(stored, { kickoff: true });
+      assert.match(block, /thread-9/);
+      assert.match(block, /sendInstagram/);
+      assert.equal(
+        (await deliverScheduledInstagram(stored.origin, "(no update)")).skipped,
+        "quiet"
+      );
+      assert.equal((await deliverScheduledInstagram({}, "hi")).skipped, "no-target");
+      assert.equal(
+        scheduledThreadShouldInheritHide(
+          { workspace: "", origin: { kind: "instagram" }, status: "done" },
+          { visibility: "showing", messages: [{ role: "user" }] }
+        ),
+        true
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});

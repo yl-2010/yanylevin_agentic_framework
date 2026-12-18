@@ -1,5 +1,5 @@
 /**
- * Other people calling @agent on iMessage, Teams, WhatsApp, and TikTok.
+ * Other people calling @agent on iMessage, Teams, WhatsApp, TikTok, and Instagram.
  * Yan fromMe stays on the existing Personal Agent path. This module is
  * contacts, clock-hour limits, and guest model pick.
  */
@@ -212,15 +212,15 @@ export function isFriendGuest(slug, name = "") {
   return TEAMS_CLASS_OF_2028_ALLOW_GIVEN.has(givenNameOf(name).toLowerCase());
 }
 
-const PLATFORMS = ["imessage", "teams", "whatsapp", "tiktok"];
+const PLATFORMS = ["imessage", "teams", "whatsapp", "tiktok", "instagram"];
 
 /**
  * @param {unknown} raw
- * @returns {"imessage"|"teams"|"whatsapp"|"tiktok"}
+ * @returns {"imessage"|"teams"|"whatsapp"|"tiktok"|"instagram"}
  */
 export function guestPlatform(raw) {
   const p = String(raw || "").trim().toLowerCase();
-  if (p === "teams" || p === "whatsapp" || p === "tiktok") return p;
+  if (p === "teams" || p === "whatsapp" || p === "tiktok" || p === "instagram") return p;
   return "imessage";
 }
 
@@ -326,6 +326,7 @@ export function platformLabel(platform) {
   if (p === "teams") return "Teams";
   if (p === "whatsapp") return "WhatsApp";
   if (p === "tiktok") return "TikTok";
+  if (p === "instagram") return "Instagram";
   return "iMessage";
 }
 
@@ -439,6 +440,33 @@ export function findPersonByTikTok(people, handle) {
   if (!needle) return null;
   const list = Array.isArray(people) ? people : [];
   const hits = list.filter((person) => tiktokHandlesOf(person).includes(needle));
+  return hits.length === 1 ? hits[0] : null;
+}
+
+function instagramHandleKey(raw) {
+  return String(raw ?? "")
+    .trim()
+    .replace(/^@+/, "")
+    .toLowerCase();
+}
+
+function instagramHandlesOf(entity) {
+  const raw = entity?.fields?.instagram;
+  const list = Array.isArray(raw) ? raw : raw == null || raw === "" ? [] : [raw];
+  return list.map((value) => instagramHandleKey(value)).filter(Boolean);
+}
+
+/**
+ * Person card whose fields.instagram is this handle. A display name, alias,
+ * phone, or email does not count. The field may be a string or an array.
+ * @param {object[]|null|undefined} people
+ * @param {unknown} handle
+ */
+export function findPersonByInstagram(people, handle) {
+  const needle = instagramHandleKey(handle);
+  if (!needle) return null;
+  const list = Array.isArray(people) ? people : [];
+  const hits = list.filter((person) => instagramHandlesOf(person).includes(needle));
   return hits.length === 1 ? hits[0] : null;
 }
 
@@ -719,13 +747,13 @@ function viewerLabels(raw) {
 
 /**
  * Who will see the outbound reply. dm = 1:1, group = everyone in the thread.
- * @param {'imessage'|'teams'|'whatsapp'|'tiktok'} platform
+ * @param {'imessage'|'teams'|'whatsapp'|'tiktok'|'instagram'} platform
  * @param {object} message
  */
 export function describeGuestAudience(platform, message) {
   const chat = String(message?.chat || "").trim();
   const kind =
-    platform === "tiktok"
+    platform === "tiktok" || platform === "instagram"
       ? message?.group === true
         ? "group"
         : "dm"
@@ -743,7 +771,7 @@ export function describeGuestAudience(platform, message) {
   const viewers =
     platform === "teams"
       ? viewerLabels(message?.members || message?.viewers)
-      : platform === "tiktok"
+      : platform === "tiktok" || platform === "instagram"
         ? viewerLabels(message?.participants)
         : viewerLabels(
             message?.members || message?.viewers || message?.participants
@@ -860,7 +888,7 @@ export function guestRunModels(caller) {
  * Yan fromMe never belongs here; the poller should skip this.
  *
  * @param {{
- *   platform: 'imessage'|'teams'|'whatsapp'|'tiktok',
+ *   platform: 'imessage'|'teams'|'whatsapp'|'tiktok'|'instagram',
  *   message: object,
  *   now?: Date,
  *   contacts?: object[],
@@ -906,6 +934,18 @@ export async function evaluateGuestMention(opts) {
     fromName = String(person.name || "").trim();
     slug = personSlug(person);
     inContacts = true;
+  } else if (platform === "instagram") {
+    handle = String(message.handle || message.senderId || "").trim();
+    const senderId = String(message.senderId || "").trim();
+    if (!handle && !senderId) return { action: "ignore" };
+    person =
+      findPersonByInstagram(people, handle) ||
+      findPersonByInstagram(people, senderId);
+    if (!person) return { action: "ignore" };
+    if (!handle) handle = senderId;
+    fromName = String(person.name || "").trim();
+    slug = personSlug(person);
+    inContacts = true;
   } else if (platform === "imessage") {
     handle = String(message.handle || "").trim();
     if (!handle) return { action: "ignore" };
@@ -934,7 +974,7 @@ export async function evaluateGuestMention(opts) {
     inContacts = true;
   }
 
-  if (platform !== "tiktok") {
+  if (platform !== "tiktok" && platform !== "instagram") {
     person = resolvePerson(people, {
       handle,
       email,
@@ -1117,19 +1157,29 @@ export async function evaluateGuestMention(opts) {
 /**
  * Programmatic hourly-cap reply. No agent.
  * @param {{
- *   platform: 'imessage'|'teams'|'whatsapp'|'tiktok',
+ *   platform: 'imessage'|'teams'|'whatsapp'|'tiktok'|'instagram',
  *   message: object,
  *   text: string,
  *   sendIMessage?: typeof sendIMessage,
  *   sendTeamsMessage?: typeof sendTeamsMessage,
  *   sendWhatsApp?: typeof sendWhatsApp,
  *   sendTikTok?: (opts: { chatId: unknown, sourceId: unknown, text: string, group: unknown }) => Promise<{ ok?: boolean, error?: string, skipped?: string }>,
+ *   sendInstagram?: (opts: { threadId: unknown, text: string }) => Promise<{ ok?: boolean, error?: string, skipped?: string }>,
  * }} opts
  */
 export async function deliverGuestRateLimit(opts) {
   const text = String(opts.text || "").trim();
   if (!text) return { ok: false, skipped: "empty" };
   const message = opts.message || {};
+  if (guestPlatform(opts.platform) === "instagram") {
+    const threadId = message.threadId || message.chatId;
+    if (threadId == null || String(threadId).trim() === "") {
+      return { ok: false, skipped: "no-target" };
+    }
+    const send =
+      opts.sendInstagram || (await import("./instagram-send.js")).sendInstagram;
+    return noteRateLimitSend(send({ threadId, text }));
+  }
   if (guestPlatform(opts.platform) === "tiktok") {
     const chatId = message.chatId;
     if (chatId == null || String(chatId).trim() === "") {

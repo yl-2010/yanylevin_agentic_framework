@@ -40,6 +40,7 @@ const CHANNEL_KINDS = new Set([
   "jype-chat",
   "whatsapp-agent",
   "tiktok-agent",
+  "instagram-agent",
 ]);
 const CHANNEL_LABEL = { Teams: "teams", iMessage: "iMessage" };
 
