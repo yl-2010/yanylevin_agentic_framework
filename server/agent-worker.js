@@ -220,6 +220,9 @@ async function main() {
     agent.resumeUnansweredChannelWorkers().catch((err) => {
       console.error("[agent-worker] resume unanswered", err);
     });
+    agent.resumeDelegatedWatches().catch((err) => {
+      console.error("[agent-worker] delegate watch", err);
+    });
   });
 }
 

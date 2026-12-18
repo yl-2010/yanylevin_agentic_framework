@@ -36,6 +36,7 @@ import {
 import {
   createMemoryT3Client,
   createT3LocalAgent,
+  delegateContinuationPrompt,
   selectAgentRuntime,
   setT3CatalogLookupForTests,
   setT3ClientForTests,
@@ -702,6 +703,102 @@ describe("t3 runtime", () => {
       assert.equal(result.status, "finished");
       assert.equal(result.result, "measuring");
       assert.deepEqual(archives, ["children", "ok"]);
+    } finally {
+      setT3ClientForTests(null);
+      setT3DelegatePollForTests(null);
+    }
+  });
+
+  it("starts another model turn with the delegate result and does not post Teams", async () => {
+    const resultText =
+      "Delegated task wall (Measure wall hole video) in child thread thread:wall [completed]:\nThe hole is 1.3 in wide by 1.6 in tall.";
+    let children = true;
+    /** @type {string[]} */
+    const sent = [];
+    let releaseFirst = () => {};
+    const firstRefusal = new Promise((resolve) => {
+      releaseFirst = resolve;
+    });
+    let sawRefusal = false;
+    setT3DelegatePollForTests(20);
+    setT3ClientForTests({
+      registerTools: false,
+      seesToolCalls: true,
+      async call(name, args) {
+        if (name === "t3_project_list") {
+          return { projects: [{ projectId: "proj", workspaceRoot: "/tmp" }] };
+        }
+        if (name === "t3_project_create") return { projectId: "proj" };
+        if (name === "t3_thread_configure") return { ok: true };
+        if (name === "t3_thread_launch") return { threadId: "thread-follow" };
+        if (name === "t3_thread_organize" && args.action === "unarchive") return { ok: true };
+        if (name === "t3_thread_send") {
+          sent.push(String(args.message || ""));
+          return { ok: true };
+        }
+        if (name === "t3_thread_read") {
+          const items = sawRefusal
+            ? [
+                {
+                  id: "done",
+                  type: "user_message",
+                  role: "user",
+                  text: resultText,
+                },
+              ]
+            : [];
+          return {
+            thread: { id: args.threadId, pendingRequestCount: 0 },
+            recentRuns: [],
+            items,
+          };
+        }
+        if (name === "t3_thread_wait") {
+          const followUp = sent.length > 1;
+          return {
+            timedOut: false,
+            status: "completed",
+            output: followUp ? "sent the sizes" : "measuring",
+          };
+        }
+        if (name === "t3_thread_organize" && args.action === "archive") {
+          if (children) {
+            sawRefusal = true;
+            releaseFirst();
+            throw new Error(
+              "Thread thread-follow has running delegated tasks. Wait for them or cancel them before archiving."
+            );
+          }
+          return { ok: true };
+        }
+        throw new Error(`unexpected t3 call ${name}`);
+      },
+    });
+    try {
+      const agent = await createT3LocalAgent({
+        model: { id: "grok-4.7" },
+        cwd: "/tmp",
+      });
+      const run = await agent.send("measure the wall hole");
+      let settled = false;
+      const pending = run.wait().then((result) => {
+        settled = true;
+        return result;
+      });
+      await firstRefusal;
+      assert.equal(settled, false);
+      for (let i = 0; i < 40 && sent.length < 2; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
+      assert.equal(sent.length, 2);
+      assert.match(sent[1], /1\.3 in wide/);
+      assert.match(sent[1], /send it yourself/);
+      assert.doesNotMatch(sent[1], /deliverTeamsFinalReply/);
+      children = false;
+      const result = await pending;
+      assert.equal(result.status, "finished");
+      assert.equal(result.result, "sent the sizes");
+      assert.equal(delegateContinuationPrompt("The hole is 1.3 in wide").includes("deliverTeamsFinalReply"), false);
     } finally {
       setT3ClientForTests(null);
       setT3DelegatePollForTests(null);

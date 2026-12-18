@@ -19,7 +19,18 @@ import {
   closeAgentBrowser,
   sessionMayUseBrowser,
 } from "./agent-browser.js";
-import { loadT3ChatSendEvents, t3OrchestratorShellGate } from "./t3-runtime.js";
+import {
+  loadT3ChatSendEvents,
+  resumeT3LocalAgent,
+  setT3DelegateHoldHook,
+  t3OrchestratorShellGate,
+  t3ThreadHasLiveRun,
+} from "./t3-runtime.js";
+import {
+  forgetDelegateWatch,
+  listDelegateWatches,
+  rememberDelegateWatch,
+} from "./delegate-watch.js";
 import { REPLY_STYLE_BLOCK } from "./reply-style.js";
 import { writeCanvasTools } from "./write-canvas-tools.js";
 import {
@@ -2552,6 +2563,78 @@ export async function findUnansweredChannelWorkers(opts = {}) {
 }
 
 /**
+ * Attach to a saved T3 thread and stay on it until its delegates finish.
+ * A live run is left alone. An unanswered delegate result prompts that thread.
+ * @param {string} sessionId
+ * @param {string} email
+ */
+export async function startDelegatedWatch(sessionId, email, prompt = "") {
+  const sid = String(sessionId || "").trim();
+  const normalized = canonicalizeEmail(email);
+  if (!sid || !normalized) return false;
+  let session = sessions.get(sid);
+  if (!session) session = await hydrateAgentSession(sid, normalized);
+  if (!session) return false;
+  if (session.status === "running" || session.runPromise) return false;
+  const threadId = String(session.cursorAgentId || "").trim();
+  if (!threadId) return false;
+  let model;
+  try {
+    model = await resolveModelSelection(requireKey(), guestTurnModelSpec(session, false));
+  } catch {
+    model = copyModelSpec(GUEST_GROK_SPEC);
+  }
+  const agent = await resumeT3LocalAgent({
+    agentId: threadId,
+    model,
+    cwd: REPO_ROOT,
+  });
+  session.agent = agent;
+  session.cursorAgentId = String(agent?.agentId || threadId);
+  if (typeof agent?.watch !== "function") return false;
+  const text = String(prompt || "").trim();
+  const live = text ? await t3ThreadHasLiveRun(threadId).catch(() => false) : false;
+  session.workingLabel = "Working";
+  const watchOnly = !text || live;
+  kickoffTurn(sid, session, {
+    prompt: watchOnly ? "" : text,
+    images: [],
+    model,
+    normalized,
+    nowContext: null,
+    attachmentCount: 0,
+    sessionAttachmentCount: 0,
+    bubble: "",
+    delegateWatch: watchOnly,
+    teamsDeliverFinal: false,
+    imessageDeliverFinal: false,
+    whatsappDeliverFinal: false,
+    tiktokDeliverFinal: false,
+  });
+  notifyTurnFinished(session, sid, { status: "running" });
+  console.log(`[personal-agent] delegate watch session=${sid} thread=${session.cursorAgentId}`);
+  return true;
+}
+
+/**
+ * Restart path. The file is written while a turn is still holding for a delegate.
+ * @returns {Promise<string[]>}
+ */
+export async function resumeDelegatedWatches() {
+  /** @type {string[]} */
+  const started = [];
+  for (const row of listDelegateWatches()) {
+    try {
+      const ok = await startDelegatedWatch(row.sessionId, row.email, row.prompt || "");
+      if (ok) started.push(row.sessionId);
+    } catch (err) {
+      console.error("[personal-agent] delegate watch", row.sessionId, err);
+    }
+  }
+  return started;
+}
+
+/**
  * Start channel workers that died before they posted. One pass per process.
  * @param {{ nowMs?: number, maxAgeMs?: number, dirs?: { dir: string, email: string, workspace: string }[] }} [opts]
  */
@@ -3438,7 +3521,20 @@ export async function deliverWhatsAppFinalReply(origin, content) {
   return deliverWhatsAppProgressReply(origin, content);
 }
 
+let teamsDeliverCalls = 0;
+
+/** Test counter. A delegate watch must leave this at zero. */
+export function teamsDeliverCountForTests() {
+  return teamsDeliverCalls;
+}
+
+/** @returns {void} */
+export function resetTeamsDeliverCountForTests() {
+  teamsDeliverCalls = 0;
+}
+
 export async function deliverTeamsFinalReply(origin, content) {
+  teamsDeliverCalls += 1;
   const body = String(content || "").trim();
   if (!body) return { ok: true, skipped: "empty" };
   if (isQuietScheduledReply(body)) return { ok: true, skipped: "quiet" };
@@ -6301,7 +6397,9 @@ async function executeAgentTurn(sid, session, opts) {
       },
       run: async (nextModel) => {
         const beforeId = session.cursorAgentId || "";
-        if (!session.agent || typeof session.agent.send !== "function") {
+        const canSend = typeof session.agent?.send === "function";
+        const canWatch = opts.delegateWatch && typeof session.agent?.watch === "function";
+        if (!session.agent || (!canSend && !canWatch)) {
           await ensureCursorAgent(session, nextModel);
         }
         const liveId = String(session.agent?.agentId || "");
@@ -6344,7 +6442,9 @@ async function executeAgentTurn(sid, session, opts) {
         const sendPayload = images.length > 0 ? { text, images } : text;
         chunks.length = 0;
         let run;
-        try {
+        if (opts.delegateWatch && typeof session.agent?.watch === "function") {
+          run = await session.agent.watch();
+        } else try {
           run = await sendLocalAgentTurn({
             agent: session.agent,
             payload: sendPayload,
@@ -6471,6 +6571,31 @@ async function executeAgentTurn(sid, session, opts) {
           break;
         }
       }
+    }
+    if (!content && opts.delegateWatch) {
+      forgetDelegateWatch(sid);
+      releaseTurnRun(session);
+      session.lastResult = {
+        content: "",
+        status: result?.status || "finished",
+        model: outcome.model?.id || model.id,
+        attachmentCount,
+        sessionAttachmentCount,
+        nowContext: null,
+      };
+      if (!Array.isArray(session.turnQueue)) session.turnQueue = [];
+      if (session.turnQueue.length > 0) {
+        const next = session.turnQueue.shift();
+        appendPromotedUserMessage(session, next);
+        persistSessionHistory(sid, session);
+        session.status = "running";
+        notifyTurnFinished(session, sid, { status: "running" });
+        kickoffTurn(sid, session, next);
+      } else {
+        session.status = "idle";
+        notifyTurnFinished(session, sid, { status: "idle" });
+      }
+      return;
     }
     if (!content) {
       content =
@@ -6666,6 +6791,7 @@ async function executeAgentTurn(sid, session, opts) {
     if (voiceCard) void publishClaimedVoiceReply(session, voiceCard);
   } finally {
     if (session.activeTurnId === turnId) session.channelProgress = "";
+    if (session.status !== "running") forgetDelegateWatch(sid);
     if (session.status !== "running") {
       let otherRunning = false;
       for (const [id, s] of sessions.entries()) {
@@ -8272,6 +8398,19 @@ export function persistSessionHistoryForTests(sid, opts = {}) {
 }
 
 setVoiceWorkersProbe(voiceAgentsBusy);
+
+setT3DelegateHoldHook((threadId) => {
+  const id = String(threadId || "");
+  if (!id) return;
+  for (const [sid, session] of sessions) {
+    if (
+      String(session?.cursorAgentId || "") === id ||
+      String(session?.agent?.agentId || "") === id
+    ) {
+      rememberDelegateWatch({ sessionId: sid, email: session.email || "" });
+    }
+  }
+});
 
 export {
   postVoiceRecording,

@@ -46,6 +46,8 @@ const SDK_ONLY_PARAMS = new Set(["cyber"]);
 let testClient = null;
 /** How long to wait before asking again whether delegated tasks are still running. */
 let delegatePollMs = 2000;
+/** @type {((threadId: string) => void)|null} */
+let delegateHoldHook = null;
 /** @type {((modelId: string, contextValue: string) => Promise<boolean>)|null} */
 let catalogLookup = null;
 /** @type {Promise<string>|null} */
@@ -82,6 +84,15 @@ export function setT3ClientForTests(client) {
  */
 export function setT3DelegatePollForTests(ms) {
   delegatePollMs = ms == null ? 2000 : ms;
+}
+
+/**
+ * Fired when a turn is still holding because a delegate has not finished.
+ * The worker uses it to remember the session across a restart.
+ * @param {((threadId: string) => void)|null} fn
+ */
+export function setT3DelegateHoldHook(fn) {
+  delegateHoldHook = fn;
 }
 
 /**
@@ -766,9 +777,129 @@ async function archiveOrWarn(threadId, t3) {
 }
 
 /**
+ * @param {any} item
+ */
+function activityRole(item) {
+  const type = String(item?.type || "").toLowerCase();
+  const role = String(item?.role || "").toLowerCase();
+  if (role === "user" || type === "user" || type === "user_message") return "user";
+  if (role === "assistant" || type === "assistant_message" || type === "assistant") return "assistant";
+  return "";
+}
+
+/**
+ * @param {any} item
+ */
+function activityText(item) {
+  if (typeof item?.text === "string") return item.text;
+  if (typeof item?.message === "string") return item.message;
+  if (typeof item?.content === "string") return item.content;
+  if (Array.isArray(item?.content)) {
+    return item.content.map((block) => (typeof block?.text === "string" ? block.text : "")).join("");
+  }
+  return "";
+}
+
+/**
+ * @param {string} text
+ * @returns {{ key: string, text: string }|null}
+ */
+function delegateCompletionFromText(text) {
+  const raw = String(text || "").trim();
+  if (!/^Delegated task\b/i.test(raw)) return null;
+  if (!/\[(completed|failed|canceled|cancelled|error)\]/i.test(raw)) return null;
+  const id = raw.match(/child thread\s+(\S+)/i);
+  return { key: id ? id[1] : raw.slice(0, 160), text: raw.slice(0, 8000) };
+}
+
+/**
+ * The newest delegate result the parent has not answered yet.
+ * @param {any[]|undefined|null} items
+ * @param {Set<string>|undefined|null} prompted
+ * @returns {{ key: string, text: string }|null}
+ */
+export function unansweredDelegateCompletion(items, prompted) {
+  const rows = (items || []).map((item, index) => ({
+    item,
+    index,
+    at: Date.parse(item?.startedAt || item?.createdAt || item?.at || item?.updatedAt || ""),
+  }));
+  const ordered = rows.some((row) => Number.isFinite(row.at))
+    ? [...rows].sort((a, b) => a.at - b.at || a.index - b.index)
+    : rows;
+  let lastAssistant = -1;
+  /** @type {{ key: string, text: string }|null} */
+  let lastCompletion = null;
+  let completionAt = -1;
+  for (let order = 0; order < ordered.length; order++) {
+    const role = activityRole(ordered[order].item);
+    if (role === "assistant") lastAssistant = order;
+    if (role !== "user") continue;
+    const found = delegateCompletionFromText(activityText(ordered[order].item));
+    if (!found) continue;
+    lastCompletion = found;
+    completionAt = order;
+  }
+  if (!lastCompletion || completionAt < lastAssistant) return null;
+  if (prompted && prompted.has(lastCompletion.key)) return null;
+  return lastCompletion;
+}
+
+/**
+ * Follow-up the worker sends on the same thread. The model sends any chat
+ * reply itself. This text is not a Teams post.
+ * @param {string} resultText
+ */
+export function delegateContinuationPrompt(resultText) {
+  const result = String(resultText || "").trim();
+  return [
+    "A delegated task finished. Keep going in this same thread until the asked-for work is done.",
+    "The result is below. If a reply still belongs in the chat, send it yourself. Do not stop while that work is still open.",
+    "",
+    "Result:",
+    result,
+  ].join("\n");
+}
+
+/**
+ * @param {string} threadId
+ * @param {T3Client} t3
+ * @param {any} read
+ * @param {Set<string>} prompted
+ * @returns {Promise<"prompted"|"live"|"none">}
+ */
+async function promptForDelegate(threadId, t3, read, prompted) {
+  if (runIsLive(read) || pendingInput(read)) return "none";
+  if (!unansweredDelegateCompletion(read?.items, prompted)) return "none";
+  const again = await t3.call("t3_thread_read", {
+    threadId,
+    view: "activity",
+    limit: 200,
+    runLimit: 1,
+  });
+  if (runIsLive(again) || pendingInput(again)) return "live";
+  const still = unansweredDelegateCompletion(again?.items, prompted);
+  if (!still) return "none";
+  await t3.call("t3_thread_send", {
+    threadId,
+    message: delegateContinuationPrompt(still.text),
+    mode: "auto",
+    clientRequestId: randomUUID(),
+  });
+  prompted.add(still.key);
+  delegateHoldHook?.(threadId);
+  return "prompted";
+}
+
+function noteDelegateHold(threadId) {
+  delegateHoldHook?.(threadId);
+}
+
+/**
  * Stay here until archive succeeds. A refusal because delegates are still
  * running is not the end of the turn. A later parent run can still finish
- * the reply, and that text replaces the earlier one.
+ * the reply, and that text replaces the earlier one. When a delegate result
+ * is sitting and the parent is idle, prompt that same thread to continue.
  * @param {string} threadId
  * @param {T3Client} t3
  * @param {{
@@ -780,6 +911,7 @@ async function archiveOrWarn(threadId, t3) {
  */
 async function archiveWhenIdle(threadId, t3, hooks = {}) {
   let announced = false;
+  const prompted = new Set();
   while (!hooks.stopped?.()) {
     let read;
     try {
@@ -819,8 +951,11 @@ async function archiveWhenIdle(threadId, t3, hooks = {}) {
       }
       continue;
     }
+    const promptedKind = await promptForDelegate(threadId, t3, read, prompted);
+    if (promptedKind === "prompted" || promptedKind === "live") continue;
     const kind = await archive(threadId, t3);
     if (kind !== "children") return kind === "ok" ? "ok" : "other";
+    noteDelegateHold(threadId);
     if (!announced) {
       console.warn("[t3] archive refused, delegated tasks still running", threadId);
       announced = true;
@@ -907,6 +1042,13 @@ function createHandle(opts) {
 
       return createRun({ threadId, client: t3, role, ticket });
     },
+    /**
+     * Attach to a thread that already has delegates. Does not send first,
+     * and does not interrupt a run that is already going.
+     */
+    async watch() {
+      return createRun({ threadId, client: t3, role: "", ticket: "", watchOnly: true });
+    },
     async close() {
       await archiveOrWarn(threadId, t3);
     },
@@ -918,10 +1060,11 @@ function createHandle(opts) {
 }
 
 /**
- * @param {{ threadId: string, client: T3Client, role: string, ticket: string }} opts
+ * @param {{ threadId: string, client: T3Client, role: string, ticket: string, watchOnly?: boolean }} opts
  */
 function createRun(opts) {
   const { threadId, client: t3, role, ticket } = opts;
+  const watchOnly = opts.watchOnly === true;
   /** @type {any[]} */
   const queue = [];
   let notify = () => {};
@@ -973,34 +1116,74 @@ function createRun(opts) {
     return false;
   }
 
+  const prompted = new Set();
+
+  async function readActivity() {
+    return t3.call("t3_thread_read", {
+      threadId,
+      view: "activity",
+      limit: 200,
+      runLimit: 1,
+    });
+  }
+
+  /**
+   * After the parent run returns, stay until no delegate is still active.
+   * An unanswered delegate result starts another model turn on this thread.
+   * @returns {Promise<"stop"|"done"|"live"|"prompted"|"children">}
+   */
+  async function considerDelegates() {
+    const read = await readActivity();
+    if (await takeActivity(read)) return "stop";
+    if (pendingInput(read)) {
+      finalWait = { ...(finalWait || {}), status: "needs_input" };
+      return "done";
+    }
+    if (runIsLive(read)) return "live";
+    const promptedKind = await promptForDelegate(threadId, t3, read, prompted);
+    if (promptedKind === "prompted") return "prompted";
+    if (promptedKind === "live") return "live";
+    const kind = await archive(threadId, t3);
+    if (kind === "children") {
+      noteDelegateHold(threadId);
+      return "children";
+    }
+    return "done";
+  }
+
   const pump = (async () => {
     try {
+      let follow = watchOnly;
       while (!closed) {
-        const read = await t3.call("t3_thread_read", {
-          threadId,
-          view: "activity",
-          limit: 200,
-          runLimit: 1,
-        });
+        if (follow) {
+          const next = await considerDelegates();
+          if (next === "stop") return;
+          if (next === "done") {
+            closed = true;
+            wake();
+            return;
+          }
+          if (next === "children") {
+            await new Promise((resolve) => setTimeout(resolve, delegatePollMs));
+            continue;
+          }
+          follow = false;
+          continue;
+        }
+        const read = await readActivity();
         if (await takeActivity(read)) return;
         const waited = await t3.call("t3_thread_wait", { threadId, timeoutMs: 2000 });
         if (turnFinished(waited)) {
           finalWait = waited;
           if (pendingInput(waited) || String(waited.status || "") === "needs_input") {
-            finalWait = { ...waited, status: "needs_input" };
+            finalWait = { ...(waited || {}), status: "needs_input" };
           }
-          // Read again before closing. Otherwise the final line stays in
-          // the thread until the next send, and this turn goes idle without it.
-          const tail = await t3.call("t3_thread_read", {
-            threadId,
-            view: "activity",
-            limit: 200,
-            runLimit: 1,
-          });
+          // Read again before deciding the turn is over. Otherwise the final
+          // line stays in the thread until the next send.
+          const tail = await readActivity();
           if (await takeActivity(tail)) return;
-          closed = true;
-          wake();
-          return;
+          follow = true;
+          continue;
         }
         if (!waited?.timedOut) await new Promise((resolve) => setTimeout(resolve, 200));
       }
@@ -1030,23 +1213,7 @@ function createRun(opts) {
     async wait() {
       await pump;
       if (ticket) closeToolTurn(ticket);
-      if (!cancelled) {
-        await archiveWhenIdle(threadId, t3, {
-          stopped: () => cancelled,
-          onRead(read) {
-            if (Array.isArray(read?.items) && read.items.length) lastItems = read.items;
-          },
-          onWait(waited) {
-            if (!turnFinished(waited)) return;
-            finalWait = waited;
-            if (pendingInput(waited) || String(waited.status || "") === "needs_input") {
-              finalWait = { ...waited, status: "needs_input" };
-            }
-          },
-        });
-      } else {
-        await archiveOrWarn(threadId, t3);
-      }
+      if (cancelled || finalWait?.status === "failed") await archiveOrWarn(threadId, t3);
       return settleTurnResult(finalWait, lastItems, cancelled, threadId);
     },
     async cancel() {
@@ -1253,6 +1420,26 @@ export function createMemoryT3Client(opts = {}) {
       throw new Error(`unexpected t3 call ${name}`);
     },
   };
+}
+
+/**
+ * True when the parent thread has a model run in progress.
+ * @param {string} threadId
+ */
+export async function t3ThreadHasLiveRun(threadId) {
+  const id = String(threadId || "").trim();
+  if (!id) return false;
+  try {
+    const read = await client().call("t3_thread_read", {
+      threadId: id,
+      view: "activity",
+      limit: 5,
+      runLimit: 1,
+    });
+    return runIsLive(read);
+  } catch {
+    return false;
+  }
 }
 
 export async function interruptT3Thread(threadId) {
