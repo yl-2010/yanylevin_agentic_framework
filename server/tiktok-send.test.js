@@ -1,9 +1,13 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { channelHadSend } from "./channel-send-log.js";
 import { applyAgentSentFooter } from "./imessage-mention.js";
-import { sendTikTok, TIKTOK_NO_FILES } from "./tiktok-send.js";
+import { logTikTokIfAlreadyInThread, sendTikTok, TIKTOK_NO_FILES } from "./tiktok-send.js";
 import {
   decodeProtobuf,
   encodeBytes,
@@ -78,12 +82,15 @@ describe("tiktok send", () => {
     };
     /** @type {string[]} */
     const urls = [];
+    const logDir = await mkdtemp(join(tmpdir(), "tt-send-"));
+    const channelLogPath = join(logDir, "sends.jsonl");
     try {
       const sent = await sendTikTok({
         chatId: "0:1:111:222",
         sourceId: "10",
         text: "hi",
         session,
+        channelLogPath,
         fetch: async (url, init) => {
           urls.push(String(url));
           assert.equal(init.method, "POST");
@@ -129,6 +136,7 @@ describe("tiktok send", () => {
         sourceId: "10",
         text: again,
         session,
+        channelLogPath,
         fetch: async (url, init) => {
           urls.push(String(url));
           assert.equal(postedText(Buffer.from(init.body)), again);
@@ -143,6 +151,7 @@ describe("tiktok send", () => {
         text: "room",
         group: true,
         session,
+        channelLogPath,
         fetch: async (url, init) => {
           urls.push(String(url));
           const top = decodeProtobuf(Buffer.from(init.body));
@@ -179,6 +188,78 @@ describe("tiktok send", () => {
     }
   });
 
+  it("records a send, treats a footer already in the thread as delivered, and still sends a different second message", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "tt-send-log-"));
+    const path = join(dir, "sends.jsonl");
+    const sinceMs = Date.parse("2026-12-18T15:47:00.000Z");
+    const texts = [];
+    const fetch = async (_url, init) => {
+      texts.push(postedText(Buffer.from(init.body)));
+      return pb(sendId(80 + texts.length, 6));
+    };
+    const first = await sendTikTok({
+      chatId: "chat-1",
+      sourceId: "src-1",
+      text: "door check, one worry loop",
+      session,
+      channelLogPath: path,
+      fetch,
+    });
+    assert.equal(first.ok, true);
+    assert.equal(
+      await channelHadSend({ kind: "tiktok", ids: ["chat-1"], sinceMs: Date.now() - 60_000, path }),
+      true
+    );
+    const second = await sendTikTok({
+      chatId: "chat-1",
+      sourceId: "src-1",
+      text: "second derivatives and present tense",
+      session,
+      channelLogPath: path,
+      fetch,
+    });
+    assert.equal(second.ok, true);
+    assert.notEqual(first.id, second.id);
+    assert.equal(texts.length, 2);
+    assert.notEqual(texts[0], texts[1]);
+
+    const seen = await logTikTokIfAlreadyInThread(
+      { chatId: "chat-1", sourceId: "src-1", ids: ["chat-1"], sinceMs, path: join(dir, "seen.jsonl") },
+      {
+        threadMessages: async () => [
+          {
+            fromMe: true,
+            at: "2026-12-18T15:47:40.000Z",
+            text: "door check\n\n// Sent by Yan's Personal Agent",
+          },
+        ],
+      }
+    );
+    assert.equal(seen, true);
+    assert.equal(
+      await channelHadSend({
+        kind: "tiktok",
+        ids: ["chat-1"],
+        sinceMs,
+        path: join(dir, "seen.jsonl"),
+      }),
+      true
+    );
+    const missed = await logTikTokIfAlreadyInThread(
+      { chatId: "chat-1", sourceId: "src-1", sinceMs, path: join(dir, "old.jsonl") },
+      {
+        threadMessages: async () => [
+          {
+            fromMe: true,
+            at: "2026-12-18T15:00:00.000Z",
+            text: "earlier\n\n// Sent by Yan's Personal Agent",
+          },
+        ],
+      }
+    );
+    assert.equal(missed, false);
+  });
+
   it("exits non-zero when the session is missing", async () => {
     const script = fileURLToPath(new URL("./tiktok-send.js", import.meta.url));
     const child = spawn(
@@ -187,6 +268,7 @@ describe("tiktok send", () => {
       {
         env: {
           ...process.env,
+          TIKTOK_SESSION_FILE: join(tmpdir(), "tiktok-session-missing-for-test.json"),
           TIKTOK_SESSIONID: "",
           TIKTOK_UID: "",
           TIKTOK_DEVICE_ID: "",

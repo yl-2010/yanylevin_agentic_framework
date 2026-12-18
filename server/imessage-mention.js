@@ -372,6 +372,7 @@ export function formatIMessageOriginBlock(origin, opts = {}) {
       replyReaderLine(opts.guestCaller, "iMessage", chat),
       POSTED_TEXT_LINE,
       "Keep the reply that lands in this chat short. A few sentences, or a short list. Answer and stop. Write at length only when they asked for a lot of text, such as an essay, a full explanation, or a drafted message. A study guide or plan still goes on a page. This chat gets the URL and one line.",
+      "When Yan says tell the person, and that person is already in this chat, say it in this same chat. If that person is not in this chat, reach them on another thread. If he names the place, use that place. This only picks the thread.",
       `Newlines work. When there is more than one point, put each on its own line with • or a dash. iMessage does not render markdown, so no bold or italic, and it does not render KaTeX. Write equations in plain words, not $$. No HTML tags, no @agent. Do not add ${footerPhrase}. The send command appends that footer on the iMessage only.`,
       "Read .cursor/skills/personal-agent/SKILL.md, iMessage @agent, and send the reply that belongs in this chat before you finish. The website bubble is not that iMessage.",
       "On a long job, send one short plain line in that iMessage before you start the work. A new page, a study guide, or a big write counts. @agent and @agentg both do this. send_chat_message does not reach iMessage. Send another only when the chat should hear something new. Do not put the final reply only in send_chat_message."

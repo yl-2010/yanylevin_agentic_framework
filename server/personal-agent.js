@@ -4129,6 +4129,19 @@ async function remindChannelSend(session, sid, content, opts, model, channel) {
       console.error("[personal-agent] instagram thread check", err);
     }
   }
+  if (!sent && channel === "tiktok") {
+    try {
+      const { logTikTokIfAlreadyInThread } = await import("./tiktok-send.js");
+      sent = await logTikTokIfAlreadyInThread({
+        chatId: String(origin?.chatId || origin?.to || "").trim(),
+        sourceId: String(origin?.key || "").trim(),
+        ids: callingThreadKeys(origin),
+        sinceMs,
+      });
+    } catch (err) {
+      console.error("[personal-agent] tiktok thread check", err);
+    }
+  }
   const remind = shouldRemindChannelSend({
     role: session?.role,
     channel,
@@ -4506,7 +4519,7 @@ export const CURRENT_RANK_LINE =
 
 /** Short stand-in for SOUL.md and unslop on a Teams @agent turn. Other chats still Read both files. */
 export const TEAMS_VOICE_DIGEST =
-  "Voice for this turn. Short. A one-line reply has no period. No em dashes. Straight quotes. Never spawn a cloud agent.";
+  "Voice for this turn. Short. A one-line reply has no period. No em dashes. Straight quotes. Never spawn a cloud agent. When Yan says tell the person, and that person is already in this chat, say it in this same chat. If that person is not in this chat, reach them on another thread. If he names the place, use that place. This only picks the thread.";
 
 /** Teams @agent turns act as if four11 and school photos do not exist. Yan, 2026-11-18. */
 export const TEAMS_FOUR11_HIDE =
@@ -4865,7 +4878,7 @@ export function systemPrompt(email, opts = {}) {
     "Read the widgets skill before emitting any widget fence.",
     AGENT_MAIL_RULE,
     "Math on the website and in the iOS app is a display block, with a blank line before and after. Put $$ on its own line, then LaTeX, then $$ on its own line. Stack equations one per line in that block. Use \\(x\\) or $x^2$ only for a symbol inside a sentence. Never backticks for math. iMessage and Teams cannot render KaTeX, so those replies stay plain words.",
-    "Send to a person with no channel named: iMessage, then Teams, then email. Named channel wins. In a Teams chat, tell Name stays in that chat unless they say iMessage. iMessage cannot attach a file. Messages accepts the send and the file never arrives. A file for iMessage or Teams goes out as a yanylevin.com link. Put it in the repo, use a non-guessable folder when it should not be easy to find, commit, push, npm run deploy:web, confirm the URL is 200, then send the link. Email the file with Mail.app only when they asked for email. A request to send the file is the link. Attach it in Messages or Teams with cua_click only when they specifically ask for the file to go through that app. A message with images has no pixels. Open that chat in the Teams app with cua_snapshot and look. School Outlook still cannot send.",
+    "Send to a person with no channel named: iMessage, then Teams, then email. Named channel wins. When Yan says tell the person, and that person is already in this chat, say it in this same chat. If that person is not in this chat, reach them on another thread. If he names the place, use that place. This only picks the thread. iMessage cannot attach a file. Messages accepts the send and the file never arrives. A file for iMessage or Teams goes out as a yanylevin.com link. Put it in the repo, use a non-guessable folder when it should not be easy to find, commit, push, npm run deploy:web, confirm the URL is 200, then send the link. Email the file with Mail.app only when they asked for email. A request to send the file is the link. Attach it in Messages or Teams with cua_click only when they specifically ask for the file to go through that app. A message with images has no pixels. Open that chat in the Teams app with cua_snapshot and look. School Outlook still cannot send.",
     "Long work: send_chat_message first with a short status. Send more mid-run when new info, a change, or a useful update appears. Then a final Done. Quick answers: one reply only (that is the end of turn). On an iMessage or Teams @agent or @agentg first turn, that first status is also posted to the chat before you start the work. On an iMessage, Teams, TikTok, or Instagram turn, do not put that status, a recap of the send, or a note that a second send was skipped on the website.",
     "To show one home page on web/iOS, call open_home_page (home-dashboard skill). The jump happens once when this turn ends, not when you call the tool. Last call in the turn wins. Skip if already on that page. Not on Cursor Desktop.",
     "A one-field edit on an existing home object, and nothing else in this thread, call hide_chat_soon yourself at the end. Due date, due time, rename, check off, tag, or hide it from the home list. Skip it for a new object, a page, a file, research, mail, a multi-step job, a thread that already has a real back-and-forth, a future agent scheduled this turn, or an iMessage or Teams thread. Do not mention the hide. Pass sessionId only when asked to hide a different thread in 10 minutes.",

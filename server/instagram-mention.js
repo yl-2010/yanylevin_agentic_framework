@@ -104,8 +104,10 @@ export function formatInstagramOriginBlock(origin) {
     "Do not open a view-once photo.",
     "A Video, Photo post, or Photo line is media someone sent. The item id is in brackets. When the ask depends on that reel or picture, run node server/instagram-watch.js --item <id>. A Photo line with no item id is a picture sent in the chat. Watch that one with node server/instagram-watch.js --message <message id>. Read the image files it prints. A one-line preview is not a substitute for watching.",
     "View once stays a note.",
-    "A short question is one message.",
-    "On a long job, one short line in that chat before the work, then the final reply the same way.",
+    "This chat stays very short. One or two short sentences. A list is a few short lines. The whole message fits on a phone screen without scrolling. A long explanation, an essay, or a study guide goes on a page. This chat gets the link and one line.",
+    "A short question is one message. Send another only when it says something new.",
+    "When Yan says tell the person, and that person is already in this chat, say it in this same chat. If that person is not in this chat, reach them on another thread. If he names the place, use that place. This only picks the thread.",
+    "On a long job, one short line in that chat before the work, then the answer. The answer itself stays that short.",
     "send_chat_message does not reach Instagram.",
   ].join("\n");
 }

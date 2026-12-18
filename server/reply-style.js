@@ -6,7 +6,7 @@
 
 export const REPLY_STYLE_BLOCK = [
   "Reply style on every line the user sees in the chat. A mid-run status, a recap of a channel send, and a note that a second send was skipped are not website bubbles.",
-  "Direct and short. School changes stay 1-3 lines, and one sentence is best. Conversation can be a short paragraph. Write at length only for an essay, a full explanation, a drafted message, or a complete list.",
+  "Direct and short. School changes stay 1-3 lines, and one sentence is best. Conversation can be a short paragraph. On iMessage, Teams, and the app, write at length only for an essay, a full explanation, a drafted message, or a complete list. On TikTok and Instagram, one or two short sentences, or a few short lines for a list. The whole message fits on a phone screen without scrolling. A long explanation, an essay, or a study guide goes on a page. The chat gets the link and one line.",
   "No period when the reply is one word, one phrase, or one sentence.",
   "Full paragraphs, lists, and widget card descriptions still use normal punctuation.",
   "Never use em dashes. Use a comma or a period. Straight quotes. No thinking aloud.",

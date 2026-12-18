@@ -108,9 +108,12 @@ export function formatTikTokOriginBlock(origin) {
     `Send with ${command}`,
     "The send command adds the footer.",
     "Plain words, no markdown.",
+    "This chat stays very short. One or two short sentences. A list is a few short lines. The whole message fits on a phone screen without scrolling. A long explanation, an essay, or a study guide goes on a page. This chat gets the link and one line.",
+    "A short question is one message. Send another only when it says something new.",
+    "When Yan says tell the person, and that person is already in this chat, say it in this same chat. If that person is not in this chat, reach them on another thread. If he names the place, use that place. This only picks the thread.",
     "Do not open tiktok.com/messages.",
     "Do not mark the chat read.",
-    "On a long job, one short line in that chat before the work, then the final reply the same way.",
+    "On a long job, one short line in that chat before the work, then the answer. The answer itself stays that short.",
     "A Video, Photo post, or Photo line is media someone sent. The item id is in brackets. To see the frames or the pictures, run node server/tiktok-watch.js --item <id>. A Photo line with no item id is a picture sent in the chat. Watch that one with node server/tiktok-watch.js --message <message id>. Read the image files it prints.",
     "send_chat_message does not reach TikTok.",
   ].join("\n");

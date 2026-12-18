@@ -111,6 +111,9 @@ describe("instagram-mention", () => {
     assert.match(dm, /not a substitute for watching/);
     assert.match(dm, /View once stays a note/);
     assert.match(dm, /A short question is one message/);
+    assert.match(dm, /fits on a phone screen without scrolling/);
+    assert.match(dm, /Send another only when it says something new/);
+    assert.match(dm, /tell the person, and that person is already in this chat/);
     assert.match(dm, /one short line in that chat before the work/);
     assert.match(dm, /send_chat_message does not reach Instagram/);
 

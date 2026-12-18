@@ -5,6 +5,7 @@
 
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { recordChannelSend } from "./channel-send-log.js";
 import { applyAgentSentFooter, textHasAgentSentFooter } from "./imessage-mention.js";
 import { loadTikTokSession, requireTikTokSession } from "./tiktok-session.js";
 import { buildSendRequest, parseSendResponse, tiktokPost } from "./tiktok-wire.js";
@@ -19,6 +20,62 @@ function hasFiles(files) {
 }
 
 /**
+ * The send CLI is a child process. The turn reads this file to see that
+ * the chat already got a message, so it does not ask for a second copy.
+ * A later message with different text still sends.
+ * @param {string} chatId
+ * @param {{ recordChannelSend?: typeof recordChannelSend, channelLogPath?: string, ids?: unknown[], sourceId?: string }} [opts]
+ */
+async function recordTikTokSend(chatId, opts = {}) {
+  const record = opts.recordChannelSend || recordChannelSend;
+  const ids = Array.isArray(opts.ids) && opts.ids.length ? opts.ids : [chatId, opts.sourceId];
+  await record({
+    kind: "tiktok",
+    ids,
+    path: opts.channelLogPath,
+  }).catch((err) => console.error("[channel-send] tiktok", err));
+}
+
+/**
+ * A send already landed in this thread after the turn started.
+ * Record it so the worker does not ask for another copy.
+ * Reading the thread does not mark the chat read.
+ * @param {{ chatId?: string, sourceId?: string, ids?: unknown[], sinceMs?: number, path?: string }} opts
+ * @param {{
+ *   threadMessages?: (query: object) => Promise<object[]>,
+ *   recordChannelSend?: typeof recordChannelSend,
+ *   channelLogPath?: string,
+ * }} [deps]
+ */
+export async function logTikTokIfAlreadyInThread(opts = {}, deps = {}) {
+  const sinceMs = Number(opts.sinceMs);
+  const chatId = String(opts.chatId || "").trim();
+  const sourceId = String(opts.sourceId || "").trim();
+  if (!chatId || !sourceId || !Number.isFinite(sinceMs) || sinceMs <= 0) return false;
+  const read = deps.threadMessages || (await import("./tiktok-read.js")).threadMessages;
+  let rows = [];
+  try {
+    rows = await read({ conversationId: chatId, sourceId, limit: 20 });
+  } catch {
+    return false;
+  }
+  const found = (Array.isArray(rows) ? rows : []).some((row) => {
+    if (row?.fromMe !== true) return false;
+    if (!textHasAgentSentFooter(row?.text)) return false;
+    const at = Date.parse(row.at);
+    return Number.isFinite(at) && at >= sinceMs;
+  });
+  if (!found) return false;
+  await recordTikTokSend(chatId, {
+    recordChannelSend: deps.recordChannelSend,
+    channelLogPath: opts.path || deps.channelLogPath,
+    ids: opts.ids,
+    sourceId,
+  });
+  return true;
+}
+
+/**
  * @param {{
  *   chatId: string,
  *   sourceId: string,
@@ -27,6 +84,9 @@ function hasFiles(files) {
  *   files?: unknown,
  *   session?: object,
  *   fetch?: typeof fetch,
+ *   channelLogPath?: string,
+ *   ids?: unknown[],
+ *   recordChannelSend?: typeof recordChannelSend,
  * }} opts
  */
 export async function sendTikTok(opts = {}) {
@@ -54,6 +114,7 @@ export async function sendTikTok(opts = {}) {
   });
   const id = parseSendResponse(bytes);
   if (!id) throw new Error("TikTok send did not return a message id");
+  await recordTikTokSend(chatId, { ...opts, sourceId });
   return { ok: true, id, chatId, clientMessageId: built.clientMessageId };
 }
 
