@@ -8,7 +8,10 @@
 
 import { randomBytes, randomUUID } from "node:crypto";
 import http from "node:http";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 export const CUA_TOOL_NAMES = [
   "cua_snapshot",
@@ -82,6 +85,7 @@ let authToken = "";
 /** @type {import("node:http").Server|null} */
 let server = null;
 let listenPromise = null;
+let externalHost = false;
 
 export function agentToolsAuthToken() {
   if (!authToken) authToken = randomBytes(24).toString("hex");
@@ -125,6 +129,66 @@ export function rememberToolSchemas(tools) {
 }
 
 /**
+ * The AP video runs inside the API, but the agent worker already holds the
+ * tools port 4784. Tickets for cua-only turns are also written here, so the
+ * process that owns the port can serve a cua call for a turn another process
+ * opened. Custom tools carry execute functions and never leave their process.
+ */
+const SHARED_TICKET_DIR =
+  process.env.AGENT_TOOLS_TICKET_DIR ||
+  join(homedir(), "Library", "Application Support", "yanylevin", "agent-tool-tickets");
+const SHARED_TICKET_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+
+function sharedTicketPath(ticket) {
+  return join(SHARED_TICKET_DIR, ticket + ".json");
+}
+
+function writeSharedCuaTicket(ticket) {
+  try {
+    mkdirSync(SHARED_TICKET_DIR, { recursive: true, mode: 0o700 });
+    writeFileSync(
+      sharedTicketPath(ticket),
+      JSON.stringify({ allow: CUA_TOOL_NAMES, allowCua: true, pid: process.pid, at: Date.now() }),
+      { mode: 0o600 }
+    );
+  } catch (err) {
+    console.warn("[agent-tools] shared ticket write", err instanceof Error ? err.message : err);
+  }
+}
+
+function removeSharedTicket(ticket) {
+  try {
+    rmSync(sharedTicketPath(ticket), { force: true });
+  } catch {
+    /* already gone */
+  }
+}
+
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return Boolean(err && err.code === "EPERM");
+  }
+}
+
+function readSharedCuaTicket(ticket) {
+  if (!/^[0-9a-f-]{36}$/i.test(ticket)) return null;
+  const path = sharedTicketPath(ticket);
+  try {
+    const age = Date.now() - statSync(path).mtimeMs;
+    const row = JSON.parse(readFileSync(path, "utf8"));
+    if (age > SHARED_TICKET_MAX_AGE_MS || !pidAlive(Number(row?.pid))) return null;
+    if (row?.allowCua !== true) return null;
+    return { allow: new Set(CUA_TOOL_NAMES), tools: {}, allowCua: true };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * @param {{
  *   tools?: Record<string, { description?: string, inputSchema?: object, execute?: Function }>,
  *   allowCua?: boolean,
@@ -140,12 +204,14 @@ export function openToolTurn(opts = {}) {
   }
   const ticket = randomUUID();
   turns.set(ticket, { allow, tools, allowCua: opts.allowCua === true });
+  if (opts.allowCua === true && Object.keys(tools).length === 0) writeSharedCuaTicket(ticket);
   return ticket;
 }
 
 /** @param {string} ticket */
 export function closeToolTurn(ticket) {
   turns.delete(String(ticket || ""));
+  removeSharedTicket(String(ticket || ""));
 }
 
 /**
@@ -153,7 +219,8 @@ export function closeToolTurn(ticket) {
  * @returns {string[]}
  */
 export function toolNamesForTicket(ticket) {
-  const turn = turns.get(String(ticket || ""));
+  const key = String(ticket || "");
+  const turn = turns.get(key) || readSharedCuaTicket(key);
   return turn ? [...turn.allow] : [];
 }
 
@@ -163,7 +230,7 @@ export function toolNamesForTicket(ticket) {
  */
 export async function dispatchAgentTool(name, args) {
   const ticket = String(args?.ticket || "").trim();
-  const turn = turns.get(ticket);
+  const turn = turns.get(ticket) || readSharedCuaTicket(ticket);
   if (!turn) return { ok: false, error: "rejected: missing or wrong ticket" };
   if (!turn.allow.has(name)) return { ok: false, error: "rejected: tool not on this turn" };
   if (CUA_TOOL_NAMES.includes(name)) {
@@ -188,11 +255,31 @@ export async function dispatchAgentTool(name, args) {
  * @param {string} name
  * @param {Record<string, unknown>} args
  */
+/**
+ * ~/.local/bin/cua-driver is an ardia wrapper, and it refuses to run while the
+ * installed CuaDriver.app version differs from the one ardia pins. The app's
+ * own binary still works, so use it when the wrapper is missing or refusing.
+ */
+function cuaDriverBin() {
+  const appBin = "/Applications/CuaDriver.app/Contents/MacOS/cua-driver";
+  const wrapper = join(homedir(), ".local", "bin", "cua-driver");
+  for (const candidate of ["cua-driver", wrapper]) {
+    try {
+      const probe = spawnSync(candidate, ["--version"], { encoding: "utf8", timeout: 10000 });
+      const text = String(probe.stdout || "") + String(probe.stderr || "");
+      if (!probe.error && probe.status === 0 && !/ardia computer:/.test(text)) return candidate;
+    } catch {
+      /* try the next one */
+    }
+  }
+  return existsSync(appBin) ? appBin : "cua-driver";
+}
+
 function runCua(name, args) {
   const driverTool = CUA_DRIVER_TOOL[name];
   const payload = JSON.stringify(args || {});
   return new Promise((resolve) => {
-    const child = spawn("cua-driver", ["call", driverTool, payload], {
+    const child = spawn(cuaDriverBin(), ["call", driverTool, payload], {
       stdio: ["ignore", "pipe", "pipe"],
     });
     let out = "";
@@ -380,7 +467,18 @@ export function startAgentToolsServer(port = Number(process.env.AGENT_TOOLS_PORT
         }
       });
     });
-    httpServer.on("error", reject);
+    httpServer.on("error", (err) => {
+      if (err && err.code === "EADDRINUSE") {
+        // Another yanylevin process (the agent worker) already hosts the tools
+        // MCP on this port. Use it instead of failing the turn. It can serve
+        // this process's cua-only tickets from the shared ticket directory.
+        externalHost = true;
+        server = null;
+        resolve({ port, url: "http://127.0.0.1:" + port + "/mcp", external: true });
+        return;
+      }
+      reject(err);
+    });
     httpServer.listen(port, "127.0.0.1", () => {
       server = httpServer;
       const addr = httpServer.address();
@@ -389,6 +487,11 @@ export function startAgentToolsServer(port = Number(process.env.AGENT_TOOLS_PORT
     });
   });
   return listenPromise;
+}
+
+/** True when another process owns the tools port and this one did not bind it. */
+export function agentToolsHostedElsewhere() {
+  return externalHost;
 }
 
 /** Test helper. Does not touch a live listener started for real. */

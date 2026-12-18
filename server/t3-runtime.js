@@ -26,6 +26,7 @@ import {
   agentToolsAuthToken,
   closeToolTurn,
   openToolTurn,
+  agentToolsHostedElsewhere,
   startAgentToolsServer,
   toolNamesForTicket,
 } from "./t3-agent-tools.js";
@@ -466,6 +467,12 @@ async function ensureToolsRegistered(t3, projectId) {
   if (t3.registerTools === false) return;
   if (toolsRegisteredFor === projectId) return;
   const started = await startAgentToolsServer();
+  // The port owner registered the same URL with its own bearer token.
+  // Re-registering with this process's token would lock the owner out.
+  if (started.external || agentToolsHostedElsewhere()) {
+    toolsRegisteredFor = projectId;
+    return;
+  }
   await t3.call("t3_mcp_server_update", {
     projectId,
     name: "yanylevin-agent-tools",
@@ -846,15 +853,44 @@ export function unansweredDelegateCompletion(items, prompted) {
 }
 
 /**
- * Follow-up the worker sends on the same thread. The model sends any chat
- * reply itself. This text is not a Teams post.
- * @param {string} resultText
+ * The latest assistant line already says this result, so a follow-up must
+ * not ask for another bubble.
+ * @param {string} latest
+ * @param {string} text
  */
-export function delegateContinuationPrompt(resultText) {
+export function transcriptAlreadyHasLine(latest, text) {
+  const have = String(latest || "").trim();
+  const next = String(text || "").trim();
+  if (!have || !next) return false;
+  if (have === next) return true;
+  if (have.includes(next)) return true;
+  if (next.includes(have) && have.length >= 40) return true;
+  return false;
+}
+
+/**
+ * Follow-up the worker sends on the same thread. The model sends any chat
+ * reply itself. This text is not a Teams post. A result already written as
+ * the latest assistant line is already in the web and app transcript.
+ * @param {string} resultText
+ * @param {string} [latestAssistant]
+ */
+export function delegateContinuationPrompt(resultText, latestAssistant = "") {
   const result = String(resultText || "").trim();
+  const latest = String(latestAssistant || "").trim();
+  if (transcriptAlreadyHasLine(latest, result)) {
+    return [
+      "A delegated task finished. Keep going in this same thread only if the asked-for work is not done.",
+      "The result is already the latest assistant line in this transcript. Web and the app are one thread. That line is already delivered. Do not send it again.",
+      "",
+      "Result:",
+      result,
+    ].join("\n");
+  }
   return [
     "A delegated task finished. Keep going in this same thread until the asked-for work is done.",
-    "The result is below. If a reply still belongs in the chat, send it yourself. Do not stop while that work is still open.",
+    "The result is below. If a reply still belongs in the chat and the latest assistant line does not already say it, send it yourself.",
+    "A status already in this transcript is already delivered. Do not send another bubble that repeats it.",
     "",
     "Result:",
     result,
@@ -882,7 +918,7 @@ async function promptForDelegate(threadId, t3, read, prompted) {
   if (!still) return "none";
   await t3.call("t3_thread_send", {
     threadId,
-    message: delegateContinuationPrompt(still.text),
+    message: delegateContinuationPrompt(still.text, latestAssistantText(again?.items)),
     mode: "auto",
     clientRequestId: randomUUID(),
   });
@@ -1225,6 +1261,20 @@ function createRun(opts) {
       await archiveOrWarn(threadId, t3);
     },
   };
+}
+
+/**
+ * Called by the agent worker at boot. The worker is the long-lived owner of the
+ * tools port and its bearer token. Binding lazily on the first chat left the
+ * port free after a restart, so another process could take it and register its
+ * own token.
+ */
+export async function hostAgentTools() {
+  if (agentRuntime() !== "t3") return null;
+  const t3 = client();
+  const projectId = await ensureProject(t3, join(dirname(fileURLToPath(import.meta.url)), ".."));
+  await ensureToolsRegistered(t3, projectId);
+  return { projectId, external: agentToolsHostedElsewhere() };
 }
 
 /**

@@ -223,6 +223,14 @@ async function main() {
     agent.resumeDelegatedWatches().catch((err) => {
       console.error("[agent-worker] delegate watch", err);
     });
+    import("./t3-runtime.js")
+      .then((t3) => t3.hostAgentTools())
+      .then((hosted) => {
+        if (hosted) console.log("[agent-worker] agent tools hosted", JSON.stringify(hosted));
+      })
+      .catch((err) => {
+        console.error("[agent-worker] agent tools host failed", err instanceof Error ? err.message : err);
+      });
   });
 }
 

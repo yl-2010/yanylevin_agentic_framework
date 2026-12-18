@@ -25,6 +25,7 @@ import {
   setT3DelegateHoldHook,
   t3OrchestratorShellGate,
   t3ThreadHasLiveRun,
+  transcriptAlreadyHasLine,
 } from "./t3-runtime.js";
 import {
   forgetDelegateWatch,
@@ -3410,7 +3411,7 @@ function sendChatMessageTool(sid, session) {
   return {
     send_chat_message: {
       description:
-        "Send a user-visible chat bubble on the website and in the app immediately, without ending the turn. This does not reach Teams, iMessage, TikTok, or Instagram. Before a long job (a new page, a study guide, a big write), send one short line of what you are about to do, then start the work. Send another only when the website should hear something new. Do not send still working with no news. A Teams, iMessage, TikTok, or Instagram reply is a real send from the personal-agent skill, not this tool. Do not call this for a short answer. On an iMessage, Teams, TikTok, or Instagram turn, the people in that chat get the reply. The website is not a second narration of the same send. Do not put a mid-run status, a recap of what you sent, or a note that a second send was skipped on the website. A new thing the website should hear can still be its own bubble.",
+        "Send a user-visible chat bubble on the website and in the app immediately, without ending the turn. This does not reach Teams, iMessage, TikTok, or Instagram. On a website or app chat, assistant text already in the transcript is already delivered. Web and the app are one thread. Call this only for an update that is not already that line. Do not call it to rephrase a status you just wrote, and do not call it because a follow-up said the previous bubble did not count. Before a long job (a new page, a study guide, a big write), send one short line of what you are about to do when that line is not already in the transcript, then start the work. Send another only when the website should hear something new. Do not send still working with no news. A Teams, iMessage, TikTok, or Instagram reply is a real send from the personal-agent skill, not this tool. Do not call this for a short answer. On an iMessage, Teams, TikTok, or Instagram turn, the people in that chat get the reply. The website is not a second narration of the same send. Do not put a mid-run status, a recap of what you sent, or a note that a second send was skipped on the website. A new thing the website should hear can still be its own bubble.",
       inputSchema: {
         type: "object",
         properties: {
@@ -3996,11 +3997,25 @@ export function outboundSettlePlan(state) {
 }
 
 /**
+ * @param {{ messages?: { role?: string, content?: string }[] }|null|undefined} session
+ */
+function latestSessionAssistant(session) {
+  const list = session?.messages || [];
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    if (list[i]?.role !== "assistant") continue;
+    const text = String(list[i].content || "").trim();
+    if (text) return text;
+  }
+  return "";
+}
+
+/**
  * @param {'teams'|'imessage'} channel
  * @param {string} content
  * @param {object|null|undefined} origin
+ * @param {string} [latestAssistant]
  */
-export function channelSendReminder(channel, content, origin) {
+export function channelSendReminder(channel, content, origin, latestAssistant = "") {
   const where =
     channel === "teams"
       ? "Teams"
@@ -4027,14 +4042,17 @@ export function channelSendReminder(channel, content, origin) {
           : String(origin?.to || origin?.chat || origin?.handle || "").trim();
   const ask =
     channel === "teams"
-      ? `Read .cursor/skills/personal-agent/SKILL.md, ${section}. Send this reply in that Teams chat now with node server/school-teams.js send. The website bubble is not that message. This turn is still open until that send returns.`
+      ? `Read .cursor/skills/personal-agent/SKILL.md, ${section}. Send this reply in that Teams chat now with node server/school-teams.js send. The website line is already in the transcript and already delivered. Do not call send_chat_message again. This Teams send is still open until that send returns.`
       : channel === "tiktok"
-        ? `Read .cursor/skills/personal-agent/SKILL.md, ${section}. Send this reply in that TikTok chat now with node server/tiktok-send.js. The website bubble is not that message. This turn is still open until that send returns.`
+        ? `Read .cursor/skills/personal-agent/SKILL.md, ${section}. Send this reply in that TikTok chat now with node server/tiktok-send.js. The website line is already in the transcript and already delivered. Do not call send_chat_message again. This TikTok send is still open until that send returns.`
         : channel === "instagram"
-          ? `Read .cursor/skills/personal-agent/SKILL.md, ${section}. Send this reply in that Instagram chat now with node server/instagram-send.js. The website bubble is not that message. This turn is still open until that send returns.`
-          : `Read .cursor/skills/personal-agent/SKILL.md, ${section}. If this reply belongs in that chat, send it now. If it does not, stop.`;
+          ? `Read .cursor/skills/personal-agent/SKILL.md, ${section}. Send this reply in that Instagram chat now with node server/instagram-send.js. The website line is already in the transcript and already delivered. Do not call send_chat_message again. This Instagram send is still open until that send returns.`
+          : `Read .cursor/skills/personal-agent/SKILL.md, ${section}. If this reply belongs in that chat, send it now. If it does not, stop. The website line is already delivered. Do not call send_chat_message again.`;
+  const delivered = transcriptAlreadyHasLine(latestAssistant, content);
   return [
-    `You finished this turn and nothing was sent to ${where}.`,
+    delivered
+      ? `You finished this turn and nothing was sent to ${where}. The reply is already the latest assistant line in this transcript. Web and the app are one thread. That line is already delivered. Do not send it there again.`
+      : `You finished this turn and nothing was sent to ${where}.`,
     ask,
     "Do not send a second copy of a message that already landed.",
     target ? `The ${where} target on this turn is ${target}.` : "",
@@ -4055,7 +4073,12 @@ function queueChannelReminder(session, content, opts, model, channel) {
   if (!Array.isArray(session.turnQueue)) session.turnQueue = [];
   if (session.turnQueue.some((turn) => turn && turn.channelNudge)) return;
   const origin = originForChannel(session, channel);
-  const reminder = channelSendReminder(channel, content, origin);
+  const reminder = channelSendReminder(
+    channel,
+    content,
+    origin,
+    latestSessionAssistant(session)
+  );
   session.turnQueue.unshift({
     prompt: reminder,
     images: [],
@@ -4158,7 +4181,7 @@ async function remindChannelSend(session, sid, content, opts, model, channel) {
   const next = await continueAgentSend(
     session,
     sid,
-    channelSendReminder(channel, content, origin),
+    channelSendReminder(channel, content, origin, latestSessionAssistant(session)),
     model
   );
   if (session.interrupting) return content;
@@ -4879,7 +4902,7 @@ export function systemPrompt(email, opts = {}) {
     AGENT_MAIL_RULE,
     "Math on the website and in the iOS app is a display block, with a blank line before and after. Put $$ on its own line, then LaTeX, then $$ on its own line. Stack equations one per line in that block. Use \\(x\\) or $x^2$ only for a symbol inside a sentence. Never backticks for math. iMessage and Teams cannot render KaTeX, so those replies stay plain words.",
     "Send to a person with no channel named: iMessage, then Teams, then email. Named channel wins. When Yan says tell the person, and that person is already in this chat, say it in this same chat. If that person is not in this chat, reach them on another thread. If he names the place, use that place. This only picks the thread. iMessage cannot attach a file. Messages accepts the send and the file never arrives. A file for iMessage or Teams goes out as a yanylevin.com link. Put it in the repo, use a non-guessable folder when it should not be easy to find, commit, push, npm run deploy:web, confirm the URL is 200, then send the link. Email the file with Mail.app only when they asked for email. A request to send the file is the link. Attach it in Messages or Teams with cua_click only when they specifically ask for the file to go through that app. A message with images has no pixels. Open that chat in the Teams app with cua_snapshot and look. School Outlook still cannot send.",
-    "Long work: send_chat_message first with a short status. Send more mid-run when new info, a change, or a useful update appears. Then a final Done. Quick answers: one reply only (that is the end of turn). On an iMessage or Teams @agent or @agentg first turn, that first status is also posted to the chat before you start the work. On an iMessage, Teams, TikTok, or Instagram turn, do not put that status, a recap of the send, or a note that a second send was skipped on the website.",
+    "Long work on the website or in the app: assistant text already in this transcript is already delivered. Web and the app are one thread. Call send_chat_message only when the update is not that line. Do not rephrase a status you just wrote. Do not send again because a continuation or reminder said the previous bubble did not count. Send more mid-run only when there is news. Then a final Done. Quick answers: one reply only (that is the end of turn). On an iMessage or Teams @agent or @agentg first turn, that first status is also posted to the chat before you start the work. On an iMessage, Teams, TikTok, or Instagram turn, do not put that status, a recap of the send, or a note that a second send was skipped on the website.",
     "To show one home page on web/iOS, call open_home_page (home-dashboard skill). The jump happens once when this turn ends, not when you call the tool. Last call in the turn wins. Skip if already on that page. Not on Cursor Desktop.",
     "A one-field edit on an existing home object, and nothing else in this thread, call hide_chat_soon yourself at the end. Due date, due time, rename, check off, tag, or hide it from the home list. Skip it for a new object, a page, a file, research, mail, a multi-step job, a thread that already has a real back-and-forth, a future agent scheduled this turn, or an iMessage or Teams thread. Do not mention the hide. Pass sessionId only when asked to hide a different thread in 10 minutes.",
     ...(isWrite
