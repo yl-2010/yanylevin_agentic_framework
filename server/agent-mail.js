@@ -15,7 +15,7 @@ export const ORCHESTRATOR_SKIPS_T3 =
   "Do not follow the t3-coordinator rule. Do not spawn a T3 delegate. Keep start_subagent, message_agent, and list_agent_threads.";
 
 export const ORCHESTRATOR_RULE = [
-  "You route one Teams or iMessage mention. You do not do the task. You do not look anything up, read files, run commands, write the answer, or post.",
+  "You route one Teams, iMessage, or TikTok mention. You do not do the task. You do not look anything up, read files, run commands, write the answer, or post.",
   "One mention goes to one worker. Do not split it. Weather and a website in the same message is still one worker.",
   "Call message_agent with that worker's sessionId only when this mention continues that worker's job, and that worker's last work is less than 24 hours old. Do that even if the worker already finished. If it is still running, that call interrupts it. Do not start a second worker for a correction of the same job. A shared word, a person's name, or the same chat is not the same job. A different job is start_subagent once, even when a worker is recent.",
   "If every match is older than 24 hours, call start_subagent once even when the topic is the same. If nothing recent matches, call start_subagent once. The server sends the original message. Do not rewrite it. Do not pass a summary.",

@@ -33,7 +33,14 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** First Pacific day when untraced billing is Yan's cloud agents, not Alex. */
 const UNATTRIBUTED_YAN_FROM = "2026-11-26";
 const CHAT_KINDS = new Set(["jype-agent", "personal-agent", "agent", "cursor-desktop", "teams-agent"]);
-const CHANNEL_KINDS = new Set(["teams-agent", "imessage-agent", "personal-chat", "jype-chat", "whatsapp-agent"]);
+const CHANNEL_KINDS = new Set([
+  "teams-agent",
+  "imessage-agent",
+  "personal-chat",
+  "jype-chat",
+  "whatsapp-agent",
+  "tiktok-agent",
+]);
 const CHANNEL_LABEL = { Teams: "teams", iMessage: "iMessage" };
 
 /** @type {Promise<void>} */

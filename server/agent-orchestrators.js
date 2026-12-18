@@ -1,4 +1,4 @@
-// One orchestrator session per Teams or iMessage chat and agent kind.
+// One orchestrator session per Teams, iMessage, or TikTok chat and agent kind.
 // Default file: data/agent-mentions/orchestrators.json (gitignored).
 // The object key is the whole platform:chatId:kind string. Chat ids can
 // contain colons, so nothing here splits a key.
@@ -33,7 +33,7 @@ function plainObject(value) {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-const ORIGIN_KEYS = ["to", "chat", "chatId", "handle", "key", "chatGuid", "messageGuid"];
+const ORIGIN_KEYS = ["to", "chat", "chatId", "handle", "key", "chatGuid", "messageGuid", "group"];
 
 /**
  * @param {unknown} value
@@ -65,13 +65,15 @@ function sanitizeRow(row) {
     workspace: asString(src.workspace) === "jype" ? "jype" : "",
     email: asString(src.email),
   };
-  if (platform === "teams" || platform === "imessage") out.platform = platform;
+  if (platform === "teams" || platform === "imessage" || platform === "tiktok") {
+    out.platform = platform;
+  }
   if (origin) out.origin = origin;
   return out;
 }
 
 /**
- * teams stays teams. Every other platform is imessage.
+ * teams stays teams. tiktok stays tiktok. Every other platform is imessage.
  * agentg and grok are agentg. Every other kind is agent.
  * An empty chat id returns "" so callers can skip the write.
  * @param {unknown} platform
@@ -81,7 +83,8 @@ function sanitizeRow(row) {
 export function orchestratorKey(platform, chatId, kind) {
   const id = asString(chatId);
   if (!id) return "";
-  const plat = platform === "teams" ? "teams" : "imessage";
+  const plat =
+    platform === "teams" ? "teams" : platform === "tiktok" ? "tiktok" : "imessage";
   const agentKind = kind === "agentg" || kind === "grok" ? "agentg" : "agent";
   return `${plat}:${id}:${agentKind}`;
 }

@@ -99,6 +99,7 @@ import {
   isQuietScheduledReply,
   listFutureAgentRecords,
   markFutureAgentEphemeral,
+  deliverScheduledTikTok,
   markFutureAgentStatus,
   readFutureAgent,
   resolveScheduleHistory,
@@ -126,6 +127,11 @@ import {
   POSTED_TEXT_LINE,
   stripAgentSentFooter,
 } from "./imessage-mention.js";
+import {
+  formatTikTokOriginBlock,
+  formatTikTokThreadPreview,
+  normalizeTikTokOrigin,
+} from "./tiktok-mention.js";
 import { runSchoolTeams, sendTeamsMessage } from "./school-teams.js";
 import {
   formatTeamsOriginBlock,
@@ -361,6 +367,7 @@ export function usageKind(session, opts) {
   if (sessionWorkspace(session) === "jype") return "jype-agent";
   if (session?.teamsOrigin) return "teams-agent";
   if (session?.imessageOrigin) return "imessage-agent";
+  if (session?.tiktokOrigin) return "tiktok-agent";
   if (session?.whatsappOrigin) return "whatsapp-agent";
   return "personal-chat";
 }
@@ -440,7 +447,9 @@ export function interruptClarificationNote(kind) {
         ? "iMessage"
         : kind === "whatsapp"
           ? "WhatsApp"
-          : "";
+          : kind === "tiktok"
+            ? "TikTok"
+            : "";
   if (!where) return INTERRUPT_NOTE;
   return `The user interrupted the unfinished @agent with a clarification. Treat this message as extra instructions for that same job. Disk changes from the cancelled turn may already be partial. Do not redo completed work unless this message asks. The final reply still goes to that ${where} chat unless this message says not to.`;
 }
@@ -823,12 +832,17 @@ const OWED_CHANNEL_LATER = {
   ].join("\n"),
   whatsapp:
     "This turn is on the website or app. The reply stays here. Do not send it to WhatsApp unless this message asks you to tell that chat.",
+  tiktok: [
+    "This turn is on the website or app. The reply stays in this chat. Do not send it on TikTok. Do not run tiktok-send.js or POST /tiktok/send for this reply. send_chat_message stays in the app and website only.",
+    "Send to that TikTok chat only when this message asks you to tell that chat, reply there, or send something those people should see. A follow-up on the same topic, typed here, stays here. The chat already got the first reply.",
+  ].join("\n"),
 };
 
 const OWED_CHANNEL_DELIVER = {
   teams: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that Teams chat. ${POSTED_TEXT_LINE} Markdown is fine. Send it in that Teams chat before you finish. The personal-agent skill, Teams @agent, is the rule. send_chat_message stays on the website.`,
   imessage: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that iMessage. ${POSTED_TEXT_LINE} Plain words, no markdown. Send it in that iMessage before you finish. The personal-agent skill, iMessage @agent, is the rule. send_chat_message stays on the website.`,
   whatsapp: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that WhatsApp chat. ${POSTED_TEXT_LINE} Plain words, no markdown. The server delivers that bubble. Do not also send it yourself.`,
+  tiktok: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that TikTok chat. ${POSTED_TEXT_LINE} Plain words, no markdown. Send it in that TikTok chat before you finish. The personal-agent skill, TikTok @agent, is the rule. send_chat_message stays on the website.`,
 };
 
 /**
@@ -856,8 +870,11 @@ export function restoreOwedChannelDelivery(session) {
   if (kind === "imessage") session.imessageDeliverFinal = true;
   else if (kind === "teams") session.teamsDeliverFinal = true;
   else if (kind === "whatsapp") session.whatsappDeliverFinal = true;
-  return /** @type {''|'imessage'|'teams'|'whatsapp'} */ (
-    kind === "imessage" || kind === "teams" || kind === "whatsapp" ? kind : ""
+  else if (kind === "tiktok") session.tiktokDeliverFinal = true;
+  return /** @type {''|'imessage'|'teams'|'whatsapp'|'tiktok'} */ (
+    kind === "imessage" || kind === "teams" || kind === "whatsapp" || kind === "tiktok"
+      ? kind
+      : ""
   );
 }
 
@@ -873,9 +890,11 @@ export function claimChannelDelivery(session, turnOpts) {
   if (kind === "imessage") turnOpts.imessageDeliverFinal = true;
   else if (kind === "teams") turnOpts.teamsDeliverFinal = true;
   else if (kind === "whatsapp") turnOpts.whatsappDeliverFinal = true;
+  else if (kind === "tiktok") turnOpts.tiktokDeliverFinal = true;
   session.imessageDeliverFinal = false;
   session.teamsDeliverFinal = false;
   session.whatsappDeliverFinal = false;
+  session.tiktokDeliverFinal = false;
   session.channelReplyOwed = kind;
   return kind;
 }
@@ -888,10 +907,13 @@ export function claimChannelDelivery(session, turnOpts) {
 export function handOffOwedChannel(session, turn) {
   const kind = String(session?.channelReplyOwed || "");
   if (!kind || !turn) return "";
-  if (kind !== "imessage" && kind !== "teams" && kind !== "whatsapp") return "";
+  if (kind !== "imessage" && kind !== "teams" && kind !== "whatsapp" && kind !== "tiktok") {
+    return "";
+  }
   turn.imessageDeliverFinal = kind === "imessage";
   turn.teamsDeliverFinal = kind === "teams";
   turn.whatsappDeliverFinal = kind === "whatsapp";
+  turn.tiktokDeliverFinal = kind === "tiktok";
   return kind;
 }
 
@@ -1792,6 +1814,20 @@ function relayOriginFromSession(session) {
       text: "",
     };
   }
+  if (relay.kind === "tiktok") {
+    const chatId = String(relay.chatId || relay.to || "").trim();
+    if (!chatId) return { kind: "" };
+    const group = relay.group === "1" || relay.group === "0" ? String(relay.group) : "";
+    return {
+      kind: "tiktok",
+      chatId,
+      to: String(relay.to || chatId).trim(),
+      chat: String(relay.chat || "").trim(),
+      key: String(relay.key || relay.sourceId || "").trim(),
+      ...(group ? { group } : {}),
+      text: "",
+    };
+  }
   if (relay.kind === "whatsapp") {
     const to = String(relay.to || relay.chat || "").trim();
     const chatJid = String(relay.chatJid || relay.chatId || "").trim();
@@ -1836,6 +1872,22 @@ function originFromSession(session) {
       };
     }
   }
+  const tt = session?.tiktokOrigin;
+  if (tt && typeof tt === "object") {
+    const chatId = String(tt.chatId || tt.to || "").trim();
+    if (chatId) {
+      const group = tt.group === "1" || tt.group === "0" ? String(tt.group) : "";
+      return {
+        kind: "tiktok",
+        chatId,
+        to: String(tt.to || chatId).trim(),
+        chat: String(tt.chat || "").trim(),
+        key: String(tt.key || tt.sourceId || "").trim(),
+        ...(group ? { group } : {}),
+        text: String(tt.text || "").slice(0, 500),
+      };
+    }
+  }
   const wa = session?.whatsappOrigin;
   if (wa && typeof wa === "object") {
     const to = String(wa.to || wa.chat || "").trim();
@@ -1856,7 +1908,7 @@ function originFromSession(session) {
 
 /**
  * Chat a future agent should answer in. A subagent does not store the
- * channel. Walk parent threads until one has Teams, iMessage, or WhatsApp.
+ * channel. Walk parent threads until one has Teams, iMessage, TikTok, or WhatsApp.
  * The session's own channel wins, so a scheduled run keeps the chat it
  * was given and does not get replaced by a parent.
  * @param {object|null|undefined} session
@@ -1931,6 +1983,17 @@ function attachScheduledToSession(session, record) {
       handle: origin.to || "",
       text: origin.text || "",
     };
+  } else if (origin.kind === "tiktok" && (origin.chatId || origin.to)) {
+    const chatId = origin.chatId || origin.to || "";
+    session.tiktokOrigin = {
+      to: origin.to || chatId,
+      chatId,
+      chat: origin.chat || "",
+      key: origin.key || origin.sourceId || "",
+      handle: origin.handle || "",
+      text: origin.text || "",
+      ...(origin.group === "1" || origin.group === "0" ? { group: origin.group } : {}),
+    };
   } else if (origin.kind === "whatsapp" && (origin.to || origin.chatJid || origin.chatId)) {
     session.whatsappOrigin = {
       platform: "whatsapp",
@@ -1973,7 +2036,7 @@ function futureAgentTools(sid, session) {
   return {
     schedule_future_agent: {
       description:
-        "Schedule a one-time future agent in this same chat history. Use it whenever the user wants a reminder, a message after something finishes, or anything that has to wait (end of a period, once we're done, send it later). A hint is enough. Pass an ISO time with a timezone offset, the task the future agent should do, and context it cannot re-derive (URLs, who asked, what you already did). For a repeat, pass repeatMinutes, such as 30 for every half hour. After a successful run the server schedules the next one. The wake calls cancel_future_agent when the updates should stop. A poll that should message only when something changed must say so in the prompt, and tell the wake to reply with exactly (no update) when nothing changed. The server does not post that line, or a reply that ends with it. The tool copies the Teams or iMessage chat that mentioned you, including a private DM. The JYPE group is only when the mention was in that group. Do not run future-agents.js. Do not schedule a second copy into a different chat. history is shown or hidden in the web and app chat list. Leave it out, or pass shown, unless the user asked for this thread to stay off that list. Then pass hidden. Do not mention the list unless they asked. If this thread is already hidden, leave history out and the next one stays hidden. Pass shown only when that next thread should appear. A shown thread shows up immediately. A hidden one is written and left off the list. Do the work that can happen now yourself. Schedule only the part that has to wait.",
+        "Schedule a one-time future agent in this same chat history. Use it whenever the user wants a reminder, a message after something finishes, or anything that has to wait (end of a period, once we're done, send it later). A hint is enough. Pass an ISO time with a timezone offset, the task the future agent should do, and context it cannot re-derive (URLs, who asked, what you already did). For a repeat, pass repeatMinutes, such as 30 for every half hour. After a successful run the server schedules the next one. The wake calls cancel_future_agent when the updates should stop. A poll that should message only when something changed must say so in the prompt, and tell the wake to reply with exactly (no update) when nothing changed. The server does not post that line, or a reply that ends with it. The tool copies the Teams, iMessage, or TikTok chat that mentioned you, including a private DM. The JYPE group is only when the mention was in that group. Do not run future-agents.js. Do not schedule a second copy into a different chat. history is shown or hidden in the web and app chat list. Leave it out, or pass shown, unless the user asked for this thread to stay off that list. Then pass hidden. Do not mention the list unless they asked. If this thread is already hidden, leave history out and the next one stays hidden. Pass shown only when that next thread should appear. A shown thread shows up immediately. A hidden one is written and left off the list. Do the work that can happen now yourself. Schedule only the part that has to wait.",
       inputSchema: {
         type: "object",
         properties: {
@@ -2242,6 +2305,7 @@ async function mailSenderTitle(session, sid) {
 function subagentTitleChannel(session) {
   if (session?.teamsOrigin) return "teams";
   if (session?.imessageOrigin) return "imessage";
+  if (session?.tiktokOrigin) return "tiktok";
   const relay = String(session?.relayPlatform || "").trim().toLowerCase();
   if (relay === "teams" || relay === "imessage") return relay;
   return "";
@@ -2301,9 +2365,10 @@ export async function deliverAgentMail(fromSid, targetSid, text) {
 function channelOriginRecord(session) {
   const teams = session?.teamsOrigin;
   const imessage = session?.imessageOrigin;
-  const kind = teams ? "teams" : imessage ? "imessage" : "";
+  const tiktok = session?.tiktokOrigin;
+  const kind = teams ? "teams" : imessage ? "imessage" : tiktok ? "tiktok" : "";
   if (!kind) return null;
-  const src = /** @type {Record<string, unknown>} */ (teams || imessage);
+  const src = /** @type {Record<string, unknown>} */ (teams || imessage || tiktok);
   const clip = (value, max = 200) => String(value || "").trim().slice(0, max);
   const guest = session.guestCaller;
   const audience =
@@ -2323,6 +2388,7 @@ function channelOriginRecord(session) {
       messageGuid: clip(src.messageGuid),
       text: clip(src.text, 2000),
       threadPreview: clip(src.threadPreview, 8000),
+      ...(src.group === "1" || src.group === "0" ? { group: String(src.group) } : {}),
     },
     guest: guest
       ? {
@@ -2353,12 +2419,18 @@ export function applyStoredWorkerChannel(session, record) {
   if (kind === "teams" && origin) {
     session.teamsOrigin = origin;
     session.imessageOrigin = null;
+    session.tiktokOrigin = null;
   } else if (kind === "imessage" && origin) {
     session.imessageOrigin = origin;
     session.teamsOrigin = null;
+    session.tiktokOrigin = null;
+  } else if (kind === "tiktok" && origin) {
+    session.tiktokOrigin = origin;
+    session.teamsOrigin = null;
+    session.imessageOrigin = null;
   }
   session.guestCaller = record.guest || null;
-  if (kind === "teams" || kind === "imessage") session.relayPlatform = kind;
+  if (kind === "teams" || kind === "imessage" || kind === "tiktok") session.relayPlatform = kind;
 }
 
 /**
@@ -2373,7 +2445,9 @@ function channelReplyStillOwed(session) {
     const child = sessions.get(id);
     if (!child) continue;
     if (child.channelReplyOwed) return true;
-    if (child.status === "running" && (child.teamsOrigin || child.imessageOrigin)) return true;
+    if (child.status === "running" && (child.teamsOrigin || child.imessageOrigin || child.tiktokOrigin)) {
+      return true;
+    }
   }
   return false;
 }
@@ -2386,6 +2460,7 @@ function armWorkerDelivery(session) {
   if (!session) return;
   if (session.teamsOrigin) session.teamsDeliverFinal = true;
   if (session.imessageOrigin) session.imessageDeliverFinal = true;
+  if (session.tiktokOrigin) session.tiktokDeliverFinal = true;
 }
 
 /** How long a killed channel turn can sit unanswered and still be restarted. */
@@ -2402,7 +2477,7 @@ export const UNANSWERED_CHANNEL_MAX_AGE_MS = 8 * 60 * 60 * 1000;
 export function channelTurnNeedsResume(meta, messages, nowMs, maxAgeMs = UNANSWERED_CHANNEL_MAX_AGE_MS) {
   if (!meta || meta.role !== "subagent") return false;
   const kind = meta.channelOrigin && meta.channelOrigin.kind;
-  if (kind !== "teams" && kind !== "imessage") return false;
+  if (kind !== "teams" && kind !== "imessage" && kind !== "tiktok") return false;
   const updated = Date.parse(meta.updated || "");
   if (!Number.isFinite(updated) || !Number.isFinite(nowMs)) return false;
   const age = nowMs - updated;
@@ -2676,6 +2751,8 @@ async function createSubagentSession(parentSid, parent, text) {
     imessageDeliverFinal: Boolean(parent.imessageOrigin),
     teamsOrigin: parent.teamsOrigin ? { ...parent.teamsOrigin } : null,
     teamsDeliverFinal: Boolean(parent.teamsOrigin),
+    tiktokOrigin: parent.tiktokOrigin ? { ...parent.tiktokOrigin } : null,
+    tiktokDeliverFinal: Boolean(parent.tiktokOrigin),
     whatsappOrigin: null,
     whatsappDeliverFinal: false,
     guestCaller: parent.guestCaller || null,
@@ -2690,7 +2767,9 @@ async function createSubagentSession(parentSid, parent, text) {
       ? "teams"
       : parent.imessageOrigin
         ? "imessage"
-        : parent.relayPlatform || "",
+        : parent.tiktokOrigin
+          ? "tiktok"
+          : parent.relayPlatform || "",
     relayOrigin: (() => {
       const relay = channelOriginForSchedule(parent, (id) => sessions.get(id));
       return relay.kind ? relay : null;
@@ -2739,6 +2818,7 @@ async function deliverMentionForward(fromSid, targetSid, bubble) {
     if (sender.mentionPostsToChannel === false) {
       target.teamsDeliverFinal = false;
       target.imessageDeliverFinal = false;
+      target.tiktokDeliverFinal = false;
     } else {
       armWorkerDelivery(target);
     }
@@ -2747,6 +2827,7 @@ async function deliverMentionForward(fromSid, targetSid, bubble) {
       target.voiceMode = false;
       target.teamsDeliverFinal = false;
       target.imessageDeliverFinal = false;
+      target.tiktokDeliverFinal = false;
       if (!target.voiceModelSpec) target.voiceModelSpec = copyModelSpec(VOICE_LIVE_MODEL_SPEC);
     }
     const interrupt = agentMailInterrupts(
@@ -2763,7 +2844,7 @@ async function deliverMentionForward(fromSid, targetSid, bubble) {
       body,
       [],
       {
-        client: target.teamsOrigin ? "teams" : "imessage",
+        client: target.teamsOrigin ? "teams" : target.tiktokOrigin ? "tiktok" : "imessage",
         workspace,
       },
       interrupt,
@@ -3050,7 +3131,7 @@ function sendChatMessageTool(sid, session) {
   return {
     send_chat_message: {
       description:
-        "Send a user-visible chat bubble on the website and in the app immediately, without ending the turn. This does not reach Teams or iMessage. Before a long job (a new page, a study guide, a big write), send one short line of what you are about to do, then start the work. Send another only when the website should hear something new. Do not send still working with no news. A Teams or iMessage reply is a real send from the personal-agent skill, not this tool. Do not call this for a short answer.",
+        "Send a user-visible chat bubble on the website and in the app immediately, without ending the turn. This does not reach Teams, iMessage, or TikTok. Before a long job (a new page, a study guide, a big write), send one short line of what you are about to do, then start the work. Send another only when the website should hear something new. Do not send still working with no news. A Teams, iMessage, or TikTok reply is a real send from the personal-agent skill, not this tool. Do not call this for a short answer.",
       inputSchema: {
         type: "object",
         properties: {
@@ -3080,8 +3161,8 @@ function sendChatMessageTool(sid, session) {
           status: "running",
         });
         const owed = String(session.channelReplyOwed || "");
-        if (owed === "teams" || owed === "imessage") {
-          const where = owed === "teams" ? "Teams" : "iMessage";
+        if (owed === "teams" || owed === "imessage" || owed === "tiktok") {
+          const where = owed === "teams" ? "Teams" : owed === "tiktok" ? "TikTok" : "iMessage";
           return `saved on the website. It was not sent to ${where}. Read the personal-agent skill and send it there if this chat should see it.`;
         }
         if (!session.channelProgress || !content) return "delivered";
@@ -3212,18 +3293,21 @@ export function channelProgressKind(opts) {
   if (opts?.imessageDeliverFinal) return "imessage";
   if (opts?.teamsDeliverFinal) return "teams";
   if (opts?.whatsappDeliverFinal) return "whatsapp";
+  if (opts?.tiktokDeliverFinal) return "tiktok";
   return "";
 }
 
 function originForChannel(session, kind) {
   if (kind === "whatsapp") return session?.whatsappOrigin;
   if (kind === "teams") return session?.teamsOrigin;
+  if (kind === "tiktok") return session?.tiktokOrigin;
   return session?.imessageOrigin;
 }
 
 function channelName(kind) {
   if (kind === "whatsapp") return "WhatsApp";
   if (kind === "teams") return "Teams";
+  if (kind === "tiktok") return "TikTok";
   return "iMessage";
 }
 
@@ -3482,7 +3566,9 @@ export async function confirmOutboundDelivery(session, content, opts) {
         ? await deliverIMessageFinalReply(rawOrigin, content)
         : kind === "whatsapp"
           ? await deliverWhatsAppFinalReply(rawOrigin, content)
-          : await deliverTeamsFinalReply(rawOrigin, content);
+          : kind === "tiktok"
+            ? await deliverScheduledTikTok(rawOrigin, content)
+            : await deliverTeamsFinalReply(rawOrigin, content);
     if (result?.skipped) return { ok: false, skipped: result.skipped };
     if (result?.ok === false) {
       return {
@@ -3587,7 +3673,9 @@ async function continueAgentSend(session, sid, text, model) {
 export function shouldRemindChannelSend(state) {
   if (!state) return false;
   if (state.role === "orchestrator") return false;
-  if (state.channel !== "teams" && state.channel !== "imessage") return false;
+  if (state.channel !== "teams" && state.channel !== "imessage" && state.channel !== "tiktok") {
+    return false;
+  }
   if (state.nudge || state.sent || state.quiet || state.error) return false;
   return true;
 }
@@ -3612,11 +3700,13 @@ export function outboundSettlePlan(state) {
   const channel =
     state?.channel === "teams" ||
     state?.channel === "imessage" ||
-    state?.channel === "whatsapp"
+    state?.channel === "whatsapp" ||
+    state?.channel === "tiktok"
       ? state.channel
       : "";
   if (!channel || state?.role === "orchestrator") return "skip";
   if (channel === "whatsapp") return "confirm";
+  if (channel === "tiktok" && state?.scheduled) return "confirm";
   return shouldRemindChannelSend(state) ? "remind" : "skip";
 }
 
@@ -3626,16 +3716,21 @@ export function outboundSettlePlan(state) {
  * @param {object|null|undefined} origin
  */
 export function channelSendReminder(channel, content, origin) {
-  const where = channel === "teams" ? "Teams" : "iMessage";
-  const section = channel === "teams" ? "Teams @agent" : "iMessage @agent";
+  const where = channel === "teams" ? "Teams" : channel === "tiktok" ? "TikTok" : "iMessage";
+  const section =
+    channel === "teams" ? "Teams @agent" : channel === "tiktok" ? "TikTok @agent" : "iMessage @agent";
   const target =
     channel === "teams"
       ? String(origin?.chatId || origin?.to || origin?.chat || "").trim()
-      : String(origin?.to || origin?.chat || origin?.handle || "").trim();
+      : channel === "tiktok"
+        ? [origin?.chatId || origin?.to, origin?.key].filter(Boolean).join(" source ")
+        : String(origin?.to || origin?.chat || origin?.handle || "").trim();
   const ask =
     channel === "teams"
       ? `Read .cursor/skills/personal-agent/SKILL.md, ${section}. Send this reply in that Teams chat now with node server/school-teams.js send. The website bubble is not that message. This turn is still open until that send returns.`
-      : `Read .cursor/skills/personal-agent/SKILL.md, ${section}. If this reply belongs in that chat, send it now. If it does not, stop.`;
+      : channel === "tiktok"
+        ? `Read .cursor/skills/personal-agent/SKILL.md, ${section}. Send this reply in that TikTok chat now with node server/tiktok-send.js. The website bubble is not that message. This turn is still open until that send returns.`
+        : `Read .cursor/skills/personal-agent/SKILL.md, ${section}. If this reply belongs in that chat, send it now. If it does not, stop.`;
   return [
     `You finished this turn and nothing was sent to ${where}.`,
     ask,
@@ -3670,11 +3765,14 @@ function queueChannelReminder(session, content, opts, model, channel) {
     bubble:
       channel === "teams"
         ? "You finished without a Teams send. Send the reply in that Teams chat with school-teams.js."
-        : "You finished without an iMessage send. Check the skill and send the reply if it belongs in that chat.",
+        : channel === "tiktok"
+          ? "You finished without a TikTok send. Check the skill and send the reply if it belongs in that chat."
+          : "You finished without an iMessage send. Check the skill and send the reply if it belongs in that chat.",
     files: [],
     channelNudge: true,
     teamsDeliverFinal: channel === "teams",
     imessageDeliverFinal: channel === "imessage",
+    tiktokDeliverFinal: channel === "tiktok",
     whatsappDeliverFinal: false,
     channelWatchSince: Date.now(),
   });
@@ -3756,7 +3854,7 @@ async function remindChannelSend(session, sid, content, opts, model, channel) {
 async function settleOutboundSend(session, sid, content, opts, model) {
   const channel = channelProgressKind(opts);
   if (!channel || session?.role === "orchestrator") return content;
-  if (channel === "teams" || channel === "imessage") {
+  if (channel === "teams" || channel === "imessage" || (channel === "tiktok" && opts?.scheduledKickoff !== true)) {
     return remindChannelSend(session, sid, content, opts, model, channel);
   }
   let guidDropped = false;
@@ -3830,7 +3928,9 @@ export function shouldKeepChatHistoryRead(session, messages) {
   if (session?.role === "orchestrator" || session?.role === "subagent") {
     return session.appSpoke !== true;
   }
-  if (!session?.imessageOrigin && !session?.teamsOrigin && !session?.whatsappOrigin) return false;
+  if (!session?.imessageOrigin && !session?.teamsOrigin && !session?.tiktokOrigin && !session?.whatsappOrigin) {
+    return false;
+  }
   const userTurns = (messages || []).filter((m) => m.role === "user").length;
   return userTurns <= 1;
 }
@@ -3894,7 +3994,9 @@ export function shouldPersistChatEphemeral(session) {
   if (sessionWorkspace(session) === "jype") return false;
   if (session.agentDeferHide) return true;
   if (session.ephemeralPinned) return false;
-  if (session.imessageOrigin || session.teamsOrigin || session.whatsappOrigin) return true;
+  if (session.imessageOrigin || session.teamsOrigin || session.tiktokOrigin || session.whatsappOrigin) {
+    return true;
+  }
   return null;
 }
 
@@ -5250,7 +5352,9 @@ export function guestTurnModelSpec(session, hasSessionFiles) {
     return copyModelSpec(GUEST_COMPOSER_SPEC);
   }
   const mentionFirstTurn =
-    Boolean(session.imessageDeliverFinal) || Boolean(session.whatsappDeliverFinal);
+    Boolean(session.imessageDeliverFinal) ||
+    Boolean(session.tiktokDeliverFinal) ||
+    Boolean(session.whatsappDeliverFinal);
   if (mentionFirstTurn) {
     const run = guestRunModels(session.guestCaller);
     if (run.preferred) return run.preferred;
@@ -5402,6 +5506,8 @@ export async function startAgent(email, opts = {}) {
     imessageDeliverFinal: false,
     teamsOrigin: null,
     teamsDeliverFinal: false,
+    tiktokOrigin: null,
+    tiktokDeliverFinal: false,
     whatsappOrigin: null,
     whatsappDeliverFinal: false,
     guestCaller: null,
@@ -5449,7 +5555,7 @@ function storedChannelOrigin(origin) {
   if (!origin || typeof origin !== "object") return null;
   /** @type {Record<string, string>} */
   const out = {};
-  for (const key of ["to", "chat", "chatId", "handle", "key", "chatGuid", "messageGuid"]) {
+  for (const key of ["to", "chat", "chatId", "handle", "key", "chatGuid", "messageGuid", "group"]) {
     const text = String(origin[key] || "").trim().slice(0, 200);
     if (text) out[key] = text;
   }
@@ -5465,34 +5571,45 @@ function storedChannelOrigin(origin) {
 function applyStoredChannelOrigin(session, platform, origin) {
   if (!session || !origin) return;
   if (platform === "teams") session.teamsOrigin = origin;
+  else if (platform === "tiktok") session.tiktokOrigin = origin;
   else session.imessageOrigin = origin;
 }
 
 /**
  * One orchestrator per chat and kind. A later mention resumes that thread.
- * @param {'imessage'|'teams'} platform
+ * @param {'imessage'|'teams'|'tiktok'} platform
  * @param {object} message
  */
 async function routeChannelMention(platform, message) {
   const teams = platform === "teams";
-  const origin = teams ? normalizeTeamsOrigin(message) : normalizeIMessageOrigin(message);
+  const tiktok = platform === "tiktok";
+  const origin = teams
+    ? normalizeTeamsOrigin(message)
+    : tiktok
+      ? normalizeTikTokOrigin(message)
+      : normalizeIMessageOrigin(message);
   const raw = String(origin?.text || message?.text || "").trim();
   const guest = message?.guestCaller || null;
   const text = guest
     ? formatGuestUserBubble({
         name: guest.displayName,
-        platform: platformLabel(teams ? "teams" : "imessage"),
+        platform: platformLabel(platform),
         text: raw,
       })
     : raw;
   if (!origin || !text) {
     const err = new Error(
-      teams ? "teams @agent text required" : "imessage @agent text required"
+      teams
+        ? "teams @agent text required"
+        : tiktok
+          ? "tiktok @agent text required"
+          : "imessage @agent text required"
     );
     err.status = 400;
     throw err;
   }
   if (teams) await attachTeamsThreadPreview(origin);
+  else if (tiktok) await attachTikTokThreadPreview(origin);
   else await attachIMessageThreadPreview(origin);
   const workspace = originIsJypeThread(origin) ? "jype" : "";
   const tokenGrok = messageForcesGrok(raw);
@@ -5561,9 +5678,11 @@ async function routeChannelMention(platform, message) {
   session.forceListTitle = true;
 
   if (teams) session.teamsOrigin = origin;
+  else if (tiktok) session.tiktokOrigin = origin;
   else session.imessageOrigin = origin;
   session.teamsDeliverFinal = false;
   session.imessageDeliverFinal = false;
+  session.tiktokDeliverFinal = false;
   await registerCallingThread(origin).catch((err) => {
     console.error("[personal-agent] calling thread", err);
   });
@@ -5586,12 +5705,12 @@ async function routeChannelMention(platform, message) {
     session.email || startEmail,
     text,
     [],
-    { client: teams ? "teams" : "imessage", workspace: sessionWorkspace(session) || workspace },
+    { client: platform, workspace: sessionWorkspace(session) || workspace },
     interrupt,
     {
       mentionForwardText: formatGuestUserBubble({
         name: speaker,
-        platform: platformLabel(teams ? "teams" : "imessage"),
+        platform: platformLabel(platform),
         text: raw,
       }),
     }
@@ -5607,6 +5726,51 @@ async function routeChannelMention(platform, message) {
  */
 export async function startAgentFromIMessageMention(message) {
   return routeChannelMention("imessage", message);
+}
+
+/**
+ * TikTok @agent or @agentg. One orchestrator per chat id and kind.
+ * A later mention in that DM or group resumes it. The worker sends.
+ * @param {object} message
+ */
+export async function startAgentFromTikTokMention(message) {
+  return routeChannelMention("tiktok", message);
+}
+
+/**
+ * Recent TikTok lines for the orchestrator. A failed read is logged.
+ * The mention still starts.
+ * @param {object} origin
+ */
+async function attachTikTokThreadPreview(origin) {
+  const conversationId = String(origin?.chatId || origin?.to || "").trim();
+  const sourceId = String(origin?.key || "").trim();
+  if (!origin || !conversationId || origin.threadPreview) return;
+  try {
+    const rows = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("timed out")), 8000);
+      import("./tiktok-read.js")
+        .then(({ threadMessages }) => threadMessages({ conversationId, sourceId }))
+        .then(
+          (value) => {
+            clearTimeout(timer);
+            resolve(value);
+          },
+          (err) => {
+            clearTimeout(timer);
+            reject(err);
+          }
+        );
+    });
+    const list = Array.isArray(rows) ? rows : rows?.messages;
+    const preview = formatTikTokThreadPreview(list);
+    if (preview) origin.threadPreview = preview;
+  } catch (err) {
+    console.error(
+      "[personal-agent] tiktok thread preview",
+      err instanceof Error ? err.message : err
+    );
+  }
 }
 
 /**
@@ -5970,6 +6134,8 @@ export async function resumeAgent(sessionId, email, opts = {}) {
     imessageDeliverFinal: false,
     teamsOrigin: null,
     teamsDeliverFinal: false,
+    tiktokOrigin: null,
+    tiktokDeliverFinal: false,
     whatsappOrigin: null,
     whatsappDeliverFinal: false,
     guestCaller: null,
@@ -6693,13 +6859,16 @@ export async function messageAgent(
     const chatName =
       session.teamsOrigin?.chat ||
       session.imessageOrigin?.chat ||
+      session.tiktokOrigin?.chat ||
       session.whatsappOrigin?.chat ||
       "this chat";
     const where = session.teamsOrigin
       ? "Teams"
       : session.imessageOrigin
         ? "iMessage"
-        : "chat";
+        : session.tiktokOrigin
+          ? "TikTok"
+          : "chat";
     const client = String(uiContext?.client || "");
     promptParts.push(`The people are in ${chatName} on ${where}.`);
     const roster = await workerRosterLines(session);
@@ -6709,11 +6878,12 @@ export async function messageAgent(
         : "No worker on this chat has worked in the last 24 hours."
     );
     const showedThread =
-      !mail && Boolean(session.teamsOrigin || session.imessageOrigin);
+      !mail && Boolean(session.teamsOrigin || session.imessageOrigin || session.tiktokOrigin);
     if (showedThread) {
       const preview = String(
         session.teamsOrigin?.threadPreview ||
           session.imessageOrigin?.threadPreview ||
+          session.tiktokOrigin?.threadPreview ||
           ""
       );
       promptParts.push(orchestratorThreadLines(preview));
@@ -6764,6 +6934,11 @@ export async function messageAgent(
   if (whatsappBlock) {
     channelParts.push(whatsappBlock);
   }
+  const tiktokBlock = orchestrator ? "" : formatTikTokOriginBlock(session.tiktokOrigin);
+  if (tiktokBlock) {
+    channelParts.push(tiktokBlock);
+    if (!session.tiktokDeliverFinal) channelParts.push(OWED_CHANNEL_LATER.tiktok);
+  }
   const composerSchedule = orchestrator
     ? ""
     : jypeComposerScheduleLine(model, session.teamsOrigin);
@@ -6777,7 +6952,7 @@ export async function messageAgent(
   }
   if (interrupting && orchestrator && !mail) {
     const readThread =
-      session.teamsOrigin || session.imessageOrigin
+      session.teamsOrigin || session.imessageOrigin || session.tiktokOrigin
         ? "Read the recent messages above. "
         : "";
     promptParts.push(
@@ -7120,6 +7295,8 @@ async function hydrateAgentSession(sid, email, opts = {}) {
     imessageDeliverFinal: false,
     teamsOrigin: null,
     teamsDeliverFinal: false,
+    tiktokOrigin: null,
+    tiktokDeliverFinal: false,
     whatsappOrigin: null,
     whatsappDeliverFinal: false,
     guestCaller: null,
@@ -7157,13 +7334,16 @@ async function hydrateAgentSession(sid, email, opts = {}) {
     session.role === "orchestrator" &&
     session.orchestratorKey &&
     !session.imessageOrigin &&
-    !session.teamsOrigin
+    !session.teamsOrigin &&
+    !session.tiktokOrigin
   ) {
     const row = await readOrchestrator(session.orchestratorKey);
     if (row?.origin) applyStoredChannelOrigin(session, row.platform || "", row.origin);
   }
   if (session.role === "orchestrator") {
-    await registerCallingThread(session.teamsOrigin || session.imessageOrigin).catch((err) => {
+    await registerCallingThread(
+      session.teamsOrigin || session.imessageOrigin || session.tiktokOrigin
+    ).catch((err) => {
       console.error("[personal-agent] calling thread", err);
     });
   }
@@ -7489,6 +7669,9 @@ async function scheduledTurnPrompt(session, record, kickoff) {
   if (kickoff && record.origin?.kind === "whatsapp" && WHATSAPP_AGENT_ENABLED) {
     session.whatsappDeliverFinal = true;
   }
+  if (kickoff && record.origin?.kind === "tiktok") {
+    session.tiktokDeliverFinal = true;
+  }
   const askedGuest = record?.askedBy?.name
     ? {
         displayName: record.askedBy.name,
@@ -7513,6 +7696,8 @@ async function scheduledTurnPrompt(session, record, kickoff) {
     guestCaller: session.guestCaller,
   });
   if (whatsappBlock) parts.push("", whatsappBlock);
+  const tiktokBlock = formatTikTokOriginBlock(session.tiktokOrigin);
+  if (tiktokBlock) parts.push("", tiktokBlock);
   parts.push("", formatScheduledSystemBlock(record, { kickoff }));
   if (kickoff) {
     parts.push(
@@ -7602,6 +7787,8 @@ export async function runScheduledAgent(record) {
         imessageDeliverFinal: false,
         teamsOrigin: null,
         teamsDeliverFinal: false,
+        tiktokOrigin: null,
+        tiktokDeliverFinal: false,
         whatsappOrigin: null,
         whatsappDeliverFinal: false,
         guestCaller: null,
@@ -8007,6 +8194,7 @@ export async function speakVoiceTranscript(email, info = {}) {
   session.ephemeralPinned = false;
   session.teamsDeliverFinal = false;
   session.imessageDeliverFinal = false;
+  session.tiktokDeliverFinal = false;
   const line = voiceRecordingLine(audioPath);
   const forward = line ? `${transcript}\n\n${line}` : transcript;
   const before = new Set(Array.isArray(session.childSessionIds) ? session.childSessionIds : []);

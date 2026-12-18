@@ -122,6 +122,24 @@ export function createLocalIpcHandler(deps = {}) {
   const exportThread = deps.exportPersonThread || exportPersonThread;
   const people = deps.listIMessagePeople || listIMessagePeople;
   const sendMsg = deps.sendIMessage || sendIMessage;
+  const recentTikTok =
+    deps.recentTikTok ||
+    (async (opts) => {
+      const { recentMessages } = await import("./tiktok-read.js");
+      return recentMessages(opts);
+    });
+  const tiktokThread =
+    deps.tiktokThread ||
+    (async (opts) => {
+      const { threadMessages } = await import("./tiktok-read.js");
+      return threadMessages(opts);
+    });
+  const sendTikTokMsg =
+    deps.sendTikTok ||
+    (async (opts) => {
+      const { sendTikTok } = await import("./tiktok-send.js");
+      return sendTikTok(opts);
+    });
   const screenSummary = deps.screenTimeSummary || screenTimeSummary;
   const screenRecent = deps.recentSessions || recentSessions;
   const contacts =
@@ -216,6 +234,48 @@ export function createLocalIpcHandler(deps = {}) {
             handle: to,
           }),
           chatGuid: chatGuid || undefined,
+        });
+        return sendJson(res, 200, result);
+      }
+      if (method === "GET" && path === "/tiktok/recent") {
+        const rows = await recentTikTok({
+          since: q.get("since") || undefined,
+          limit: q.get("limit") || undefined,
+        });
+        return sendJson(res, 200, rows);
+      }
+      if (method === "GET" && path === "/tiktok/thread") {
+        const rows = await tiktokThread({
+          conversationId: q.get("conversationId") || q.get("chat") || q.get("chatId") || "",
+          sourceId: q.get("sourceId") || q.get("source") || "",
+          limit: q.get("limit") || undefined,
+        });
+        return sendJson(res, 200, rows);
+      }
+      if (method === "POST" && path === "/tiktok/send") {
+        const payload = await readJsonBody(req);
+        const requestedFiles = payload?.files ?? payload?.attachments ?? payload?.file;
+        if (requestedFiles) {
+          const err = new Error(
+            "TikTok cannot attach files. Put the file on yanylevin.com and send the link."
+          );
+          err.status = 400;
+          throw err;
+        }
+        const chatId = String(
+          payload?.chatId || payload?.chat || payload?.conversationId || ""
+        ).trim();
+        const sourceId = String(payload?.sourceId || payload?.source || "").trim();
+        const group =
+          payload?.group === true ||
+          payload?.group === 1 ||
+          payload?.group === "1" ||
+          payload?.group === "true";
+        const result = await sendTikTokMsg({
+          chatId,
+          sourceId,
+          text: payload?.text || payload?.body || "",
+          group,
         });
         return sendJson(res, 200, result);
       }

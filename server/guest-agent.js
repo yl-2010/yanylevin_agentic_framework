@@ -1,5 +1,5 @@
 /**
- * Other people calling @agent on iMessage / Teams.
+ * Other people calling @agent on iMessage, Teams, WhatsApp, and TikTok.
  * Yan fromMe stays on the existing Personal Agent path. This module is
  * contacts, clock-hour limits, and guest model pick.
  */
@@ -212,15 +212,15 @@ export function isFriendGuest(slug, name = "") {
   return TEAMS_CLASS_OF_2028_ALLOW_GIVEN.has(givenNameOf(name).toLowerCase());
 }
 
-const PLATFORMS = ["imessage", "teams", "whatsapp"];
+const PLATFORMS = ["imessage", "teams", "whatsapp", "tiktok"];
 
 /**
  * @param {unknown} raw
- * @returns {"imessage"|"teams"|"whatsapp"}
+ * @returns {"imessage"|"teams"|"whatsapp"|"tiktok"}
  */
 export function guestPlatform(raw) {
   const p = String(raw || "").trim().toLowerCase();
-  if (p === "teams" || p === "whatsapp") return p;
+  if (p === "teams" || p === "whatsapp" || p === "tiktok") return p;
   return "imessage";
 }
 
@@ -325,6 +325,7 @@ export function platformLabel(platform) {
   const p = guestPlatform(platform);
   if (p === "teams") return "Teams";
   if (p === "whatsapp") return "WhatsApp";
+  if (p === "tiktok") return "TikTok";
   return "iMessage";
 }
 
@@ -412,6 +413,33 @@ function identifierMatch(entity, ids) {
     return true;
   }
   return false;
+}
+
+function tiktokHandleKey(raw) {
+  return String(raw ?? "")
+    .trim()
+    .replace(/^@+/, "")
+    .toLowerCase();
+}
+
+function tiktokHandlesOf(entity) {
+  const raw = entity?.fields?.tiktok;
+  const list = Array.isArray(raw) ? raw : raw == null || raw === "" ? [] : [raw];
+  return list.map((value) => tiktokHandleKey(value)).filter(Boolean);
+}
+
+/**
+ * Person card whose fields.tiktok is this handle. A display name, alias,
+ * phone, or email does not count. The field may be a string or an array.
+ * @param {object[]|null|undefined} people
+ * @param {unknown} handle
+ */
+export function findPersonByTikTok(people, handle) {
+  const needle = tiktokHandleKey(handle);
+  if (!needle) return null;
+  const list = Array.isArray(people) ? people : [];
+  const hits = list.filter((person) => tiktokHandlesOf(person).includes(needle));
+  return hits.length === 1 ? hits[0] : null;
 }
 
 /**
@@ -691,29 +719,35 @@ function viewerLabels(raw) {
 
 /**
  * Who will see the outbound reply. dm = 1:1, group = everyone in the thread.
- * @param {'imessage'|'teams'} platform
+ * @param {'imessage'|'teams'|'whatsapp'|'tiktok'} platform
  * @param {object} message
  */
 export function describeGuestAudience(platform, message) {
   const chat = String(message?.chat || "").trim();
   const kind =
-    platform === "teams"
-      ? isTeamsOneOnOne(message)
-        ? "dm"
-        : "group"
-      : platform === "whatsapp"
-        ? message?.direct === true
+    platform === "tiktok"
+      ? message?.group === true
+        ? "group"
+        : "dm"
+      : platform === "teams"
+        ? isTeamsOneOnOne(message)
           ? "dm"
           : "group"
-        : isDirectChatId(message?.chatId, message?.handle)
-          ? "dm"
-          : "group";
+        : platform === "whatsapp"
+          ? message?.direct === true
+            ? "dm"
+            : "group"
+          : isDirectChatId(message?.chatId, message?.handle)
+            ? "dm"
+            : "group";
   const viewers =
     platform === "teams"
       ? viewerLabels(message?.members || message?.viewers)
-      : viewerLabels(
-          message?.members || message?.viewers || message?.participants
-        );
+      : platform === "tiktok"
+        ? viewerLabels(message?.participants)
+        : viewerLabels(
+            message?.members || message?.viewers || message?.participants
+          );
   const gradeWide = kind === "group" && isGradeWideThread(chat);
   return {
     kind,
@@ -826,7 +860,7 @@ export function guestRunModels(caller) {
  * Yan fromMe never belongs here; the poller should skip this.
  *
  * @param {{
- *   platform: 'imessage'|'teams',
+ *   platform: 'imessage'|'teams'|'whatsapp'|'tiktok',
  *   message: object,
  *   now?: Date,
  *   contacts?: object[],
@@ -858,8 +892,19 @@ export async function evaluateGuestMention(opts) {
   /** @type {object|null} */
   let contact = null;
   let inContacts = false;
+  /** @type {object|null} */
+  let person = null;
+  let slug = "";
 
-  if (platform === "imessage") {
+  if (platform === "tiktok") {
+    handle = String(message.handle || message.senderId || "").trim();
+    if (!handle) return { action: "ignore" };
+    person = findPersonByTikTok(people, handle);
+    if (!person) return { action: "ignore" };
+    fromName = String(person.name || "").trim();
+    slug = personSlug(person);
+    inContacts = true;
+  } else if (platform === "imessage") {
     handle = String(message.handle || "").trim();
     if (!handle) return { action: "ignore" };
     let contacts = [];
@@ -887,28 +932,30 @@ export async function evaluateGuestMention(opts) {
     inContacts = true;
   }
 
-  let person = resolvePerson(people, {
-    handle,
-    email,
-    name: fromName || contact?.name,
-  });
-  if (
-    platform === "whatsapp" &&
-    person &&
-    !identifierMatch(person, { handle, email }) &&
-    message.jypeMember !== true &&
-    !jypeEmailForSlug(message.jypeSlug)
-  ) {
-    person = null;
-  }
-  let slug = person ? personSlug(person) : "";
-  // WhatsApp push names are not identity. "Alex" there is just a label.
-  if (!slug && platform !== "whatsapp") {
-    slug = knownGuestSlug({
-      email,
-      name: fromName || contact?.name || "",
+  if (platform !== "tiktok") {
+    person = resolvePerson(people, {
       handle,
+      email,
+      name: fromName || contact?.name,
     });
+    if (
+      platform === "whatsapp" &&
+      person &&
+      !identifierMatch(person, { handle, email }) &&
+      message.jypeMember !== true &&
+      !jypeEmailForSlug(message.jypeSlug)
+    ) {
+      person = null;
+    }
+    slug = person ? personSlug(person) : "";
+    // WhatsApp push names are not identity. A display name there is just a label.
+    if (!slug && platform !== "whatsapp") {
+      slug = knownGuestSlug({
+        email,
+        name: fromName || contact?.name || "",
+        handle,
+      });
+    }
   }
   const displayName = displayGivenName({ person, contact, fromName });
   if (
@@ -1068,18 +1115,35 @@ export async function evaluateGuestMention(opts) {
 /**
  * Programmatic hourly-cap reply. No agent.
  * @param {{
- *   platform: 'imessage'|'teams',
+ *   platform: 'imessage'|'teams'|'whatsapp'|'tiktok',
  *   message: object,
  *   text: string,
  *   sendIMessage?: typeof sendIMessage,
  *   sendTeamsMessage?: typeof sendTeamsMessage,
  *   sendWhatsApp?: typeof sendWhatsApp,
+ *   sendTikTok?: (opts: { chatId: unknown, sourceId: unknown, text: string, group: unknown }) => Promise<{ ok?: boolean, error?: string, skipped?: string }>,
  * }} opts
  */
 export async function deliverGuestRateLimit(opts) {
   const text = String(opts.text || "").trim();
   if (!text) return { ok: false, skipped: "empty" };
   const message = opts.message || {};
+  if (guestPlatform(opts.platform) === "tiktok") {
+    const chatId = message.chatId;
+    if (chatId == null || String(chatId).trim() === "") {
+      return { ok: false, skipped: "no-target" };
+    }
+    const send =
+      opts.sendTikTok || (await import("./tiktok-send.js")).sendTikTok;
+    return noteRateLimitSend(
+      send({
+        chatId,
+        sourceId: message.sourceId,
+        text,
+        group: message.group,
+      })
+    );
+  }
   if (guestPlatform(opts.platform) === "whatsapp") {
     const chat = String(message.chat || message.to || "").trim();
     const chatJid = String(message.chatJid || message.chatId || "").trim();

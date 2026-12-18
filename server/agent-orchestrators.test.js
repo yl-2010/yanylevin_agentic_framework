@@ -47,6 +47,9 @@ describe("orchestratorKey", () => {
     );
     assert.equal(orchestratorKey("slack", "abc", "agent"), "imessage:abc:agent");
     assert.equal(orchestratorKey("Teams", "abc", "agentg"), "imessage:abc:agentg");
+    assert.equal(orchestratorKey("tiktok", "chat", "agent"), "tiktok:chat:agent");
+    assert.equal(orchestratorKey("tiktok", "chat", "agentg"), "tiktok:chat:agentg");
+    assert.equal(orchestratorKey("tiktok", "chat", "grok"), "tiktok:chat:agentg");
   });
 
   it("returns an empty string when the chat id is blank", () => {
@@ -162,6 +165,50 @@ describe("orchestrator index", () => {
     const read = await readOrchestrator(key, indexPath);
     assert.equal(read.origin.chatGuid, "any;-;+15551212");
     assert.equal(read.origin.text, undefined);
+  });
+
+  it("keeps tiktok and the group flag on the stored origin", async () => {
+    const key = orchestratorKey("tiktok", "conv-1", "agent");
+    const written = await writeOrchestrator(
+      key,
+      {
+        sessionId: "sess-tt",
+        cursorAgentId: "agent-tt",
+        workspace: "",
+        email: "yan@example.com",
+        platform: "tiktok",
+        origin: {
+          to: "conv-1",
+          chatId: "conv-1",
+          key: "src-1",
+          chat: "Yan",
+          group: "1",
+          text: "this body should not be stored",
+        },
+      },
+      indexPath
+    );
+    assert.equal(written.platform, "tiktok");
+    assert.equal(written.origin.group, "1");
+    assert.equal(written.origin.key, "src-1");
+    assert.equal(written.origin.text, undefined);
+    const dmKey = orchestratorKey("tiktok", "conv-dm", "agentg");
+    await writeOrchestrator(
+      dmKey,
+      {
+        sessionId: "sess-dm",
+        cursorAgentId: "agent-dm",
+        workspace: "",
+        email: "yan@example.com",
+        platform: "tiktok",
+        origin: { to: "conv-dm", chatId: "conv-dm", key: "src-dm", group: "0" },
+      },
+      indexPath
+    );
+    const dm = await readOrchestrator(dmKey, indexPath);
+    assert.equal(dm.platform, "tiktok");
+    assert.equal(dm.origin.group, "0");
+    assert.equal(dm.origin.key, "src-dm");
   });
 
   it("drops a stored row that has no sessionId", async () => {

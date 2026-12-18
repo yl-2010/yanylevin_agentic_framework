@@ -300,13 +300,15 @@ export function startAgentWorkerWatchdog(opts = {}) {
 export async function startInProcessAgentSchedulers() {
   const { markAgentWorkerProcess } = await import("./calling-thread.js");
   markAgentWorkerProcess();
-  const [im, teams, wa, agent] = await Promise.all([
+  const [im, tiktok, teams, wa, agent] = await Promise.all([
     import("./imessage-agent-mentions.js"),
+    import("./tiktok-agent-mentions.js"),
     import("./teams-agent-mentions.js"),
     import("./whatsapp-agent-mentions.js"),
     import("./personal-agent.js"),
   ]);
   im.startIMessageAgentMentionScheduler();
+  tiktok.startTikTokAgentMentionScheduler();
   teams.startTeamsAgentMentionScheduler();
   wa.startWhatsAppAgentMentionScheduler();
   agent.startFutureAgentScheduler();

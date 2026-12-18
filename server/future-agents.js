@@ -208,7 +208,13 @@ export function formatScheduledSystemBlock(record, opts = {}) {
   const asked = cleanAskedBy(record?.askedBy);
   if (asked) {
     const where =
-      kind === "teams" ? "Teams" : kind === "imessage" ? "iMessage" : "chat";
+      kind === "teams"
+        ? "Teams"
+        : kind === "imessage"
+          ? "iMessage"
+          : kind === "tiktok"
+            ? "TikTok"
+            : "chat";
     if (asked.kind === "dm") {
       lines.push(
         "",
@@ -266,6 +272,16 @@ export function formatScheduledSystemBlock(record, opts = {}) {
       kickoff
         ? `This run answers in the iMessage chat ${target}. Send a real update there yourself. Read the personal-agent skill, iMessage @agent. A reply that is only (no update) or (no response), or that ends with that line, stays off iMessage. Do not send on a quiet check.`
         : `The scheduled run was tied to iMessage chat ${target}. A later message typed in the app stays in the app unless this message asks you to text that chat.`
+    );
+  } else if (kind === "tiktok" && (origin.chatId || origin.to)) {
+    const chatId = origin.chatId || origin.to;
+    const sourceId = origin.key || origin.sourceId || "";
+    const target = sourceId ? `${chatId} source ${sourceId}` : chatId;
+    lines.push(
+      "",
+      kickoff
+        ? `This run answers in the TikTok chat ${target}. The server sends a real update there with sendTikTok. A reply that is only (no update) or (no response), or that ends with that line, stays off TikTok. Do not send that same final text yourself.`
+        : `The scheduled run was tied to TikTok chat ${target}. A later message typed in the app stays in the app unless this message asks you to send there.`
     );
   } else if (kickoff) {
     lines.push(
@@ -420,7 +436,43 @@ function cleanOrigin(raw) {
       text: String(origin.text || "").trim().slice(0, 500),
     };
   }
+  if (kind === "tiktok") {
+    const chatId = String(origin.chatId || origin.to || "").trim().slice(0, 200);
+    if (!chatId) return { kind: "" };
+    const group = origin.group === "1" || origin.group === true ? "1" : origin.group === "0" ? "0" : "";
+    return {
+      kind: "tiktok",
+      chatId,
+      to: String(origin.to || chatId).trim().slice(0, 200),
+      chat: String(origin.chat || "").trim().slice(0, 200),
+      key: String(origin.key || origin.sourceId || "").trim().slice(0, 200),
+      ...(group ? { group } : {}),
+      text: String(origin.text || "").trim().slice(0, 500),
+    };
+  }
   return { kind: "" };
+}
+
+/**
+ * Post one scheduled reply into the TikTok chat that asked.
+ * chatId is the conversation. key is the source id.
+ * @param {object|null|undefined} origin
+ * @param {string} text
+ */
+export async function deliverScheduledTikTok(origin, text) {
+  if (isQuietScheduledReply(text)) return { ok: true, skipped: "quiet" };
+  const chatId = String(origin?.chatId || origin?.to || "").trim();
+  const sourceId = String(origin?.key || origin?.sourceId || "").trim();
+  if (!chatId || !sourceId) return { ok: false, skipped: "no-target" };
+  const body = String(text || "").trim();
+  if (!body) return { ok: false, skipped: "empty" };
+  const { sendTikTok } = await import("./tiktok-send.js");
+  return sendTikTok({
+    chatId,
+    sourceId,
+    text: body,
+    group: origin?.group === "1" || origin?.group === true,
+  });
 }
 
 function normalizeWorkspace(raw) {
@@ -478,7 +530,9 @@ export function scheduledThreadShouldInheritHide(record, loaded) {
   if (normalizeJypeWorkspace(record.workspace) === "jype") return false;
   if (record.status === "canceled") return false;
   const kind = String(record.origin?.kind || "");
-  if (kind !== "imessage" && kind !== "teams" && kind !== "whatsapp") return false;
+  if (kind !== "imessage" && kind !== "teams" && kind !== "whatsapp" && kind !== "tiktok") {
+    return false;
+  }
   if (!loaded || loaded.ephemeral || loaded.visibility === "hidden") return false;
   const userTurns = (loaded.messages || []).filter((m) => m?.role === "user").length;
   return userTurns <= 1;

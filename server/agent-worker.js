@@ -199,13 +199,19 @@ async function main() {
     );
     // AGENT_WORKER_SCHEDULERS=0: test copy, no pollers or future agents.
     if (String(process.env.AGENT_WORKER_SCHEDULERS || "1") === "0") return;
-    const [{ startIMessageAgentMentionScheduler }, { startTeamsAgentMentionScheduler }, { startWhatsAppAgentMentionScheduler }] =
-      await Promise.all([
-        import("./imessage-agent-mentions.js"),
-        import("./teams-agent-mentions.js"),
-        import("./whatsapp-agent-mentions.js"),
-      ]);
+    const [
+      { startIMessageAgentMentionScheduler },
+      { startTikTokAgentMentionScheduler },
+      { startTeamsAgentMentionScheduler },
+      { startWhatsAppAgentMentionScheduler },
+    ] = await Promise.all([
+      import("./imessage-agent-mentions.js"),
+      import("./tiktok-agent-mentions.js"),
+      import("./teams-agent-mentions.js"),
+      import("./whatsapp-agent-mentions.js"),
+    ]);
     startIMessageAgentMentionScheduler();
+    startTikTokAgentMentionScheduler();
     startTeamsAgentMentionScheduler();
     startWhatsAppAgentMentionScheduler();
     agent.startFutureAgentScheduler();

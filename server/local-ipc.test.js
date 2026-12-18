@@ -88,6 +88,58 @@ describe("local ipc", () => {
     assert.equal(sent, false);
   });
 
+  it("reads and sends TikTok text through the local socket", async () => {
+    let sent = null;
+    const handler = createLocalIpcHandler({
+      recentTikTok: async ({ since }) => [{ text: "hey", since }],
+      tiktokThread: async ({ conversationId, sourceId }) => [
+        { conversationId, sourceId, text: "line" },
+      ],
+      sendTikTok: async (opts) => {
+        sent = opts;
+        return { ok: true };
+      },
+    });
+    const recent = mockRes();
+    await handler(mockReq("GET", "/tiktok/recent?since=2026-12-01"), recent);
+    assert.equal(recent.out.status, 200);
+    assert.equal(recent.out.body[0].text, "hey");
+    const thread = mockRes();
+    await handler(
+      mockReq("GET", "/tiktok/thread?conversationId=conv-1&sourceId=src-1"),
+      thread
+    );
+    assert.equal(thread.out.body[0].conversationId, "conv-1");
+    assert.equal(thread.out.body[0].sourceId, "src-1");
+    const send = mockRes();
+    await handler(
+      mockReq("POST", "/tiktok/send", {
+        chat: "conv-1",
+        source: "src-1",
+        text: "hi",
+        group: "1",
+      }),
+      send
+    );
+    assert.equal(send.out.status, 200);
+    assert.equal(sent.chatId, "conv-1");
+    assert.equal(sent.sourceId, "src-1");
+    assert.equal(sent.text, "hi");
+    assert.equal(sent.group, true);
+    const files = mockRes();
+    await handler(
+      mockReq("POST", "/tiktok/send", {
+        chat: "conv-1",
+        source: "src-1",
+        text: "look",
+        files: ["/tmp/a.jpg"],
+      }),
+      files
+    );
+    assert.equal(files.out.status, 400);
+    assert.match(files.out.body.error, /cannot attach files/);
+  });
+
   it("starts context synthesis in the background", async () => {
     let called = false;
     const handler = createLocalIpcHandler({

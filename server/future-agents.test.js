@@ -497,3 +497,46 @@ describe("future agent schedule", () => {
     assert.equal(later.rearm, false);
   });
 });
+
+describe("tiktok schedule origin", () => {
+  it("keeps the chat id and source id and names sendTikTok", async () => {
+    const { deliverScheduledTikTok } = await import("./future-agents.js");
+    const root = await mkdtemp(join(tmpdir(), "future-tiktok-"));
+    try {
+      const scheduled = await scheduleFutureAgent({
+        root,
+        now: NOW,
+        runAt: "2026-10-14T15:00:00-07:00",
+        prompt: "Check the chat.",
+        workspace: "personal",
+        email: YAN,
+        origin: {
+          kind: "tiktok",
+          chatId: "0:1:9:8",
+          to: "0:1:9:8",
+          key: "src-9",
+          chat: "Yan",
+          group: "0",
+        },
+      });
+      const stored = await readFutureAgent(scheduled.sessionId, { root });
+      assert.equal(stored.origin.kind, "tiktok");
+      assert.equal(stored.origin.chatId, "0:1:9:8");
+      assert.equal(stored.origin.key, "src-9");
+      assert.equal(stored.origin.group, "0");
+      const block = formatScheduledSystemBlock(stored, { kickoff: true });
+      assert.match(block, /0:1:9:8 source src-9/);
+      assert.match(block, /sendTikTok/);
+      assert.equal(
+        (await deliverScheduledTikTok(stored.origin, "(no update)")).skipped,
+        "quiet"
+      );
+      assert.equal(
+        (await deliverScheduledTikTok({ chatId: "0:1:9:8" }, "hi")).skipped,
+        "no-target"
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});

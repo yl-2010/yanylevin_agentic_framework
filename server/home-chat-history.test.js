@@ -48,6 +48,7 @@ import {
   ORCHESTRATOR_GROK_MARK,
   orchestratorListTitle,
   orchestratorTitleOrigin,
+  channelOriginIsGroup,
   withRoleTitlePrefix,
   withVoiceTitlePrefix,
   VOICE_TITLE_PREFIX,
@@ -1647,6 +1648,18 @@ describe("titles", () => {
         "grok"
       ),
       "Orchestrator: [grok] JYPE (iMessage)"
+    );
+    assert.equal(channelOriginIsGroup("tiktok", { group: "1" }), true);
+    assert.equal(channelOriginIsGroup("tiktok", { group: "0" }), false);
+    assert.equal(channelOriginIsGroup("tiktok", {}), null);
+    assert.equal(channelOriginIsGroup("tiktok", { group: "yes" }), null);
+    assert.equal(
+      orchestratorListTitle("tiktok", { chat: "Yan", group: "0" }),
+      "Orchestrator: Yan (TikTok)"
+    );
+    assert.equal(
+      orchestratorListTitle("tiktok", { chat: "JYPE", group: "1" }, "agentg"),
+      "Orchestrator: [grok] JYPE (TikTok)"
     );
     assert.equal(ORCHESTRATOR_GROK_MARK, "[grok] ");
     const grokLong = orchestratorListTitle(
