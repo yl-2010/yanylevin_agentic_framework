@@ -898,9 +898,11 @@ export async function evaluateGuestMention(opts) {
 
   if (platform === "tiktok") {
     handle = String(message.handle || message.senderId || "").trim();
-    if (!handle) return { action: "ignore" };
-    person = findPersonByTikTok(people, handle);
+    const senderId = String(message.senderId || "").trim();
+    if (!handle && !senderId) return { action: "ignore" };
+    person = findPersonByTikTok(people, handle) || findPersonByTikTok(people, senderId);
     if (!person) return { action: "ignore" };
+    if (!handle) handle = senderId;
     fromName = String(person.name || "").trim();
     slug = personSlug(person);
     inContacts = true;
