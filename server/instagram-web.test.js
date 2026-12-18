@@ -6,10 +6,14 @@ import {
   assertInstagramWebUrl,
   findWebInstagramMedia,
   INBOX_DOC_ID,
+  INBOX_QUERY,
+  recentWebMessages,
+  resetInstagramThreadBackfill,
   rowsFromWebThread,
   SEND_DOC_ID,
   sendInstagramWeb,
   THREAD_DOC_ID,
+  THREAD_QUERY,
 } from "./instagram-web.js";
 
 const session = {
@@ -129,6 +133,118 @@ describe("instagram web", () => {
     assert.equal(mine.fromMe, true);
     assert.equal(mine.handle, "");
     assert.equal(mine.senderId, "111");
+  });
+
+  it("reads the thread when the inbox preview starts after since", async () => {
+    resetInstagramThreadBackfill();
+    /** @type {string[]} */
+    const names = [];
+    const dm = {
+      id: "dm-9",
+      is_group: false,
+      thread_title: "Ada",
+      users: [{ username: "ada", id: "222" }],
+    };
+    const fetchImpl = async (_url, init) => {
+      const body = new URLSearchParams(String(init.body));
+      const name = body.get("fb_api_req_friendly_name");
+      names.push(name);
+      if (name === INBOX_QUERY) {
+        return {
+          status: 200,
+          async text() {
+            return JSON.stringify({
+              data: {
+                get_slide_mailbox_for_iris_subscription: {
+                  threads_by_folder: {
+                    edges: [
+                      {
+                        node: {
+                          as_ig_direct_thread: {
+                            ...dm,
+                            slide_messages: {
+                              edges: [
+                                {
+                                  node: {
+                                    message_id: "newer",
+                                    timestamp_ms: String(Date.parse("2026-12-18T15:01:00.000Z")),
+                                    text_body: "later",
+                                    igd_snippet: "You: later",
+                                  },
+                                },
+                              ],
+                            },
+                          },
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            });
+          },
+        };
+      }
+      if (name === THREAD_QUERY) {
+        return {
+          status: 200,
+          async text() {
+            return JSON.stringify({
+              data: {
+                get_slide_thread_nullable: {
+                  as_ig_direct_thread: {
+                    ...dm,
+                    slide_messages: {
+                      edges: [
+                        {
+                          node: {
+                            message_id: "mention",
+                            timestamp_ms: String(Date.parse("2026-12-18T14:24:15.000Z")),
+                            text_body: "@agent hi",
+                            igd_snippet: "@agent hi",
+                          },
+                        },
+                        {
+                          node: {
+                            message_id: "newer",
+                            timestamp_ms: String(Date.parse("2026-12-18T15:01:00.000Z")),
+                            text_body: "later",
+                            igd_snippet: "You: later",
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            });
+          },
+        };
+      }
+      throw new Error(`unexpected ${name}`);
+    };
+    const first = await recentWebMessages({
+      since: "2026-12-18T14:00:00.000Z",
+      limit: 20,
+      session,
+      tokens,
+      fetch: fetchImpl,
+    });
+    assert.deepEqual(names, [INBOX_QUERY, THREAD_QUERY]);
+    const mention = first.find((row) => row.id === "mention");
+    assert.equal(mention.handle, "ada");
+    assert.equal(mention.senderId, "222");
+    assert.equal(mention.fromMe, false);
+    const second = await recentWebMessages({
+      since: "2026-12-18T14:10:00.000Z",
+      limit: 20,
+      session,
+      tokens,
+      fetch: fetchImpl,
+    });
+    assert.deepEqual(names, [INBOX_QUERY, THREAD_QUERY, INBOX_QUERY]);
+    assert.equal(second.some((row) => row.id === "mention"), false);
+    resetInstagramThreadBackfill();
   });
 
   it("posts text through the graphql send and not a seen url", async () => {

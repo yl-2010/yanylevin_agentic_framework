@@ -547,6 +547,52 @@ function capRows(rows, limit) {
   return sorted.slice(-Math.floor(n));
 }
 
+function dedupeRows(rows) {
+  const seen = new Set();
+  /** @type {object[]} */
+  const out = [];
+  for (const row of rows) {
+    const id = String(row?.id || "");
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(row);
+  }
+  return out;
+}
+
+/** thread id -> earliest `since` already read from the full thread */
+const threadCoveredSince = new Map();
+
+/**
+ * Inbox preview is only the newest lines. When those all start after `since`,
+ * an older mention in that chat is still inside the window.
+ * Once a thread has been read back to a `since`, a later poll does not read it again.
+ * @param {string} threadId
+ * @param {number|null} oldestPreviewMs
+ * @param {number|null} sinceMs
+ */
+export function threadNeedsBackfill(threadId, oldestPreviewMs, sinceMs) {
+  if (!threadId || sinceMs == null || !Number.isFinite(oldestPreviewMs)) return false;
+  if (oldestPreviewMs <= sinceMs) return false;
+  const covered = threadCoveredSince.get(threadId);
+  if (covered != null && covered <= sinceMs) return false;
+  return true;
+}
+
+/**
+ * @param {string} threadId
+ * @param {number} sinceMs
+ */
+function markThreadCovered(threadId, sinceMs) {
+  const covered = threadCoveredSince.get(threadId);
+  if (covered == null || sinceMs < covered) threadCoveredSince.set(threadId, sinceMs);
+}
+
+/** Tests start from an empty cache. */
+export function resetInstagramThreadBackfill() {
+  threadCoveredSince.clear();
+}
+
 function sinceMsOf(since) {
   if (since == null || since === "") return null;
   const ms = Date.parse(String(since));
@@ -566,7 +612,39 @@ export async function recentWebMessages(opts = {}) {
     ...opts,
     tokens,
   });
-  return capRows(rowsFromMailbox(json, session, sinceMsOf(opts.since)), limit);
+  const sinceMs = sinceMsOf(opts.since);
+  /** @type {object[]} */
+  let rows = rowsFromMailbox(json, session, sinceMs);
+  const edges = json?.data?.get_slide_mailbox_for_iris_subscription?.threads_by_folder?.edges || [];
+  for (const edge of edges) {
+    const thread = threadOf(edge);
+    const threadId = clean(thread?.id || thread?.thread_fbid || thread?.thread_id);
+    const preview = rowsFromWebThread(thread, session, null);
+    if (!preview.length) continue;
+    let oldest = Date.parse(preview[0].at);
+    for (const row of preview) {
+      const at = Date.parse(row.at);
+      if (at < oldest) oldest = at;
+    }
+    if (!threadNeedsBackfill(threadId, oldest, sinceMs)) continue;
+    try {
+      const extra = await threadWebMessages({
+        ...opts,
+        threadId,
+        session,
+        tokens,
+        limit,
+      });
+      rows.push(...(Array.isArray(extra) ? extra : []));
+      markThreadCovered(threadId, sinceMs);
+    } catch (err) {
+      console.error("[instagram-web] thread backfill", err instanceof Error ? err.message : err);
+    }
+  }
+  if (sinceMs != null) {
+    rows = rows.filter((row) => Date.parse(row.at) >= sinceMs);
+  }
+  return capRows(dedupeRows(rows), limit);
 }
 
 /**
