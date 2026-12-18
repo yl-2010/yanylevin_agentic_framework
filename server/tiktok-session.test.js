@@ -1,3 +1,6 @@
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { loadTikTokSession, requireTikTokSession } from "./tiktok-session.js";
@@ -54,6 +57,27 @@ describe("tiktok session", () => {
     assert.equal(session.base, "https://im.example");
     assert.equal(session.msToken, "");
     assert.equal(session.verifyFp, "");
+  });
+
+  it("lets the session file replace a cookie that env would cut off", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "tiktok-session-"));
+    const path = join(dir, "session.json");
+    await writeFile(
+      path,
+      JSON.stringify({
+        sessionId: "sid",
+        uid: "111",
+        deviceId: "222",
+        cookie: 'sessionid=sid; g_state={"x":1}',
+      })
+    );
+    const session = loadTikTokSession({
+      TIKTOK_SESSION_FILE: path,
+      TIKTOK_COOKIE: "odin_tt=1",
+    });
+    assert.equal(session.ok, true);
+    assert.equal(session.cookie, 'sessionid=sid; g_state={"x":1}');
+    assert.equal(session.uid, "111");
   });
 
   it("adds msToken without verifyFp", () => {
