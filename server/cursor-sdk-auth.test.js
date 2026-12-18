@@ -39,6 +39,7 @@ import {
   selectAgentRuntime,
   setT3CatalogLookupForTests,
   setT3ClientForTests,
+  setT3DelegatePollForTests,
   t3ModelSelection,
 } from "./t3-runtime.js";
 import { dispatchAgentTool, openToolTurn, resetAgentToolsForTests } from "./t3-agent-tools.js";
@@ -634,6 +635,77 @@ describe("t3 runtime", () => {
       assert.match(sent, /No period when the reply is one word/);
       assert.match(sent, /Never use em dashes/);
     });
+  });
+
+  it("stays unfinished while a T3 child is still running", async () => {
+    let children = true;
+    /** @type {string[]} */
+    const archives = [];
+    let releaseFirst = () => {};
+    const firstRefusal = new Promise((resolve) => {
+      releaseFirst = resolve;
+    });
+    setT3DelegatePollForTests(80);
+    setT3ClientForTests({
+      registerTools: false,
+      seesToolCalls: true,
+      async call(name, args) {
+        if (name === "t3_project_list") {
+          return { projects: [{ projectId: "proj", workspaceRoot: "/tmp" }] };
+        }
+        if (name === "t3_project_create") return { projectId: "proj" };
+        if (name === "t3_thread_configure") return { ok: true };
+        if (name === "t3_thread_launch") return { threadId: "thread-child" };
+        if (name === "t3_thread_send") return { ok: true };
+        if (name === "t3_thread_read") {
+          return {
+            thread: { id: args.threadId, pendingRequestCount: 0 },
+            recentRuns: [],
+            items: [],
+          };
+        }
+        if (name === "t3_thread_wait") {
+          return { timedOut: false, status: "completed", output: "measuring" };
+        }
+        if (name === "t3_thread_organize" && args.action === "unarchive") return { ok: true };
+        if (name === "t3_thread_organize" && args.action === "archive") {
+          if (children) {
+            archives.push("children");
+            releaseFirst();
+            throw new Error(
+              "Thread thread-child has running delegated tasks. Wait for them or cancel them before archiving."
+            );
+          }
+          archives.push("ok");
+          return { ok: true };
+        }
+        throw new Error(`unexpected t3 call ${name}`);
+      },
+    });
+    try {
+      const agent = await createT3LocalAgent({
+        model: { id: "grok-4.7" },
+        cwd: "/tmp",
+      });
+      const run = await agent.send("measure the wall hole");
+      let settled = false;
+      const pending = run.wait().then((result) => {
+        settled = true;
+        return result;
+      });
+      await firstRefusal;
+      assert.equal(settled, false);
+      assert.deepEqual(archives, ["children"]);
+      children = false;
+      const result = await pending;
+      assert.equal(settled, true);
+      assert.equal(result.status, "finished");
+      assert.equal(result.result, "measuring");
+      assert.deepEqual(archives, ["children", "ok"]);
+    } finally {
+      setT3ClientForTests(null);
+      setT3DelegatePollForTests(null);
+    }
   });
 
   it("reads the final line after the run completes, before the next send", async () => {

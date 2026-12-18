@@ -310,6 +310,9 @@ describe("role prompts", () => {
     );
     assert.equal(lines.includes("\u2014"), false);
     assert.match(ORCHESTRATOR_RULE, /or post/);
+    assert.match(ORCHESTRATOR_RULE, /Do not follow the t3-coordinator rule/);
+    assert.match(ORCHESTRATOR_RULE, /Do not spawn a T3 delegate/);
+    assert.match(ORCHESTRATOR_RULE, /Keep start_subagent, message_agent, and list_agent_threads/);
     assert.equal(ORCHESTRATOR_RULE.includes("send_chat_message"), false);
     assert.equal(ORCHESTRATOR_RULE.includes("Match the chat"), false);
     assert.equal(ORCHESTRATOR_RULE.includes("Say Building it"), false);

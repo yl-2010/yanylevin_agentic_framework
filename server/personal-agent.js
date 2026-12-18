@@ -161,6 +161,7 @@ import {
   orchestratorToolAllowed,
   rolePrompt,
   unpinOrchestratorForMention,
+  WORKER_OWNS_THREAD,
 } from "./agent-mail.js";
 import {
   orchestratorKey,
@@ -4315,6 +4316,7 @@ export function systemPrompt(email, opts = {}) {
     const given = jypeGivenName(email) || "JYPE";
     return [
       "You are the JYPE agent for yanylevin.com/jype (shared by Yan, Alex, Example Friend, and Example Neighbor).",
+      WORKER_OWNS_THREAD,
       REPLY_STYLE_BLOCK,
       `Signed-in user: ${email} (${given}).`,
       "Yan: full write in this repo and on this Mac. An existing Word, Excel, or PowerPoint file is edited in that app with cua_click, cua_type, and cua_key. Do not rewrite its bytes.",
@@ -4362,6 +4364,7 @@ export function systemPrompt(email, opts = {}) {
   }
   return [
     "You are the Personal Agent for yanylevin.com (iOS Chat tab person icon / /home chat) and Cursor Desktop on this Mac.",
+    WORKER_OWNS_THREAD,
     REPLY_STYLE_BLOCK,
     "The /home website is still the school dashboard. You are a personal agent that can manage that dashboard when asked, plus mail, news, location, and anything else the user asks.",
     `Signed-in user email: ${email}`,
@@ -8053,6 +8056,23 @@ export function discardAgentSessionForTests(id) {
   if (session?.email && activeByEmail.get(focusKey(session.email, session.workspace)) === id) {
     activeByEmail.delete(focusKey(session.email, session.workspace));
   }
+}
+
+/** True while the 10 minute list refresh is waiting on this chat. */
+export function ephemeralHideArmedForTests(sid) {
+  return ephemeralHideTimers.has(String(sid || ""));
+}
+
+/**
+ * Start a turn on a session installed for tests. The promise is the turn.
+ * @param {string} sid
+ * @param {object} opts
+ */
+export function beginAgentTurnForTests(sid, opts) {
+  const session = sessions.get(sid);
+  if (!session) throw new Error("session missing");
+  kickoffTurn(sid, session, opts);
+  return session.runPromise;
 }
 
 /** @param {string} sid */

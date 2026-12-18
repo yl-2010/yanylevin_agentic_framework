@@ -44,6 +44,8 @@ const SDK_ONLY_PARAMS = new Set(["cyber"]);
 
 /** @type {import("./t3-runtime.js").T3Client|null} */
 let testClient = null;
+/** How long to wait before asking again whether delegated tasks are still running. */
+let delegatePollMs = 2000;
 /** @type {((modelId: string, contextValue: string) => Promise<boolean>)|null} */
 let catalogLookup = null;
 /** @type {Promise<string>|null} */
@@ -73,6 +75,13 @@ export function setT3ClientForTests(client) {
   projectPromise = null;
   projectCwd = "";
   toolsRegisteredFor = "";
+}
+
+/**
+ * @param {number|null|undefined} ms
+ */
+export function setT3DelegatePollForTests(ms) {
+  delegatePollMs = ms == null ? 2000 : ms;
 }
 
 /**
@@ -724,18 +733,101 @@ async function unarchive(threadId, t3) {
 }
 
 /**
+ * ok: archived, or already archived.
+ * children: a delegate is still running. That is not a finished turn.
+ * other: archive failed for a different reason.
  * @param {string} threadId
  * @param {T3Client} t3
+ * @returns {Promise<"ok"|"children"|"other">}
  */
 async function archive(threadId, t3) {
   try {
     await t3.call("t3_thread_organize", { threadId, action: "archive" });
+    return "ok";
   } catch (err) {
-    console.warn(
-      "[t3] archive",
-      err instanceof Error ? err.message : err
-    );
+    const message = err instanceof Error ? err.message : String(err);
+    if (/already archived/i.test(message)) return "ok";
+    if (/running delegated tasks/i.test(message)) return "children";
+    console.warn("[t3] archive", message);
+    return "other";
   }
+}
+
+/**
+ * @param {string} threadId
+ * @param {T3Client} t3
+ */
+async function archiveOrWarn(threadId, t3) {
+  const kind = await archive(threadId, t3);
+  if (kind === "children") {
+    console.warn("[t3] archive refused, delegated tasks still running", threadId);
+  }
+  return kind;
+}
+
+/**
+ * Stay here until archive succeeds. A refusal because delegates are still
+ * running is not the end of the turn. A later parent run can still finish
+ * the reply, and that text replaces the earlier one.
+ * @param {string} threadId
+ * @param {T3Client} t3
+ * @param {{
+ *   stopped?: () => boolean,
+ *   onRead?: (read: any) => void,
+ *   onWait?: (waited: any) => void,
+ * }} [hooks]
+ * @returns {Promise<"ok"|"other"|"stopped">}
+ */
+async function archiveWhenIdle(threadId, t3, hooks = {}) {
+  let announced = false;
+  while (!hooks.stopped?.()) {
+    let read;
+    try {
+      read = await t3.call("t3_thread_read", {
+        threadId,
+        view: "activity",
+        limit: 200,
+        runLimit: 1,
+      });
+    } catch (err) {
+      console.warn("[t3] archive", err instanceof Error ? err.message : err);
+      return "other";
+    }
+    hooks.onRead?.(read);
+    if (runIsLive(read)) {
+      let waited;
+      try {
+        waited = await t3.call("t3_thread_wait", { threadId, timeoutMs: 2000 });
+      } catch (err) {
+        console.warn("[t3] archive", err instanceof Error ? err.message : err);
+        return "other";
+      }
+      hooks.onWait?.(waited);
+      if (turnFinished(waited)) {
+        try {
+          const tail = await t3.call("t3_thread_read", {
+            threadId,
+            view: "activity",
+            limit: 200,
+            runLimit: 1,
+          });
+          hooks.onRead?.(tail);
+        } catch (err) {
+          console.warn("[t3] archive", err instanceof Error ? err.message : err);
+          return "other";
+        }
+      }
+      continue;
+    }
+    const kind = await archive(threadId, t3);
+    if (kind !== "children") return kind === "ok" ? "ok" : "other";
+    if (!announced) {
+      console.warn("[t3] archive refused, delegated tasks still running", threadId);
+      announced = true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, delegatePollMs));
+  }
+  return "stopped";
 }
 
 /**
@@ -816,7 +908,7 @@ function createHandle(opts) {
       return createRun({ threadId, client: t3, role, ticket });
     },
     async close() {
-      await archive(threadId, t3);
+      await archiveOrWarn(threadId, t3);
     },
     async [Symbol.asyncDispose]() {
       await handle.close();
@@ -938,9 +1030,24 @@ function createRun(opts) {
     async wait() {
       await pump;
       if (ticket) closeToolTurn(ticket);
-      const result = settleTurnResult(finalWait, lastItems, cancelled, threadId);
-      await archive(threadId, t3);
-      return result;
+      if (!cancelled) {
+        await archiveWhenIdle(threadId, t3, {
+          stopped: () => cancelled,
+          onRead(read) {
+            if (Array.isArray(read?.items) && read.items.length) lastItems = read.items;
+          },
+          onWait(waited) {
+            if (!turnFinished(waited)) return;
+            finalWait = waited;
+            if (pendingInput(waited) || String(waited.status || "") === "needs_input") {
+              finalWait = { ...waited, status: "needs_input" };
+            }
+          },
+        });
+      } else {
+        await archiveOrWarn(threadId, t3);
+      }
+      return settleTurnResult(finalWait, lastItems, cancelled, threadId);
     },
     async cancel() {
       cancelled = true;
@@ -948,7 +1055,7 @@ function createRun(opts) {
       notify();
       await interruptAndWait(threadId, t3).catch(() => {});
       if (ticket) closeToolTurn(ticket);
-      await archive(threadId, t3);
+      await archiveOrWarn(threadId, t3);
     },
   };
 }
@@ -1057,9 +1164,19 @@ export async function t3OneShotPrompt(prompt, opts) {
     if (pendingInput(waited)) waited = { ...waited, status: "needs_input" };
     break;
   }
-  const result = settleTurnResult(waited, items, false, threadId);
-  await archive(threadId, t3);
-  return result;
+  await archiveWhenIdle(threadId, t3, {
+    onRead(read) {
+      if (Array.isArray(read?.items) && read.items.length) items = read.items;
+    },
+    onWait(next) {
+      if (!turnFinished(next)) return;
+      waited = next;
+      if (pendingInput(next) || String(next.status || "") === "needs_input") {
+        waited = { ...next, status: "needs_input" };
+      }
+    },
+  });
+  return settleTurnResult(waited, items, false, threadId);
 }
 
 /**
