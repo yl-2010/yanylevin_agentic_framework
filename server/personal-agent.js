@@ -1186,6 +1186,23 @@ export function placeWebsiteAssistantBubble(messages, content, opts = {}) {
   if (opts.channel && isChannelWebsiteNarration(text)) return "skip";
   if (!shouldAppendEndOfTurn(list, text, widgets)) return "skip";
   const at = opts.at ? String(opts.at) : "";
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const row = list[i];
+    if (!row || row.role !== "assistant") continue;
+    const have = stripAgentSentFooter(row.content || "").trim();
+    if (!have) continue;
+    if (have.length > text.length && have.startsWith(text) && text.length >= WEBSITE_PREFIX_MIN) {
+      return "skip";
+    }
+    if (text.length > have.length && text.startsWith(have) && have.length >= WEBSITE_PREFIX_MIN) {
+      row.content = text;
+      if (widgets.length) row.widgets = widgets;
+      else delete row.widgets;
+      if (at) row.at = at;
+      if (opts.endOfTurn) row.endOfTurn = true;
+      return "replace";
+    }
+  }
   const start = turnAssistantStart(list);
   for (let i = list.length - 1; i >= start; i -= 1) {
     const row = list[i];
@@ -1273,10 +1290,43 @@ function syncProjectedTail(session) {
       channel: sessionHasChannel(session),
     });
     if (placed === "skip") continue;
+    insertAssistantAtSendTime(session.messages, row.text, row.at);
     last = row.text;
   }
   orderAssistantRunsBySendTime(session.messages);
   return last;
+}
+
+/**
+ * A finished line stored after a later user message still belongs where it
+ * was sent. Move that assistant row back in front of the later user line.
+ * @param {ChatMessage[]} messages
+ * @param {string} text
+ * @param {string} [at]
+ */
+function insertAssistantAtSendTime(messages, text, at) {
+  const sent = Date.parse(at || "");
+  if (!Array.isArray(messages) || !Number.isFinite(sent)) return;
+  const want = String(text || "").trim();
+  let from = -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i]?.role !== "assistant") continue;
+    if (String(messages[i].content || "").trim() !== want) continue;
+    from = i;
+    break;
+  }
+  if (from < 0) return;
+  let to = from;
+  for (let i = 0; i < from; i += 1) {
+    const when = Date.parse(messages[i]?.at || "");
+    if (Number.isFinite(when) && when > sent) {
+      to = i;
+      break;
+    }
+  }
+  if (to === from) return;
+  const [row] = messages.splice(from, 1);
+  messages.splice(to, 0, row);
 }
 
 /**
@@ -3411,7 +3461,7 @@ function sendChatMessageTool(sid, session) {
   return {
     send_chat_message: {
       description:
-        "Send a user-visible chat bubble on the website and in the app immediately, without ending the turn. This does not reach Teams, iMessage, TikTok, or Instagram. On a website or app chat, assistant text already in the transcript is already delivered. Web and the app are one thread. Call this only for an update that is not already that line. Do not call it to rephrase a status you just wrote, and do not call it because a follow-up said the previous bubble did not count. Before a long job (a new page, a study guide, a big write), send one short line of what you are about to do when that line is not already in the transcript, then start the work. Send another only when the website should hear something new. Do not send still working with no news. A Teams, iMessage, TikTok, or Instagram reply is a real send from the personal-agent skill, not this tool. Do not call this for a short answer. On an iMessage, Teams, TikTok, or Instagram turn, the people in that chat get the reply. The website is not a second narration of the same send. Do not put a mid-run status, a recap of what you sent, or a note that a second send was skipped on the website. A new thing the website should hear can still be its own bubble.",
+        "Send a user-visible chat bubble on the website and in the app immediately, without ending the turn. This does not reach Teams, iMessage, TikTok, or Instagram. On a website or app chat, assistant text you already wrote is already a bubble in the transcript and already delivered. Web and the app are one thread. Call this only for an update that is not already that line. Do not call it to rephrase a status you just wrote, and do not call it because a follow-up said the previous bubble did not count. A send after that assistant text is a second bubble, even when the words are different. Before a long job (a new page, a study guide, a big write), send one short line of what you are about to do when that line is not already in the transcript, then start the work. Send another only when the website should hear something new. Do not send still working with no news. A Teams, iMessage, TikTok, or Instagram reply is a real send from the personal-agent skill, not this tool. Do not call this for a short answer. On an iMessage, Teams, TikTok, or Instagram turn, the people in that chat get the reply. The website is not a second narration of the same send. Do not put a mid-run status, a recap of what you sent, or a note that a second send was skipped on the website. A new thing the website should hear can still be its own bubble.",
       inputSchema: {
         type: "object",
         properties: {
@@ -4902,7 +4952,7 @@ export function systemPrompt(email, opts = {}) {
     AGENT_MAIL_RULE,
     "Math on the website and in the iOS app is a display block, with a blank line before and after. Put $$ on its own line, then LaTeX, then $$ on its own line. Stack equations one per line in that block. Use \\(x\\) or $x^2$ only for a symbol inside a sentence. Never backticks for math. iMessage and Teams cannot render KaTeX, so those replies stay plain words.",
     "Send to a person with no channel named: iMessage, then Teams, then email. Named channel wins. When Yan says tell the person, and that person is already in this chat, say it in this same chat. If that person is not in this chat, reach them on another thread. If he names the place, use that place. This only picks the thread. When someone says slime a person out for something, keep that in the chat it was said in, unless they name another place. Sliming out is a joke. If that person is in the thread, they see the slime-out in that same thread. If they are not in the thread, the slime-out is an inside joke for the people in the thread. Do not message that person in another chat to say they were slimed out. Text a person outside this chat only when you were directly told to tell that person. A funny line between the people in the chat stays in this chat. A mention, a complaint, or a joke about someone stays in this chat. A direct tell still follows the same-chat rule. iMessage cannot attach a file. Messages accepts the send and the file never arrives. A file for iMessage or Teams goes out as a yanylevin.com link. Put it in the repo, use a non-guessable folder when it should not be easy to find, commit, push, npm run deploy:web, confirm the URL is 200, then send the link. Email the file with Mail.app only when they asked for email. A request to send the file is the link. Attach it in Messages or Teams with cua_click only when they specifically ask for the file to go through that app. A message with images has no pixels. Open that chat in the Teams app with cua_snapshot and look. School Outlook still cannot send.",
-    "Long work on the website or in the app: assistant text already in this transcript is already delivered. Web and the app are one thread. Call send_chat_message only when the update is not that line. Do not rephrase a status you just wrote. Do not send again because a continuation or reminder said the previous bubble did not count. Send more mid-run only when there is news. Then a final Done. Quick answers: one reply only (that is the end of turn). On an iMessage or Teams @agent or @agentg first turn, that first status is also posted to the chat before you start the work. On an iMessage, Teams, TikTok, or Instagram turn, do not put that status, a recap of the send, or a note that a second send was skipped on the website.",
+    "Long work on the website or in the app: assistant text you write is already a bubble in this transcript and already delivered. Web and the app are one thread. Call send_chat_message only when the update is not that line. Do not write a status and then send a rephrase of it. Do not send again because a continuation or reminder said the previous bubble did not count. Send more mid-run only when there is news. Then a final Done. Quick answers: one reply only (that is the end of turn). On an iMessage or Teams @agent or @agentg first turn, that first status is also posted to the chat before you start the work. On an iMessage, Teams, TikTok, or Instagram turn, do not put that status, a recap of the send, or a note that a second send was skipped on the website.",
     "To show one home page on web/iOS, call open_home_page (home-dashboard skill). The jump happens once when this turn ends, not when you call the tool. Last call in the turn wins. Skip if already on that page. Not on Cursor Desktop.",
     "A one-field edit on an existing home object, and nothing else in this thread, call hide_chat_soon yourself at the end. Due date, due time, rename, check off, tag, or hide it from the home list. Skip it for a new object, a page, a file, research, mail, a multi-step job, a thread that already has a real back-and-forth, a future agent scheduled this turn, or an iMessage or Teams thread. Do not mention the hide. Pass sessionId only when asked to hide a different thread in 10 minutes.",
     ...(isWrite
@@ -7805,9 +7855,9 @@ export async function getAgentState(sessionId, email, opts = {}) {
     throw err;
   }
   session.lastUsedAt = Date.now();
-  if (session.status !== "running" && !session.projectedTailSynced) {
-    session.projectedTailSynced = true;
+  if (session.status !== "running") {
     const added = syncProjectedTail(session);
+    session.projectedTailSynced = true;
     if (added) await persistSessionHistory(sid, session);
   }
   /** @type {Record<string, unknown>} */

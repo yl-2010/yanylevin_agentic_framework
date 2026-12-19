@@ -43,8 +43,13 @@ const OPTION_TO_T3 = {
 /** SDK-only params. The T3 cursor provider rejects them ("Unknown option cyber"). */
 const SDK_ONLY_PARAMS = new Set(["cyber"]);
 
+/** T3 cuts each item at 500 chars unless the read asks for more. Max is 20000. */
+const T3_READ_CHARS = 20000;
+
 /** @type {import("./t3-runtime.js").T3Client|null} */
 let testClient = null;
+/** @type {((threadId: string) => { text: string, at: string }[])|null} */
+let sendEventsForTests = null;
 /** How long to wait before asking again whether delegated tasks are still running. */
 let delegatePollMs = 2000;
 /** @type {((threadId: string) => void)|null} */
@@ -78,6 +83,13 @@ export function setT3ClientForTests(client) {
   projectPromise = null;
   projectCwd = "";
   toolsRegisteredFor = "";
+}
+
+/**
+ * @param {((threadId: string) => { text: string, at: string }[])|null} fn
+ */
+export function setT3ChatSendEventsForTests(fn) {
+  sendEventsForTests = fn;
 }
 
 /**
@@ -589,6 +601,7 @@ export function finalTextAfterProjection(current, events) {
   if (!rows.length) return have;
   const last = rows[rows.length - 1];
   if (!have || have === last) return have || last;
+  if (have.length >= 80 && last.startsWith(have)) return last;
   const idx = rows.lastIndexOf(have);
   if (idx >= 0 && idx < rows.length - 1) return last;
   return have;
@@ -611,6 +624,52 @@ function settleTurnResult(waitResult, items, cancelled, threadId) {
 /**
  * Final text when the wait payload had none. A timed line beats an earlier
  * one that happens to sit last in a newest-first or partial window.
+ * @param {any[]} items
+ */
+/**
+ * Read a thread and fill in any item T3 cut at the default 500 chars.
+ * @param {T3Client} t3
+ * @param {Record<string, unknown>} args
+ */
+async function threadRead(t3, args) {
+  const read = await t3.call("t3_thread_read", {
+    maxCharsPerItem: T3_READ_CHARS,
+    ...args,
+  });
+  const threadId = String(args.threadId || "");
+  const items = Array.isArray(read?.items) ? read.items : [];
+  for (const item of items) {
+    if (!item || item.textTruncated !== true) continue;
+    const itemId = String(item.id || item.itemId || "");
+    if (!itemId || !threadId) continue;
+    let text = String(item.text || "");
+    let offset = item.nextTextOffset;
+    for (let n = 0; n < 20 && item.textTruncated === true && offset != null; n++) {
+      const more = await t3.call("t3_thread_read", {
+        threadId,
+        itemId,
+        textOffset: offset,
+        maxCharsPerItem: T3_READ_CHARS,
+        runLimit: 1,
+      });
+      const piece =
+        (more?.items || []).find(
+          (row) => String(row?.id || row?.itemId || "") === itemId
+        ) || more?.items?.[0];
+      if (!piece) break;
+      text += String(piece.text || "");
+      if (piece.textTruncated !== true) {
+        item.textTruncated = false;
+        break;
+      }
+      offset = piece.nextTextOffset;
+    }
+    item.text = text;
+  }
+  return read;
+}
+
+/**
  * @param {any[]} items
  */
 function latestAssistantText(items) {
@@ -643,6 +702,7 @@ function latestAssistantText(items) {
 export function loadT3ChatSendEvents(threadId, dbPath) {
   const id = String(threadId || "").trim();
   if (!id) return [];
+  if (!dbPath && sendEventsForTests) return sendEventsForTests(id);
   const file = dbPath || join(T3_AGENT_HOME, "userdata", "statev2.sqlite");
   /** @type {DatabaseSync|null} */
   let db = null;
@@ -725,7 +785,7 @@ async function interruptAndWait(threadId, t3) {
     reason: "worker queue",
   });
   for (let i = 0; i < 30; i++) {
-    const read = await t3.call("t3_thread_read", {
+    const read = await threadRead(t3, {
       threadId,
       view: "activity",
       limit: 5,
@@ -907,7 +967,7 @@ export function delegateContinuationPrompt(resultText, latestAssistant = "") {
 async function promptForDelegate(threadId, t3, read, prompted) {
   if (runIsLive(read) || pendingInput(read)) return "none";
   if (!unansweredDelegateCompletion(read?.items, prompted)) return "none";
-  const again = await t3.call("t3_thread_read", {
+  const again = await threadRead(t3, {
     threadId,
     view: "activity",
     limit: 200,
@@ -951,7 +1011,7 @@ async function archiveWhenIdle(threadId, t3, hooks = {}) {
   while (!hooks.stopped?.()) {
     let read;
     try {
-      read = await t3.call("t3_thread_read", {
+      read = await threadRead(t3, {
         threadId,
         view: "activity",
         limit: 200,
@@ -973,7 +1033,7 @@ async function archiveWhenIdle(threadId, t3, hooks = {}) {
       hooks.onWait?.(waited);
       if (turnFinished(waited)) {
         try {
-          const tail = await t3.call("t3_thread_read", {
+          const tail = await threadRead(t3, {
             threadId,
             view: "activity",
             limit: 200,
@@ -1024,10 +1084,10 @@ function createHandle(opts) {
      * }} [sendOpts]
      */
     async send(payload, sendOpts = {}) {
-      const read = await t3.call("t3_thread_read", {
+      const read = await threadRead(t3, {
         threadId,
         view: "activity",
-        limit: 20,
+        limit: 200,
         runLimit: 3,
       });
       if (threadIsMissing(read)) {
@@ -1076,7 +1136,11 @@ function createHandle(opts) {
         clientRequestId: randomUUID(),
       });
 
-      return createRun({ threadId, client: t3, role, ticket });
+      const priorIds = (read?.items || [])
+        .filter((item) => item?.type === "assistant_message")
+        .map((item) => String(item?.id || ""))
+        .filter(Boolean);
+      return createRun({ threadId, client: t3, role, ticket, priorIds });
     },
     /**
      * Attach to a thread that already has delegates. Does not send first,
@@ -1101,6 +1165,7 @@ function createHandle(opts) {
 function createRun(opts) {
   const { threadId, client: t3, role, ticket } = opts;
   const watchOnly = opts.watchOnly === true;
+  const priorIds = Array.isArray(opts.priorIds) ? opts.priorIds : [];
   /** @type {any[]} */
   const queue = [];
   let notify = () => {};
@@ -1110,7 +1175,7 @@ function createRun(opts) {
   let finalWait = null;
   /** @type {any[]} */
   let lastItems = [];
-  const seen = new Set();
+  const seen = new Set(priorIds);
 
   function wake() {
     const fn = notify;
@@ -1155,7 +1220,7 @@ function createRun(opts) {
   const prompted = new Set();
 
   async function readActivity() {
-    return t3.call("t3_thread_read", {
+    return threadRead(t3, {
       threadId,
       view: "activity",
       limit: 200,
@@ -1314,7 +1379,7 @@ export async function resumeT3LocalAgent({ agentId, model, cwd }) {
   const t3 = client();
   let read;
   try {
-    read = await t3.call("t3_thread_read", {
+    read = await threadRead(t3, {
       threadId: id,
       view: "messages",
       limit: 1,
@@ -1358,7 +1423,7 @@ export async function t3OneShotPrompt(prompt, opts) {
   /** @type {any} */
   let waited = null;
   for (let i = 0; i < 2000; i++) {
-    const read = await t3.call("t3_thread_read", {
+    const read = await threadRead(t3, {
       threadId,
       view: "activity",
       limit: 30,
@@ -1371,7 +1436,7 @@ export async function t3OneShotPrompt(prompt, opts) {
     }
     waited = await t3.call("t3_thread_wait", { threadId, timeoutMs: 20000 });
     if (!turnFinished(waited)) continue;
-    const tail = await t3.call("t3_thread_read", {
+    const tail = await threadRead(t3, {
       threadId,
       view: "activity",
       limit: 200,
@@ -1480,7 +1545,7 @@ export async function t3ThreadHasLiveRun(threadId) {
   const id = String(threadId || "").trim();
   if (!id) return false;
   try {
-    const read = await client().call("t3_thread_read", {
+    const read = await threadRead(client(), {
       threadId: id,
       view: "activity",
       limit: 5,

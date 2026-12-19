@@ -840,6 +840,7 @@ describe("t3 runtime", () => {
           return { ok: true };
         }
         if (name === "t3_thread_read") {
+          assert.equal(args.maxCharsPerItem, 20000);
           return {
             thread: { id: args.threadId, pendingRequestCount: 0 },
             recentRuns: [],
