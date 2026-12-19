@@ -114,6 +114,8 @@ describe("instagram-mention", () => {
     assert.match(dm, /fits on a phone screen without scrolling/);
     assert.match(dm, /Send another only when it says something new/);
     assert.match(dm, /tell the person, and that person is already in this chat/);
+    assert.match(dm, /slime a person out for something/);
+    assert.match(dm, /directly told to tell that person/);
     assert.match(dm, /one short line in that chat before the work/);
     assert.match(dm, /send_chat_message does not reach Instagram/);
 

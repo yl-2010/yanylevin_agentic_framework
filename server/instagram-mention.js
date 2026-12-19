@@ -107,6 +107,7 @@ export function formatInstagramOriginBlock(origin) {
     "This chat stays very short. One or two short sentences. A list is a few short lines. The whole message fits on a phone screen without scrolling. A long explanation, an essay, or a study guide goes on a page. This chat gets the link and one line.",
     "A short question is one message. Send another only when it says something new.",
     "When Yan says tell the person, and that person is already in this chat, say it in this same chat. If that person is not in this chat, reach them on another thread. If he names the place, use that place. This only picks the thread.",
+    "When someone says slime a person out for something, keep that in the chat it was said in, unless they name another place. Sliming out is a joke. If that person is in the thread, they see the slime-out in that same thread. If they are not in the thread, the slime-out is an inside joke for the people in the thread. Do not message that person in another chat to say they were slimed out. Text a person outside this chat only when you were directly told to tell that person. A funny line between the people in the chat stays in this chat. A mention, a complaint, or a joke about someone stays in this chat. A direct tell still follows the same-chat rule.",
     "On a long job, one short line in that chat before the work, then the answer. The answer itself stays that short.",
     "send_chat_message does not reach Instagram.",
   ].join("\n");

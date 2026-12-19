@@ -103,6 +103,8 @@ describe("tiktok-mention", () => {
     assert.match(dm, /A short question is one message/);
     assert.match(dm, /Send another only when it says something new/);
     assert.match(dm, /tell the person, and that person is already in this chat/);
+    assert.match(dm, /slime a person out for something/);
+    assert.match(dm, /directly told to tell that person/);
     assert.match(dm, /send_chat_message does not reach TikTok/);
 
     const group = formatTikTokOriginBlock(
