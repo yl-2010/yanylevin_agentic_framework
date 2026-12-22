@@ -37,10 +37,10 @@ const APPS = {
 };
 
 /**
- * Who ran a call. A scheduled job gets its own name here, so it is not counted
- * as a chat, and its use goes to `project` whatever folder it ran in, and to
- * the Mac's owner. `text` is part of the job's prompt, and `model` keeps out a
- * chat that only quotes it.
+ * Agents that no row names the job of, so their prompt does. Each is a filter
+ * under Agents like those in usage-jobs.js, and its use goes to `project`
+ * whatever folder it ran in, and to the Mac's owner. `text` is part of the
+ * agent's prompt, and `model` keeps out a chat that only quotes it.
  * @type {{ name: string, project: string, model: RegExp, text: string }[]}
  */
 const JOBS = [
@@ -50,7 +50,6 @@ const T3_NOTE = /^\[T3 Code: [^\]]*\]\s*/;
 /** Prompts are stored cut to 2000 characters, that line included, so compare a little less. */
 const SAME_CHARS = 1800;
 const promptKey = (text) => String(text || "").replace(T3_NOTE, "").trim().slice(0, SAME_CHARS);
-const LANES = ["Chat", "Subagents", ...JOBS.map((job) => job.name)];
 
 /** The agents' own project. One that works in a folder named for the day is still at work on it. */
 const HOME_PROJECT = basename(join(import.meta.dirname, ".."));
@@ -177,15 +176,15 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     }
   }
 
-  /** @returns {{ lane: number, project: string, person: string, job: string }} lane is a place in LANES */
-  function runBy(row) {
+  /** What a call counts under. A subagent's counts under the agent that started it. */
+  function countsUnder(row) {
     const project = DAY_FOLDER.test(row.project) && people.agentThread(row.session) ? HOME_PROJECT : row.project || "Other";
     const job = jobLabel(people.jobOf(row, promptTime(row)));
     const { person } = whose(row);
-    if (row.sub) return { lane: 1, project, person, job };
     const text = prompts.get(row.prompt)?.text || "";
-    const at = JOBS.findIndex((job) => job.model.test(row.model) && text.includes(job.text));
-    return at < 0 ? { lane: 0, project, person, job } : { lane: at + 2, project: JOBS[at].project, person: people.owner(), job: JOBS[at].name };
+    // A chat that quotes the prompt can have a subagent on that model.
+    const named = !row.sub && JOBS.find((job) => job.model.test(row.model) && text.includes(job.text));
+    return named ? { project: named.project, person: people.owner(), job: named.name } : { project, person, job };
   }
 
   async function readStatus() {
@@ -284,7 +283,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
       const at = Date.parse(row.at);
       if (!Number.isFinite(at)) continue;
       if (at < firstAt) firstAt = at;
-      const { lane, project, person, job } = runBy(row);
+      const { project, person, job } = countsUnder(row);
       if (!(firstUse.get(person) <= at)) firstUse.set(person, at);
       if (at < start || at > now + HOUR) continue;
       const who = [
@@ -292,10 +291,10 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
         place("model", claudeModelName(row.model)),
         place("project", project),
         place("app", appName(row.app)),
-        lane,
+        place("job", job),
       ];
-      const key = `${Math.floor(at / SLOT)}|${who.join("|")}|${person}|${job}`;
-      const slot = slots.get(key) || [at, ...who, 0, 0, 0, 0, 0, 0, 0, person, place("job", job)];
+      const key = `${Math.floor(at / SLOT)}|${who.join("|")}|${person}`;
+      const slot = slots.get(key) || [at, ...who, 0, 0, 0, 0, 0, 0, 0, person];
       const cost = claudeCost(row.model, use(row));
       slot[0] = Math.max(slot[0], at);
       slot[6] += row.in;
@@ -327,7 +326,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
       machines: status.machines || {},
       loadedFrom: new Date(start).toISOString(),
       firstAt: Number.isFinite(firstAt) ? new Date(firstAt).toISOString() : "",
-      names: { ...names, lane: LANES, person: everyone },
+      names: { ...names, person: everyone },
       jobNotes: JOB_NOTES,
       titles: labels,
       events: [...slots.values()].map((slot) => ((slot[10] = Math.round(slot[10] * 1e6) / 1e6), slot)).sort((a, b) => a[0] - b[0]),
@@ -350,10 +349,10 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
         groups.set(row.prompt, group);
       }
       const model = claudeModelName(row.model);
-      const { lane, project, person, job } = runBy(row);
-      const key = [model, row.effort, project, row.app, lane, person, job].join("|");
+      const { project, person, job } = countsUnder(row);
+      const key = [model, row.effort, project, row.app, person, job].join("|");
       const part = group.parts.get(key) || {
-        model, effort: row.effort || "", project, app: appName(row.app), sub: !!row.sub, lane: LANES[lane], person, job,
+        model, effort: row.effort || "", project, app: appName(row.app), person, job,
         calls: 0, cost: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       };
       part.calls += 1;
