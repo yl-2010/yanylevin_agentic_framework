@@ -10,20 +10,16 @@ import cors from "cors";
 import { authConfigured, requireAuth, getAuthConfig } from "./auth.js";
 import { cloudBackupPreferred } from "./cloud-storage-io.js";
 import { createBrainCreditsHandler, createBrainSnapshotHandler } from "./brain-site.js";
-import { probeLmStudio, getLmStudioConfig } from "./lmstudio.js";
-import { t3ClaudeText } from "./t3-runtime.js";
-import { HAIKU_MEDIUM_SPEC } from "./claude-models.js";
+import { probeLmStudio } from "./lmstudio.js";
+import { createSiteChatHandler } from "./site-chat.js";
 import {
-  buildYanSystemPrompt,
   invalidateYanMarkdownCache,
   getKnowledgeStats,
 } from "./yan-kb.js";
-import { appendChatTurn, isChatLogViewer, readChatLog } from "./chat-log.js";
+import { isChatLogViewer, readChatLog } from "./chat-log.js";
 import { appendLogin, readLoginLog } from "./login-log.js";
 import { recordAccountDeletionRequest } from "./account-delete.js";
-import { extractClientSignals } from "./client-signals.js";
 import { mintVisitorToken } from "./mint.js";
-import { finalizeChatTheme } from "./chat-theme.js";
 import {
   isHomeUser,
   readHomeTree,
@@ -63,9 +59,9 @@ import { startContextSynthesisScheduler } from "./context-synthesis-agent.js";
 import { startChatTitleRefreshScheduler } from "./chat-title-refresh-agent.js";
 import { startLifeStateCleanupScheduler } from "./life-state-cleanup-agent.js";
 import { startCanvasSyncScheduler, seedLiveCanvasTodoDone, syncCanvasTodoDone, YAN_EMAIL } from "./canvas-sync.js";
-import { canonicalizeEmail, isFullAccessEmail, isJypeAccessEmail, VISITOR_EMAIL } from "./identity.js";
+import { canonicalizeEmail, isFullAccessEmail, isJypeAccessEmail } from "./identity.js";
 import { mountClaudeUsage } from "./claude-usage.js";
-import { ingestTokenOk, personFromEmail } from "./usage-log.js";
+import { ingestTokenOk } from "./usage-log.js";
 import {
   revealOpenHomeObject,
   syncOnedriveObjectVisibility,
@@ -271,97 +267,10 @@ app.get("/api/visitor-token", async (req, res) => {
 });
 
 /**
- * Free-form chat against GPT-OSS for the site chatbot.
- * Requires Bearer JWT. Slim system prompt + per-turn yan.md section retrieval.
+ * The public site chatbot: gpt-oss on this Mac, no agent and no tools.
+ * Requires Bearer JWT.
  */
-app.post("/api/chat", requireAuth, async (req, res) => {
-  try {
-    const messages = req.body?.messages;
-    if (!Array.isArray(messages) || messages.length === 0) {
-      res.status(400).json({ ok: false, error: "messages required" });
-      return;
-    }
-    const safe = messages
-      .filter(
-        (m) =>
-          m &&
-          typeof m.role === "string" &&
-          typeof m.content === "string" &&
-          ["system", "user", "assistant"].includes(m.role)
-      )
-      .slice(-40)
-      .map((m) => ({ role: m.role, content: m.content.slice(0, 16000) }));
-
-    if (!safe.length) {
-      res.status(400).json({ ok: false, error: "no valid messages" });
-      return;
-    }
-
-    // Always ground answers in yan.md — strip client system messages so visitors
-    // cannot override the knowledge base / persona.
-    const conversation = safe.filter((m) => m.role !== "system");
-    if (!conversation.length) {
-      res.status(400).json({ ok: false, error: "no user messages" });
-      return;
-    }
-
-    const baseUi =
-      req.body?.uiContext && typeof req.body.uiContext === "object"
-        ? req.body.uiContext
-        : {};
-
-    const lastUser = [...conversation]
-      .reverse()
-      .find((m) => m.role === "user");
-    const query = typeof lastUser?.content === "string" ? lastUser.content : "";
-
-    const grounded = [
-      {
-        role: "system",
-        content: buildYanSystemPrompt(baseUi, { query }),
-      },
-      ...conversation,
-    ];
-
-    const prompt = grounded
-      .map((m) => `${m.role}: ${m.content}`)
-      .join("\n\n");
-    const content = await t3ClaudeText(prompt, { model: HAIKU_MEDIUM_SPEC, person: personFromEmail(req.user?.email || VISITOR_EMAIL), job: "site-chat" });
-    const result = {
-      content,
-      model: HAIKU_MEDIUM_SPEC.id,
-      usage: null,
-    };
-
-    // Theme updates only when the model emits [[set_theme:…]] (or compatible JSON).
-    const applied = finalizeChatTheme(result.content);
-
-    // Audit trail: every user prompt + model reply → data/chat-log.md
-    const signals = extractClientSignals(req);
-    appendChatTurn({
-      messages: conversation,
-      assistantContent: applied.content,
-      model: result.model,
-      ...signals,
-    }).catch((err) => console.error("[chat-log]", err));
-
-    /** @type {Record<string, unknown>} */
-    const payload = {
-      ok: true,
-      content: applied.content,
-      model: result.model,
-      usage: result.usage,
-      lmStudio: getLmStudioConfig(),
-    };
-    if (applied.themeUpdate) {
-      payload.themeUpdate = applied.themeUpdate;
-    }
-    res.json(payload);
-  } catch (err) {
-    console.error("[/api/chat]", err);
-    res.status(502).json({ ok: false, error: err.message || "chat failed" });
-  }
-});
+app.post("/api/chat", requireAuth, createSiteChatHandler());
 
 /**
  * Chat audit log for the gated /dashboard (operator only).

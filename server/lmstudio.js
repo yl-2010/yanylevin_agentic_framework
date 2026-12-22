@@ -35,12 +35,14 @@ export function lmStudioModelLoaded(ids, model) {
  * @param {Array<{role: string, content: string}>} opts.messages
  * @param {number} [opts.temperature]
  * @param {number} [opts.maxTokens]
+ * @param {AbortSignal} [opts.signal]
  * @returns {Promise<{ content: string, model: string, usage: object|null, raw: object }>}
  */
 export async function chatCompletions({
   messages,
   temperature = 0.4,
   maxTokens = 2048,
+  signal,
 } = {}) {
   const { baseUrl, model } = getLmStudioConfig();
   const body = {
@@ -54,6 +56,7 @@ export async function chatCompletions({
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+    signal,
   });
 
   const text = await res.text();

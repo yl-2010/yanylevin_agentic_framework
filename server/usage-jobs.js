@@ -14,7 +14,6 @@ const JOB_KINDS = [
   { kind: "instagram-agent" },
   { kind: "future-agent" },
   { kind: "fitness-agent" },
-  { kind: "site-chat" },
   { kind: "chat-title" },
   { kind: "chat-title-refresh" },
   { kind: "brain-extract" },
