@@ -29,7 +29,8 @@ const PROMPTS_MAX = 200;
 const APPS = {
   "t3-code": "T3 Code",
   cli: "Terminal",
-  "sdk-cli": "Claude Code scripts",
+  // claude -p, which T3 Code's agents run from a shell.
+  "sdk-cli": "T3 Code",
   "sdk-ts": "Agent SDK",
   "sdk-py": "Agent SDK",
   "claude-vscode": "VS Code",
@@ -358,9 +359,10 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
       }
       const model = claudeModelName(row.model);
       const { project, person, job } = countsUnder(row);
-      const key = [model, row.effort, project, row.app, person, job].join("|");
+      const app = appName(row.app);
+      const key = [model, row.effort, project, app, person, job].join("|");
       const part = group.parts.get(key) || {
-        model, effort: row.effort || "", project, app: appName(row.app), person, job,
+        model, effort: row.effort || "", project, app, person, job,
         calls: 0, cost: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       };
       part.calls += 1;
