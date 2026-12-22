@@ -301,6 +301,24 @@ test("one chat's turns can be different jobs", async () => {
   assert.deepEqual(byJob(await usage.index({ now: NOW })), { "personal chat": 1, "future agent": 2 });
 });
 
+test("a turn from before jobs were noted has the job its chat says next, and keeps its own person", async () => {
+  const usage = createClaudeUsage(dir);
+  await usage.ingest({
+    machine: "studio",
+    rows: [
+      thread("s1"), turn("t-s1", 4, "Ana"), { ...turn("t-s1", 2, "Ben"), job: "personal-chat" }, { ...turn("t-s1", 0.5, "Ben"), job: "future-agent" },
+      thread("child", { at: ago(3.5), parent: "t-s1", root: "t-s1" }),
+      call("m1", { app: "t3-code", out: 1, prompt: "p1", at: ago(3) }), call("m2", { app: "t3-code", out: 2, prompt: "p2", at: ago(1) }),
+      call("m3", { app: "t3-code", out: 4, session: "child", prompt: "c", at: ago(3) }),
+      thread("s2"), turn("t-s2", 4, "Ana"), call("m4", { app: "t3-code", out: 8, session: "s2", prompt: "x" }),
+    ],
+  });
+  const index = await usage.index({ now: NOW });
+  assert.deepEqual(byJob(index), { "personal chat": 7, other: 8 });
+  assert.deepEqual(byPerson(index), { Ana: 13, Ben: 2 });
+});
+
+
 test("an older run gets its job from the agents' log, by its whole prompt, and nothing stored changes", async () => {
   const log = join(dir, "turn-log");
   await mkdir(log);

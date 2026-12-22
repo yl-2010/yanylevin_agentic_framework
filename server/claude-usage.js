@@ -167,7 +167,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
   function nameOldRuns() {
     for (const row of prompts.values()) {
       const thread = T3_NOTE.test(row.text) && people.agentThread(row.session);
-      if (!thread) continue;
+      if (!thread || people.jobOf(row, Date.parse(row.at))) continue;
       const key = promptKey(row.text);
       people.addJob(thread, row.at, jobByPrompt.get(key) || kindFromFirstLine(key));
     }

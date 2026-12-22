@@ -44,7 +44,13 @@ const FIRST_LINES = [
   ["chat-title", "Reply with only a short chat list title for this first user message."],
 ];
 
-export const kindFromFirstLine = (text) => FIRST_LINES.find(([, line]) => text.startsWith(`${line}\n`))?.[0] || "";
+/** A run with custom tools has its ticket above that line, and every ticket is different. */
+const TICKET = /^Custom tool ticket \S+\n/;
+
+export function kindFromFirstLine(text) {
+  const start = text.replace(TICKET, "");
+  return FIRST_LINES.find(([, line]) => start.startsWith(`${line}\n`))?.[0] || "";
+}
 export const jobLabel = (kind) => labels.get(kind) || String(kind || "").replace(/-/g, " ") || OTHER_JOB;
 /** Every label the page lists, used or not. */
 export const JOB_LABELS = [...new Set([...labels.values(), CODING, OTHER_JOB])];

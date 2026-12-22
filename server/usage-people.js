@@ -168,7 +168,10 @@ export function createPeople() {
     const above = ofThread(what, row.parent, started, seen) || ofThread(what, row.root, started, seen);
     if (above) return above;
     const sent = latest(senders, row.id, time);
-    return sent ? ofThread(what, sent.thread, sent.when, seen) : "";
+    const from = sent ? ofThread(what, sent.thread, sent.when, seen) : "";
+    // A chat stays on one channel, so a turn from before jobs were noted was the job its next turn says.
+    // Not so for the person, because one chat can serve several.
+    return from || (what === JOB && what.notes.get(id)?.[0]?.job) || "";
   }
 
   function ofSession(what, id, time, seen = new Set()) {
