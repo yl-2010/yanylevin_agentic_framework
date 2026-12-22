@@ -57,7 +57,7 @@ Skip these, even when they sound useful:
 - A task for someone else.
 - Homework, Canvas, and due dates that already live on the home dashboard. Canvas sync already makes those todos.
 - College spam, and the weekly school college-visit list, unless he signed up.
-- A survey, poll, or form a student sent to his school email. Stats projects, classmate blasts, and Student News. A form a teacher or the school assigned him is not this. Canvas already files those.
+- A survey, poll, or form a student sent to his school email. Stats projects, classmate blasts, and the student newsletter. A form a teacher or the school assigned him is not this. Canvas already files those.
 
 Do not invent a follow-up. Someone writing to him is not "reply" unless they asked him a question or told him to reply. "This might matter" is not a todo.
 

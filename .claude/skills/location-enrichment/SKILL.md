@@ -71,7 +71,7 @@ Look as far as you need. Yan only. Do not dump full threads into the markdown.
 
 Do this **after** (or in parallel with) places. One needle per command, against Mail's Envelope Index. Never iterate the inbox in AppleScript. `whose date received` on Exchange stalls.
 
-**Where the receipts actually are:** Tesla Robotaxi and Uber Family receipts land in **Exchange** `Inbox` (`you@example.com`), sender `tesla.com` / `uber.com`. They are usually **not** in Gmail. The command below already searches Exchange, Gmail, and iCloud.
+**Where the receipts actually are:** The command below already searches Exchange, Gmail, and iCloud.
 
 Tesla subjects look like `Robotaxi Ride Receipt on January 15, 2026`. Uber subjects look like `Your Saturday afternoon trip with Uber` (sometimes prefixed `[Family]`).
 

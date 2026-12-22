@@ -1,6 +1,6 @@
 import Foundation
 
-struct ChatDraftFile: Decodable, Equatable, Identifiable {
+struct ChatDraftFile: Codable, Equatable, Identifiable {
     let id: String
     let name: String
     let mimeType: String
@@ -21,7 +21,7 @@ struct ChatDraftFile: Decodable, Equatable, Identifiable {
 
 /// Unsent composer state synced to the Mac. New-chat drafts use a UUID id;
 /// drafts for an existing chat use `s-<sessionId>`.
-struct ChatDraft: Decodable, Equatable, Identifiable {
+struct ChatDraft: Codable, Equatable, Identifiable {
     let id: String
     var sessionId: String?
     var text: String

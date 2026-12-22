@@ -3,6 +3,9 @@
  * for home/fitness (data, SSE, agent) so Vercel Fluid is not held open.
  */
 (() => {
+  // theme-orb.js loads this again on pages that have it. Its state is per page.
+  if (window.YanMacApi) return;
+
   const DEFAULT_API_BASE = "https://api.yanylevin.com";
   const TOKEN_URL = "/api/mac-user-token";
 
@@ -12,29 +15,146 @@
   let tokenCache = null;
   /** @type {Promise<string>|null} */
   let tokenInflight = null;
-  /** Account of this page's first token, and whether a later one was another's. */
+  /*
+   * One page is for one account: the first one its session or a token names.
+   * Someone can sign in to another account in another tab. Tokens are then for
+   * that person, so none is used here, the page closes, and it loads again as
+   * them.
+   */
   let account = "";
   let accountChanged = false;
+  let hadToken = false;
+  /** The account that signed in last in this browser. A new one tells the other open tabs to check. */
+  const MARK_KEY = "yl-mac-account";
+  /** A mark that was checked and could not be replaced. */
+  let staleMark = "";
+  const RELOADS_KEY = "yl-account-reloads";
+  /** @type {Set<(email: string) => void>} */
+  const leaveHandlers = new Set();
+  /** @type {Set<() => void>} */
+  const openStreams = new Set();
+  /** @type {unknown} */
+  let sessionSeen = null;
 
   /** @param {string} token */
-  function noteAccount(token) {
+  function tokenEmail(token) {
     try {
       const part = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
-      const email = String(JSON.parse(atob(part)).email || "").trim().toLowerCase();
-      if (account && email !== account) accountChanged = true;
-      account ||= email;
+      return JSON.parse(atob(part)).email;
     } catch {
-      /* not a readable token */
+      return "";
     }
   }
 
+  function readMark() {
+    try {
+      return localStorage.getItem(MARK_KEY) || "";
+    } catch {
+      return "";
+    }
+  }
+
+  /** @param {unknown} raw */
+  function noteAccount(raw) {
+    const email = String(raw || "").trim().toLowerCase();
+    if (!email || accountChanged) return;
+    account ||= email;
+    if (email !== account) {
+      leaveAccount();
+      return;
+    }
+    try {
+      if (readMark() !== account) localStorage.setItem(MARK_KEY, account);
+    } catch {
+      /* private mode, or full */
+    }
+    const mark = readMark();
+    staleMark = mark === account ? "" : mark;
+  }
+
+  /** The page's one session answer counts too. It can be older or newer than the first token. */
+  function watchSession() {
+    const session = /** @type {any} */ (window).__ylSession;
+    if (!session || session === sessionSeen) return;
+    sessionSeen = session;
+    Promise.resolve(session)
+      .then(({ ok, data }) => {
+        if (ok && data?.authenticated) noteAccount(data.email);
+      })
+      .catch(() => {});
+  }
+
+  function leaveAccount() {
+    if (accountChanged) return;
+    accountChanged = true;
+    tokenCache = null;
+    document.documentElement.style.setProperty("display", "none", "important");
+    for (const close of [...openStreams]) close();
+    for (const fn of leaveHandlers) {
+      try {
+        fn(account);
+      } catch (err) {
+        console.error("[mac-api] account change", err);
+      }
+    }
+    try {
+      // The session and the token come from one cookie, so a reload settles it.
+      // If something else is wrong, stay closed instead of reloading for good.
+      const now = Date.now();
+      const times = JSON.parse(sessionStorage.getItem(RELOADS_KEY) || "[]").filter(
+        (/** @type {number} */ at) => now - at < 60_000
+      );
+      if (times.length >= 3) return;
+      sessionStorage.setItem(RELOADS_KEY, JSON.stringify([...times, now]));
+    } catch {
+      /* private mode */
+    }
+    window.location.reload();
+  }
+
+  function accountError() {
+    const err = new Error("another account signed in");
+    /** @type {any} */ (err).status = 401;
+    return err;
+  }
+
+  const otherSignedIn = () => {
+    const mark = readMark();
+    return Boolean(account && mark && mark !== account && mark !== staleMark);
+  };
+
+  /** Asks for a token only when another account signed in here since. */
+  function checkAccount() {
+    if (accountChanged || !otherSignedIn()) return;
+    // A token on its way can be from before that sign-in.
+    Promise.resolve(tokenInflight)
+      .catch(() => {})
+      .then(getMacToken)
+      .catch(() => {});
+  }
+
+  window.addEventListener("storage", (event) => {
+    if (event.key === MARK_KEY) checkAccount();
+  });
+  // Back to a page the browser kept, or to a tab it had put to sleep.
+  window.addEventListener("pageshow", checkAccount);
+  document.addEventListener("visibilitychange", checkAccount);
+
   /**
-   * False once a token was for anyone else. Someone can sign in to another
-   * account in another tab, and answers here are then about that account.
+   * False once another account signed in, and for anyone but this page's account.
    * @param {string} email
    */
   function onlyAccount(email) {
     return !accountChanged && (!account || account === email);
+  }
+
+  /**
+   * Called once, right before the page reloads because another account signed
+   * in. Keep what was typed here. The argument is the account that typed it.
+   * @param {(email: string) => void} fn
+   */
+  function onAccountLeave(fn) {
+    leaveHandlers.add(fn);
   }
 
   function isLocalHost() {
@@ -72,6 +192,9 @@
   }
 
   async function getMacToken() {
+    if (accountChanged) throw accountError();
+    watchSession();
+    if (otherSignedIn()) tokenCache = null;
     const now = Date.now();
     if (tokenCache?.token && tokenCache.expiresAt > now + 30_000) {
       return tokenCache.token;
@@ -88,11 +211,16 @@
       if (!res.ok || !data.token) {
         const err = new Error(data.error || `mac-user-token ${res.status}`);
         /** @type {any} */ (err).status = res.status;
+        // Someone who may not use this site signed in, or someone else did and left.
+        const other = res.status === 403 || (res.status === 401 && otherSignedIn());
+        if (other && hadToken) leaveAccount();
         throw err;
       }
+      noteAccount(tokenEmail(data.token));
+      if (accountChanged) throw accountError();
+      hadToken = true;
       const ttlMs = (Number(data.expiresIn) || 600) * 1000;
       tokenCache = { token: data.token, expiresAt: now + ttlMs };
-      noteAccount(data.token);
       return tokenCache.token;
     })().finally(() => {
       tokenInflight = null;
@@ -212,6 +340,7 @@
     /** Set when this side aborted on purpose to reconnect. */
     let kicked = false;
     let retryTimer = 0;
+    if (accountChanged) return { close: () => {}, healthy: () => false };
 
     const reconnectNow = () => {
       if (closed) return;
@@ -244,6 +373,7 @@
 
     const close = () => {
       closed = true;
+      openStreams.delete(close);
       window.clearInterval(watchdog);
       window.clearTimeout(retryTimer);
       document.removeEventListener("visibilitychange", onVisible);
@@ -254,6 +384,8 @@
         /* ignore */
       }
     };
+
+    openStreams.add(close);
 
     const connect = async () => {
       if (closed) return;
@@ -344,12 +476,15 @@
     return { close, healthy };
   }
 
+  watchSession();
+
   window.YanMacApi = {
     loadConfig,
     getMacToken,
     peekMacToken,
     clearMacToken,
     onlyAccount,
+    onAccountLeave,
     macFetch,
     macKeepalivePost,
     subscribeEvents,

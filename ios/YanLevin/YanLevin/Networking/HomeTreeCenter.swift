@@ -15,7 +15,8 @@ actor PrivateDiskCache {
         var body: Data
     }
 
-    private let directory: URL
+    /// Saved chats keep their folders in here too (`ChatCopies`).
+    let directory: URL
     /// Bumped by `invalidate`, so a save that was already on its way cannot
     /// bring back data from the account that just signed out.
     private nonisolated let generation = OSAllocatedUnfairLock(initialState: 0)
@@ -250,6 +251,9 @@ final class HomeTreeCenter {
         let finish = Task { @MainActor () throws -> Snapshot in
             let (snapshot, nextTag, body) = try await task.value
             guard started == self.generation else { return snapshot }
+            // "Nothing new" is about the copy it was asked for with. A live request
+            // may have brought a newer one since.
+            if body == nil, let now = self.snapshots[key], now.fingerprint != snapshot.fingerprint { return now }
             self.snapshots[key] = snapshot
             self.etags[key] = nextTag
             // An error payload is shown, but it must not replace the saved copy.
@@ -273,6 +277,7 @@ final class HomeTreeCenter {
         restores = [:]
         saves.values.forEach { $0.cancel() }
         saves = [:]
+        ChatCopies.shared.clear()
         PrivateDiskCache.shared.clear()
     }
 

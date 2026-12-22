@@ -93,9 +93,9 @@ describe("calendar signal", () => {
     assert.equal(isStudentSurveySchoolMail(spam), true);
     assert.equal(rowEligible("school-mail", spam), false);
     const studentNews = {
-      from: "Student News <news@school.example>",
+      from: "the student newsletter <news@school.example>",
       fromAddress: "news@school.example",
-      subject: "Student News poll: LPC snacks",
+      subject: "the student newsletter poll: LPC snacks",
       body: "Fill out the poll by Friday.",
     };
     assert.equal(isStudentSurveySchoolMail(studentNews), true);

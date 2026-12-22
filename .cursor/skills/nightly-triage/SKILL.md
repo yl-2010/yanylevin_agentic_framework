@@ -138,7 +138,7 @@ Sends Yan asked for, home todo/project writes, repo work. Each with its
 evidence quote. Do not put calendar plans or big dates here; they have their
 own sections. "None" if none. A calendar plan is still fine when Yan is
 showing up. A survey, poll, or form a student sent to his school email is not
-a todo. Do not suggest one. Stats projects, classmate blasts, and Student News
+a todo. Do not suggest one. Stats projects, classmate blasts, and the student newsletter
 count. A form a teacher or the school assigned him does not.
 
 ## Calendar plans

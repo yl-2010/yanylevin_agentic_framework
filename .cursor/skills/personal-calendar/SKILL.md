@@ -104,7 +104,7 @@ Leave these off unless Yan explicitly asked for that item on the calendar:
 - The weekly school college-visit list. School sends one about once a week. Do not add each visit. Only a visit Yan said he signed up for, or a form receipt for that visit. The announcement is not a signup.
 - Home todos, homework, Canvas assignments, and other dashboard items. Those stay on the home dashboard.
 
-An optional school outing stays off unless there is a signup confirmation, a form receipt or Yan said he signed up. A Student News or Weekly News announcement is not enough.
+An optional school outing stays off unless there is a signup confirmation, a form receipt or Yan said he signed up. A school newsletter announcement is not enough.
 
 Before creating, list overlapping events that day. The CLI also refuses the create when a similar title is already at that start, or when `calendar/deleted-events.jsonl` (and older `deleted.md` calendar rows) describe the same title, start, end, location, and link. Similar means the same event: lowercase, strip year tokens (`2026`, `2026-27`), treat advisor/advisory as one word, singular/plural on the last word. If the JSON says `skipped: deleted-identical` or `skipped: already-on-calendar`, stop. Do not retry with `--force` unless Yan explicitly asked for that exact event back. A different time, place, or link is a new event: update the live one if it is still there, or create it if the old one was only a tombstone. Nightly actions uses this same rule, and leaves an event the realtime agent already filed. College spam, the weekly school college-visit list, and dashboard todos stay off, per What stays off above. An optional school outing stays off unless there is a signup confirmation.
 

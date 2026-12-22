@@ -67,7 +67,7 @@ export function isLoginUrl(url) {
 }
 
 /**
- * Chrome tools are for Yan and JYPE, including JYPE @agent. Other guests no.
+ * Who gets the Chrome tools. Guests outside these checks do not.
  * @param {object|null|undefined} session
  */
 export function sessionMayUseBrowser(session) {
@@ -85,7 +85,7 @@ export function sessionMayUseBrowser(session) {
 }
 
 /**
- * Only Yan's own turn (not a JYPE @agent on his session) may open banking.
+ * Only Yan's own turn (not a guest @agent on his session) may open banking.
  * @param {object|null|undefined} session
  */
 export function browserActorIsYan(session) {
@@ -477,7 +477,8 @@ export function browserCustomTools(session) {
   return {
     browser_navigate: {
       description:
-        "Open a URL in the Studio's dedicated Google Chrome. Use only when curl/fetch/search cannot do it (login, JS, clicking). Not for static articles. JYPE: no banking/Fidelity/Apple ID. Chrome quits when the turn ends; cookies stay on disk. Read .cursor/skills/personal-browser/SKILL.md.",
+        "Open a URL in the Studio's dedicated Google Chrome. Use only when curl/fetch/search cannot do it (login, JS, clicking). Not for static articles." +
+          " Chrome quits when the turn ends; cookies stay on disk. Read .cursor/skills/personal-browser/SKILL.md.",
       inputSchema: {
         type: "object",
         properties: {

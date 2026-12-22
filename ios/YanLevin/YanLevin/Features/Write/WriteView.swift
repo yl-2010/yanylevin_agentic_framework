@@ -446,9 +446,9 @@ final class WriteShellModel: ObservableObject {
                 case .write(let data):
                     if WriteLiveEvents.ingest(data) { return }
                     if data.contains("\"type\":\"tree\"") { Task { await self?.refreshTreeIfChanged() } }
-                case .resync:
+                case .ready, .resync:
                     Task { await self?.catchUpOpenPage() }
-                case .change:
+                case .change, .chat, .chats:
                     break
                 }
             }

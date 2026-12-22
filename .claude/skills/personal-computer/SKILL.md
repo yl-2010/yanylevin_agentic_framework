@@ -25,7 +25,7 @@ Do not wipe macOS system files (`/System` and other OS-owned paths). Do not down
 
 ## Websites
 
-Yan's own turns and JYPE, including JYPE @agent, start in Ardia. Open your own tabs in the `For agents` profile. Read `.claude/skills/personal-browser/SKILL.md`. A password Ardia already autofills, or one it has saved, is fine to use for that login. Dedicated Chrome and headless Chrome stay available when that skill names a reason and the reply names it. Do not `killall` any browser.
+Yan's own turns start in Ardia. Open your own tabs in the `For agents` profile. Read `.claude/skills/personal-browser/SKILL.md`. A password Ardia already autofills, or one it has saved, is fine to use for that login. Dedicated Chrome and headless Chrome stay available when that skill names a reason and the reply names it. Do not `killall` any browser.
 
 ## Reply
 

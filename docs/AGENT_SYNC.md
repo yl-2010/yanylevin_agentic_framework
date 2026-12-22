@@ -174,6 +174,8 @@ As before, plus `paths`: every file name in the burst. `path` is still the newes
 
 **On sign-out or account change.** Delete saved messages, revisions and cursors.
 
+A web page is for one account, the first one its session or a token names. `js/mac-api.js` checks every new token. When one names someone else, it uses no token for them, closes the streams, hides the page, and reloads it as them. The account that signed in last is also in `localStorage`, so the other open tabs check at once instead of when their token ends. Text that was typed and not saved waits in `localStorage` under the account that typed it (`onAccountLeave` in `home/chatbot.js`), and becomes drafts the next time that account opens a page with the chat.
+
 A client that shares one stream among several screens must move all of them at once, because a sync stream does not carry the old chat events.
 
 ## Errors

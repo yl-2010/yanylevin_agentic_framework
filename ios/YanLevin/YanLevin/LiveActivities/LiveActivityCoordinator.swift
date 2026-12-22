@@ -10,11 +10,15 @@ final class LiveActivityCoordinator {
     private var classEndTask: Task<Void, Never>?
     private var agentSyncGeneration = 0
     private var lastSyncAt = Date.distantPast
-    private var watchTask: Task<Void, Never>?
-    private var lastTreeRefreshAt = Date()
+    /// Status and label of each chat, from its last event.
+    private var chatStates: [String: String] = [:]
+    private lazy var background = BackgroundFeed(
+        syncAgents: { [weak self] in await self?.syncAgents() },
+        syncClass: { [weak self] in await self?.syncClass() },
+        showsRuns: { !Activity<AgentActivityAttributes>.activities.isEmpty }
+    )
     /// Events arrive in bursts, and each sync asks the server what is running.
     private static let syncGap: TimeInterval = 2
-    private static let backgroundTreeGap: TimeInterval = 5 * 60
 
     private init() {}
 
@@ -29,62 +33,48 @@ final class LiveActivityCoordinator {
         }
     }
 
-    /// The screens stop polling in the background, so this keeps what is on the
-    /// Lock Screen current. It runs only while an agent activity is showing. The
-    /// location heartbeat covers the rest. iOS suspends the app anyway unless
-    /// location keeps it running.
-    func enteredBackground() {
-        lastTreeRefreshAt = Date()
-        watchAgentsInBackground()
-    }
-
-    func enteredForeground() {
-        watchTask?.cancel()
-        watchTask = nil
+    /// A sync stream sends an event for every message. Only a start, a finish, or a
+    /// new label changes what the Lock Screen shows.
+    func chatMoved(_ event: ChatSyncReply) {
+        guard let sid = event.sessionId else { return }
+        let next = "\(event.status ?? "")|\(event.workingLabel ?? "")"
+        guard chatStates.updateValue(next, forKey: sid) != next else { return }
         scheduleSync()
     }
 
-    private func watchAgentsInBackground() {
-        guard watchTask == nil else { return }
-        let started = Date()
-        watchTask = Task { @MainActor in
-            while !Task.isCancelled, !Activity<AgentActivityAttributes>.activities.isEmpty {
-                let long = Date().timeIntervalSince(started) > 600
-                try? await Task.sleep(for: .seconds(long ? 15 : 5))
-                guard !Task.isCancelled else { return }
-                await syncAgents()
-            }
-            if !Task.isCancelled { watchTask = nil }
-        }
+    func enteredBackground() {
+        startBackgroundFeed()
+        Task { await ChatCopies.shared.flush() }
     }
 
-    /// Class assignments and widgets follow the slim tree while the app is away.
-    private func refreshTreeInBackground() async {
-        guard Date().timeIntervalSince(lastTreeRefreshAt) >= Self.backgroundTreeGap,
-              let token = AppGroupStore.token
-        else { return }
-        lastTreeRefreshAt = Date()
-        guard let (data, http) = try? await APIClient.shared.requestRaw(
-            "api/home/data",
-            bearer: token,
-            query: [URLQueryItem(name: "widget", value: "1")],
-            timeout: 20
-        ), (200..<300).contains(http.statusCode), AppGroupStore.token == token else { return }
-        await Task.detached(priority: .utility) { AppGroupStore.cacheEducationData(data) }.value
+    func enteredForeground() {
+        background.stop()
+        scheduleSync()
+    }
+
+    /// Only a phone stays awake in the background, through its location updates.
+    private func startBackgroundFeed() {
+        guard AdaptiveLayout.isPhone, AppGroupStore.hasFullAccess,
+              let token = AppGroupStore.token, !token.isEmpty
+        else {
+            background.stop()
+            return
+        }
+        background.start(token: token)
     }
 
     func sync() async {
         lastSyncAt = Date()
-        let away = UIApplication.shared.applicationState == .background
-        defer { if away { watchAgentsInBackground() } }
-        if away, AppGroupStore.hasFullAccess { await refreshTreeInBackground() }
         guard AppGroupStore.hasFullAccess else {
+            background.stop()
             await endClass()
             await endAgents()
             return
         }
         await syncClass()
-        await syncAgents()
+        // Location can wake the app without a screen. The feed then does the rest.
+        if UIApplication.shared.applicationState == .background { startBackgroundFeed() }
+        if !background.isRunning { await syncAgents() }
     }
 
     private func syncClass() async {
@@ -95,6 +85,7 @@ final class LiveActivityCoordinator {
         let tree = await Task.detached(priority: .utility) {
             AppGroupStore.loadCachedEducationTree()
         }.value
+        guard AppGroupStore.hasFullAccess else { return }
         let sections = EducationScheduleHelper.classSections(
             schedule: tree?.schedule,
             classes: tree?.classes ?? [],
@@ -245,7 +236,8 @@ final class LiveActivityCoordinator {
                 "api/home/agent/running",
                 bearer: token
             )
-            guard gen == agentSyncGeneration else { return }
+            // A sign-out meanwhile already took them down.
+            guard gen == agentSyncGeneration, AppGroupStore.token == token else { return }
             let agents = res.agents ?? []
             if agents.isEmpty {
                 await endAgents()

@@ -17,9 +17,13 @@ import UIKit
 /// O5: `AgentThreadController(base: "api/home", workspace: "write", origin: "write", sessionId: nil)`.
 /// `sessionId` focuses an existing thread. Call `resumePersistedChat` once a
 /// token is available, and `setAccountEmail` before the local copy can be written.
-/// `runLiveUpdates` follows `GET <base>/events` and reloads this thread only.
+/// `runLiveUpdates` follows `GET <base>/events` for this thread only.
 /// The Chat tab does not use that. `EducationStore` keeps the education SSE and
 /// passes each event to `handle`.
+///
+/// The transcript and the list follow docs/AGENT_SYNC.md. `copy` and `list` are
+/// the server's copies with their revisions. `messages` is `copy` plus the
+/// bubbles this device drew itself.
 @MainActor
 final class AgentThreadController: ObservableObject {
     /// `api/home` or `api/jype`. No leading slash.
@@ -35,9 +39,7 @@ final class AgentThreadController: ObservableObject {
     /// Fired when a thread call sets an error string. The education tree uses its own.
     var onErrorText: ((String) -> Void)?
 
-    @Published private(set) var messages: [ChatMessage] = [] {
-        didSet { messageRevision &+= 1 }
-    }
+    @Published private(set) var messages: [ChatMessage] = []
     @Published private(set) var sessionId: String? {
         didSet {
             guard oldValue != sessionId else { return }
@@ -65,16 +67,37 @@ final class AgentThreadController: ObservableObject {
     private var stateFetchAgain = false
     private var listFetch: Task<Void, Never>?
     private var listFetchAgain = false
-    /// Last answers and their ETags. An unchanged reply reuses them.
-    private var lastState: (sid: String, etag: String?, state: AgentStateResponse, messageRevision: Int)?
-    private var lastList: (path: String, etag: String?, response: AgentChatListResponse)?
+    /// The server's copy of the open chat. Nil until a reply brings one.
+    private var copy: ChatCopy?
+    /// The server's copy of the list at `listPath`.
+    private var list: ChatListCopy?
+    private var listPath: String?
+    /// ETags, for an older server that sends no revisions.
+    private var stateTag: String?
+    private var listTag: String?
+    /// Account and sign-in the copies above belong to.
+    private var owner: String?
+    /// Sends without an answer yet.
+    private var waiting: [UUID: SentPlace] = [:]
+    /// Failure bubbles. The server never has them, so a refresh keeps them.
+    private var localNotes: Set<UUID> = []
+    /// The last send that got no answer. The same text again is the same send, until
+    /// the chat shows that it arrived.
+    private var lostSend: LostSend?
+    /// `agent/start` for the blank chat with this `viewGen`. Its sends share one session.
+    private var starting: (viewGen: Int, task: Task<String, Error>)?
+    /// A send that was called failed is in the chat after all. The composer may
+    /// still hold its text.
+    let lateSends = PassthroughSubject<LateSend, Never>()
+    /// The open chat, when the server said its agent has not started.
+    private var coldChat: String?
     private var lastListFetchAt = Date.distantPast
+    /// When the open chat was last asked for, or an event brought it.
+    private var lastStateAt = Date.distantPast
     private var lastAgentEventAt: Date?
-    /// Counts every change to `messages`, so an unchanged reply can skip the merge.
-    private var messageRevision = 0
-    private static let listGap: TimeInterval = 3
-    private static let livePoll: Duration = .seconds(8)
-    private static let blindPoll: Duration = .seconds(2)
+    private static let listEventGap: TimeInterval = 3
+    /// True while the live stream brings its events here.
+    private var followsEvents = false
     private var agentPollTask: Task<Void, Never>?
     private var persistEmail: String?
     /// Bumped when the visible thread changes so in-flight polls and resumes
@@ -90,6 +113,11 @@ final class AgentThreadController: ObservableObject {
     private var lastIngestedNavigateKey = ""
 
     var isStartingNewChat: Bool { startingNewChat }
+
+    /// The `agentViewGen` in which another chat was picked and is not on screen yet.
+    @Published private var openingGen: Int?
+    /// The old chat is still open, so a message sent now would go there.
+    var isOpeningChat: Bool { openingGen == agentViewGen }
 
     var queuedMessageCount: Int {
         messages.filter(\.queued).count
@@ -151,14 +179,69 @@ final class AgentThreadController: ObservableObject {
         }
     }
 
+    /// Someone typed in the composer. Starting an agent takes about two seconds, so
+    /// that begins now and not with Send. Opening or reading a chat never does this.
+    /// Nothing waits for it: the first message starts the agent either way.
+    func typingBegan() {
+        guard let sid = coldChat, sid == sessionId, let token = liveToken else { return }
+        coldChat = nil
+        guard !busy, waiting.isEmpty else { return }
+        Task { [path = api("agent/warm")] in
+            _ = try? await APIClient.shared.requestRaw(
+                path,
+                method: "POST",
+                body: AgentResumeBody(sessionId: sid),
+                bearer: token
+            )
+        }
+    }
+
     /// Token for queued-bubble promotion when the next snapshot arrives.
     /// Pass nil when the owning live session stops.
-    func noteLiveToken(_ token: String?) {
+    /// False when the token is of an account that was here before. A request that
+    /// started then can finish now, and its answers are not for this account.
+    @discardableResult
+    func noteLiveToken(_ token: String?) -> Bool {
         if let token, !token.isEmpty {
+            guard ChatCopies.isCurrent(token: token) else { return false }
             liveToken = token
         } else {
             liveToken = nil
         }
+        let now = ChatCopies.owner
+        if let owner, owner != now { forgetAccount() }
+        owner = now
+        return true
+    }
+
+    /// Another account, or a sign-out. Nothing of the last one stays on screen or in memory.
+    private func forgetAccount() {
+        agentViewGen += 1
+        startingNewChat = false
+        stopAgentPolling()
+        cancelReloads()
+        copy = nil
+        list = nil
+        listPath = nil
+        stateTag = nil
+        listTag = nil
+        waiting = [:]
+        localNotes = []
+        lostSend = nil
+        pendingQueueInterruptID = nil
+        persistEmail = nil
+        busy = false
+        workingLabel = "Working"
+        if !messages.isEmpty { messages = [] }
+        if !chatHistory.isEmpty { chatHistory = [] }
+        if !pendingSends.isEmpty { pendingSends = [] }
+        if sessionId != nil { sessionId = nil }
+    }
+
+    /// Events reach this thread while `on`. The safety reads run then.
+    func followEvents(_ on: Bool) {
+        followsEvents = on
+        if on, let liveToken { startAgentPolling(token: liveToken) }
     }
 
     private func api(_ suffix: String) -> String {
@@ -228,37 +311,38 @@ final class AgentThreadController: ObservableObject {
         }
     }
 
+    /// Files opened from a chat.
+    static func forgetOpenedFiles() {
+        for name in ["chat-files", "edu-context-files"] {
+            try? FileManager.default.removeItem(at: FileManager.default.temporaryDirectory.appendingPathComponent(name))
+        }
+    }
+
     private func applyWireMessages(_ list: [AgentChatWireMessage]?) {
         guard let list else { return }
-        let incoming: [ChatMessage] = list.compactMap { row in
-            guard let role = row.role, role == "user" || role == "assistant" else {
-                return nil
-            }
-            let queueId = row.queueId?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let mailFrom = row.mailFrom?.trimmingCharacters(in: .whitespacesAndNewlines)
-            return ChatMessage(
-                role: role,
-                content: row.content ?? "",
-                queued: row.queued == true,
-                queueId: (queueId?.isEmpty == false) ? queueId : nil,
-                widgets: row.widgets ?? [],
-                files: row.files ?? [],
-                mailFrom: (mailFrom?.isEmpty == false) ? mailFrom : nil,
-                retry: row.retry
-            )
-        }
+        let incoming = list.compactMap(\.bubble)
         // Keep SwiftUI identities stable across poll and SSE snapshots so MapKit
         // tiles and carousel state are not torn down on every Working tick.
         // Pending sends are not on the server yet: keep them out of the index
         // match and pinned to the tail until their POST returns.
-        let settled = messages.filter { !$0.pending && !$0.notice }
+        let settled = messages.filter { !isLocal($0) }
         var merged: [ChatMessage] = incoming.enumerated().map { index, msg in
             guard index < settled.count else { return msg }
             var next = msg
             next.id = settled[index].id
             return next
         }
-        merged.append(contentsOf: messages.filter { $0.pending || $0.notice })
+        // An event can bring a sent message before the answer to its POST does.
+        // That row takes over the bubble, so the message never shows twice.
+        var taken: Set<Int> = []
+        for bubble in messages where isLocal(bubble) {
+            if let index = waiting[bubble.id]?.find(bubble, in: list, except: taken) {
+                taken.insert(index)
+                merged[index].id = bubble.id
+            } else {
+                merged.append(bubble)
+            }
+        }
         guard merged != messages else {
             flushPendingQueueInterrupt()
             return
@@ -267,10 +351,62 @@ final class AgentThreadController: ObservableObject {
         flushPendingQueueInterrupt()
     }
 
+    /// Drawn here, and not in the server's copy as far as this device knows.
+    private func isLocal(_ message: ChatMessage) -> Bool {
+        message.pending || message.notice || waiting[message.id] != nil || localNotes.contains(message.id)
+    }
+
+    /// Take a chat reply that was asked for with `asked`. False when it builds on
+    /// a copy that is not here, so the chat must be read again.
+    private func accept(_ reply: ChatSyncReply, asked: ChatCopy?, sessionId sid: String) -> Bool {
+        MacSSEClient.noteChatReply(path: api("events"), hasRevision: reply.rev != nil)
+        guard let next = ChatCopy.after(reply, on: asked, sessionId: sid) else { return false }
+        // An event, or another answer, can have overtaken this one.
+        let now = copy?.sessionId == next.sessionId ? copy : nil
+        switch next.order(over: now, asked: asked) {
+        case .take: take(next)
+        case .drop: if let now { applyWireMessages(now.rows) }
+        case .ask: reloadStateSoon()
+        }
+        return true
+    }
+
+    private func take(_ next: ChatCopy) {
+        // Of the account that was here before. The next call clears the screen.
+        guard owner == ChatCopies.owner else { return }
+        copy = next
+        lastStateAt = Date()
+        if sessionId != next.sessionId {
+            sessionId = next.sessionId
+            persistAgentChatNow()
+        }
+        applyWireMessages(next.rows)
+        applyAgentRunState(status: next.status, workingLabel: next.workingLabel)
+        ChatCopies.shared.save(next, base: base)
+        settleLostSend(next)
+    }
+
+    /// The send that got no answer did run. Take back its error and the text that
+    /// went back to the composer, so the same words sent next are a new message.
+    private func settleLostSend(_ now: ChatCopy) {
+        guard let lost = lostSend, lost.sessionId == now.sessionId, waiting[lost.messageID] == nil,
+              lost.settling.find(lost.bubble, in: now.rows) != nil
+        else { return }
+        lostSend = nil
+        messages.removeAll { localNotes.contains($0.id) }
+        localNotes = []
+        lateSends.send(LateSend(sessionId: lost.sessionId, text: lost.text, files: lost.files))
+    }
+
+    /// What this device holds of a chat, for the `rev` of a request.
+    private func held(_ sid: String) -> ChatCopy? {
+        copy?.sessionId == sid ? copy : nil
+    }
+
     /// Hold-to-release on a queued bubble. If the server has not assigned an id
     /// yet, remember the bubble and promote when the next snapshot arrives.
     func interruptQueued(messageID: UUID, token: String) async {
-        noteLiveToken(token)
+        guard noteLiveToken(token) else { return }
         guard let msg = messages.first(where: { $0.id == messageID }) else { return }
         guard msg.role == "user", msg.queued else { return }
         if let queueId = msg.queueId, !queueId.isEmpty {
@@ -311,29 +447,36 @@ final class AgentThreadController: ObservableObject {
         noteLiveToken(token)
         guard let sid = sessionId, !sid.isEmpty else { return }
         let previous = messages
+        let asked = held(sid)
         promoteQueuedLocally(queueId: queueId)
         do {
-            let res: AgentMessageResponse = try await APIClient.shared.request(
+            let res: ChatSyncReply = try await APIClient.shared.request(
                 api("agent/interrupt-queued"),
                 method: "POST",
-                body: AgentInterruptQueuedBody(sessionId: sid, queueId: queueId),
+                body: SyncedBody(
+                    body: AgentInterruptQueuedBody(sessionId: sid, queueId: queueId),
+                    rev: asked?.rev ?? ""
+                ),
                 bearer: token
             )
-            applyWireMessages(res.messages)
-            applyAgentRunState(status: res.status ?? "running", workingLabel: res.workingLabel)
+            guard sessionId == sid else { return }
+            if res.rev == nil {
+                applyWireMessages(res.messages)
+                applyAgentRunState(status: res.status ?? "running", workingLabel: res.workingLabel)
+            } else if !accept(res, asked: asked, sessionId: sid) {
+                reloadStateSoon()
+            }
             startAgentPolling(token: token)
         } catch {
             if case let APIError.http(code, _) = error, code == 404 {
                 await refreshAgentState(token: token, sessionId: sid)
                 return
             }
+            guard sessionId == sid else { return }
             messages = previous
-            messages.append(
-                ChatMessage(
-                    role: "assistant",
-                    content: "Could not interrupt with that message."
-                )
-            )
+            appendNote("Could not interrupt with that message.")
+            // Events may have moved the chat on since `previous`.
+            reloadStateSoon()
             persistAgentChatNow()
         }
     }
@@ -372,7 +515,8 @@ final class AgentThreadController: ObservableObject {
                 // Unread comes from the server list. Working stays on this row
                 // until that reload. Orchestrator and subagent threads stay
                 // read unless this thread was typed in from the app.
-                if let token = liveToken, !chatHistory.isEmpty {
+                // A sync stream brings the row by itself.
+                if let token = liveToken, !chatHistory.isEmpty, !eventsCarryChats {
                     Task { await loadChatList(token: token) }
                 }
             }
@@ -401,7 +545,10 @@ final class AgentThreadController: ObservableObject {
             switch event {
             // A stroke must not reload the chat.
             case .write(let data): WriteLiveEvents.ingest(data)
+            case .ready: self.catchUp()
             case .resync: self.resync()
+            case .chat(let event): self.handle(event)
+            case .chats(let event): self.handle(event)
             case .change(let change):
                 if let sid = self.sessionId, change.sessionId == sid {
                     self.applyNavigate(change.navigate)
@@ -409,9 +556,11 @@ final class AgentThreadController: ObservableObject {
                 self.handle(change)
             }
         }
+        followEvents(true)
     }
 
     func stopLiveUpdates() {
+        followEvents(false)
         cancelReloads()
         sse.stop()
         noteLiveToken(nil)
@@ -455,11 +604,71 @@ final class AgentThreadController: ObservableObject {
         }
     }
 
-    /// Events may have been missed. Fetch the open thread and the list again.
-    func resync() {
+    /// The stream just opened. What this thread read before that can already be old.
+    func catchUp() {
         reloadStateSoon()
         reloadListSoon()
+        // A chat opened from its saved copy, without a connection.
+        if modelStore.lacksOptions { reloadModelOptions() }
+    }
+
+    /// Events may have been missed. Fetch the open thread and the list again.
+    func resync() {
+        catchUp()
         LiveActivityCoordinator.shared.scheduleSync()
+    }
+
+    /// One chat changed. Only a sync stream sends this.
+    func handle(_ event: ChatSyncReply) {
+        LiveActivityCoordinator.shared.chatMoved(event)
+        guard let sid = sessionId, event.sessionId == sid else { return }
+        let mine = held(sid)
+        switch (mine ?? ChatCopy(sessionId: sid)).step(for: event) {
+        case .ignore: break
+        case .read: reloadStateSoon()
+        case .apply:
+            if let next = ChatCopy.after(event, on: mine, sessionId: sid) {
+                take(next)
+                if busy, let liveToken { startAgentPolling(token: liveToken) }
+            } else {
+                reloadStateSoon()
+            }
+        }
+        // It comes once, so take it even from an event the copy is already past.
+        applyNavigate(event.navigate)
+    }
+
+    /// The list or the drafts changed. Another workspace, and the other list, have
+    /// events of their own on this stream.
+    func handle(_ event: ChatListReply) {
+        guard (event.origin == "write") == (origin == "write"),
+              (event.workspace == "jype") == (base == "api/jype"),
+              let held = list, listPath == api("agent/chats")
+        else { return }
+        switch held.step(for: event) {
+        case .ignore: break
+        case .read: reloadListSoon()
+        case .apply:
+            guard let next = ChatListCopy.after(event, on: held) else { return reloadListSoon() }
+            take(next, over: held)
+            if let drafts = event.drafts { draftStore?.ingest(drafts) }
+        }
+    }
+
+    private func take(_ next: ChatListCopy, over held: ChatListCopy?) {
+        guard owner == ChatCopies.owner else { return }
+        list = next
+        if chatHistory != next.rows { chatHistory = next.rows }
+        ChatCopies.shared.save(next, base: base, origin: origin)
+        // Deleted or hidden, here or on another device.
+        let gone = Set((held?.rows ?? []).map(\.sessionId)).subtracting(next.rows.map(\.sessionId))
+        for sid in gone { ChatCopies.shared.drop(sid, base: base) }
+        if let sessionId, gone.contains(sessionId) { reloadStateSoon() }
+    }
+
+    /// The stream brings chat changes themselves, so nothing has to be asked for.
+    private var eventsCarryChats: Bool {
+        followsEvents && MacSSEClient.carriesChats(path: api("events"))
     }
 
     private func reloadStateSoon() {
@@ -475,9 +684,9 @@ final class AgentThreadController: ObservableObject {
 
     private func reloadListSoon() {
         guard listReloadTask == nil, !chatHistory.isEmpty else { return }
-        // The server walks every chat file for this one, so bursts share it.
+        // An older server walks every chat file for this one, so bursts share it.
         let since = Date().timeIntervalSince(lastListFetchAt)
-        let wait = max(0.25, Self.listGap - since)
+        let wait = list?.cursor.isEmpty == false ? 0.25 : max(0.25, Self.listEventGap - since)
         listReloadTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(wait))
             guard let self, !Task.isCancelled else { return }
@@ -535,7 +744,7 @@ final class AgentThreadController: ObservableObject {
     /// Refresh the chat already open in this process. Does not adopt the
     /// Mac's focused session, so a chat started on the website stays there.
     func resumeAgentChat(email: String?, token: String) async {
-        noteLiveToken(token)
+        guard noteLiveToken(token) else { return }
         if startingNewChat { return }
         setAccountEmail(email)
         guard let sid = sessionId, !sid.isEmpty else { return }
@@ -544,7 +753,11 @@ final class AgentThreadController: ObservableObject {
 
     private func clearLocalAgentChat() {
         stopAgentPolling()
-        if let sessionId { modelStore.didLose(sessionId: sessionId) }
+        if let sessionId {
+            modelStore.didLose(sessionId: sessionId)
+            ChatCopies.shared.drop(sessionId, base: base)
+        }
+        forgetOpenChat()
         sessionId = nil
         messages = []
         busy = false
@@ -556,7 +769,7 @@ final class AgentThreadController: ObservableObject {
     /// one. A caller that needs news from after the running request gets a second
     /// one. A poll does not, so it passes `joins`.
     private func refreshAgentState(token: String, sessionId sid: String, joins: Bool = false) async {
-        noteLiveToken(token)
+        guard noteLiveToken(token) else { return }
         if let running = stateFetch, running.sid == sid {
             if !joins { stateFetchAgain = true }
             await running.task.value
@@ -575,69 +788,130 @@ final class AgentThreadController: ObservableObject {
     }
 
     private func fetchAgentState(token: String, sessionId sid: String) async {
-        let known = lastState?.sid == sid ? lastState : nil
+        let asked = held(sid)
+        let startedAs = owner
+        lastStateAt = Date()
         do {
-            let (value, etag): (AgentStateResponse?, String?) = try await APIClient.shared.requestIfChanged(
-                api("agent/state"),
-                bearer: token,
-                query: [URLQueryItem(name: "sessionId", value: sid)],
-                etag: known?.etag
-            )
+            let (value, etag) = try await readState(token: token, sessionId: sid, asked: asked)
             // Ignore in-flight polls after the user switched threads.
-            guard sessionId == sid else { return }
-            guard let state = value ?? known?.state else { return }
-            // Nothing new on the server, and nothing changed here since that
-            // answer was painted.
-            let painted = value == nil && known?.messageRevision == messageRevision
-            let nextSid = state.sessionId ?? sid
-            if sessionId != nextSid {
-                sessionId = nextSid
-                persistAgentChatNow()
+            guard sessionId == sid, owner == startedAs, owner == ChatCopies.owner else { return }
+            if let value {
+                stateTag = value.rev == nil ? etag : nil
+                guard accept(value, asked: asked, sessionId: sid) else {
+                    // Asked with a revision, so ask once more without one.
+                    copy = nil
+                    if asked != nil { stateFetchAgain = true }
+                    return
+                }
+                applyNavigate(value.navigate)
+            } else if let asked {
+                take(asked)
             }
-            if !painted { applyWireMessages(state.messages) }
-            lastState = (nextSid, etag, state, messageRevision)
-            applyAgentRunState(status: state.status, workingLabel: state.workingLabel)
-            applyNavigate(state.navigate)
             if busy {
                 startAgentPolling(token: token)
             } else {
                 stopAgentPolling()
             }
         } catch {
-            guard sessionId == sid else { return }
-            // Session expired or stopped on the Mac. Clear the transcript.
-            if case let APIError.http(code, _) = error, code == 404 {
-                clearLocalAgentChat()
-            }
+            guard sessionId == sid, owner == startedAs else { return }
+            forget(sid, after: error)
         }
     }
 
+    /// A nil `value` means that an older server has nothing new since `asked`.
+    private func readState(
+        token: String,
+        sessionId sid: String,
+        asked: ChatCopy?
+    ) async throws -> (value: ChatSyncReply?, etag: String?) {
+        try await APIClient.shared.requestIfChanged(
+            api("agent/state"),
+            bearer: token,
+            query: [
+                URLQueryItem(name: "sessionId", value: sid),
+                URLQueryItem(name: "rev", value: asked?.rev ?? ""),
+            ],
+            etag: asked?.rev.isEmpty == true ? stateTag : nil
+        )
+    }
+
+    /// 404: expired, stopped, or deleted on the Mac. 403: not this person's chat.
+    private func forget(_ sid: String, after error: Error) {
+        guard case let APIError.http(code, _) = error, code == 404 || code == 403 else { return }
+        ChatCopies.shared.drop(sid, base: base)
+        if code == 404 {
+            clearLocalAgentChat()
+            reloadListSoon()
+        }
+    }
+
+    /// The open chat was replaced. Its bubbles and copy do not carry over.
+    private func forgetOpenChat() {
+        copy = nil
+        stateTag = nil
+        waiting = [:]
+        localNotes = []
+        coldChat = nil
+    }
+
+    private func appendNote(_ text: String) {
+        append(note: ChatMessage(role: "assistant", content: text))
+    }
+
+    private func append(note: ChatMessage) {
+        localNotes.insert(note.id)
+        messages.append(note)
+    }
+
+    /// Safety reads. Events carry the news while the stream is up. These catch
+    /// what the server found too late to send, and take over while there is no stream.
     private func startAgentPolling(token: String) {
         if agentPollTask != nil { return }
         agentPollTask = Task { [weak self] in
-            var first = true
             while !Task.isCancelled {
-                guard let path = self?.api("events") else { return }
-                // Events carry the news while the stream is up. The poll only
-                // catches the ones the API loses while it reconnects.
-                let live = !first && MacSSEClient.isLive(path: path)
-                first = false
-                try? await Task.sleep(for: live ? Self.livePoll : Self.blindPoll)
+                // Short steps, so a dropped stream is noticed at once.
+                try? await Task.sleep(for: .seconds(2))
                 guard let self, !Task.isCancelled else { return }
                 // Nobody is looking. The screen refreshes when the app returns,
                 // and the Live Activity follows the run by itself.
-                guard UIApplication.shared.applicationState != .background else {
+                guard self.busy || self.followsEvents,
+                      UIApplication.shared.applicationState != .background
+                else {
                     self.agentPollTask = nil
                     return
                 }
-                guard let sid = self.sessionId else { return }
-                await self.refreshAgentState(token: token, sessionId: sid, joins: true)
-                if !self.busy { return }
+                let token = self.liveToken ?? token
+                if let sid = self.sessionId, let gap = self.stateGap,
+                   Date().timeIntervalSince(self.lastStateAt) >= gap {
+                    await self.refreshAgentState(token: token, sessionId: sid, joins: true)
+                }
+                if self.followsEvents, self.list?.cursor.isEmpty == false, let gap = self.listGap,
+                   Date().timeIntervalSince(self.lastListFetchAt) >= gap {
+                    await self.loadChatList(token: token)
+                }
             }
         }
     }
 
+    /// Seconds between safety reads of the open chat. Nil for none.
+    private var stateGap: TimeInterval? {
+        // A lost finish must not leave Working up. Every event puts this off.
+        if eventsCarryChats { return busy ? 10 : 50 }
+        let live = MacSSEClient.isLive(path: api("events"))
+        if busy { return live ? 8 : 2 }
+        // An older server sends the whole chat every time. Leave it alone while idle.
+        return copy?.rev.isEmpty == false ? 50 : nil
+    }
+
+    /// Seconds between safety reads of the list. Nil for none.
+    private var listGap: TimeInterval? {
+        if !MacSSEClient.isLive(path: api("events")) { return 30 }
+        return chatHistory.contains(where: \.working) ? 15 : nil
+    }
+
     private func stopAgentPolling() {
+        // The safety reads go on for whichever chat is open.
+        guard !followsEvents else { return }
         agentPollTask?.cancel()
         agentPollTask = nil
     }
@@ -651,11 +925,12 @@ final class AgentThreadController: ObservableObject {
         draftId: String? = nil
     ) -> AgentSendTicket? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !attachments.isEmpty else { return nil }
+        guard !trimmed.isEmpty || !attachments.isEmpty, !isOpeningChat else { return nil }
         if !interrupt {
             guard !isQueueFull else { return nil }
         }
-        messages.removeAll(where: \.notice)
+        messages.removeAll { $0.notice || localNotes.contains($0.id) }
+        localNotes = []
         let willQueue = busy && !interrupt
         let files = attachments.map { item in
             ChatMessageFile(
@@ -671,6 +946,10 @@ final class AgentThreadController: ObservableObject {
             files: files,
             pending: !willQueue
         )
+        // An interrupt goes in front of the queued rows.
+        let shown = copy?.rows.compactMap(\.bubble).filter { !interrupt || !$0.queued }
+        let place = SentPlace(first: sessionId == nil ? 0 : shown?.count, at: Date(), ahead: interrupt)
+        waiting[msg.id] = place
         messages.append(msg)
         let title = ChatDraft.firstLine(trimmed)
             ?? attachments.first?.displayName
@@ -693,7 +972,8 @@ final class AgentThreadController: ObservableObject {
             draftId: draftId,
             sessionId: sessionId,
             viewGen: agentViewGen,
-            modelChoice: choosesModel ? modelStore.choiceToSend : nil
+            modelChoice: choosesModel ? modelStore.choiceToSend : nil,
+            place: place
         )
     }
 
@@ -710,8 +990,16 @@ final class AgentThreadController: ObservableObject {
         do {
             if let open = ticket.sessionId {
                 sid = open
+            } else if ticket.viewGen == agentViewGen, let open = sessionId {
+                // The message before this one started the chat meanwhile.
+                sid = open
+            } else if let starting, starting.viewGen == ticket.viewGen {
+                sid = try await starting.task.value
             } else {
-                sid = try await startSessionForSend(ticket, token: token)
+                let task = Task { try await startSessionForSend(ticket, token: token) }
+                starting = (ticket.viewGen, task)
+                defer { if starting?.viewGen == ticket.viewGen { starting = nil } }
+                sid = try await task.value
             }
         } catch {
             failAgentSend(ticket, error: error)
@@ -739,10 +1027,8 @@ final class AgentThreadController: ObservableObject {
         let context = uiContext ?? AgentUiContext(client: "ios", view: "chat", title: "Personal Agent")
 
         do {
-            let res: AgentMessageResponse = try await APIClient.shared.request(
-                api("agent/message"),
-                method: "POST",
-                body: AgentMessageBody(
+            let (res, asked) = try await post(
+                AgentMessageBody(
                     sessionId: sid,
                     message: ticket.text,
                     attachments: payload,
@@ -751,24 +1037,31 @@ final class AgentThreadController: ObservableObject {
                     draftId: draftId,
                     modelChoice: ticket.modelChoice
                 ),
-                bearer: token
+                ticket: ticket,
+                token: token
             )
             modelStore.didSend(sessionId: sid, with: ticket.modelChoice)
+            waiting[ticket.messageID] = nil
             let visible = ticket.viewGen == agentViewGen && self.sessionId == sid
             if visible {
                 if let i = messages.firstIndex(where: { $0.id == ticket.messageID }) {
                     messages[i].pending = false
                 }
-                applyWireMessages(res.messages)
-                if res.status == "running" || res.content == nil {
-                    applyAgentRunState(status: "running", workingLabel: res.workingLabel)
+                if res.rev != nil {
+                    if !accept(res, asked: asked, sessionId: sid) { reloadStateSoon() }
                     startAgentPolling(token: token)
-                } else if let reply = res.text {
-                    // Sync path fallback. The 202 async API should not hit this.
-                    if messages.last?.role != "assistant" {
-                        messages.append(ChatMessage(role: "assistant", content: reply))
+                } else {
+                    applyWireMessages(res.messages)
+                    if res.status == "running" || res.content == nil {
+                        applyAgentRunState(status: "running", workingLabel: res.workingLabel)
+                        startAgentPolling(token: token)
+                    } else if let reply = res.text {
+                        // Sync path fallback. The 202 async API should not hit this.
+                        if messages.last?.role != "assistant" {
+                            messages.append(ChatMessage(role: "assistant", content: reply))
+                        }
+                        applyAgentRunState(status: "idle", workingLabel: nil)
                     }
-                    applyAgentRunState(status: "idle", workingLabel: nil)
                 }
                 persistAgentChatNow()
             }
@@ -785,31 +1078,39 @@ final class AgentThreadController: ObservableObject {
     /// now. The server holds its text and files, and moves it to the end of the
     /// chat. Asking twice is safe: the error is gone once the first is accepted.
     func retryMessage(_ id: String, uiContext: AgentUiContext? = nil, token: String) async {
-        noteLiveToken(token)
+        guard noteLiveToken(token) else { return }
         guard let sid = sessionId, !sid.isEmpty, retrying.insert(id).inserted else { return }
         defer { retrying.remove(id) }
         let gen = agentViewGen
         let choice = choosesModel ? modelStore.choiceToSend : nil
         messages.removeAll(where: \.notice)
+        let asked = held(sid)
         do {
-            let res: AgentMessageResponse = try await APIClient.shared.request(
+            let res: ChatSyncReply = try await APIClient.shared.request(
                 api("agent/message"),
                 method: "POST",
-                body: AgentMessageBody(
-                    sessionId: sid,
-                    message: "",
-                    attachments: nil,
-                    uiContext: uiContext ?? AgentUiContext(client: "ios", view: "chat", title: "Personal Agent"),
-                    modelChoice: choice,
-                    retry: id,
-                    clientId: "retry-\(id)"
+                body: SyncedBody(
+                    body: AgentMessageBody(
+                        sessionId: sid,
+                        message: "",
+                        attachments: nil,
+                        uiContext: uiContext ?? AgentUiContext(client: "ios", view: "chat", title: "Personal Agent"),
+                        modelChoice: choice,
+                        retry: id,
+                        clientId: "retry-\(id)"
+                    ),
+                    rev: asked?.rev ?? ""
                 ),
                 bearer: token
             )
             modelStore.didSend(sessionId: sid, with: choice)
             if gen == agentViewGen, sessionId == sid {
-                applyWireMessages(res.messages)
-                applyAgentRunState(status: res.status ?? "running", workingLabel: res.workingLabel)
+                if res.rev == nil {
+                    applyWireMessages(res.messages)
+                    applyAgentRunState(status: res.status ?? "running", workingLabel: res.workingLabel)
+                } else if !accept(res, asked: asked, sessionId: sid) {
+                    reloadStateSoon()
+                }
                 if busy { startAgentPolling(token: token) }
             }
             await loadChatList(token: token)
@@ -855,14 +1156,137 @@ final class AgentThreadController: ObservableObject {
 
     private func failAgentSend(_ ticket: AgentSendTicket, error: Error) {
         pendingSends.removeAll { $0.id == ticket.messageID }
+        waiting[ticket.messageID] = nil
         // A limit may have just been reached. Show it on that model.
         if case APIError.refused(let refusal) = error, refusal.code != "queue_full" {
             reloadModelOptions()
         }
         guard ticket.viewGen == agentViewGen else { return }
         messages.removeAll { $0.id == ticket.messageID }
-        messages.append(Self.failure(for: error))
+        append(note: Self.failure(for: error))
         persistAgentChatNow()
+    }
+
+    struct LateSend {
+        let sessionId: String
+        let text: String
+        let files: [String]
+    }
+
+    private struct LostSend {
+        let clientId: String
+        let messageID: UUID
+        let sessionId: String
+        let text: String
+        let files: [String]
+        let place: SentPlace
+        let at: Date
+        /// The server's numbering when it was posted. See `arrived`.
+        let epoch: String?
+
+        /// Where the chat may show it. The same words from later are another message.
+        var settling: SentPlace {
+            var place = place
+            place.until = at
+            return place
+        }
+
+        var bubble: ChatMessage {
+            ChatMessage(role: "user", content: text, files: files.map { ChatMessageFile(name: $0, mimeType: "") })
+        }
+    }
+
+    /// Post one message so that it runs once. When the answer is lost, the chat
+    /// says whether the message arrived, and only a missing one is posted again.
+    /// The same `clientId` covers a message that is still on its way. Returns the
+    /// reply, and the copy it was asked for with.
+    private func post(
+        _ body: AgentMessageBody,
+        ticket: AgentSendTicket,
+        token: String
+    ) async throws -> (ChatSyncReply, ChatCopy?) {
+        let sid = body.sessionId
+        let files = ticket.attachments.map(\.name)
+        var clientId = ticket.messageID.uuidString
+        var place = ticket.place
+        let again = lostSend.map {
+            // One that is still being tried is not called failed yet. This is a second message.
+            $0.sessionId == sid && $0.text == ticket.text && $0.files == files && waiting[$0.messageID] == nil
+                && Date().timeIntervalSince($0.at) < 600
+        } ?? false
+        if again, let lostSend {
+            clientId = lostSend.clientId
+            place = lostSend.place
+            if waiting[ticket.messageID] != nil { waiting[ticket.messageID] = place }
+            if let hit = try? await arrived(ticket, sessionId: sid, at: place, epoch: lostSend.epoch, token: token) {
+                self.lostSend = nil
+                return hit
+            }
+        }
+        var waits: [Double] = [1, 2]
+        while true {
+            let asked = held(sid)
+            do {
+                let res: ChatSyncReply = try await APIClient.shared.request(
+                    api("agent/message"),
+                    method: "POST",
+                    body: SyncedBody(body: body, rev: asked?.rev ?? "", clientId: clientId),
+                    bearer: token
+                )
+                lostSend = nil
+                MacSSEClient.noteChatReply(path: api("events"), hasRevision: res.rev != nil)
+                return (res, asked)
+            } catch APIError.offline(let reason) {
+                let epoch = (asked ?? held(sid))?.point?.epoch
+                lostSend = LostSend(
+                    clientId: clientId, messageID: ticket.messageID, sessionId: sid,
+                    text: ticket.text, files: files, place: place, at: Date(), epoch: epoch
+                )
+                // Read the chat first. An older server cannot tell two posts apart, so
+                // it gets no second one.
+                var reachable = false
+                while !waits.isEmpty, !reachable {
+                    try? await Task.sleep(for: .seconds(waits.removeFirst()))
+                    do {
+                        if let hit = try await arrived(ticket, sessionId: sid, at: place, epoch: epoch, token: token) {
+                            lostSend = nil
+                            return hit
+                        }
+                        reachable = true
+                    } catch APIError.offline {
+                        continue
+                    } catch {
+                        throw APIError.offline(reason)
+                    }
+                }
+                guard reachable else { throw APIError.offline(reason) }
+            }
+        }
+    }
+
+    /// The chat as the server has it now, when the message is in it. Nil means post it
+    /// again. That is always safe while the server counts in the same `epoch`: it still
+    /// knows the `clientId`, and answers for the first post. Words can fool this device,
+    /// so it looks for them only when a restart made the server forget.
+    private func arrived(
+        _ ticket: AgentSendTicket,
+        sessionId sid: String,
+        at place: SentPlace,
+        epoch: String?,
+        token: String
+    ) async throws -> (ChatSyncReply, ChatCopy?)? {
+        let asked = held(sid)
+        let (value, _) = try await readState(token: token, sessionId: sid, asked: asked)
+        guard let value, value.rev != nil, let now = ChatCopy.after(value, on: asked, sessionId: sid) else {
+            throw APIError.decoding
+        }
+        if let epoch, now.point?.epoch == epoch { return nil }
+        let sent = ChatMessage(
+            role: "user",
+            content: ticket.text,
+            files: ticket.attachments.map { ChatMessageFile(name: $0.name, mimeType: $0.mimeType) }
+        )
+        return place.find(sent, in: now.rows) == nil ? nil : (value, asked)
     }
 
     /// What the chat says after a send fails. The text goes back to the composer.
@@ -901,6 +1325,7 @@ final class AgentThreadController: ObservableObject {
         agentViewGen += 1
         startingNewChat = false
         stopAgentPolling()
+        forgetOpenChat()
         busy = false
         workingLabel = "Working"
         messages = []
@@ -914,6 +1339,7 @@ final class AgentThreadController: ObservableObject {
         agentViewGen += 1
         startingNewChat = true
         stopAgentPolling()
+        forgetOpenChat()
         busy = false
         workingLabel = "Working"
         messages = []
@@ -924,7 +1350,7 @@ final class AgentThreadController: ObservableObject {
     /// Switch the UI to a blank thread. The previous session keeps running
     /// (including its queue) and stays in past chats.
     func startNewChat(token: String, force: Bool = false) async {
-        noteLiveToken(token)
+        guard noteLiveToken(token) else { return }
         if !startingNewChat {
             if !force, messages.isEmpty && !busy { return }
             prepareNewChat()
@@ -963,7 +1389,7 @@ final class AgentThreadController: ObservableObject {
     /// One request at a time. A caller that arrives during one gets another after
     /// it, because its change may be newer than that answer.
     func loadChatList(token: String) async {
-        noteLiveToken(token)
+        guard noteLiveToken(token) else { return }
         if let running = listFetch {
             listFetchAgain = true
             await running.value
@@ -973,7 +1399,8 @@ final class AgentThreadController: ObservableObject {
         let task = Task { [weak self] in
             repeat {
                 self?.listFetchAgain = false
-                await self?.fetchChatList(token: token)
+                // The next round may be for someone who signed in during the last one.
+                await self?.fetchChatList(token: self?.liveToken ?? token)
             } while self?.listFetchAgain == true
             self?.listFetch = nil
         }
@@ -982,27 +1409,43 @@ final class AgentThreadController: ObservableObject {
     }
 
     private func fetchChatList(token: String) async {
+        guard ChatCopies.isCurrent(token: token) else { return }
         let path = api("agent/chats")
+        let startedAs = owner
+        if listPath != path {
+            listPath = path
+            list = nil
+            listTag = nil
+            await showSavedList(path: path)
+        }
         if chatHistory.isEmpty, !chatHistoryLoading {
             chatHistoryLoading = true
         }
         defer { if chatHistoryLoading { chatHistoryLoading = false } }
-        let known = lastList?.path == path ? lastList : nil
+        let asked = list
         do {
-            let (value, etag): (AgentChatListResponse?, String?) = try await APIClient.shared.requestIfChanged(
+            let (value, etag): (ChatListReply?, String?) = try await APIClient.shared.requestIfChanged(
                 path,
                 bearer: token,
-                query: chatListQuery,
-                etag: known?.etag
+                query: chatListQuery + [URLQueryItem(name: "since", value: asked?.cursor ?? "")],
+                etag: asked?.cursor.isEmpty == true ? listTag : nil
             )
             lastListFetchAt = Date()
-            // The workspace changed while this was in flight.
-            guard api("agent/chats") == path else { return }
-            guard let res = value ?? known?.response else { return }
-            lastList = (path, etag, res)
-            let chats = res.chats ?? []
-            if chatHistory != chats { chatHistory = chats }
-            if let drafts = res.drafts {
+            // The workspace or the account changed while this was in flight.
+            guard api("agent/chats") == path, owner == startedAs, owner == ChatCopies.owner else { return }
+            if let value {
+                listTag = value.cursor == nil ? etag : nil
+                guard let next = ChatListCopy.after(value, on: asked) else { return }
+                guard next.order(over: list, asked: asked) == .take else {
+                    // An event overtook this answer. What the answer had is not all in it.
+                    listFetchAgain = true
+                    return
+                }
+                take(next, over: asked)
+            } else if let asked, chatHistory != asked.rows {
+                chatHistory = asked.rows
+            }
+            if let drafts = list?.drafts {
                 draftStore?.ingest(drafts)
             }
         } catch {
@@ -1012,8 +1455,25 @@ final class AgentThreadController: ObservableObject {
         }
     }
 
+    /// The list from an earlier launch, until the server answers. What ran then may
+    /// have ended, so no row shows as working yet.
+    private func showSavedList(path: String) async {
+        guard let saved = await ChatCopies.shared.list(base: base, origin: origin),
+              api("agent/chats") == path, listPath == path, list == nil
+        else { return }
+        list = saved
+        guard chatHistory.isEmpty else { return }
+        chatHistory = saved.rows.map { row in
+            var row = row
+            row.working = false
+            return row
+        }
+        // Not its drafts. The composer takes a draft once and saves what it holds, so
+        // an old one could overwrite newer text.
+    }
+
     func markChatRead(sessionId: String, token: String) async {
-        noteLiveToken(token)
+        guard noteLiveToken(token) else { return }
         let sid = sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !sid.isEmpty else { return }
         if let i = chatHistory.firstIndex(where: { $0.sessionId == sid }),
@@ -1033,7 +1493,7 @@ final class AgentThreadController: ObservableObject {
     }
 
     func resumePersistedChat(sessionId: String, token: String) async {
-        noteLiveToken(token)
+        guard noteLiveToken(token) else { return }
         let sid = sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !sid.isEmpty else { return }
         // Already on this chat. Refresh the open transcript so Working
@@ -1045,31 +1505,66 @@ final class AgentThreadController: ObservableObject {
         startingNewChat = false
         agentViewGen += 1
         let gen = agentViewGen
+        openingGen = gen
+        defer { if openingGen == gen { openingGen = nil } }
         stopAgentPolling()
         // Loading a past transcript is not an agent run. Keep Working hidden
         // unless the resumed session is actually running.
         busy = false
+        let saved = await ChatCopies.shared.chat(sid, base: base)
+        guard gen == agentViewGen else { return }
+        if let saved {
+            show(saved)
+            openingGen = nil
+        }
         do {
-            let res: AgentStateResponse = try await APIClient.shared.request(
-                api("agent/resume"),
-                method: "POST",
-                body: resumeBody(sessionId: sid),
-                bearer: token
-            )
-            guard gen == agentViewGen else { return }
-            self.sessionId = res.sessionId ?? sid
-            messages = []
-            applyWireMessages(res.messages)
-            applyAgentRunState(status: res.status, workingLabel: res.workingLabel)
-            if busy {
-                startAgentPolling(token: token)
+            var asked = saved
+            var res = try await resume(sid, asked: asked, token: token)
+            if ChatCopy.after(res, on: asked, sessionId: sid) == nil {
+                asked = nil
+                res = try await resume(sid, asked: nil, token: token)
             }
+            guard gen == agentViewGen else { return }
+            if saved == nil {
+                forgetOpenChat()
+                self.sessionId = res.sessionId ?? sid
+                messages = []
+            }
+            _ = accept(res, asked: asked, sessionId: sid)
+            coldChat = res.cold == true ? sid : nil
+            startAgentPolling(token: token)
             persistAgentChatNow()
         } catch {
             guard gen == agentViewGen else { return }
-            applyAgentRunState(status: "idle", workingLabel: nil)
+            if saved != nil {
+                forget(sid, after: error)
+            } else {
+                applyAgentRunState(status: "idle", workingLabel: nil)
+                // The chat that was open stays on screen.
+                if case APIError.http(404, _) = error { reloadListSoon() }
+            }
             reportError(error.localizedDescription)
         }
+    }
+
+    private func resume(_ sid: String, asked: ChatCopy?, token: String) async throws -> ChatSyncReply {
+        try await APIClient.shared.request(
+            api("agent/resume"),
+            method: "POST",
+            body: SyncedBody(body: resumeBody(sessionId: sid), rev: asked?.rev ?? ""),
+            bearer: token
+        )
+    }
+
+    /// Draw a chat from its saved copy. Working waits for the server, because a
+    /// turn that ran then may have ended.
+    private func show(_ saved: ChatCopy) {
+        forgetOpenChat()
+        copy = saved
+        sessionId = saved.sessionId
+        messages = []
+        applyWireMessages(saved.rows)
+        persistAgentChatNow()
     }
 }
 

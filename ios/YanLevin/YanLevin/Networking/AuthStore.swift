@@ -220,6 +220,8 @@ final class AuthStore: ObservableObject {
             return
         }
         let name = dict["name"] ?? email
+        // The link can arrive while someone else is signed in.
+        if let old = session?.email, old.lowercased() != email.lowercased() { signOutLocal() }
         applySession(AuthSession(email: email, name: name, access: access, token: token))
         KeychainStore.saveToken(token)
         AppGroupStore.saveSession(token: token, email: email, name: name, access: access)
@@ -321,6 +323,10 @@ final class AuthStore: ObservableObject {
         AppGroupStore.clearSession()
         HomeTreeCenter.shared.clear()
         AgentThreadController.forgetStoredChats()
+        AgentThreadController.forgetOpenedFiles()
+        URLCache.shared.removeAllCachedResponses()
+        // Takes the class and the running chats off the Lock Screen.
+        LiveActivityCoordinator.shared.scheduleSync()
     }
 }
 

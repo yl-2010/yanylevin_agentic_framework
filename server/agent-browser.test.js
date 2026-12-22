@@ -44,7 +44,7 @@ describe("agent-browser policy", () => {
     assert.equal(isLoginUrl("https://example.com/calendar"), false);
   });
 
-  it("allows Yan and JYPE, blocks other guests", () => {
+  it("allows the listed accounts, blocks other guests", () => {
     assert.equal(
       sessionMayUseBrowser({ email: YAN_EMAIL, guestCaller: null }),
       true
