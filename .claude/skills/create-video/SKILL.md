@@ -59,7 +59,7 @@ Work in `~/src/films/<name>/`. Films do not go in this repo, and a restart empti
 
    A sheet of 24 frames hides fast motion. For each move that matters, open a run of neighboring frames too.
 4. **Time it.** Render two frames per shot at final quality with `final --frames`. Seconds per frame times frames is the bill. Say it before you start. If it is over an hour, cut cost first: craft.md has the prices. Do not lower the resolution.
-5. **Final.** Full size and full frame rate, in the background. Finish the voice first, because the render takes the GPU and casting then goes from seconds to minutes. A stopped render picks up where it was. Delete the frames of a shot you changed, or pass `--fresh`.
+5. **Final.** Full size and full frame rate, in the background. Finish the voice first, because the render takes the GPU and casting then goes from seconds to minutes. A stopped render picks up where it was. Delete the frames of a shot you changed, or pass `--fresh`. If the Mac itself restarted, do not start again on your own. Run `last reboot` and read the newest `ResetCounter` file in `/Library/Logs/DiagnosticReports`. `uvlo` there means it lost power, and other work on this Mac goes down with it, so tell the person and let them decide.
 
    ```bash
    "${B[@]}" final --out out

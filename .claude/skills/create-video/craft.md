@@ -41,7 +41,7 @@ At 1920x1080, one Blender running, motion blur on:
 |---|---|---|
 | Metal and glass still, 50% size | 96 samples | 3 to 5 |
 | Fur preview, 33% size | 24 samples | 1.5 to 2.5 |
-| Fur, 720,000 hairs | 64 samples | 13 to 18 |
+| Fur, 720,000 hairs | 64 samples | 10 to 18 |
 | The same with a haze box | 64 samples | 21 |
 | The same with a haze box | 128 samples | 40 |
 | Fur in EEVEE | | 7, but light stops passing through the hair |
