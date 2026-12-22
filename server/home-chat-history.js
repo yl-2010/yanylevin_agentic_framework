@@ -1063,6 +1063,21 @@ export function chatHistoryIsEphemeralHidden(row, now = new Date(), workingIds) 
 }
 
 /**
+ * The one rule for whether a person sees a thread. The chat lists use it, and
+ * so does everything else that names running chats, such as the Live Activity.
+ * A new kind of hidden thread belongs here.
+ * @param {object|null|undefined} row a chat list row
+ * @param {{ list?: "main"|"write"|"any", now?: Date, workingIds?: Iterable<string>|Set<string> }} [opts]
+ *   list any: seen in the Chat tab or in Write
+ */
+export function chatIsListed(row, { list = "main", now = new Date(), workingIds } = {}) {
+  if (!row || historyHidesOrchestratorThread(row)) return false;
+  const shown =
+    (list !== "write" && chatShownInMain(row)) || (list !== "main" && chatShownInWrite(row));
+  return shown && !chatHistoryIsEphemeralHidden(row, now, workingIds);
+}
+
+/**
  * @param {{
  *   email: string,
  *   sessionId: string,
@@ -2685,7 +2700,7 @@ export async function listRecentChatHistory(opts) {
 /**
  * Full list for the past-chats UI (newest first).
  * Orchestrator threads are left out. The files stay.
- * includeOrchestrators is for a title lookup, not the chat list.
+ * anyList takes the threads of the Chat tab and of Write together.
  * @param {{
  *   email: string,
  *   excludeSessionId?: string,
@@ -2693,7 +2708,7 @@ export async function listRecentChatHistory(opts) {
  *   root?: string,
  *   now?: Date,
  *   workingIds?: Iterable<string>|Set<string>,
- *   includeOrchestrators?: boolean,
+ *   anyList?: boolean,
  * }} opts
  */
 export async function listChatHistory(opts) {
@@ -2706,12 +2721,9 @@ export async function listChatHistory(opts) {
     opts?.workingIds instanceof Set
       ? opts.workingIds
       : new Set(opts?.workingIds || []);
-  const wantWrite = originFilter === "write";
-  const keepOrchestrators = opts?.includeOrchestrators === true;
+  const list = opts?.anyList === true ? "any" : originFilter === "write" ? "write" : "main";
   return rows
-    .filter((row) => (wantWrite ? chatShownInWrite(row) : chatShownInMain(row)))
-    .filter((row) => keepOrchestrators || !historyHidesOrchestratorThread(row))
-    .filter((row) => !chatHistoryIsEphemeralHidden(row, now, workingIds))
+    .filter((row) => chatIsListed(row, { list, now, workingIds }))
     .slice(0, limit)
     .map((row) => {
       /** @type {Record<string, unknown>} */
