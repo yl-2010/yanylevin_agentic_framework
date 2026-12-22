@@ -4114,6 +4114,16 @@ export function turnActor(session) {
   return { email: sender.email || session.email, workspace, guestCaller: sender.guest, operator: false };
 }
 
+/**
+ * vault-access.js holds the password vault to this. It is stricter than the
+ * other tools: someone else's message in the middle of Yan's work closes it
+ * until Yan's next one, and a router only passes a message on.
+ * @param {Session} session
+ */
+export function turnMayUseVault(session) {
+  return session.role !== "router" && session.promptSender?.operator !== false && turnActor(session).operator;
+}
+
 /** Yan's own request, typed or scheduled. Mail between threads is not one. */
 function startsOwnerWork(from) {
   return from?.owner === true && from.via !== "mail";
@@ -7928,6 +7938,7 @@ async function executeAgentTurn(sid, session, opts) {
           person: usagePerson(session),
           job: usageKind(session, opts),
           subagentLimits,
+          ownerTurn: turnMayUseVault(session),
           releaseWhen: () => queuedTurnCount(session) > 0,
           local: {
             customTools: sessionCustomTools(sid, session, opts),

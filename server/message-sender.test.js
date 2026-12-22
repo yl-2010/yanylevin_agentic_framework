@@ -16,7 +16,7 @@ const { formatChatHistoryMarkdown, parseChatHistoryMessages } = await import("./
 const { hasSeveralSenders, messageSender, sanitizeSender, senderLine, senderRecord, whoSaidWhat, withSenderLines } =
   await import("./message-sender.js");
 const { promptSender, senderFromRecord } = await import("./subagent-rules.js");
-const { discardAgentSessionForTests, installAgentSessionForTests, messageAgent, persistSessionHistoryForTests, turnActor } = await import("./personal-agent.js");
+const { discardAgentSessionForTests, installAgentSessionForTests, messageAgent, persistSessionHistoryForTests, turnActor, turnMayUseVault } = await import("./personal-agent.js");
 
 after(() => rm(ROOT, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
 
@@ -108,6 +108,17 @@ describe("whose limits a turn has", () => {
   });
   it("gives a guest's thread nothing new for mail from a thread of Yan's", () => {
     assert.equal(turnActor({ ...guestThread, byMail: true, promptSender: mention(null) }).operator, false);
+  });
+  it("opens the password vault only on Yan's own turn", () => {
+    const guest = mention(caller("Jordan"));
+    assert.equal(turnMayUseVault({ ...ownerThread, promptSender: mention(null) }), true);
+    assert.equal(turnMayUseVault(ownerThread), true);
+    assert.equal(turnMayUseVault({ ...guestThread, promptSender: mention(null) }), true);
+    assert.equal(turnMayUseVault(guestThread), false);
+    assert.equal(turnMayUseVault({ ...ownerThread, promptSender: guest }), false);
+    assert.equal(turnMayUseVault({ ...ownerThread, ownerWork: true, promptSender: guest }), false);
+    assert.equal(turnMayUseVault({ ...guestThread, byMail: true, promptSender: mention(null) }), false);
+    assert.equal(turnMayUseVault({ ...ownerThread, role: "router" }), false);
   });
 });
 

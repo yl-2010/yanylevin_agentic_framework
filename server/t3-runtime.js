@@ -29,7 +29,9 @@ import {
 import { saveSubagentLimits } from "./subagent-limits.js";
 import { HAIKU_MEDIUM_SPEC, normalizeClaudeModelSpec } from "./claude-models.js";
 import { isModelRejection, isModelUnavailable, isProviderErrorLine } from "./model-rejection.js";
+import { personFromEmail } from "./usage-log.js";
 import { noteTurn } from "./usage-people.js";
+import { saveVaultAccess } from "./vault-access.js";
 
 export const T3_AGENT_HOME = process.env.T3_AGENT_HOME || "/Users/you/.t3-agent";
 export const T3_AGENT_ORIGIN = process.env.T3_AGENT_ORIGIN || "http://127.0.0.1:4773";
@@ -1470,6 +1472,7 @@ function createHandle(opts) {
      *   strictModel?: boolean,
      *   local?: { customTools?: Record<string, object>, allowCua?: boolean },
      *   subagentLimits?: string,
+     *   ownerTurn?: boolean,
      *   person?: string,
      *   job?: string,
      *   releaseWhen?: () => boolean,
@@ -1479,7 +1482,8 @@ function createHandle(opts) {
      *   releaseWhen: see createRun. keepWaiting: T3 going away for
      *   a while does not end the turn. It is over when T3 says so. strictModel: a person picked this model. A turn that cannot
      *   be put on it fails and is not tried again. person: whose turn it is, and
-     *   job: what kind of run, both for the usage page.
+     *   job: what kind of run, both for the usage page. ownerTurn: whether this
+     *   turn may use the password vault. Leave it out to go on with the turn before.
      */
     async send(payload, sendOpts = {}) {
       const read = await threadRead(t3, {
@@ -1546,6 +1550,7 @@ function createHandle(opts) {
 
       // Subagents already at work keep what they were given.
       saveSubagentLimits(threadId, sendOpts.subagentLimits);
+      saveVaultAccess(threadId, sendOpts.ownerTurn);
 
       const role = String(sendOpts.role || "");
       const sentAt = Date.now();
@@ -2157,6 +2162,7 @@ export async function t3OneShotPrompt(prompt, opts) {
   });
   const threadId = threadIdFromLaunch(launched);
   if (!threadId) throw new Error("t3 launch returned no thread id");
+  if (opts.person) saveVaultAccess(threadId, opts.person === personFromEmail(""));
   await noteTurn({ thread: threadId, person: opts.person, job: opts.job, at: sentAt });
   if (opts.onThread) {
     opts.onThread(threadId);
