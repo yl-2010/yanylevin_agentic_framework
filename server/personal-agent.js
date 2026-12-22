@@ -5617,6 +5617,9 @@ const FUTURE_AGENT_HINT =
 const MODEL_HINT =
   "The mention command or the app already picked your model. Do not refuse a turn because of which model you are. A model other than Haiku, Sonnet, Opus, or Fable needs Yan's own yes in this chat. Do not name the model unless they ask how you did it.";
 
+const BLENDER_HINT =
+  "Blender is on this Mac. Use it whenever it helps, without asking: a video, a picture, a model for a web page, a game. Run it with no window and leave nothing running after. A video, even a photorealistic one, is built in it with code (create-video skill), never made by a video or image model.";
+
 const LOGIN_HINT =
   "Never put a password in a reply, an update, or any message.";
 
@@ -5680,6 +5683,7 @@ export function systemPrompt(email, opts = {}) {
     AGENT_MAIL_RULE,
     `Skills: you already see their descriptions. Read the one this turn needs, and no others.${skillFilesLine(isOwner, isJype, channel)}`,
     PAGE_RULE,
+    BLENDER_HINT,
     "Hours of a place: its own website, then Google Maps. Never Apple Maps.",
     ...(isOwner || isJype || isJypeAccessEmail(account) ? [BROWSER_HINT] : []),
     ...(isOwner
