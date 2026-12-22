@@ -31,6 +31,7 @@ import {
   toolNamesForTicket,
 } from "./t3-agent-tools.js";
 import { normalizeClaudeModelSpec } from "./claude-models.js";
+import { isModelRejection } from "./model-rejection.js";
 
 export const T3_AGENT_HOME = process.env.T3_AGENT_HOME || "/Users/you/.t3-agent";
 export const T3_AGENT_ORIGIN = process.env.T3_AGENT_ORIGIN || "http://127.0.0.1:4773";
@@ -615,8 +616,15 @@ export function finalTextAfterProjection(current, events) {
  * @param {boolean} cancelled
  * @param {string} threadId
  */
-function settleTurnResult(waitResult, items, cancelled, threadId) {
+function settleTurnResult(waitResult, items, cancelled, threadId, strictModel = false) {
   const result = resultFromT3(waitResult, items, cancelled);
+  if (strictModel && result.t3Status === "failed") {
+    // T3 takes any setting when it is configured. A bad one fails the run.
+    const said = (items || []).findLast((item) => item?.type === "error")?.text;
+    if (isModelRejection(said)) {
+      return { status: "error", t3Status: "model_rejected", result: "", error: String(said) };
+    }
+  }
   if (cancelled || result.status !== "finished") return result;
   const text = finalTextAfterProjection(result.result, loadT3ChatSendEvents(threadId));
   if (text === result.result) return result;
@@ -1100,8 +1108,10 @@ function createHandle(opts) {
      * @param {{
      *   model?: { id: string, params?: { id: string, value: string }[] },
      *   role?: string,
+     *   strictModel?: boolean,
      *   local?: { customTools?: Record<string, object>, allowCua?: boolean },
-     * }} [sendOpts]
+     * }} [sendOpts] strictModel: a person picked this model. A turn that cannot
+     *   be put on it fails and is not tried again.
      */
     async send(payload, sendOpts = {}) {
       const read = await threadRead(t3, {
@@ -1124,6 +1134,11 @@ function createHandle(opts) {
           });
         } catch (err) {
           console.warn("[t3] configure", err instanceof Error ? err.message : err);
+          if (sendOpts.strictModel) {
+            // A tool error is a no. Anything else is T3 out of reach.
+            if (err?.t3Status === "failed") err.t3Status = "model_rejected";
+            throw err;
+          }
         }
       }
 
@@ -1160,7 +1175,14 @@ function createHandle(opts) {
         .filter((item) => item?.type === "assistant_message")
         .map((item) => activityItemId(item))
         .filter(Boolean);
-      return createRun({ threadId, client: t3, role, ticket, priorIds });
+      return createRun({
+        threadId,
+        client: t3,
+        role,
+        ticket,
+        priorIds,
+        strictModel: sendOpts.strictModel === true,
+      });
     },
     /**
      * Attach to a thread that already has delegates. Does not send first,
@@ -1180,7 +1202,7 @@ function createHandle(opts) {
 }
 
 /**
- * @param {{ threadId: string, client: T3Client, role: string, ticket: string, watchOnly?: boolean }} opts
+ * @param {{ threadId: string, client: T3Client, role: string, ticket: string, watchOnly?: boolean, priorIds?: string[], strictModel?: boolean }} opts
  */
 function createRun(opts) {
   const { threadId, client: t3, role, ticket } = opts;
@@ -1335,7 +1357,7 @@ function createRun(opts) {
       await pump;
       if (ticket) closeToolTurn(ticket);
       if (cancelled || finalWait?.status === "failed") await archiveOrWarn(threadId, t3);
-      return settleTurnResult(finalWait, lastItems, cancelled, threadId);
+      return settleTurnResult(finalWait, lastItems, cancelled, threadId, opts.strictModel);
     },
     async cancel() {
       cancelled = true;

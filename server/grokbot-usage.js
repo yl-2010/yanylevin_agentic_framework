@@ -1,5 +1,5 @@
 /**
- * Grok Bot usage snapshots. Nothing on the site reads them. /usage covers the Cursor plan only.
+ * Grok Bot usage snapshots. Nothing on the site reads them. /usage covers the Claude plan only.
  *
  * Grok Bot does not report tokens per run to this Mac. What it can read is its
  * plan page: plan name, weekly limit % used and reset, on-demand $ used of the

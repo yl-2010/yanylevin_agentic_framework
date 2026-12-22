@@ -21,6 +21,39 @@ const line = (id, input, at = "2026-12-20T10:00:00.000Z") =>
   `${JSON.stringify({ id: `bill:${id}`, source: "billing", at, conversationId: id, tokens: { input } })}\n`;
 
 describe("usage files outside OneDrive", () => {
+  it("keeps a test run out of the real log", async () => {
+    const { USAGE_LIVE_DIR } = await import("./usage-log.js");
+    if (!process.env.USAGE_LIVE_DIR) assert.ok(USAGE_LIVE_DIR.startsWith(tmpdir()), USAGE_LIVE_DIR);
+    const env = { ...process.env, USAGE_LIVE_DIR: "", NODE_TEST_CONTEXT: "" };
+    const code = 'console.log(JSON.stringify((await import("./usage-log.js")).USAGE_LIVE_DIR))';
+    const { stdout } = await run(process.execPath, ["--input-type=module", "-e", code], { cwd: here, env });
+    assert.match(JSON.parse(stdout), /Application Support\/yanylevin\/usage$/);
+  });
+
+  it("keeps every line whole when two processes write at once", async () => {
+    const home = await mkdtemp(join(tmpdir(), "usage-two-"));
+    await mkdir(join(home, "drive"), { recursive: true });
+    const big = `import { ingestUsageBatch } from "./usage-log.js";
+      for (let i = 0; i < 12; i++) await ingestUsageBatch({ machine: "studio", transcripts: Array.from({ length: 24 }, (_, k) => (
+        { conversationId: "t" + i + "-" + k, person: "Yan", repo: "r", kind: "agent", prompt: "x".repeat(70000), at: "2026-12-20T10:00:00.000Z" })) });
+      console.log("true");`;
+    const small = `import { logSdkResult } from "./usage-log.js";
+      for (let i = 0; i < 1500; i++) await logSdkResult({ kind: "agent", conversationId: "s" + i, prompt: "p", always: true, result: { id: "s" + i, usage: { inputTokens: 1 } } });
+      console.log("true");`;
+    await Promise.all([inHome(home, big), inHome(home, small), inHome(home, small.replaceAll('"s"', '"u"'))]);
+    const [name] = await readdir(join(home, "live", "rows"));
+    const lines = (await readFile(join(home, "live", "rows", name), "utf8")).trim().split("\n");
+    const broken = lines.filter((text) => {
+      try {
+        return !JSON.parse(text);
+      } catch {
+        return true;
+      }
+    });
+    assert.equal(broken.length, 0);
+    assert.equal(lines.length, 12 * 24 + 3000);
+  });
+
   it("reads what OneDrive has, and writes only to the live folder", async () => {
     const home = await mkdtemp(join(tmpdir(), "usage-live-"));
     const drive = join(home, "drive");

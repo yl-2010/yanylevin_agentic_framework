@@ -147,7 +147,7 @@ export function createHomeTreeCache(deps = {}) {
   const watchers = new Map();
   /** @type {Map<string, object>} */
   const trees = new Map();
-  /** @type {Map<string, { gen: number, job: Promise<object> }>} */
+  /** @type {Map<string, { gen: number, job: Promise<object>, next?: Promise<object> }>} */
   const building = new Map();
   /** @type {Map<string, { key: string, job: Promise<object> }>} */
   const bodies = new Map();
@@ -230,6 +230,9 @@ export function createHomeTreeCache(deps = {}) {
     }
     const pending = building.get(email);
     if (pending && pending.gen === treeGen) return pending.job;
+    // A burst of file events must not start a build each. Everyone who asks after
+    // the change shares one build, which starts when the running one is done.
+    if (pending) return (pending.next ||= pending.job.catch(() => {}).then(() => baseTree(email)));
     const gen = treeGen;
     const failures = cloudFailureCount();
     const at = clock();

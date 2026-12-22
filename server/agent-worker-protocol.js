@@ -13,6 +13,7 @@ export const AGENT_WORKER_METHODS = Object.freeze([
   "promoteQueuedTurn",
   "stopAgent",
   "getAgentState",
+  "getModelOptions",
   "getActiveAgent",
   "getRunningAgents",
   "listAgentChats",
@@ -27,6 +28,23 @@ export const AGENT_WORKER_METHODS = Object.freeze([
   "voicePlayed",
   "voiceDismiss",
 ]);
+
+const PUBLIC_ERROR_CODES = new Set(["model_limit", "model_not_allowed", "queue_full"]);
+
+/**
+ * What a client may see of an error besides its text. Other codes, such as
+ * ENOENT, stay on this Mac.
+ * @param {any} err
+ * @returns {{ code?: string, model?: string, resetAt?: string }}
+ */
+export function publicErrorFields(err) {
+  if (!PUBLIC_ERROR_CODES.has(err?.code)) return {};
+  return {
+    code: err.code,
+    ...(err.model ? { model: String(err.model) } : {}),
+    ...(err.resetAt ? { resetAt: String(err.resetAt) } : {}),
+  };
+}
 
 export function agentWorkerBaseUrl() {
   return (

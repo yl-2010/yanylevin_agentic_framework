@@ -16,6 +16,7 @@ import {
   AGENT_WORKER_METHODS,
   agentWorkerBaseUrl,
   agentWorkerInProcess,
+  publicErrorFields,
 } from "./agent-worker-protocol.js";
 import { AGENT_WORKER_LOG_PATH, ensureServiceLogDir } from "./service-logs.js";
 
@@ -69,6 +70,7 @@ export async function callAgentWorker(method, args, opts = {}) {
   if (body?.ok) return reviveNodeBuffers(body.result);
   const err = new Error(body?.error || "agent worker call failed");
   /** @type {any} */ (err).status = Number(body?.status) || (res.status >= 400 ? res.status : 500);
+  Object.assign(err, publicErrorFields(body));
   throw err;
 }
 
@@ -99,6 +101,7 @@ export const messageAgent = proxy("messageAgent");
 export const promoteQueuedTurn = proxy("promoteQueuedTurn");
 export const stopAgent = proxy("stopAgent");
 export const getAgentState = proxy("getAgentState");
+export const getModelOptions = proxy("getModelOptions");
 export const getActiveAgent = proxy("getActiveAgent");
 export const getRunningAgents = proxy("getRunningAgents");
 export const listAgentChats = proxy("listAgentChats");

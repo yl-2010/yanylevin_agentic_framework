@@ -62,7 +62,8 @@ import { startChatTitleRefreshScheduler } from "./chat-title-refresh-agent.js";
 import { startLifeStateCleanupScheduler } from "./life-state-cleanup-agent.js";
 import { startCanvasSyncScheduler, seedLiveCanvasTodoDone, syncCanvasTodoDone, YAN_EMAIL } from "./canvas-sync.js";
 import { canonicalizeEmail, isFullAccessEmail, isJypeAccessEmail } from "./identity.js";
-import { ingestTokenOk, ingestUsageBatch, usageIndex, usageReport } from "./usage-log.js";
+import { mountClaudeUsage } from "./claude-usage.js";
+import { ingestTokenOk, ingestUsageBatch } from "./usage-log.js";
 import {
   revealOpenHomeObject,
   syncOnedriveObjectVisibility,
@@ -86,6 +87,7 @@ import {
   stopAgent,
   getAgentState,
   getActiveAgent,
+  getModelOptions,
   getRunningAgents,
   listAgentChats,
   resumeAgent,
@@ -101,7 +103,7 @@ import {
   startAgentWorkerWatchdog,
   startInProcessAgentSchedulers,
 } from "./agent-worker-client.js";
-import { agentWorkerInProcess } from "./agent-worker-protocol.js";
+import { agentWorkerInProcess, publicErrorFields } from "./agent-worker-protocol.js";
 import { createAgentListApi, syncOpts, wantsSyncStream } from "./agent-sync-api.js";
 import { recordingPayload } from "./voice-agent.js";
 import {
@@ -672,45 +674,7 @@ app.post("/api/usage/grokbot", async (req, res) => {
   requireUsageReader(req, res, run);
 });
 
-app.get("/api/usage/index", requireUsageReader, async (req, res) => {
-  try {
-    const index = await usageIndex(Date.now(), { from: req.query?.from });
-    res.setHeader("Cache-Control", "no-store");
-    res.json(index);
-  } catch (err) {
-    console.error("[/api/usage/index]", err);
-    res.status(500).json({ ok: false, error: "usage index failed" });
-  }
-});
-
-app.get("/api/usage/summary", requireUsageReader, async (req, res) => {
-  try {
-    const report = await usageReport({ ...req.query, limit: 1, offset: 0 });
-    res.setHeader("Cache-Control", "no-store");
-    res.json({
-      ok: true,
-      range: report.range,
-      from: report.from,
-      to: report.to,
-      summary: report.summary,
-      total: report.total,
-    });
-  } catch (err) {
-    console.error("[/api/usage/summary]", err);
-    res.status(500).json({ ok: false, error: "usage summary failed" });
-  }
-});
-
-app.get("/api/usage/prompts", requireUsageReader, async (req, res) => {
-  try {
-    const report = await usageReport(req.query || {});
-    res.setHeader("Cache-Control", "no-store");
-    res.json(report);
-  } catch (err) {
-    console.error("[/api/usage/prompts]", err);
-    res.status(500).json({ ok: false, error: "usage prompts failed" });
-  }
-});
+mountClaudeUsage(app, { reader: requireUsageReader, tokenOk: ingestTokenOk });
 
 app.get("/api/login-log", requireAuth, async (req, res) => {
   try {
@@ -766,6 +730,30 @@ function requireJypeUser(req, res, next) {
 const JYPE_WS = { workspace: "jype" };
 
 /**
+ * /agent/model-options: what the signed-in person may pick, in this chat or in
+ * a new one. See docs/CHAT_MODELS.md.
+ * @param {string} [workspace]
+ */
+function modelOptionsRoute(workspace = "") {
+  return async (req, res) => {
+    try {
+      const result = await getModelOptions(req.user.email, {
+        workspace,
+        sessionId: req.query?.sessionId,
+      });
+      res.setHeader("Cache-Control", "no-store");
+      res.json(result);
+    } catch (err) {
+      console.error(`[${req.path}]`, err);
+      res.status(err.status || 500).json({
+        ok: false,
+        error: err.message || "model options failed",
+      });
+    }
+  };
+}
+
+/**
  * /agent/message. An optional draftId sends that draft's stored files with
  * the turn, then deletes the draft once messageAgent accepts it.
  * @param {import('express').Request} req
@@ -780,7 +768,13 @@ async function postAgentMessage(req, workspace = "") {
     req.body?.attachments,
     req.body?.uiContext,
     req.body?.interrupt,
-    { files: draft.files, clientId: req.body?.clientId, ...syncOpts(req.body) }
+    {
+      files: draft.files,
+      clientId: req.body?.clientId,
+      app: true,
+      modelChoice: req.body?.modelChoice,
+      ...syncOpts(req.body),
+    }
   );
   await draft.consume();
   return result;
@@ -1198,7 +1192,7 @@ app.post("/api/home/agent/start", requireHomeUser, async (req, res) => {
       req.user.email,
       writeAgentBody(req.body)
         ? { workspace: "write", origin: "write", model: "write", ...syncOpts(req.body) }
-        : syncOpts(req.body)
+        : { app: true, modelChoice: req.body?.modelChoice, ...syncOpts(req.body) }
     );
     res.setHeader("Cache-Control", "no-store");
     res.json({ ok: true, ...result });
@@ -1207,6 +1201,7 @@ app.post("/api/home/agent/start", requireHomeUser, async (req, res) => {
     res.status(err.status || 500).json({
       ok: false,
       error: err.message || "agent start failed",
+      ...publicErrorFields(err),
     });
   }
 });
@@ -1309,6 +1304,7 @@ app.post(
       res.status(err.status || 500).json({
         ok: false,
         error: err.message || "agent message failed",
+        ...publicErrorFields(err),
       });
     }
   }
@@ -1354,6 +1350,8 @@ app.get("/api/home/agent/state", requireHomeUser, async (req, res) => {
     });
   }
 });
+
+app.get("/api/home/agent/model-options", requireHomeUser, modelOptionsRoute());
 
 app.get("/api/home/agent/active", requireHomeUser, async (req, res) => {
   try {
@@ -1663,7 +1661,12 @@ app.get("/api/jype/events", requireJypeUser, (req, res) => {
 
 app.post("/api/jype/agent/start", requireJypeUser, async (req, res) => {
   try {
-    const result = await startAgent(req.user.email, { ...JYPE_WS, ...syncOpts(req.body) });
+    const result = await startAgent(req.user.email, {
+      ...JYPE_WS,
+      app: true,
+      modelChoice: req.body?.modelChoice,
+      ...syncOpts(req.body),
+    });
     res.setHeader("Cache-Control", "no-store");
     res.json({ ok: true, ...result });
   } catch (err) {
@@ -1671,6 +1674,7 @@ app.post("/api/jype/agent/start", requireJypeUser, async (req, res) => {
     res.status(err.status || 500).json({
       ok: false,
       error: err.message || "agent start failed",
+      ...publicErrorFields(err),
     });
   }
 });
@@ -1685,6 +1689,7 @@ app.post("/api/jype/agent/message", requireJypeUser, async (req, res) => {
     res.status(err.status || 500).json({
       ok: false,
       error: err.message || "agent message failed",
+      ...publicErrorFields(err),
     });
   }
 });
@@ -1725,6 +1730,8 @@ app.get("/api/jype/agent/state", requireJypeUser, async (req, res) => {
     });
   }
 });
+
+app.get("/api/jype/agent/model-options", requireJypeUser, modelOptionsRoute("jype"));
 
 app.get("/api/jype/agent/active", requireJypeUser, async (req, res) => {
   try {

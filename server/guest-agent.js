@@ -43,7 +43,8 @@ import {
   originIsJypeThread,
 } from "./jype.js";
 
-export const GUEST_LIMITS_PATH = "/tmp/yanylevin-guest-agent-limits.json";
+export const GUEST_LIMITS_PATH =
+  process.env.GUEST_LIMITS_PATH || "/tmp/yanylevin-guest-agent-limits.json";
 export const GUEST_TZ = "America/Los_Angeles";
 /** Bottom-band @agent turns per Pacific clock hour, per platform. */
 export const HOURLY_LIMIT = 10;
@@ -245,15 +246,16 @@ export function isFriendGuest(slug, name = "") {
   return TEAMS_GRADE_CHAT_ALLOW_GIVEN.has(givenNameOf(name).toLowerCase());
 }
 
-const PLATFORMS = ["imessage", "teams", "tiktok", "instagram"];
+/** jype is the JYPE website and app, which share one count. */
+const PLATFORMS = ["imessage", "teams", "tiktok", "instagram", "jype"];
 
 /**
  * @param {unknown} raw
- * @returns {"imessage"|"teams"|"tiktok"|"instagram"}
+ * @returns {"imessage"|"teams"|"tiktok"|"instagram"|"jype"}
  */
 export function guestPlatform(raw) {
   const p = String(raw || "").trim().toLowerCase();
-  if (p === "teams" || p === "tiktok" || p === "instagram") return p;
+  if (p === "teams" || p === "tiktok" || p === "instagram" || p === "jype") return p;
   return "imessage";
 }
 
@@ -375,6 +377,7 @@ export function platformLabel(platform) {
   if (p === "teams") return "Teams";
   if (p === "tiktok") return "TikTok";
   if (p === "instagram") return "Instagram";
+  if (p === "jype") return "JYPE";
   return "iMessage";
 }
 
@@ -649,7 +652,26 @@ export function parseLimitState(raw) {
     };
   }
   out.agentBang = agentBang;
+  // App messages in flight. chat-models.js writes and reads them.
+  out.pending = src.pending && typeof src.pending === "object" ? { ...src.pending } : {};
   return out;
+}
+
+/** @type {Map<string, Promise<unknown>>} */
+const limitQueues = new Map();
+
+/**
+ * One read-change-write of a limits file at a time, so two sends cannot both
+ * take the last slot.
+ * @template T
+ * @param {string} path
+ * @param {() => Promise<T>} job
+ * @returns {Promise<T>}
+ */
+export function withLimitState(path, job) {
+  const next = (limitQueues.get(path) || Promise.resolve()).then(job, job);
+  limitQueues.set(path, next.catch(() => {}));
+  return next;
 }
 
 /**
@@ -696,7 +718,7 @@ function emptyPlatformRow() {
 /**
  * Count one guest mention against this platform's rank cap.
  * @param {{
- *   platform: 'imessage'|'teams'|'tiktok'|'instagram',
+ *   platform: 'imessage'|'teams'|'tiktok'|'instagram'|'jype',
  *   personKey: string,
  *   slug?: string,
  *   now?: Date,
@@ -706,6 +728,11 @@ function emptyPlatformRow() {
  * }} opts
  */
 export async function takeGuestSlot(opts) {
+  return withLimitState(opts.statePath || GUEST_LIMITS_PATH, () => takeGuestSlotNow(opts));
+}
+
+/** takeGuestSlot for a caller that already holds withLimitState. */
+export async function takeGuestSlotNow(opts) {
   const platform = guestPlatform(opts.platform);
   const personKey = String(opts.personKey || "").trim();
   const slug = String(opts.slug || "").trim();

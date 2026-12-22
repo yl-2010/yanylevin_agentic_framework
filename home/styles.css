@@ -2456,6 +2456,306 @@ html.lg-chrome .yan-chat-close:hover {
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--fg) 42%, transparent) transparent;
 }
+/* ── Model selector: a pill at the top of each panel, and the grid it opens ──
+   Both sit in the column, beside the panel. In Safari and on phones the panel
+   has its own backdrop blur, and a blur nested in that cannot see past it.
+   The frost is on the element itself, not an ::after. A filter, opacity or
+   mask on a parent makes it the backdrop root, and a child's blur then has
+   nothing behind it to blur. So never put `filter` on these for a hover. */
+.yan-chat-column {
+  --model-pill-h: 2rem;
+  --model-panel-h: calc(100vh - var(--chat-panel-top) - var(--chat-panel-bottom));
+  --model-top: calc(var(--chat-panel-top) + var(--chat-panel-radius) - var(--model-pill-h) / 2);
+}
+@media (min-width: 901px) {
+  .yan-chat-column {
+    --model-panel-h: min(
+      66.666vh,
+      calc(100vh - var(--chat-panel-top) - var(--chat-panel-bottom))
+    );
+    --model-top: calc(
+      100vh - var(--chat-panel-bottom) - var(--model-panel-h) + var(--chat-panel-radius) -
+        var(--model-pill-h) / 2
+    );
+  }
+}
+.yan-model-pill,
+.yan-model-board {
+  --lg-filter: saturate(1);
+  --model-rim: rgba(255, 255, 255, 0.55);
+  --model-dot: rgba(20, 24, 29, 0.34);
+  position: fixed;
+  top: var(--model-top);
+  isolation: isolate;
+  margin: 0;
+  border: 0;
+  color: var(--fg);
+  font-family: var(--body);
+  pointer-events: auto;
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-resolved-theme="light"]) .yan-model-pill,
+  html:not([data-resolved-theme="light"]) .yan-model-board {
+    --model-rim: rgba(255, 255, 255, 0.14);
+    --model-dot: rgba(233, 238, 242, 0.42);
+  }
+}
+html[data-resolved-theme="dark"] .yan-model-pill,
+html[data-resolved-theme="dark"] .yan-model-board {
+  --model-rim: rgba(255, 255, 255, 0.14);
+  --model-dot: rgba(233, 238, 242, 0.42);
+}
+.yan-model-pill[hidden],
+.yan-model-board[hidden] {
+  display: none;
+}
+/* Phones and the low-power mode set one flat frost on every glass box with
+   !important. These two sit on top of text, so they keep their own. */
+.yan-chat .yan-chat-column .yan-model-pill[data-liquid-glass],
+.yan-chat .yan-chat-column .yan-model-board[data-liquid-glass] {
+  background-color: rgba(var(--lg-tint-rgb), var(--model-tint)) !important;
+  backdrop-filter: blur(var(--model-blur)) saturate(1.5) !important;
+  -webkit-backdrop-filter: blur(var(--model-blur)) saturate(1.5) !important;
+}
+.yan-chat .yan-chat-column .yan-model-pill[data-liquid-glass].lg-refraction,
+.yan-chat .yan-chat-column .yan-model-board[data-liquid-glass].lg-refraction {
+  backdrop-filter: blur(var(--model-blur)) var(--lg-filter) !important;
+  -webkit-backdrop-filter: blur(var(--model-blur)) var(--lg-filter) !important;
+}
+.yan-model-pill::before,
+.yan-model-board::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 0 14px -4px var(--lg-shadow-color), inset 0 0 0 0.5px var(--model-rim);
+}
+.yan-model-pill > *,
+.yan-model-board > * {
+  position: relative;
+  z-index: 1;
+}
+.yan-model-pill {
+  --model-tint: 0.3;
+  --model-blur: 14px;
+  z-index: 92;
+  left: calc(var(--col-left) + var(--col-w) / 2);
+  translate: -50% 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: var(--model-pill-h);
+  /* Clears the X on the left, and the same on the right to stay centered. */
+  max-width: calc(var(--col-w) - var(--chat-panel-radius) * 2 - 1.7rem - 0.75rem);
+  padding: 0 0.7rem 0 0.9rem;
+  border-radius: calc(var(--model-pill-h) / 2);
+  font-size: var(--text-subhead);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  box-shadow: 0 2px 12px color-mix(in srgb, var(--lg-outer-shadow) 70%, transparent);
+  animation: yan-model-pill-in 0.65s var(--chat-spring) backwards;
+  transition:
+    left 0.7s var(--chat-spring),
+    background-color 0.25s var(--ease);
+}
+.yan-chat.is-send-flight .yan-model-pill {
+  animation: none;
+}
+@keyframes yan-model-pill-in {
+  from { opacity: 0; transform: translateY(calc(var(--model-panel-h) * 0.22)) scale(0.92); }
+}
+@media (hover: hover) {
+  .yan-model-pill:hover { --model-tint: 0.42; }
+}
+.yan-model-pill:active,
+.yan-model-pill[aria-expanded="true"] { --model-tint: 0.42; }
+.yan-model-name { flex: 0 0 auto; }
+.yan-model-level { overflow: hidden; text-overflow: ellipsis; }
+.yan-model-ver,
+.yan-model-level { font-weight: 400; color: var(--muted); }
+.yan-model-short { display: none; }
+.yan-model-pill.is-limited .yan-model-name { color: var(--muted); }
+.yan-model-pill svg,
+.yan-model-fast svg {
+  flex: 0 0 auto;
+  display: block;
+  position: static;
+}
+.yan-model-pill .yan-model-bolt { width: 13px; height: 13px; color: var(--chat-orange); }
+.yan-model-pill .yan-model-chev {
+  width: 13px; height: 13px; color: var(--muted);
+  transition: rotate 0.3s var(--chat-spring);
+}
+.yan-model-pill[aria-expanded="true"] .yan-model-chev { rotate: 180deg; }
+.yan-model-pill:focus-visible,
+.yan-model-cell:focus-visible,
+.yan-model-fast:focus-visible { outline: 2px solid var(--chat-orange); outline-offset: 2px; }
+/* The list beside an open chat is half as wide. */
+.yan-chat.is-dual .yan-chat-column--history .yan-model-long { display: none; }
+.yan-chat.is-dual .yan-chat-column--history .yan-model-short { display: inline; }
+
+.yan-model-board {
+  --model-tint: 0.62;
+  --model-blur: 26px;
+  --model-head: 5.4rem;
+  --model-fast: 0px;
+  --model-w: min(
+    calc(24px + var(--model-head) + var(--model-cols, 5) * 3.45rem + var(--model-fast)),
+    calc(100vw - var(--chat-pad) * 2 - 20px)
+  );
+  z-index: 93;
+  top: calc(var(--model-top) + var(--model-pill-h) + 8px);
+  /* Centered under the pill. A column narrower than the grid lines up its left edge. */
+  left: max(
+    calc(var(--col-left) + (var(--col-w) - var(--model-w)) / 2),
+    calc(var(--col-left) + 10px)
+  );
+  box-sizing: border-box;
+  width: var(--model-w);
+  padding: 12px;
+  border-radius: 26px;
+  transform-origin: 50% 0;
+  box-shadow: 0 14px 40px var(--lg-outer-shadow);
+  animation: yan-model-drop 0.36s var(--chat-spring);
+}
+.yan-model-board.has-fast { --model-fast: 2.75rem; }
+@media (prefers-color-scheme: dark) {
+  html:not([data-resolved-theme="light"]) .yan-model-board { --model-tint: 0.66; }
+}
+html[data-resolved-theme="dark"] .yan-model-board { --model-tint: 0.66; }
+@keyframes yan-model-drop {
+  from { transform: translateY(-14px) scale(0.92, 0.8); }
+}
+.yan-model-grid {
+  display: grid;
+  grid-template-columns: var(--model-head) repeat(var(--model-cols, 5), minmax(0, 1fr));
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.has-fast .yan-model-grid {
+  grid-template-columns:
+    var(--model-head) repeat(var(--model-cols, 5), minmax(0, 1fr)) var(--model-fast);
+}
+/* The selected level: the send button's glass. */
+.yan-model-lens {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 15px;
+  background: rgba(var(--chat-orange-rgb), 0.36);
+  box-shadow:
+    inset 0 0 0 0.5px var(--model-rim),
+    inset 0 0 12px -4px var(--lg-shadow-color),
+    0 2px 8px color-mix(in srgb, var(--lg-outer-shadow) 60%, transparent);
+  transition: transform 0.42s var(--chat-spring);
+}
+.yan-model-lens[hidden] { display: none; }
+html[data-resolved-theme="light"] .yan-model-lens { background: rgba(var(--chat-orange-rgb), 0.3); }
+.yan-model-col {
+  display: grid;
+  place-items: center;
+  height: 24px;
+  font-size: var(--text-caption);
+  color: var(--muted);
+  white-space: nowrap;
+  transition: color 0.2s;
+}
+.yan-model-row {
+  display: flex;
+  align-items: center;
+  gap: 0.28rem;
+  height: 44px;
+  padding-left: 8px;
+  font-size: var(--text-subhead);
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+  transition: color 0.2s;
+}
+.yan-model-col.is-on,
+.yan-model-row.is-on { color: var(--fg); }
+.yan-model-col.is-on { font-weight: 600; }
+.yan-model-row.is-limited > * { opacity: 0.55; }
+.yan-model-note {
+  grid-column: 1 / -1;
+  height: 20px;
+  padding-left: 8px;
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+.yan-model-cell,
+.yan-model-fast {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 15px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.yan-model-cell::after {
+  content: "";
+  width: calc(6px + var(--i) * 2px);
+  height: calc(6px + var(--i) * 2px);
+  border-radius: 50%;
+  background: var(--model-dot);
+  transition: transform 0.25s var(--chat-spring), background 0.2s;
+}
+.yan-model-cell[aria-checked="true"]::after { background: var(--fg); }
+.yan-model-cell[aria-disabled="true"] { cursor: default; }
+.yan-model-cell[aria-disabled="true"]::after { opacity: 0.3; }
+.yan-model-fast {
+  border-left: 1px solid var(--hairline);
+  border-radius: 0;
+  color: var(--muted);
+}
+.yan-model-fast .yan-model-bolt { width: 17px; height: 17px; opacity: 0.75; }
+.yan-model-fast[aria-pressed="true"]:enabled { color: var(--chat-orange); }
+.yan-model-fast[aria-pressed="true"]:enabled .yan-model-bolt {
+  opacity: 1;
+  filter: drop-shadow(0 0 6px rgba(var(--chat-orange-rgb), 0.55));
+}
+.yan-model-fast:disabled { cursor: default; }
+.yan-model-fast:disabled .yan-model-bolt { opacity: 0.45; }
+@media (hover: hover) {
+  .yan-model-cell:not([aria-disabled="true"]):hover::after { transform: scale(1.35); }
+  .yan-model-fast:hover:enabled:not([aria-pressed="true"]) { color: var(--fg); }
+}
+@media (max-width: 420px) {
+  .yan-model-board { --model-head: 5rem; }
+  .yan-model-board.has-fast { --model-fast: 2.5rem; }
+  .yan-model-row { padding-left: 4px; font-size: 14px; }
+  .yan-model-note { padding-left: 4px; }
+  .yan-model-col { font-size: var(--text-caption2); }
+}
+@media (max-width: 350px) {
+  .yan-model-col { font-size: 9px; }
+}
+/* The first row clears the pill, which hangs a little lower than the X. */
+.yan-chat.has-models .yan-chat-messages,
+.yan-chat.has-models .yan-chat-history {
+  padding-top: calc(var(--chat-panel-radius) + 1.75rem);
+}
+@media (prefers-reduced-motion: reduce) {
+  .yan-model-pill,
+  .yan-model-board { animation: none; }
+  .yan-model-pill,
+  .yan-model-pill svg,
+  .yan-model-lens,
+  .yan-model-cell::after { transition: none; }
+}
 .yan-chat-messages::-webkit-scrollbar,
 .yan-chat-history::-webkit-scrollbar {
   width: 8px;

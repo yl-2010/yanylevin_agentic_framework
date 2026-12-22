@@ -53,6 +53,25 @@ describe("jsonl tail", () => {
     assert.deepEqual(await read(), { lines: [], resets: 1 });
   });
 
+  it("starts over when a file is back ahead of one already read, so the newest line still comes last", async () => {
+    const { paths, read } = await setup(["old.jsonl", "new.jsonl"]);
+    await writeFile(paths[0], "old\n");
+    await writeFile(paths[1], "new\n");
+    assert.deepEqual((await read()).lines, ["old", "new"]);
+    await rename(paths[0], `${paths[0]}.away`);
+    assert.deepEqual(await read(), { lines: ["new"], resets: 1 });
+    await rename(`${paths[0]}.away`, paths[0]);
+    assert.deepEqual(await read(), { lines: ["old", "new"], resets: 1 });
+  });
+
+  it("does not start over for a new file at the end", async () => {
+    const { paths, read } = await setup(["missing.jsonl", "a.jsonl", "b.jsonl"]);
+    await writeFile(paths[1], "1\n");
+    await read();
+    await writeFile(paths[2], "2\n");
+    assert.deepEqual(await read(), { lines: ["2"], resets: 0 });
+  });
+
   it("keeps its place when OneDrive swaps in an equal file", async () => {
     const { paths, read } = await setup();
     await writeFile(paths[0], "1\n2\n");

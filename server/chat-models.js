@@ -1,0 +1,478 @@
+/**
+ * The model selector in the web and app chat: who may pick what, what a
+ * choice means to the runtime, and what a message costs.
+ *
+ * The clients only draw this. The agent worker decides, and it is the only
+ * process that writes the limits file. The contract is docs/CHAT_MODELS.md.
+ *
+ * Counts and their sizes come from the @agent limits in guest-agent.js, one
+ * command per model, under the platform name "jype".
+ */
+
+import { randomUUID } from "node:crypto";
+import {
+  claudeEffortFromParams,
+  claudeHasFastParam,
+  claudeModelSpec,
+  FABLE_HIGH_SPEC,
+  HAIKU_MEDIUM_SPEC,
+  OPUS_56_HIGH_SPEC,
+  remapStoredModelSpec,
+  SONNET_MEDIUM_SPEC,
+} from "./claude-models.js";
+import {
+  dayKey,
+  formatRetryAt,
+  GUEST_LIMITS_PATH,
+  GUEST_TZ,
+  hourKey,
+  loadLimitState,
+  mentionLimitFor,
+  saveLimitState,
+  takeGuestSlotNow,
+  withLimitState,
+} from "./guest-agent.js";
+import { canonicalizeEmail, isFullAccessEmail, isJypeAccessEmail } from "./identity.js";
+import { jypeMember } from "./jype.js";
+import { zonedLocalToUtc } from "./local-clock.js";
+import { personFromEmail } from "./usage-log.js";
+
+/** @typedef {"haiku"|"sonnet"|"opus"|"fable"} ModelKey */
+/** @typedef {{ model: ModelKey, effort: string, fast: boolean }} ModelChoice */
+/** @typedef {{ capped: boolean, models: ModelKey[], efforts: string[], fast: boolean, start: ModelChoice }} ChatPolicy */
+/**
+ * One app message on its way to an answer. The object follows the message
+ * through the queue, and to a worker thread when a router hands it over.
+ * @typedef {{
+ *   email: string,
+ *   person: string,
+ *   choice: ModelChoice,
+ *   spec: { id: string, params: { id: string, value: string }[] }|null,
+ *   chargeId: string,
+ *   capped: boolean,
+ *   statePath?: string,
+ *   settled?: boolean,
+ *   heard?: boolean,
+ *   onFallback?: boolean,
+ *   handedOff?: boolean,
+ *   routerDone?: boolean,
+ * }} AppTurn
+ */
+
+/** Display order. The mention command is the one whose limit the model uses. */
+const MODELS = {
+  haiku: { command: "agent", spec: HAIKU_MEDIUM_SPEC },
+  sonnet: { command: "agent+", spec: SONNET_MEDIUM_SPEC },
+  opus: { command: "agent!", spec: OPUS_56_HIGH_SPEC },
+  fable: { command: "agent$", spec: FABLE_HIGH_SPEC },
+};
+/** @type {ModelKey[]} */
+const MODEL_KEYS = /** @type {any} */ (Object.keys(MODELS));
+
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const EFFORT_NAMES = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra High", max: "Max" };
+
+const PLATFORM = "jype";
+
+/** @type {ChatPolicy} */
+const FULL_POLICY = {
+  capped: false,
+  models: ["sonnet", "opus", "fable"],
+  efforts: EFFORTS,
+  fast: true,
+  start: { model: "opus", effort: "high", fast: false },
+};
+/** @type {ChatPolicy} */
+const CAPPED_POLICY = {
+  capped: true,
+  models: MODEL_KEYS,
+  efforts: ["low", "medium", "high"],
+  fast: false,
+  start: { model: "sonnet", effort: "medium", fast: false },
+};
+
+/**
+ * What this person may pick. null has no selector.
+ * @param {string} email
+ * @returns {ChatPolicy|null}
+ */
+export function chatModelPolicy(email) {
+  if (isFullAccessEmail(email)) return FULL_POLICY;
+  if (isJypeAccessEmail(email)) return CAPPED_POLICY;
+  return null;
+}
+
+/** The counter this person's app messages go on. Same key as their mentions. */
+function limitSlug(email) {
+  return String(jypeMember(email)?.slug || canonicalizeEmail(email));
+}
+
+/** @param {ModelKey} key */
+function modelLabel(key) {
+  const [, family, ...version] = MODELS[key].spec.id.split("-");
+  return {
+    name: family.charAt(0).toUpperCase() + family.slice(1),
+    version: version.join("."),
+  };
+}
+
+/** @param {ModelKey} key */
+function fullName(key) {
+  const { name, version } = modelLabel(key);
+  return `${name} ${version}`;
+}
+
+/** "Opus 5.6, High" @param {ModelChoice} choice */
+export function choiceLabel(choice) {
+  return `${fullName(choice.model)}, ${EFFORT_NAMES[choice.effort] || choice.effort}${choice.fast ? ", Fast" : ""}`;
+}
+
+/** @param {ModelKey} key */
+function hasFast(key) {
+  return claudeHasFastParam(MODELS[key].spec.id);
+}
+
+/** The setting names each model accepts. @param {ModelChoice} choice */
+export function specForChoice(choice) {
+  const spec = claudeModelSpec(MODELS[choice.model].spec.id, choice.effort);
+  if (choice.fast) {
+    spec.params = spec.params.map((p) => (p.id === "fast" ? { id: "fast", value: "true" } : p));
+  }
+  return spec;
+}
+
+/**
+ * @param {{ id?: string, params?: { id: string, value: string }[] }|null|undefined} spec
+ * @returns {ModelChoice|null}
+ */
+export function choiceFromSpec(spec) {
+  const now = remapStoredModelSpec(spec);
+  const key = MODEL_KEYS.find((k) => MODELS[k].spec.id === now?.id);
+  if (!key) return null;
+  const params = now?.params || [];
+  const effort = claudeEffortFromParams(params) || claudeEffortFromParams(MODELS[key].spec.params);
+  return { model: key, effort, fast: params.some((p) => p.id === "fast" && p.value === "true") };
+}
+
+/** @param {unknown} raw @returns {ModelChoice|null} */
+function storedChoice(raw) {
+  const row = /** @type {any} */ (raw);
+  if (!row || typeof row !== "object") return null;
+  if (!Object.hasOwn(MODELS, row.model) || !EFFORTS.includes(row.effort)) return null;
+  return { model: row.model, effort: row.effort, fast: row.fast === true && hasFast(row.model) };
+}
+
+/** @param {string} message */
+function notAllowed(message) {
+  return Object.assign(new Error(message), { status: 403, code: "model_not_allowed" });
+}
+
+/**
+ * A `modelChoice` from a request. null when it carried none.
+ * @param {unknown} raw
+ * @param {ChatPolicy} policy
+ * @param {ModelKey[]} models
+ * @returns {ModelChoice|null}
+ */
+function requestedChoice(raw, policy, models) {
+  if (raw == null) return null;
+  const row = /** @type {any} */ (raw);
+  const key = typeof row === "object" ? String(row.model || "") : "";
+  if (!models.includes(/** @type {ModelKey} */ (key))) {
+    throw notAllowed("That model is not available to you in this chat.");
+  }
+  const model = /** @type {ModelKey} */ (key);
+  const effort = String(row.effort || claudeEffortFromParams(MODELS[model].spec.params));
+  if (!policy.efforts.includes(effort)) {
+    throw notAllowed("That reasoning level is not available to you.");
+  }
+  // A model without Fast has nothing to turn on, so a leftover true is dropped.
+  const fast = row.fast === true && hasFast(model);
+  if (fast && !policy.fast) throw notAllowed("Fast is not available to you.");
+  return { model, effort, fast };
+}
+
+/**
+ * The models, the choice in force and the choice asked for, for one person in
+ * one chat.
+ * @param {{
+ *   email: string,
+ *   saved?: unknown,
+ *   ownSpec?: object|null,
+ *   asked?: unknown,
+ * }} opts saved: their last sent choice here. ownSpec: what the chat runs on
+ *   when nobody picks, such as the model of the mention that started it.
+ */
+export function resolveChoice({ email, saved, ownSpec, asked }) {
+  const policy = chatModelPolicy(email);
+  if (!policy) return null;
+  // A capped person starts on their own default in every chat. Someone else's
+  // Fable chat must not spend theirs.
+  const own = policy.capped ? null : choiceFromSpec(ownSpec);
+  // A chat that already runs on a model outside the list keeps it selectable.
+  const models = MODEL_KEYS.filter(
+    (key) =>
+      (policy.models.includes(key) || own?.model === key) &&
+      !(policy.capped && limitFor(email, key).kind === "blocked")
+  );
+  const requested = requestedChoice(asked, policy, models);
+  let kept = storedChoice(saved);
+  if (
+    kept &&
+    (!models.includes(kept.model) || !policy.efforts.includes(kept.effort) || (kept.fast && !policy.fast))
+  ) {
+    kept = null;
+  }
+  return {
+    policy,
+    models,
+    /** They picked it, now or earlier in this chat. */
+    picked: requested || kept,
+    current: requested || kept || own || policy.start,
+  };
+}
+
+/** @param {string} email @param {ModelKey} key */
+function limitFor(email, key) {
+  return mentionLimitFor(limitSlug(email), "", MODELS[key].command);
+}
+
+/** Row fields takeGuestSlot counts in. The first field is the hour or day. */
+const COUNTERS = {
+  hourly: {
+    agent: ["hourKey", "hourCount"],
+    "agent+": ["plusHourKey", "plusHourCount"],
+  },
+  daily: {
+    "agent+": ["plusDayKey", "plusDayCount"],
+    "agent!": ["bangDayKey", "bangDayCount"],
+    "agent$": ["dollarDayKey", "dollarDayCount"],
+  },
+};
+
+/** @param {string} kind @param {string} command @param {Date} now */
+function counterFor(kind, command, now) {
+  const fields = COUNTERS[kind]?.[command];
+  if (!fields) return null;
+  return {
+    keyField: fields[0],
+    countField: fields[1],
+    window: kind === "hourly" ? hourKey(now) : dayKey(now),
+  };
+}
+
+/** When a used-up limit opens again: the next Pacific hour, or Pacific midnight. */
+export function limitResetAt(kind, now) {
+  if (kind === "hourly") {
+    const hour = 60 * 60 * 1000;
+    return new Date((Math.floor(now.getTime() / hour) + 1) * hour).toISOString();
+  }
+  const [y, m, d] = dayKey(now).split("-").map(Number);
+  const next = new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+  return zonedLocalToUtc(next, "00:00", GUEST_TZ).toISOString();
+}
+
+/** @param {ModelKey} key @param {string} kind @param {Date} now */
+function limitError(key, kind, now) {
+  const when =
+    kind === "hourly" ? `this hour. Try again at ${formatRetryAt(now)}` : "today. Try again tomorrow";
+  return Object.assign(
+    new Error(`You have reached your ${fullName(key)} limit for ${when}, or pick another model.`),
+    { status: 429, code: "model_limit", model: key, resetAt: limitResetAt(kind, now) }
+  );
+}
+
+/**
+ * @param {any} state
+ * @param {string} email
+ * @param {ModelKey} key
+ * @param {Date} now
+ */
+function limitStatus(state, email, key, now) {
+  const limit = limitFor(email, key);
+  const counter = counterFor(limit.kind, MODELS[key].command, now);
+  if (!counter) return { limited: false, resetAt: null, kind: limit.kind };
+  const row = state[PLATFORM]?.[limitSlug(email)] || {};
+  const used = row[counter.keyField] === counter.window ? Number(row[counter.countField]) || 0 : 0;
+  const limited = used >= limit.n;
+  return { limited, resetAt: limited ? limitResetAt(limit.kind, now) : null, kind: limit.kind };
+}
+
+/**
+ * GET /agent/model-options.
+ * @param {{ email: string, saved?: unknown, ownSpec?: object|null, pinned?: boolean, now?: Date, statePath?: string }} opts
+ *   pinned: this chat has one fixed model, so there is nothing to pick.
+ */
+export async function modelOptions({ email, saved, ownSpec, pinned, now = new Date(), statePath = GUEST_LIMITS_PATH }) {
+  const found = resolveChoice({ email, saved: pinned ? null : saved, ownSpec });
+  if (!found || pinned) {
+    const only = choiceFromSpec(ownSpec) || FULL_POLICY.start;
+    return { models: [], default: only, current: only };
+  }
+  const { policy, models, current } = found;
+  const state = policy.capped ? await withLimitState(statePath, () => loadLimitState(statePath)) : null;
+  return {
+    models: models.map((key) => {
+      const { limited, resetAt } = state
+        ? limitStatus(state, email, key, now)
+        : { limited: false, resetAt: null };
+      return {
+        key,
+        ...modelLabel(key),
+        efforts: [...policy.efforts],
+        fast: policy.fast && hasFast(key),
+        limited,
+        resetAt,
+      };
+    }),
+    default: { ...policy.start },
+    current: { ...current },
+  };
+}
+
+/**
+ * Throws the 429 of a used-up model. Spends nothing.
+ * @param {{ email: string, choice: ModelChoice, now?: Date, statePath?: string }} opts
+ */
+export async function requireModelLeft({ email, choice, now = new Date(), statePath = GUEST_LIMITS_PATH }) {
+  if (!chatModelPolicy(email)?.capped) return;
+  const state = await withLimitState(statePath, () => loadLimitState(statePath));
+  const status = limitStatus(state, email, choice.model, now);
+  if (status.limited) throw limitError(choice.model, status.kind, now);
+}
+
+/**
+ * Accept one app message: check the choice, then spend one use of it. Throws
+ * 403 or 429 before anything has started.
+ *
+ * The use is written down as pending until settleAppTurn. A worker that dies
+ * in between leaves it there, and lostAppTurns finds it at the next boot.
+ * @param {{
+ *   email: string,
+ *   sessionId: string,
+ *   saved?: unknown,
+ *   ownSpec?: object|null,
+ *   asked?: unknown,
+ *   now?: Date,
+ *   statePath?: string,
+ * }} opts
+ * @returns {Promise<AppTurn|null>} null for a person with no selector
+ */
+export async function openAppTurn({ email, sessionId, saved, ownSpec, asked, now = new Date(), statePath = GUEST_LIMITS_PATH }) {
+  const found = resolveChoice({ email, saved, ownSpec, asked });
+  if (!found) return null;
+  const { policy, picked, current } = found;
+  const chargeId = randomUUID();
+  const { command } = MODELS[current.model];
+  const personKey = limitSlug(email);
+  const kind = policy.capped ? limitFor(email, current.model).kind : "unlimited";
+  await withLimitState(statePath, async () => {
+    if (policy.capped) {
+      const slot = await takeGuestSlotNow({
+        platform: PLATFORM,
+        personKey,
+        slug: personKey,
+        now,
+        statePath,
+        command,
+      });
+      if (slot.blocked) throw notAllowed(`${fullName(current.model)} is not available to you.`);
+      if (slot.overHourly || slot.overDaily) throw limitError(current.model, kind, now);
+    }
+    const state = await loadLimitState(statePath);
+    state.pending[chargeId] = {
+      email: canonicalizeEmail(email),
+      sessionId,
+      personKey,
+      command,
+      kind,
+      window: counterFor(kind, command, now)?.window || "",
+      choice: current,
+      at: now.toISOString(),
+    };
+    await saveLimitState(state, statePath);
+  });
+  return {
+    email: canonicalizeEmail(email),
+    person: personFromEmail(email),
+    choice: current,
+    // Nothing picked: the chat keeps choosing by its own rules, as it did
+    // before there was a selector. A voice chat picks per message, for one.
+    spec: picked || policy.capped ? specForChoice(current) : null,
+    chargeId,
+    capped: policy.capped,
+    statePath,
+  };
+}
+
+/** @param {any} state @param {string} chargeId @param {boolean} answered */
+function closePending(state, chargeId, answered) {
+  const row = state.pending[chargeId];
+  if (!row) return;
+  delete state.pending[chargeId];
+  const fields = COUNTERS[row.kind]?.[row.command];
+  const bag = state[PLATFORM]?.[row.personKey];
+  // A use from an earlier hour or day is gone with that hour or day.
+  if (answered || !fields || !bag || bag[fields[0]] !== row.window) return;
+  bag[fields[1]] = Math.max(0, (Number(bag[fields[1]]) || 0) - 1);
+  // The old name of the same count. A leftover 1 would be read back.
+  if (fields[1] === "plusHourCount") bag.agentgHourCount = bag.plusHourCount;
+}
+
+/**
+ * The message is over. Not answered by the chosen model means the use comes
+ * back. Safe to call twice; the first call wins.
+ * @param {AppTurn|null|undefined} turn
+ * @param {{ answered: boolean }} outcome
+ */
+export async function settleAppTurn(turn, { answered }) {
+  if (!turn || turn.settled) return;
+  turn.settled = true;
+  const path = turn.statePath || GUEST_LIMITS_PATH;
+  try {
+    await withLimitState(path, async () => {
+      const state = await loadLimitState(path);
+      closePending(state, turn.chargeId, answered);
+      await saveLimitState(state, path);
+    });
+  } catch (err) {
+    console.error("[chat-models] settle", err);
+  }
+}
+
+/**
+ * Messages a dead worker left without an answer, by chat. Call at boot, before
+ * any new message.
+ * @param {string} [statePath]
+ * @returns {Promise<Map<string, AppTurn>>}
+ */
+export async function lostAppTurns(statePath = GUEST_LIMITS_PATH) {
+  const state = await withLimitState(statePath, () => loadLimitState(statePath));
+  /** @type {Map<string, AppTurn>} */
+  const out = new Map();
+  const rows = Object.entries(state.pending).sort((a, b) => (a[1]?.at < b[1]?.at ? -1 : 1));
+  for (const [chargeId, row] of rows) {
+    const choice = storedChoice(row?.choice);
+    if (!choice) continue;
+    const key = String(row.sessionId || "");
+    // Only the newest message of a chat can be its last line.
+    await settleAppTurn(out.get(key), { answered: false });
+    out.set(key, {
+      email: String(row.email || ""),
+      person: personFromEmail(row.email),
+      choice,
+      spec: specForChoice(choice),
+      chargeId,
+      capped: chatModelPolicy(row.email)?.capped === true,
+      statePath,
+    });
+  }
+  return out;
+}
+
+/** @param {AppTurn} turn */
+export function rejectedReply(turn) {
+  return `${choiceLabel(turn.choice)} was rejected, so nothing ran. Pick another model or reasoning level and send it again.${
+    turn.capped ? " This message did not count against your limit." : ""
+  }`;
+}

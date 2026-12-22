@@ -20,6 +20,7 @@ import {
   AGENT_WORKER_HOST,
   AGENT_WORKER_METHODS,
   AGENT_WORKER_PORT,
+  publicErrorFields,
 } from "./agent-worker-protocol.js";
 import { markAgentWorkerProcess } from "./calling-thread.js";
 
@@ -159,6 +160,7 @@ export function createAgentWorkerServer({
             ok: false,
             status: Number(e.status) || 500,
             error: e.message || String(err),
+            ...publicErrorFields(err),
           });
         }
       }
@@ -189,6 +191,15 @@ async function main() {
     stats: () => ({ busySessions: agent.busySessionCount() }),
     busy: () => agent.busySessionCount(),
   });
+  // AGENT_WORKER_SCHEDULERS=0: test copy, no pollers or future agents.
+  const schedulers = String(process.env.AGENT_WORKER_SCHEDULERS || "1") !== "0";
+  // Read before the port opens. A message sent from here on is not a lost one.
+  const lost = schedulers
+    ? await agent.lostAppTurns().catch((err) => {
+        console.error("[agent-worker] lost app turns", err);
+        return new Map();
+      })
+    : new Map();
   server.on("error", (err) => {
     console.error("[agent-worker] listen failed", err);
     process.exit(1);
@@ -197,8 +208,7 @@ async function main() {
     console.log(
       `[agent-worker] listening on http://${AGENT_WORKER_HOST}:${AGENT_WORKER_PORT} pid=${process.pid}`
     );
-    // AGENT_WORKER_SCHEDULERS=0: test copy, no pollers or future agents.
-    if (String(process.env.AGENT_WORKER_SCHEDULERS || "1") === "0") return;
+    if (!schedulers) return;
     const [
       { startIMessageAgentMentionScheduler },
       { startTikTokAgentMentionScheduler },
@@ -217,7 +227,7 @@ async function main() {
     agent.startFutureAgentScheduler();
     // A kill mid-turn leaves the user line on disk and the mention already
     // marked seen. The poller will not ask again.
-    agent.resumeUnansweredChannelWorkers().catch((err) => {
+    agent.resumeUnansweredChannelWorkers({ lost }).catch((err) => {
       console.error("[agent-worker] resume unanswered", err);
     });
     agent.resumeDelegatedWatches().catch((err) => {

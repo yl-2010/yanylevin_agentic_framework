@@ -335,10 +335,11 @@ module.exports = async function handler(req, res) {
         res.status(405).json({ ok: false, error: "method not allowed" });
         return;
       }
+      const body = await readJsonBody(req);
       await forwardHome(req, res, {
         method: "POST",
         path: "/api/home/agent/start",
-        body: {},
+        body: body?.modelChoice ? { modelChoice: body.modelChoice } : {},
         timeoutMs: 120_000,
       });
       return;
@@ -364,6 +365,9 @@ module.exports = async function handler(req, res) {
       }
       if (body?.interrupt === true || body?.interrupt === "true") {
         forwardBody.interrupt = true;
+      }
+      if (body?.modelChoice && typeof body.modelChoice === "object") {
+        forwardBody.modelChoice = body.modelChoice;
       }
       // Agent run is async on Mac; this only stages + returns 202.
       await forwardHome(req, res, {
@@ -407,6 +411,22 @@ module.exports = async function handler(req, res) {
       await forwardHome(req, res, {
         method: "GET",
         path: `/api/home/agent/state${qs}`,
+        timeoutMs: 15_000,
+      });
+      return;
+    }
+
+    if (route === "agent/model-options") {
+      if (method !== "GET") {
+        res.setHeader("Allow", "GET");
+        res.status(405).json({ ok: false, error: "method not allowed" });
+        return;
+      }
+      const sessionId = String(req.query?.sessionId || "").trim();
+      const qs = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : "";
+      await forwardHome(req, res, {
+        method: "GET",
+        path: `/api/home/agent/model-options${qs}`,
         timeoutMs: 15_000,
       });
       return;

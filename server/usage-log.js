@@ -10,9 +10,8 @@
  */
 
 import { createHash, timingSafeEqual, randomUUID } from "node:crypto";
-import { createRequire } from "node:module";
 import { appendFile, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { chatTitlesForSessions } from "./home-chat-history.js";
 import { canonicalizeEmail } from "./identity.js";
@@ -20,9 +19,7 @@ import { createJsonlTail } from "./jsonl-tail.js";
 
 import { zonedLocalToUtc } from "./local-clock.js";
 import { USAGE_DIR as ONEDRIVE_USAGE_DIR } from "./onedrive-projects.js";
-
-/** Same 1st party / 3rd party split the /usage page uses. */
-const { sourceOf } = createRequire(import.meta.url)("../usage/sources.js");
+import { sourceOf } from "./usage-sources.js";
 
 export const USAGE_DIR = process.env.USAGE_DIR || ONEDRIVE_USAGE_DIR;
 /**
@@ -30,12 +27,17 @@ export const USAGE_DIR = process.env.USAGE_DIR || ONEDRIVE_USAGE_DIR;
  * copy of a file after each upload, and a write during the swap ends up in a
  * numbered copy such as "rows.jsonl 2.jsonl". The hourly backup copies this
  * folder to USAGE_DIR/live-copy. On a new Mac, copy that back here first.
+ * A test run gets a temp folder, so its rows never reach the real log.
  */
 export const USAGE_LIVE_DIR =
-  process.env.USAGE_LIVE_DIR || join(homedir(), "Library/Application Support/yanylevin/usage");
+  process.env.USAGE_LIVE_DIR ||
+  (process.env.NODE_TEST_CONTEXT || /\.test\.m?js$/.test(process.argv[1] || "")
+    ? join(tmpdir(), `yanylevin-usage-test-${process.pid}`)
+    : join(homedir(), "Library/Application Support/yanylevin/usage"));
 
 const PROMPT_STORE_MAX = 80_000;
 const PROMPT_API_MAX = 8_000;
+const APPEND_MAX_BYTES = 512 * 1024;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Display name for each account email. Any other email is "Other". */
 const PERSON_BY_EMAIL = {
@@ -162,7 +164,7 @@ export function canonicalKind(kind) {
   return value;
 }
 
-/** Name shown on the usage page. */
+/** Name shown in a report. */
 export function visibleKind(kind) {
   return canonicalKind(kind);
 }
@@ -515,7 +517,18 @@ async function appendRows(rows) {
   if (!rows.length) return;
   const path = usageRowsPathFor();
   await mkdir(join(USAGE_LIVE_DIR, "rows"), { recursive: true });
-  await appendFile(path, `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`, "utf8");
+  // Node splits a write over 512 KB. The API and the worker share this file, and
+  // the other one's row could land in the middle of a line.
+  let piece = "";
+  for (const row of rows) {
+    const line = `${JSON.stringify(row)}\n`;
+    if (piece && Buffer.byteLength(piece) + Buffer.byteLength(line) > APPEND_MAX_BYTES) {
+      await appendFile(path, piece, "utf8");
+      piece = "";
+    }
+    piece += line;
+  }
+  await appendFile(path, piece, "utf8");
   // The next knownRowSigs reads these lines back, along with any the other process added.
 }
 
@@ -1483,7 +1496,7 @@ async function fileStamp(path) {
   }
 }
 
-/** The report holds a few hundred MB while someone reads the usage page. */
+/** The report holds a few hundred MB while someone reads it. */
 const REPORT_IDLE_MS = 10 * 60 * 1000;
 /** The Studio collector checks in every minute, and refreshes the local index first. */
 const COLLECTOR_FRESH_MS = 3 * 60 * 1000;

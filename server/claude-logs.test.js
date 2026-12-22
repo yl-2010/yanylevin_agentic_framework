@@ -1,0 +1,118 @@
+import assert from "node:assert/strict";
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import { projectOf, promptText, readNewUsage } from "./claude-logs.js";
+
+let root = "";
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "claude-logs-"));
+  await mkdir(join(root, "proj"), { recursive: true });
+});
+afterEach(() => rm(root, { recursive: true, force: true }));
+
+const route = (provider = "anthropic", credential = "login") => ({ type: "api-request-route", provider, credential });
+const said = (id, text) => ({ type: "user", promptId: id, timestamp: "2030-01-01T00:00:00Z", message: { content: text } });
+const call = (id, output, more = {}) => ({
+  type: "assistant",
+  timestamp: "2030-01-01T00:00:05Z",
+  cwd: "/nowhere/demo",
+  entrypoint: "cli",
+  message: {
+    id,
+    model: "claude-opus-5-6",
+    usage: {
+      input_tokens: 2, output_tokens: output, cache_read_input_tokens: 100, cache_creation_input_tokens: 30,
+      cache_creation: { ephemeral_1h_input_tokens: 20, ephemeral_5m_input_tokens: 10 },
+    },
+  },
+  ...more,
+});
+const text = (rows) => rows.map((row) => `${JSON.stringify(row)}\n`).join("");
+
+async function read(marks = {}, account = "me") {
+  const rows = [];
+  const done = await readNewUsage({ marks, account, root, send: async (part) => void rows.push(...part) });
+  return { rows, marks, ...done, calls: rows.filter((row) => row.t === "call") };
+}
+
+test("counts a message once however many lines it takes, with the last count", async () => {
+  await writeFile(join(root, "proj/s1.jsonl"), text([route(), said("p1", "hello"), call("m1", 1), call("m1", 50)]));
+  const { rows, calls } = await read();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(
+    { out: calls[0].out, w5: calls[0].w5, w1: calls[0].w1, read: calls[0].read, prompt: calls[0].prompt, session: calls[0].session },
+    { out: 50, w5: 10, w1: 20, read: 100, prompt: "p1", session: "s1" }
+  );
+  assert.equal(rows.find((row) => row.t === "prompt").text, "hello");
+});
+
+test("leaves out what did not run on the plan", async () => {
+  await writeFile(
+    join(root, "proj/s1.jsonl"),
+    text([route("anthropic", "api-key"), call("a", 1), route("bedrock", "aws"), call("b", 1), route(), call("c", 1)])
+  );
+  await writeFile(join(root, "proj/s2.jsonl"), text([{ type: "session-owner", accountUuid: "someone-else" }, route(), call("d", 1)]));
+  const { calls, skipped } = await read();
+  assert.deepEqual(calls.map((row) => row.id), ["c"]);
+  assert.equal(skipped, 3);
+});
+
+test("a subagent's file takes its chat's credential and counts under that chat", async () => {
+  await mkdir(join(root, "proj/s1/subagents"), { recursive: true });
+  await mkdir(join(root, "proj/s2/subagents"), { recursive: true });
+  await writeFile(join(root, "proj/s1.jsonl"), text([route(), call("m1", 1)]));
+  await writeFile(join(root, "proj/s2.jsonl"), text([route("anthropic", "api-key"), call("m2", 1)]));
+  await writeFile(join(root, "proj/s1/subagents/agent-1.jsonl"), text([call("x1", 1, { isSidechain: true })]));
+  await writeFile(join(root, "proj/s2/subagents/agent-1.jsonl"), text([call("x2", 1, { isSidechain: true })]));
+  const { calls } = await read();
+  assert.deepEqual(calls.map((row) => [row.id, row.session, !!row.sub]), [["m1", "s1", false], ["x1", "s1", true]]);
+});
+
+test("a second pass reads only what is new and waits for a half-written line", async () => {
+  const path = join(root, "proj/s1.jsonl");
+  await writeFile(path, text([route(), call("m1", 1)]));
+  const marks = {};
+  assert.equal((await read(marks)).calls.length, 1);
+  assert.equal((await read(marks)).calls.length, 0);
+  const line = text([call("m2", 7)]);
+  await appendFile(path, line.slice(0, 40));
+  assert.equal((await read(marks)).calls.length, 0);
+  await appendFile(path, line.slice(40));
+  assert.deepEqual((await read(marks)).calls.map((row) => row.id), ["m2"]);
+});
+
+test("rows that could not be sent are read again", async () => {
+  await writeFile(join(root, "proj/s1.jsonl"), text([route(), call("m1", 1)]));
+  const marks = {};
+  await assert.rejects(readNewUsage({ marks, root, send: async () => { throw new Error("down"); } }), /down/);
+  assert.equal((await read(marks)).calls.length, 1);
+});
+
+test("a name the person gave a chat beats the automatic one", async () => {
+  await writeFile(
+    join(root, "proj/s1.jsonl"),
+    text([{ type: "ai-title", aiTitle: "Auto" }, { type: "custom-title", customTitle: "Mine" }, { type: "ai-title", aiTitle: "Auto two" }])
+  );
+  assert.deepEqual((await read()).rows, [{ t: "session", id: "s1", title: "Mine" }]);
+});
+
+test("no logs at all is not an error", async () => {
+  await rm(root, { recursive: true });
+  assert.deepEqual((await read()).rows, []);
+});
+
+test("tool results, notices and summaries are not prompts", () => {
+  assert.equal(promptText(said("p", "  do it ")), "do it");
+  assert.equal(promptText(said("p", [{ type: "tool_result", content: "x" }])), "");
+  assert.equal(promptText(said("p", "<task-notification>done</task-notification>")), "");
+  assert.equal(promptText({ ...said("p", "x"), isMeta: true }), "");
+});
+
+test("a worktree or scratch copy counts as its repo", () => {
+  assert.equal(projectOf("/Users/someone/.t3/worktrees/demo/t3code-1", "/Users/someone"), "demo");
+  assert.equal(projectOf("/Users/someone", "/Users/someone"), "Home folder");
+  assert.equal(projectOf("/Users/someone/github/gone-repo/src", "/Users/someone"), "gone-repo");
+  assert.equal(projectOf(""), "Other");
+});

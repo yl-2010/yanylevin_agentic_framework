@@ -135,16 +135,18 @@ final class PrivateDiskCacheTests: XCTestCase {
 
 @MainActor
 final class StoredChatTests: XCTestCase {
-    func testSignOutDropsTranscriptsAndKeepsTheModel() {
+    func testSignOutDropsTranscriptsAndKeepsModelPicks() {
         let name = "yl.stored.chat.tests"
         let defaults = UserDefaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
         defaults.set(["messages": [["role": "user", "content": "x"]], "sessionId": "s", "model": ["id": "m"]],
                      forKey: "edu-chat-v1:a@x.com")
         defaults.set(["messages": []], forKey: "write-chat-v1:a@x.com")
+        let picks = AgentModelStore.storageKey(workspace: "", email: "a@x.com")
+        defaults.set(Data("{}".utf8), forKey: picks)
         AgentThreadController.forgetStoredChats(defaults: defaults)
-        let kept = defaults.dictionary(forKey: "edu-chat-v1:a@x.com")
-        XCTAssertEqual(kept.map { Array($0.keys) }, ["model"])
+        XCTAssertNil(defaults.dictionary(forKey: "edu-chat-v1:a@x.com"))
+        XCTAssertNotNil(defaults.data(forKey: picks))
         XCTAssertNil(defaults.dictionary(forKey: "write-chat-v1:a@x.com"))
     }
 }
@@ -152,8 +154,18 @@ final class StoredChatTests: XCTestCase {
 /// Runs on iOS against a real HTTP stream.
 @MainActor
 final class LiveStreamTests: XCTestCase {
+    private let launchArguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+
+    /// In memory only. A saved value could outlive the test and point the app at a dead port.
+    private func useAPI(at base: String) {
+        UserDefaults.standard.setVolatileDomain(
+            launchArguments.merging(["YLApiBaseURL": base]) { $1 },
+            forName: UserDefaults.argumentDomain
+        )
+    }
+
     override func tearDown() {
-        UserDefaults.standard.removeObject(forKey: "YLApiBaseURL")
+        UserDefaults.standard.setVolatileDomain(launchArguments, forName: UserDefaults.argumentDomain)
         super.tearDown()
     }
 
@@ -181,7 +193,7 @@ final class LiveStreamTests: XCTestCase {
             "event: write\ndata: {\"type\":\"tree\"}\n\n",
         ], close: true)
         let url = try await server.start()
-        UserDefaults.standard.set("http://127.0.0.1:\(url.port ?? 0)", forKey: "YLApiBaseURL")
+        useAPI(at: "http://127.0.0.1:\(url.port ?? 0)")
 
         var first: [MacLiveEvent] = []
         var second: [MacLiveEvent] = []

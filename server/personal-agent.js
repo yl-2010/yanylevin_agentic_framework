@@ -178,6 +178,17 @@ import {
 } from "./claude-models.js";
 import { deliverGuestRateLimit } from "./guest-agent.js";
 import {
+  lostAppTurns,
+  modelOptions,
+  openAppTurn,
+  rejectedReply,
+  requireModelLeft,
+  resolveChoice,
+  settleAppTurn,
+  specForChoice,
+} from "./chat-models.js";
+import { isModelRejection } from "./model-rejection.js";
+import {
   AGENT_MAIL_RULE,
   agentMailInterrupts,
   canMailThread,
@@ -247,7 +258,10 @@ const PA_ERROR_REPLY =
  *   channelNudge?: boolean,
  *   channelWatchSince?: number,
  *   mailFrom?: string,
+ *   app?: import("./chat-models.js").AppTurn|null,
  * }} TurnOpts
+ *
+ * app: a person typed this in the web or app chat, with their model choice.
  */
 
 /**
@@ -290,6 +304,8 @@ const PA_ERROR_REPLY =
  *   parentSessionId?: string,
  *   mailScope?: ''|'family'|'open',
  *   modelLock?: ''|'composer'|'grok'|'grok-fast',
+ *   modelChoices?: Record<string, import("./chat-models.js").ModelChoice>,
+ *   pendingApp?: import("./chat-models.js").AppTurn|null,
  *   origin?: ''|'write',
  *   writePage?: string,
  *   writeBatch?: string,
@@ -377,7 +393,12 @@ export function isWriteSession(session) {
   return focusWorkspace(session.workspace) === WRITE_WORKSPACE;
 }
 
-export function usagePerson(session) {
+/**
+ * @param {object|null|undefined} session
+ * @param {TurnOpts|null} [opts] an app message belongs to whoever sent it
+ */
+export function usagePerson(session, opts) {
+  if (opts?.app?.person) return opts.app.person;
   if (session?.usagePerson) return String(session.usagePerson).trim();
   const guest = session?.guestCaller?.displayName;
   if (guest) return String(guest).trim();
@@ -1135,6 +1156,7 @@ export function resolveIncomingTurnMode(
         `Message queue full (max ${maxQueued}). Wait for a reply before sending more.`
       );
       err.status = 429;
+      err.code = "queue_full";
       throw err;
     }
     return { willQueue: true, interrupt: false };
@@ -3018,6 +3040,17 @@ export async function resumeDelegatedWatches() {
  * @param {{ nowMs?: number, maxAgeMs?: number, dirs?: { dir: string, email: string, workspace: string }[] }} [opts]
  */
 export async function resumeUnansweredChannelWorkers(opts = {}) {
+  /** @type {Map<string, import("./chat-models.js").AppTurn>} */
+  const lost = opts.lost || new Map();
+  try {
+    return await resumeUnansweredNow(opts, lost);
+  } finally {
+    // The rest have nobody to answer them. Those uses come back.
+    for (const turn of lost.values()) await settleAppTurn(turn, { answered: false });
+  }
+}
+
+async function resumeUnansweredNow(opts, lost) {
   const hits = await findUnansweredChannelWorkers(opts);
   /** @type {string[]} */
   const started = [];
@@ -3035,7 +3068,9 @@ export async function resumeUnansweredChannelWorkers(opts = {}) {
       session.cursorAgentId = "";
       session.agent = null;
       session.replayUiTranscript = true;
-      armWorkerDelivery(session);
+      // Typed in the app: same model, same charge, and no post in the channel.
+      const appTurn = lost.get(hit.sessionId);
+      if (!appTurn) armWorkerDelivery(session);
       console.log(
         `[personal-agent] resume unanswered ${hit.kind} session=${hit.sessionId} at=${hit.updated}`
       );
@@ -3046,8 +3081,9 @@ export async function resumeUnansweredChannelWorkers(opts = {}) {
         [],
         { client: hit.kind, workspace: hit.workspace },
         false,
-        { reuseLastUser: true }
+        { reuseLastUser: true, ...(appTurn ? { appTurn } : {}) }
       );
+      lost.delete(hit.sessionId);
       started.push(hit.sessionId);
     } catch (err) {
       console.error("[personal-agent] resume unanswered", hit.sessionId, err);
@@ -3178,8 +3214,9 @@ async function createSubagentSession(parentSid, parent, text) {
     ? copyModelSpec(parent.voiceNextModel || VOICE_LIVE_MODEL_SPEC)
     : null;
   if (pickingVoice) parent.voiceNextModel = null;
+  const pickedSpec = parent.pendingApp?.spec || voiceSpec;
   const agent = await createPersonalCursorAgent(
-    voiceSpec ? { model: voiceSpec } : modelLockCreateOpts(parent.modelLock)
+    pickedSpec ? { model: pickedSpec } : modelLockCreateOpts(parent.modelLock)
   );
   const id =
     typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -3224,6 +3261,7 @@ async function createSubagentSession(parentSid, parent, text) {
     mailScope: parent.mailScope || "open",
     modelLock: parent.modelLock || "",
     cursorAgentId: agent?.agentId || "",
+    ...(parent.historyRoot ? { historyRoot: parent.historyRoot } : {}),
     childSessionIds: [],
     relayPlatform: parent.teamsOrigin
       ? "teams"
@@ -3263,6 +3301,8 @@ async function createSubagentSession(parentSid, parent, text) {
  * @param {string} bubble
  */
 async function deliverMentionForward(fromSid, targetSid, bubble) {
+  /** @type {import("./chat-models.js").AppTurn|null} */
+  let app = null;
   try {
     const sender = sessions.get(fromSid);
     if (!sender) return { ok: false, error: "sender session not found" };
@@ -3304,7 +3344,10 @@ async function deliverMentionForward(fromSid, targetSid, bubble) {
         status: target.status,
       }
     );
-    return await messageAgent(
+    // An app message keeps its sender, model and charge in the worker thread.
+    app = sender.pendingApp || null;
+    if (app) app.handedOff = true;
+    const sent = await messageAgent(
       targetId,
       sender.email,
       body,
@@ -3320,9 +3363,15 @@ async function deliverMentionForward(fromSid, targetSid, bubble) {
         workspace,
       },
       interrupt,
-      { mentionForward: true }
+      { mentionForward: true, ...(app ? { appTurn: app } : {}) }
     );
+    if (sender.pendingApp === app) sender.pendingApp = null;
+    return sent;
   } catch (err) {
+    if (app) {
+      app.handedOff = false;
+      if (app.routerDone) await settleAppTurn(app, { answered: false });
+    }
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
 }
@@ -3746,6 +3795,7 @@ function persistSessionHistory(sid, session) {
   opts.parentSession = session.parentSessionId || "";
   opts.mailScope = session.mailScope || "";
   opts.modelLock = session.modelLock || "";
+  if (session.modelChoices) opts.modelChoices = session.modelChoices;
   if (session.origin) opts.origin = session.origin;
   if (session.writePage) opts.writePage = session.writePage;
   if (session.writeBatch) opts.writeBatch = session.writeBatch;
@@ -4082,8 +4132,9 @@ export async function confirmOutboundDelivery(session, content, opts) {
  * @param {string} sid
  * @param {string} text
  * @param {ModelSelection} model
+ * @param {TurnOpts} [opts] the turn this belongs to
  */
-async function continueAgentSend(session, sid, text, model) {
+async function continueAgentSend(session, sid, text, model, opts) {
   if (!session.agent || typeof session.agent.send !== "function") return "";
   const chunks = [];
   try {
@@ -4115,7 +4166,7 @@ async function continueAgentSend(session, sid, text, model) {
     if (session.interrupting) return "";
     const result = await run.wait();
     await logSdkResult({
-      person: usagePerson(session),
+      person: usagePerson(session, opts),
       kind: usageKind(session),
       threadId: sid,
       conversationId: session.cursorAgentId || "",
@@ -4384,7 +4435,8 @@ async function remindChannelSend(session, sid, content, opts, model, channel) {
     session,
     sid,
     channelSendReminder(channel, content, origin, latestSessionAssistant(session)),
-    model
+    model,
+    opts
   );
   if (session.interrupting) return content;
   const parsed = parseAgentReply(next);
@@ -4637,6 +4689,9 @@ function kickoffTurn(sid, session, opts) {
 async function disposeSession(id) {
   const s = sessions.get(id);
   sessions.delete(id);
+  for (const turn of s?.turnQueue || []) {
+    await settleAppTurn(turn?.app, { answered: false });
+  }
   if (s?.email && activeByEmail.get(focusKey(s.email, s.workspace)) === id) {
     activeByEmail.delete(focusKey(s.email, s.workspace));
   }
@@ -5980,6 +6035,26 @@ function wantsWriteAgent(opts) {
   return opts?.model === "write";
 }
 
+/**
+ * The model a new app chat opens on. A choice that is used up is refused here,
+ * before any agent exists. Nothing is spent until a message is sent.
+ * @param {string} email
+ * @param {unknown} asked
+ */
+async function startChoice(email, asked) {
+  const found = resolveChoice({ email, asked });
+  if (!found) return null;
+  const choice = found.current;
+  const out = { choice, spec: specForChoice(choice), asked: Boolean(found.picked), usedUp: false };
+  try {
+    await requireModelLeft({ email, choice });
+  } catch (err) {
+    if (out.asked) throw err;
+    out.usedUp = true;
+  }
+  return out;
+}
+
 export async function startAgent(email, opts = {}) {
   const write = wantsWriteAgent(opts);
   const workspace = write ? WRITE_WORKSPACE : normalizeJypeWorkspace(opts.workspace);
@@ -6006,7 +6081,12 @@ export async function startAgent(email, opts = {}) {
   } else if (workspace === "jype") {
     createOpts.model = opts.model || copyModelSpec(DEFAULT_MODEL_SPEC);
   }
-  const agent = opts.agent || (await createPersonalCursorAgent(createOpts));
+  const pick = opts.app && !write ? await startChoice(normalized, opts.modelChoice) : null;
+  if (pick) createOpts.model = pick.spec;
+  // Used up and not asked for by name: open the chat and start no agent. The
+  // first message brings a model, or is refused.
+  const agent =
+    opts.agent || (pick?.usedUp ? null : await createPersonalCursorAgent(createOpts));
 
   const id =
     typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -6057,6 +6137,7 @@ export async function startAgent(email, opts = {}) {
     ephemeralPinned: opts.voice === true ? false : workspace === "jype",
     voiceMode: opts.voice === true,
     voiceHistory: opts.voice === true ? "orchestrator" : "",
+    ...(pick?.asked ? { modelChoices: { [normalized]: pick.choice } } : {}),
     ...(write
       ? {
           origin: "write",
@@ -6727,6 +6808,7 @@ export async function resumeAgent(sessionId, email, opts = {}) {
     origin: loadedIsWrite ? "write" : "",
     writePage: loaded.writePage || "",
     writeBatch: loaded.writeBatch || "",
+    modelChoices: loaded.modelChoices,
     ...(opts.root ? { historyRoot: opts.root } : {}),
   });
   if (loaded.scheduled) {
@@ -6804,6 +6886,21 @@ function chatFilesForBubble(staged) {
 }
 
 /**
+ * What the chat shows for a turn that failed. A model or setting the runtime
+ * will not run is named, so the person knows what to change.
+ * @param {TurnOpts} opts
+ * @param {string} [t3Status]
+ * @param {string} [said]
+ */
+function turnErrorReply(opts, t3Status, said) {
+  if (opts?.app && (t3Status === "model_rejected" || isModelRejection(said))) {
+    console.error("[personal-agent] model rejected", JSON.stringify(opts.app.choice), said || "");
+    return rejectedReply(opts.app);
+  }
+  return PA_ERROR_REPLY;
+}
+
+/**
  * Run Cursor send/wait in the background; mutate session when done.
  * @param {string} sid
  * @param {Session} session
@@ -6853,6 +6950,7 @@ async function executeAgentTurn(sid, session, opts) {
         sessions.get(sid) !== session ||
         Boolean(session.interrupting),
       onBeforeAttempt: async ({ model: nextModel, recreate, isFallback }) => {
+        if (opts.app) opts.app.onFallback = isFallback;
         setSessionWorkingLabel(
           session,
           sid,
@@ -6895,6 +6993,7 @@ async function executeAgentTurn(sid, session, opts) {
         const sendOpts = {
           model: nextModel,
           role: session.role || "",
+          strictModel: Boolean(opts.app),
           local: {
             customTools: sessionCustomTools(sid, session),
             allowCua: browserActorIsYan(session),
@@ -6975,6 +7074,7 @@ async function executeAgentTurn(sid, session, opts) {
                 for (const block of event.message.content) {
                   if (block?.type === "text" && typeof block.text === "string") {
                     chunks.push(block.text);
+                    if (opts.app && !opts.app.onFallback && block.text.trim()) opts.app.heard = true;
                     noteStreamedAssistant(session, sid, block.text, event.startedAt);
                   }
                 }
@@ -7007,6 +7107,13 @@ async function executeAgentTurn(sid, session, opts) {
     }
     if (!sessions.has(sid) || sessions.get(sid) !== session) return;
     const result = outcome.result;
+    // Before the turn is announced as over, so a client that asks for its
+    // limits then sees the final count.
+    if (session.role !== "orchestrator") {
+      await settleAppTurn(opts.app, {
+        answered: !outcome.usedFallback && result?.status !== "error",
+      });
+    }
     const shownPrompt =
       opts.scheduledKickoff && session.futureAgentRecord?.prompt
         ? session.futureAgentRecord.prompt
@@ -7014,7 +7121,7 @@ async function executeAgentTurn(sid, session, opts) {
     // Not awaited here. The reply goes on disk before the usage file, which
     // can be slow. Both are done before the turn counts as finished.
     const usageLogged = logSdkResult({
-      person: usagePerson(session),
+      person: usagePerson(session, opts),
       kind: usageKind(session, opts),
       threadId: sid,
       conversationId: session.cursorAgentId || "",
@@ -7094,7 +7201,7 @@ async function executeAgentTurn(sid, session, opts) {
     if (!content) {
       content =
         result?.status === "error"
-          ? PA_ERROR_REPLY
+          ? turnErrorReply(opts, result.t3Status, result.error)
           : EMPTY_TURN_REPLY;
     }
 
@@ -7222,6 +7329,7 @@ async function executeAgentTurn(sid, session, opts) {
       return;
     }
     console.error("[personal-agent] run", err);
+    if (session.role !== "orchestrator") await settleAppTurn(opts.app, { answered: false });
     if (!sessions.has(sid) || sessions.get(sid) !== session) return;
     await ensureOrchestratorRouted(sid, session);
     session.lastSentContext = null;
@@ -7238,7 +7346,8 @@ async function executeAgentTurn(sid, session, opts) {
         console.error("[future-agents] status", statusErr);
       });
     }
-    const fallback = session.voiceRouteReply || PA_ERROR_REPLY;
+    const fallback =
+      session.voiceRouteReply || turnErrorReply(opts, err?.t3Status, err?.message);
     if (session.voiceRouteReply) {
       applyVoiceOrchestratorHistoryReply(session);
     } else {
@@ -7284,6 +7393,19 @@ async function executeAgentTurn(sid, session, opts) {
     }
     if (voiceCard) void publishClaimedVoiceReply(session, voiceCard);
   } finally {
+    if (opts.app) {
+      if (session.role === "orchestrator") {
+        opts.app.routerDone = true;
+        if (session.pendingApp === opts.app) session.pendingApp = null;
+        // The worker that took the message settles it.
+        if (!opts.app.handedOff) await settleAppTurn(opts.app, { answered: false });
+      } else {
+        // Stopped or interrupted. It counts once the person saw some of it.
+        await settleAppTurn(opts.app, {
+          answered: opts.app.heard === true && !opts.app.onFallback,
+        });
+      }
+    }
     if (session.activeTurnId === turnId) session.channelProgress = "";
     if (session.status !== "running") forgetDelegateWatch(sid);
     if (session.status !== "running") {
@@ -7306,7 +7428,15 @@ async function executeAgentTurn(sid, session, opts) {
  * @param {unknown} [attachmentsRaw]
  * @param {unknown} [uiContextRaw]
  * @param {unknown} [interruptRaw]
- * @param {{ files?: AttachmentSource[], mail?: { fromSessionId?: string } }} [opts] files: pre-uploaded draft files on disk. mail skips focus, pin, and channel delivery.
+ * @param {{
+ *   files?: AttachmentSource[],
+ *   mail?: { fromSessionId?: string },
+ *   app?: boolean,
+ *   modelChoice?: unknown,
+ *   appTurn?: import("./chat-models.js").AppTurn|null,
+ * }} [opts] files: pre-uploaded draft files on disk. mail skips focus, pin, and channel delivery.
+ *   app: the API sets this for a signed-in web or app send, and only those use
+ *   the selector and its limits. appTurn: an app send already charged.
  */
 export async function messageAgent(
   sessionId,
@@ -7318,8 +7448,20 @@ export async function messageAgent(
   opts = {}
 ) {
   const sid = String(sessionId || "").trim();
-  const send = () =>
-    acceptMessage(sessionId, email, message, attachmentsRaw, uiContextRaw, interruptRaw, opts);
+  const send = async () => {
+    const appTurn = opts.app
+      ? await openSessionAppTurn(sid, email, uiContextRaw, interruptRaw, opts.modelChoice)
+      : opts.appTurn;
+    try {
+      return await acceptMessage(sessionId, email, message, attachmentsRaw, uiContextRaw, interruptRaw, {
+        ...opts,
+        appTurn,
+      });
+    } catch (err) {
+      if (opts.app) await settleAppTurn(appTurn, { answered: false });
+      throw err;
+    }
+  };
   const clientId = /^[\w.-]{8,80}$/.test(String(opts?.clientId || "")) ? String(opts.clientId) : "";
   if (!clientId) {
     try {
@@ -7352,6 +7494,66 @@ export async function messageAgent(
   } finally {
     chatEvents.touch(sid);
   }
+}
+
+/**
+ * What this chat runs on when nobody picks a model.
+ * @param {Session} session
+ */
+function chatOwnSpec(session) {
+  return guestTurnModelSpec(session, false);
+}
+
+/**
+ * GET /agent/model-options, for the signed-in person.
+ * @param {string} email
+ * @param {{ workspace?: string, sessionId?: unknown }} [opts]
+ */
+export async function getModelOptions(email, opts = {}) {
+  const normalized = canonicalizeEmail(email);
+  const workspace = normalizeJypeWorkspace(opts.workspace);
+  if (!canUseAgent(normalized, workspace)) {
+    throw Object.assign(new Error("forbidden"), { status: 403 });
+  }
+  const sid = sanitizeSessionId(opts.sessionId);
+  const session = sid
+    ? sessions.get(sid) || (await hydrateAgentSession(sid, normalized, { workspace }))
+    : null;
+  if (!session) return modelOptions({ email: normalized });
+  if (!canAccessSession(session, normalized)) {
+    throw Object.assign(new Error("forbidden"), { status: 403 });
+  }
+  return modelOptions({
+    email: normalized,
+    saved: session.modelChoices?.[normalized],
+    ownSpec: chatOwnSpec(session),
+    pinned: isWriteSession(session),
+  });
+}
+
+/**
+ * Check and charge one web or app message before anything in the chat moves.
+ * A refusal leaves a running turn running.
+ * @param {string} sid
+ * @param {string} email the verified sender, not whoever started the chat
+ */
+async function openSessionAppTurn(sid, email, uiContextRaw, interruptRaw, asked) {
+  const normalized = canonicalizeEmail(email);
+  const session =
+    sessions.get(sid) ||
+    (await hydrateAgentSession(sid, normalized, {
+      workspace: focusWorkspace(normalizeUiContext(uiContextRaw)?.workspace),
+    }));
+  // acceptMessage answers these. A Write chat keeps its one model.
+  if (!session || !canAccessSession(session, normalized) || isWriteSession(session)) return null;
+  resolveIncomingTurnMode(session.status, isTruthyFlag(interruptRaw), queuedTurnCount(session));
+  return openAppTurn({
+    email: normalized,
+    sessionId: sid,
+    saved: session.modelChoices?.[normalized],
+    ownSpec: chatOwnSpec(session),
+    asked,
+  });
 }
 
 /** Sends this process accepted, by the id the client made for each. */
@@ -7399,6 +7601,11 @@ async function acceptMessage(
 
   const mail = opts?.mail && typeof opts.mail === "object" ? opts.mail : null;
   const mentionForward = opts?.mentionForward === true;
+  const appTurn = opts?.appTurn || null;
+  // Only a real pick is kept. A chat nobody picked for stays on its own model.
+  if (appTurn?.spec) {
+    session.modelChoices = { ...session.modelChoices, [appTurn.email]: appTurn.choice };
+  }
   const reuseLastUser =
     opts?.reuseLastUser === true &&
     Array.isArray(session.messages) &&
@@ -7415,6 +7622,7 @@ async function acceptMessage(
       await ensureOrchestratorRouted(sid, session);
     }
     session.pendingMention = text;
+    session.pendingApp = appTurn;
     const forwarded = String(opts?.mentionForwardText || "").trim();
     session.pendingForward = forwarded || text;
     session.mentionRouted = false;
@@ -7492,7 +7700,7 @@ async function acceptMessage(
   try {
     model = await resolveModelSelection(
       apiKey,
-      guestTurnModelSpec(session, hasSessionFiles)
+      appTurn?.spec || guestTurnModelSpec(session, hasSessionFiles)
     );
   } catch (err) {
     if (claimedIdleSlot || interrupting) session.status = "idle";
@@ -7736,6 +7944,7 @@ async function acceptMessage(
       ? String(uiContext.voiceUtteranceId)
       : "",
     ...(mailFrom ? { mailFrom } : {}),
+    ...(appTurn ? { app: appTurn } : {}),
   };
   if (mailEffects.channel && session.role !== "orchestrator") {
     claimChannelDelivery(session, turnOpts);
@@ -8006,6 +8215,7 @@ async function hydrateAgentSession(sid, email, opts = {}) {
     origin: loadedIsWrite ? "write" : "",
     writePage: loaded.writePage || "",
     writeBatch: loaded.writeBatch || "",
+    modelChoices: loaded.modelChoices,
     orchestratorKey: loaded.orchestratorKey || "",
     relayOrigin: loaded.relayOrigin || null,
     childSessionIds: Array.isArray(loaded.children) ? [...loaded.children] : [],
@@ -8505,6 +8715,7 @@ export async function runScheduledAgent(record) {
         guestCaller: null,
         usagePerson: fresh.person || personFromEmail(email),
         ephemeralPinned: workspace === "jype" ? true : !loaded.ephemeral,
+        modelChoices: loaded.modelChoices,
       };
       sessions.set(sid, session);
     }
@@ -8997,6 +9208,8 @@ setT3DelegateHoldHook((threadId) => {
     }
   }
 });
+
+export { lostAppTurns };
 
 export {
   postVoiceRecording,
