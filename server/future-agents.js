@@ -833,6 +833,7 @@ export async function scheduleFutureAgent(input) {
     workspace,
     root: input?.root,
     title,
+    person: record.person,
     ephemeral,
     visibility: listHidden ? "hidden" : "showing",
     scheduled: true,

@@ -6,7 +6,7 @@
 import { isQuietScheduledReply } from "./future-agents.js";
 import { t3ClaudeText } from "./t3-runtime.js";
 import { stripHarmonyTokens } from "./chat-theme.js";
-import { personFromEmail } from "./usage-log.js";
+import { personOfChat } from "./usage-people.js";
 import {
   applyChatTitleStarter,
   CHAT_GUEST_WRAP_RE,
@@ -274,7 +274,7 @@ export async function generateAndStoreChatTitle(opts) {
   const seed = titleSeedFromUserMessage(firstUser);
   let title = "";
   try {
-    title = await generateTitleWithAgent(seed, starter || personFromEmail(opts.email));
+    title = await generateTitleWithAgent(seed, personOfChat({ ...loaded, email: opts.email }));
     if (title && isStubChatTitle(title, firstUser)) title = "";
   } catch (err) {
     console.warn(
