@@ -58,7 +58,7 @@ Every page has real copy about this specific thing (names, the joke, what happen
 - Pile on motion, color, and toys that fit the theme. Put sound behind a button.
 - It has to work on a phone. Hover cannot be the only way to use it.
 - Apply unslop to the copy.
-- When a friend in the chat that asked wants a real sung track, make it with local ACE-Step and `gen.py`, and host the mp3. Browser TTS is not a substitute. `SOUL.md` has the standing rule.
+- When a friend in the chat that asked wants a real sung track, make it in that turn with local ACE-Step 1.5 XL turbo and `gen.py`, and host the mp3. Browser TTS is not a substitute.
 
 Leave these off every page:
 
