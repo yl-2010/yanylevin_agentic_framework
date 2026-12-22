@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { isCloudStoragePath, isTransientCloudError } from "./cloud-storage-io.js";
 import { SWEEP_THREAD_MIN, sweepStats } from "./dir-stat-sweep.js";
 import { canonicalizeEmail } from "./identity.js";
+import { sanitizeSender } from "./message-sender.js";
 import { formatWidgetsAsFences, parseAgentReply } from "./chat-widgets.js";
 import { stripAgentSentFooter } from "./imessage-mention.js";
 import {
@@ -166,7 +167,13 @@ export function withVoiceRecordingNote(body, source) {
  */
 function messageBody(content) {
   const text = stripVoiceRecordingNote(content);
-  return text || "(empty)";
+  // A message that holds a heading line would read back as one more message.
+  return text.replace(/^(?=\\*## (?:User|Assistant) — )/gm, "\\") || "(empty)";
+}
+
+/** @param {string} body as it was before messageBody */
+function unescapeBody(body) {
+  return body.replace(/^\\(?=\\*## (?:User|Assistant) — )/gm, "");
 }
 
 const CHAT_FILES_FENCE_RE = /```chat-files\s*\n([\s\S]*?)\n```/g;
@@ -1022,6 +1029,22 @@ function takeMailFrom(raw) {
  */
 
 /**
+ * from is the first line under a User heading: who the server says sent it.
+ * A message that opens with such a line is written one row lower, as text.
+ * @param {string} body
+ */
+function takeSender(body) {
+  const m = body.match(/^from: (\{[^\n]*\})[ \t]*(?:\r?\n|$)(?:\r?\n)?/);
+  if (!m) return { from: null, body };
+  try {
+    const from = sanitizeSender(JSON.parse(m[1]));
+    return from ? { from, body: body.slice(m[0].length) } : { from: null, body };
+  } catch {
+    return { from: null, body };
+  }
+}
+
+/**
  * @param {unknown} raw
  * @returns {ResumeMark|null}
  */
@@ -1256,7 +1279,10 @@ export function formatChatHistoryMarkdown(opts) {
     const who = m.role === "assistant" ? "Assistant" : "User";
     const at = m.at ? isoOrNow(m.at) : updatedAt;
     lines.push(`## ${who} — ${at}`);
+    const from = who === "User" ? sanitizeSender(m.from) : null;
     const mailFrom = who === "User" ? sanitizeSessionId(m.mailFrom) : "";
+    if (from) lines.push(`from: ${JSON.stringify(from)}`, "");
+    if (who === "User" && !mailFrom && /^\s*(?:from: \{|mail-from:)/.test(String(m.content || ""))) lines.push("");
     if (mailFrom) {
       lines.push(`mail-from: ${mailFrom}`);
       lines.push("");
@@ -1314,17 +1340,17 @@ export function formatChatHistoryMarkdown(opts) {
  */
 export function parseChatHistoryMeta(markdown) {
   const text = String(markdown || "");
+  // Header only, here and below. A message can hold a line like role: router.
+  const header = text.split(/^## /m, 1)[0];
   const field = (key) => {
-    const m = text.match(new RegExp(`^${key}:\\s+(\\S+)`, "m"));
+    const m = header.match(new RegExp(`^${key}:\\s+(\\S+)`, "m"));
     return m ? m[1] : "";
   };
   // Rest of the line. Colons in a key or in JSON belong to it.
   const rest = (key) => {
-    const m = text.match(new RegExp(`^${key}:\\s+(.+)$`, "m"));
+    const m = header.match(new RegExp(`^${key}:\\s+(.+)$`, "m"));
     return m ? m[1].trim() : "";
   };
-  // Header only. A message about a network can hold a line like role: router.
-  const header = text.split(/^## /m, 1)[0];
   const head = (...keys) => {
     for (const key of keys) {
       const m = header.match(new RegExp(`^${key}:\\s+(.+)$`, "m"));
@@ -1342,7 +1368,7 @@ export function parseChatHistoryMeta(markdown) {
     const body = after.split("\n").slice(1).join("\n");
     const nextHeading = body.search(/^## /m);
     const chunk = (nextHeading >= 0 ? body.slice(0, nextHeading) : body).trim();
-    const mailed = takeMailFrom(chunk);
+    const mailed = takeMailFrom(takeSender(chunk).body);
     const shown = splitChatMessageFiles(mailed.body.trim());
     preview = stripVoiceRecordingNote(shown.content || shown.files[0]?.name || "")
       .replace(/\s+/g, " ")
@@ -1388,7 +1414,7 @@ const MESSAGE_HEADING_RE = /^## (User|Assistant) — (.+)$/gm;
 
 /**
  * @param {string} markdown
- * @returns {{ role: 'user'|'assistant', content: string, at: string, widgets?: object[], mailFrom?: string }[]}
+ * @returns {{ role: 'user'|'assistant', content: string, at: string, widgets?: object[], mailFrom?: string, from?: import("./message-sender.js").MessageSender }[]}
  */
 export function parseChatHistoryMessages(markdown) {
   const text = String(markdown || "");
@@ -1403,9 +1429,10 @@ export function parseChatHistoryMessages(markdown) {
     const end = i + 1 < matches.length ? matches[i + 1].index : text.length;
     const rawBody = text.slice(start, end).replace(/^\r?\n/, "");
     const role = who === "Assistant" ? "assistant" : "user";
-    const mailed = role === "user" ? takeMailFrom(rawBody) : { mailFrom: "", body: rawBody };
+    const sent = role === "user" ? takeSender(rawBody) : { from: null, body: rawBody };
+    const mailed = role === "user" ? takeMailFrom(sent.body) : { mailFrom: "", body: rawBody };
     const failed = role === "assistant" ? takeResume(mailed.body) : { resume: null, body: mailed.body };
-    const body = failed.body.trim();
+    const body = unescapeBody(failed.body.trim());
     if (role === "assistant") {
       const parsed = parseAgentReply(body);
       /** @type {{ role: 'user'|'assistant', content: string, at: string, widgets?: object[], resume?: ResumeMark }} */
@@ -1423,7 +1450,7 @@ export function parseChatHistoryMessages(markdown) {
       messages.push(row);
     } else {
       const shown = splitChatMessageFiles(body);
-      /** @type {{ role: 'user'|'assistant', content: string, at: string, files?: { name: string, mimeType: string }[], mailFrom?: string }} */
+      /** @type {{ role: 'user'|'assistant', content: string, at: string, files?: { name: string, mimeType: string }[], mailFrom?: string, from?: import("./message-sender.js").MessageSender }} */
       const row = {
         role,
         content:
@@ -1431,6 +1458,7 @@ export function parseChatHistoryMessages(markdown) {
           (shown.files.length ? "" : "(empty)"),
         at,
       };
+      if (sent.from) row.from = sent.from;
       if (mailed.mailFrom) row.mailFrom = mailed.mailFrom;
       if (shown.files.length) row.files = shown.files;
       messages.push(row);
