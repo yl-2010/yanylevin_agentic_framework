@@ -185,6 +185,22 @@ test("use that nothing puts a name to counts as the owner's, and the reason is k
   for (const chat of list) assert.ok(!JSON.stringify(index).includes(chat.why));
 });
 
+test("claude -p counts as T3 Code, and the terminal keeps its own name", async () => {
+  const usage = createClaudeUsage(dir);
+  await usage.ingest({
+    machine: "studio",
+    rows: [
+      call("m1", { app: "t3-code", out: 1 }), call("m2", { app: "sdk-cli", out: 2 }),
+      call("m3", { app: "cli", out: 4, session: "typed", prompt: "t" }),
+    ],
+  });
+  const { names, events } = await usage.index({ now: NOW });
+  assert.deepEqual(names.app, ["T3 Code", "Terminal"]);
+  assert.deepEqual(events.map((event) => [names.app[event[4]], event[7]]).sort(), [["T3 Code", 3], ["Terminal", 4]]);
+  const { prompts } = await usage.sessionPrompts({ session: "s1" });
+  assert.deepEqual(prompts[0].parts.map((part) => [part.app, part.calls]), [["T3 Code", 2]]);
+});
+
 test("a guest's use stays theirs when their agent runs claude in a shell, starts a thread or schedules a task", async () => {
   const usage = createClaudeUsage(dir);
   const hooked = { hook_event_name: "PreToolUse", tool_name: "mcp__t3-code__schedule_task", tool_input: { prompt: "later" } };
