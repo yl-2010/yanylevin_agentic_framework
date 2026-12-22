@@ -51,6 +51,20 @@ Take a new snapshot first, because the code page is a new page. Then look in thi
 2. **In Mail or iMessage:** read the newest code with that skill and type it in. Do not forward it.
 3. **In the Passwords app:** bring the app or the macOS password dialog to the front, then run `node server/passwords.js unlock-dialog --reason "Read the GitHub code in Passwords"`. It types the Mac login password, and refuses if another app is in front. Never run it against a browser.
 
+## Save a new login
+
+When you sign up for a site, put the login in the vault first, then fill the form from it. The password is never printed.
+
+```bash
+node server/passwords.js add --title "GitHub" --url https://github.com/login --username yan@example.com --generate
+```
+
+- `--length 16` and `--no-symbols` fit a site with stricter rules. `--password-stdin` takes one that already exists.
+- An account with no password gets `--sign-in "Emails a code"` in place of `--generate`. `list` shows it.
+- `add` refuses a login that is already there.
+
+To also put logins in the Passwords app, run `apple-csv --ids ID,ID --reason "..."`, import that file with File, Import Passwords, then run `clear-outbox` right away, because the file holds the passwords in plain text.
+
 ## Import
 
 Yan puts an Apple Passwords CSV in `~/.yanylevin/passwords/inbox/`. Then:
