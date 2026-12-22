@@ -1,0 +1,75 @@
+.DS_Store
+*.log
+.vscode/
+.idea/
+.vercel
+.env
+.env.local
+.env.*.local
+server/.env
+server/.auth-secret
+server/node_modules/
+server/computer-use/bin/
+node_modules/
+macos/YLCalendar/yl-calendar
+macos/YLCalendar/yl-calendar.app/
+macos/YLCalendar/.build/
+macos/YLHome/yl-home.app/
+macos/YLHome/DerivedData/
+macos/YLHome/YLHome.xcodeproj/
+ios/shortcuts/**/*.signed.shortcut
+ios/shortcuts/**/*.shortcut
+ios/shortcuts/**/workflow.filled.json
+ios/shortcuts/**/workflow.filled.plist
+ios/shortcuts/**/workflow.filled.shortcut
+ios/shortcuts/**/workflow.json
+home/**/.chat-drafts/
+home/**/quiz-attempts/
+data/usage/
+data/future-agents/
+data/study/
+data/agent-mentions/
+data/agent-actions.jsonl
+**/.venv/
+**/venv/
+**/__pycache__/
+
+# Apple Passwords export. Plaintext. The vault lives in ~/.yanylevin/passwords.
+**/Passwords.csv
+
+# Grok Bot drops a plan snapshot in the repo root every six hours.
+.tmp-grokbot-usage-*.json
+
+# Voice weights belong in ~/Library/Application Support/yanylevin/voice-models/.
+voice-models/
+
+# Brain concepts: real private data never goes in git (served via /api/brain).
+brain/data/
+brain/**/_shots/
+brain/check-report.json
+
+# Scratch copies of brain/ from the 3D render tests. Keep the leading slash: a public page has its own snap/ folder.
+/snap/
+
+# Local dumps: wav masters and screenshot sets.
+
+# One-off Canvas sync check. Class folders and assignment ids stay on this machine.
+server/canvas-sync-audit.js
+
+# personal-agent.test.js writes t3-watch chat history into cwd. The fake
+# email has no home folder, so the files land in the repo instead of OneDrive.
+.read.json
+t3-watch-*.md
+
+# Operator data that must never be committed from a fork
+home/*/health/
+home/*/.chat-history/
+home/*/.location.json
+home/*/.location-history/
+home/*/.canvas/
+home/*/brain/people/
+home/*/brain/journal/
+home/*/brain/threads/
+data/chat-log.md
+data/login-log.md
+data/agent-actions.jsonl

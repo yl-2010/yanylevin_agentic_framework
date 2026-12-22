@@ -1,0 +1,30 @@
+{
+  "name": "yanylevin_agentic_framework",
+  "private": false,
+  "version": "1.0.0",
+  "description": "Single-operator personal agent framework (Mac Express + Cursor + home/fitness UI)",
+  "scripts": {
+    "server": "npm run start --prefix server",
+    "server:dev": "npm run dev --prefix server",
+    "agent-worker": "npm run agent-worker --prefix server",
+    "agent-worker:restart-when-idle": "npm run agent-worker:restart-when-idle --prefix server",
+    "voice-speech": "npm run voice-speech --prefix server",
+    "voice-models:download": "python3 server/download-voice-models.py",
+    "deploy:web": "node scripts/check-deploy-files.mjs && npx vercel deploy --prod --yes",
+    "brand": "node scripts/build-brand.mjs",
+    "claude:sync": "node scripts/sync-claude-agent-files.mjs",
+    "daily-briefing": "npm run daily-briefing --prefix server",
+    "daily-briefing:grokbot": "npm run daily-briefing-grokbot --prefix server --",
+    "grokbot-usage": "npm run grokbot-usage --prefix server --",
+    "location-history": "npm run location-history --prefix server",
+    "apple-mail": "npm run apple-mail --prefix server",
+    "context-synthesis": "npm run context-synthesis --prefix server",
+    "chat-title-refresh": "npm run chat-title-refresh --prefix server",
+    "typesafe": "npm run typesafe --prefix server",
+    "test:server": "npm test --prefix server"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}

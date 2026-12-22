@@ -1,0 +1,79 @@
+{
+  "page": {
+    "schema": 1,
+    "id": "01FIXTUREPAGE000000000000",
+    "title": "Fixture",
+    "unit": "pt",
+    "tile": 2048,
+    "background": "#fdfcf8"
+  },
+  "rect": [40, 40, 480, 300],
+  "scale": 2,
+  "objects": [
+    {
+      "id": "stroke-pen",
+      "type": "stroke",
+      "z": "a0",
+      "by": "ipad",
+      "ink": "pen",
+      "color": "#1c1c1c",
+      "width": 4,
+      "bbox": [70, 140, 280, 220],
+      "pts": [[70, 220, 0.3], [140, 160, 0.8], [210, 200, 0.45], [280, 140, 0.7]]
+    },
+    {
+      "id": "stroke-marker",
+      "type": "stroke",
+      "z": "a1",
+      "by": "ipad",
+      "ink": "marker",
+      "color": "#ffe066",
+      "width": 16,
+      "bbox": [70, 242, 300, 258],
+      "pts": [[70, 250, 0.6], [300, 250, 0.6]]
+    },
+    {
+      "id": "text-title",
+      "type": "text",
+      "z": "a2",
+      "by": "agent:fixture",
+      "x": 70,
+      "y": 70,
+      "w": 280,
+      "h": 32,
+      "bbox": [70, 70, 350, 102],
+      "text": "Homework 4",
+      "font": "WriteSans",
+      "size": 22,
+      "color": "#1c1c1c",
+      "align": "left"
+    },
+    {
+      "id": "shape-arrow",
+      "type": "shape",
+      "z": "a3",
+      "by": "agent:fixture",
+      "kind": "arrow",
+      "points": [[320, 90], [460, 180]],
+      "stroke": "#fd5802",
+      "fill": "none",
+      "width": 3,
+      "bbox": [320, 90, 460, 180]
+    },
+    {
+      "id": "shape-rect",
+      "type": "shape",
+      "z": "a4",
+      "by": "agent:fixture",
+      "kind": "rect",
+      "x": 330,
+      "y": 200,
+      "w": 120,
+      "h": 70,
+      "bbox": [330, 200, 450, 270],
+      "stroke": "#1b7d8a",
+      "fill": "#d7eef0",
+      "width": 2
+    }
+  ]
+}
