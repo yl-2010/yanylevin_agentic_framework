@@ -77,6 +77,24 @@ enum ChatFileTag {
     }
 }
 
+/// On an error row: the message above it had no answer, because its model had no
+/// capacity. `id` sends that message again. `by` is who sent it.
+struct ChatRetry: Codable, Equatable {
+    let id: String
+    let by: String
+
+    init(id: String, by: String) {
+        self.id = id
+        self.by = by
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        by = try c.decodeIfPresent(String.self, forKey: .by) ?? ""
+    }
+}
+
 struct ChatMessage: Identifiable, Equatable, Codable {
     var id = UUID()
     var role: String
@@ -90,6 +108,8 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     var files: [ChatMessageFile] = []
     /// Session that mailed this bubble. Empty when the person typed it.
     var mailFrom: String? = nil
+    /// Set on the error under a message its model could not take.
+    var retry: ChatRetry? = nil
     /// Local send the server has not accepted yet. Never persisted.
     var pending: Bool = false
     /// Why the server refused the last send. Local, and stays until the next one.
@@ -147,7 +167,7 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case role, content, queued, queueId, widgets, files, mailFrom
+        case role, content, queued, queueId, widgets, files, mailFrom, retry
     }
 
     init(
@@ -158,6 +178,7 @@ struct ChatMessage: Identifiable, Equatable, Codable {
         widgets: [ChatWidget] = [],
         files: [ChatMessageFile] = [],
         mailFrom: String? = nil,
+        retry: ChatRetry? = nil,
         pending: Bool = false
     ) {
         self.role = role
@@ -168,6 +189,7 @@ struct ChatMessage: Identifiable, Equatable, Codable {
         self.files = files
         let trimmedMail = mailFrom?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.mailFrom = (trimmedMail?.isEmpty == false) ? trimmedMail : nil
+        self.retry = retry
         self.pending = pending
     }
 
@@ -183,6 +205,7 @@ struct ChatMessage: Identifiable, Equatable, Codable {
         let rawMail = try c.decodeIfPresent(String.self, forKey: .mailFrom)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         mailFrom = (rawMail?.isEmpty == false) ? rawMail : nil
+        retry = try? c.decodeIfPresent(ChatRetry.self, forKey: .retry)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -198,6 +221,7 @@ struct ChatMessage: Identifiable, Equatable, Codable {
         if let mailFrom, !mailFrom.isEmpty {
             try c.encode(mailFrom, forKey: .mailFrom)
         }
+        try c.encodeIfPresent(retry, forKey: .retry)
     }
 }
 

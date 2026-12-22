@@ -68,6 +68,8 @@ struct AgentModelOptions: Codable {
     let models: [AgentModelOption]
     let `default`: AgentModelChoice?
     let current: AgentModelChoice?
+    /// This person's sender id. Matches `ChatRetry.by` on their own messages.
+    var me: String? = nil
 }
 
 /// The models this person can use and the one each chat is on. Everything here
@@ -85,6 +87,8 @@ final class AgentModelStore: ObservableObject {
     @Published private(set) var loading = false
     /// The bar shows the selector. False leaves the chat title, as before.
     @Published private(set) var shown = false
+    /// This person's sender id, once the server has said it.
+    @Published private(set) var me: String?
     @Published var trayOpen = false
 
     private struct Saved: Codable {
@@ -120,6 +124,9 @@ final class AgentModelStore: ObservableObject {
     var choiceToSend: AgentModelChoice? { loading ? nil : choice }
     /// For a chat opened with no message yet. Naming a used-up model would refuse it.
     var choiceToStart: AgentModelChoice? { option?.isLimited() == true ? nil : choiceToSend }
+    /// Only the sender may retry. The server refuses anyone else, so an unknown
+    /// id still offers it.
+    func mayRetry(_ retry: ChatRetry) -> Bool { me == nil || retry.by == me }
     var offersFast: Bool { models.contains(where: \.fast) }
 
     // MARK: which chat
@@ -248,9 +255,9 @@ final class AgentModelStore: ObservableObject {
         if let usual = saved.options?.models, !sessionId.isEmpty {
             // This chat's list may differ from a new chat's. Only the limits are news.
             let models = usual.map { old in options.models.first { $0.key == old.key } ?? old }
-            saved.options = AgentModelOptions(models: models, default: saved.options?.default, current: nil)
+            saved.options = AgentModelOptions(models: models, default: saved.options?.default, current: nil, me: options.me ?? saved.options?.me)
         } else if sessionId.isEmpty || !options.models.isEmpty {
-            saved.options = AgentModelOptions(models: options.models, default: options.default, current: nil)
+            saved.options = AgentModelOptions(models: options.models, default: options.default, current: nil, me: options.me)
         }
         save()
         refresh()
@@ -285,6 +292,7 @@ final class AgentModelStore: ObservableObject {
         if loading != waiting { loading = waiting }
         let nextChoice = waiting ? choice : answer
         if models != nextModels { models = nextModels }
+        if me != saved.options?.me { me = saved.options?.me }
         if choice != nextChoice { choice = nextChoice }
         if answer?.fast == true { wantsFast = true }
         let nextShown = nextChoice != nil

@@ -508,30 +508,54 @@ struct ChatView: View {
 
     @ViewBuilder
     private func chatBubbleRow(msg: ChatMessage, flying: Bool) -> some View {
-        ChatBubbleView(
-            msg: msg,
-            usesEducation: usesEducation,
-            isWide: isWide,
-            chatPagePadding: chatPagePadding,
-            colorScheme: colorScheme,
-            palette: palette,
-            reportsBubbleFrame: flying,
-            onInterruptQueued: {
-                let id = msg.id
-                guard let token = auth.session?.token else { return }
-                Task { await educationStore.interruptQueued(messageID: id, token: token) }
-            },
-            onOpenFile: { file in
-                let pending = msg.pending
-                Task { await openSentFile(file, pending: pending) }
-            },
-            onBubbleFrame: { frame in
-                updateSendFlightDest(frame)
+        VStack(alignment: .leading, spacing: 8) {
+            ChatBubbleView(
+                msg: msg,
+                usesEducation: usesEducation,
+                isWide: isWide,
+                chatPagePadding: chatPagePadding,
+                colorScheme: colorScheme,
+                palette: palette,
+                reportsBubbleFrame: flying,
+                onInterruptQueued: {
+                    let id = msg.id
+                    guard let token = auth.session?.token else { return }
+                    Task { await educationStore.interruptQueued(messageID: id, token: token) }
+                },
+                onOpenFile: { file in
+                    let pending = msg.pending
+                    Task { await openSentFile(file, pending: pending) }
+                },
+                onBubbleFrame: { frame in
+                    updateSendFlightDest(frame)
+                }
+            )
+            .equatable()
+            if let retry = msg.retry {
+                ChatRetryButton(store: modelStore, retry: retry, palette: palette) {
+                    await retryMessage(retry.id)
+                }
+                .id(retry.id)
             }
-        )
-        .equatable()
+        }
         .opacity(flying ? 0 : 1)
         .animation(nil, value: flying)
+    }
+
+    private func retryMessage(_ id: String) async {
+        guard let token = auth.session?.token else { return }
+        closeModelTray()
+        await educationStore.retryAgentMessage(id, uiContext: agentUiContext(), token: token)
+    }
+
+    /// The screen this person has open, and where the phone is.
+    private func agentUiContext() -> AgentUiContext {
+        var ui = educationFocus.agentUiContext(tree: educationStore.tree)
+        if AdaptiveLayout.isPhone {
+            ui.phoneLocation = PhoneLocationReporter.shared.snapshot
+            PhoneLocationReporter.shared.refresh()
+        }
+        return ui
     }
 
     private func openSentFile(_ file: ChatMessageFile, pending: Bool) async {
@@ -1520,13 +1544,7 @@ struct ChatView: View {
             await educationStore.ensureTree(token: token)
             // Match web: education tab open screen is the default edit target.
             // Schedule "in class now" still comes from server-side nowContext.
-            let ui = educationFocus.agentUiContext(tree: educationStore.tree)
-            var withLoc = ui
-            if AdaptiveLayout.isPhone {
-                withLoc.phoneLocation = PhoneLocationReporter.shared.snapshot
-                PhoneLocationReporter.shared.refresh()
-            }
-            return await educationStore.deliverAgentSend(ticket, uiContext: withLoc, token: token)
+            return await educationStore.deliverAgentSend(ticket, uiContext: agentUiContext(), token: token)
         } else {
             await visitorStore.send(text)
             return true

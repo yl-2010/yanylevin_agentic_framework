@@ -231,4 +231,55 @@ final class ModelSelectorTests: XCTestCase {
         XCTAssertTrue(AgentThreadController.failure(for: APIError.http(429, "")).content.hasPrefix("Queue full"))
         XCTAssertTrue(AgentThreadController.failure(for: APIError.offline("x")).content.hasPrefix("Home agent unavailable"))
     }
+
+    // MARK: a model with no capacity
+
+    func testReadsTheRetryUnderAnUnansweredMessage() throws {
+        let json = #"{"role":"assistant","content":"Opus 5.6 isn't available right now.","at":"2026-12-21T00:00:00.000Z","retry":{"id":"a-1","by":"3f9a1c0b7d52"}}"#
+        let row = try JSONDecoder().decode(AgentChatWireMessage.self, from: Data(json.utf8))
+        XCTAssertEqual(row.retry, ChatRetry(id: "a-1", by: "3f9a1c0b7d52"))
+        let kept = try JSONDecoder().decode(ChatMessage.self, from: Data(json.utf8))
+        let back = try JSONDecoder().decode(ChatMessage.self, from: JSONEncoder().encode(kept))
+        XCTAssertEqual(back.retry, row.retry)
+        let plain = try JSONDecoder().decode(AgentChatWireMessage.self, from: Data(#"{"role":"assistant","content":"Hi"}"#.utf8))
+        XCTAssertNil(plain.retry)
+    }
+
+    func testOnlyTheSenderMayRetry() throws {
+        let mine = ChatRetry(id: "a", by: "me1"), theirs = ChatRetry(id: "b", by: "them1")
+        let first = store("jype")
+        XCTAssertTrue(first.mayRetry(theirs), "The server decides until it has said who this is.")
+        var options = options()
+        options.me = "me1"
+        first.apply(options)
+        XCTAssertTrue(first.mayRetry(mine))
+        XCTAssertFalse(first.mayRetry(theirs))
+        // Known before the network answers, after a relaunch and in any chat.
+        let second = store("jype")
+        XCTAssertFalse(second.mayRetry(theirs))
+        second.open(sessionId: "s")
+        second.apply(self.options())
+        XCTAssertFalse(second.mayRetry(theirs))
+    }
+
+    func testARetryNamesTheErrorAndCarriesNoText() throws {
+        let body = AgentMessageBody(
+            sessionId: "s", message: "", attachments: nil, uiContext: nil,
+            modelChoice: .init(model: "sonnet", effort: "low", fast: false),
+            retry: "a-1", clientId: "retry-a-1"
+        )
+        let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(body)) as? [String: Any])
+        XCTAssertEqual(Set(sent.keys), ["sessionId", "modelChoice", "retry", "clientId"])
+        XCTAssertEqual(sent["retry"] as? String, "a-1")
+        let plain = AgentMessageBody(sessionId: "s", message: "hi", attachments: nil, uiContext: nil)
+        let words = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(plain)) as? [String: Any])
+        XCTAssertEqual(Set(words.keys), ["sessionId", "message"])
+    }
+
+    func testReadsWhyARetryWasRefused() throws {
+        for code in ["retry_gone", "retry_not_yours", "retry_files_gone"] {
+            let json = #"{"ok":false,"code":"\#(code)","error":"Why."}"#
+            XCTAssertEqual(APIRefusal(Data(json.utf8))?.code, code)
+        }
+    }
 }

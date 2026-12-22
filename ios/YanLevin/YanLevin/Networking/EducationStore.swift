@@ -25,15 +25,21 @@ struct AgentMessageBody: Encodable {
     var draftId: String? = nil
     /// The chat's model, level and Fast. Nil lets the server use its own.
     var modelChoice: AgentModelChoice? = nil
+    /// Sends the message under this error id again. The server has its text and files.
+    var retry: String? = nil
+    /// Names one send, so asking twice runs it once.
+    var clientId: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case sessionId, message, attachments, uiContext, interrupt, draftId, modelChoice
+        case sessionId, message, attachments, uiContext, interrupt, draftId, modelChoice, retry, clientId
     }
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(sessionId, forKey: .sessionId)
-        try c.encode(message, forKey: .message)
+        if retry == nil { try c.encode(message, forKey: .message) }
+        try c.encodeIfPresent(retry, forKey: .retry)
+        try c.encodeIfPresent(clientId, forKey: .clientId)
         try c.encodeIfPresent(attachments, forKey: .attachments)
         try c.encodeIfPresent(uiContext, forKey: .uiContext)
         if interrupt == true {
@@ -549,6 +555,7 @@ struct AgentChatWireMessage: Decodable {
     let widgets: [ChatWidget]?
     let files: [ChatMessageFile]?
     let mailFrom: String?
+    var retry: ChatRetry? = nil
 }
 
 struct AgentInterruptQueuedBody: Encodable {
@@ -1547,6 +1554,11 @@ final class EducationStore: ObservableObject {
         token: String
     ) async -> Bool {
         await thread.deliverAgentSend(ticket, uiContext: uiContext, token: token)
+    }
+
+    /// Send a message again that its model could not take, on the model picked now.
+    func retryAgentMessage(_ id: String, uiContext: AgentUiContext? = nil, token: String) async {
+        await thread.retryMessage(id, uiContext: uiContext, token: token)
     }
 
     /// Tear down the live Cursor agent for this thread. Prefer `startNewChat`

@@ -56,10 +56,6 @@ export const AGENT_PLUS_HOURLY_LIMIT = 5;
 export const AGENTG_DAILY_LIMIT = 5;
 /** Middle-band @agent! turns per Pacific day, per platform. */
 export const AGENT_BANG_DAILY_LIMIT = 1;
-/** tier-jype-3 @agent! turns per Pacific day, per platform. */
-export const AGENT_BANG_JYPE3_DAILY_LIMIT = 3;
-/** tier-jype-3 @agent$ turns per Pacific day, per platform. */
-export const AGENT_DOLLAR_DAILY_LIMIT = 1;
 export const CONTACTS_TTL_MS = 60_000;
 export const PEOPLE_TTL_MS = 60_000;
 

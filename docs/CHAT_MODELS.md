@@ -81,7 +81,10 @@ The error is an ordinary assistant message with one more field, so an app from b
 
 A refused retry, such as a used-up model, leaves the error and its button where they are.
 
-**What counts.** The run failed because the model is full, rate limited, out of usage or down, on all three attempts, a few seconds apart. `t3_thread_wait` only says `failed`, so `settleTurnResult` in `server/t3-runtime.js` reads the error row of the thread: the title T3 gives a usage limit, or the text (`isModelUnavailable` in `server/model-rejection.js`).
+**What counts.** The run failed because the model is full, rate limited, out of usage or down. An overloaded model (529) is asked three times, a few seconds apart. The other kinds are asked once, because Claude Code has already asked again for minutes by itself, or there is a limit to wait for. `t3_thread_wait` only says `failed`, so `settleTurnResult` in `server/t3-runtime.js` reads the rows of the thread:
+
+- The error row. T3 titles it "Usage limit reached" for a usage or rate limit. Anything else is "Provider error", and its text says why, such as "Claude API is overloaded (529)" (`isModelUnavailable` in `server/model-rejection.js`).
+- Claude Code's own line, such as "You've hit your limit · resets 3pm". T3 saves it as an ordinary assistant message, and it can hold the only reason. `isProviderErrorLine` knows these lines. In a failed run they do not count as an answer, and they are never shown in the chat.
 
 **What does not.** These keep the older handling, which is the same model again and then Haiku:
 

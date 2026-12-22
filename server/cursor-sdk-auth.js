@@ -450,8 +450,8 @@ export async function sleepAbortable(ms, shouldAbort) {
  * @param {{ id: string, params?: { id: string, value: string }[] }|null} [opts.fallbackModel]
  * @param {number[]} [opts.fallbackDelaysMs]
  * @param {number[]} [opts.laterDelaysMs]
- * @param {(seen: { capacityFailed: boolean }) => boolean} [opts.mayFallBack] asked once, before the
- *   fallback model is tried. False ends here, and the outcome has no answer.
+ * @param {(seen: { capacityFailed: boolean, isFallback: boolean, result: any }) => boolean} [opts.mayTryAgain]
+ *   asked before every attempt after the first, with the last result. False ends here, and the outcome has no answer.
  * @param {(ctx: { model: { id: string, params?: { id: string, value: string }[] }, attempt: number, isFallback: boolean, recreate: boolean }) => Promise<void>} [opts.onBeforeAttempt]
  * @param {(ctx: { waitMs: number, round: number, total: number }) => Promise<void>} [opts.onLaterWait]
  * @param {() => boolean} [opts.shouldAbort]
@@ -464,7 +464,7 @@ export async function runWithModelFallback({
   fallbackModel = null,
   fallbackDelaysMs = INTERACTIVE_FALLBACK_DELAYS_MS,
   laterDelaysMs = CAPACITY_LATER_RETRY_MS,
-  mayFallBack,
+  mayTryAgain,
   onBeforeAttempt,
   onLaterWait,
   shouldAbort,
@@ -598,10 +598,14 @@ export async function runWithModelFallback({
   for (let s = 0; s < stages.length; s++) {
     const stage = stages[s];
     const moreStages = s < stages.length - 1;
-    if (stage.fallback && mayFallBack && !mayFallBack({ capacityFailed })) {
-      return { ...aborted(), aborted: false };
-    }
     for (let i = 0; i < stage.delays.length; i++) {
+      if (
+        (i > 0 || stage.fallback) &&
+        mayTryAgain &&
+        !mayTryAgain({ capacityFailed, isFallback: stage.fallback, result })
+      ) {
+        return { ...aborted(), aborted: false };
+      }
       if (shouldAbort?.()) return aborted();
       if (stage.fallback && i === 0) {
         usedFallback = true;

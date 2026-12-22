@@ -27,7 +27,7 @@ import {
   toolNamesForTicket,
 } from "./t3-agent-tools.js";
 import { HAIKU_MEDIUM_SPEC, normalizeClaudeModelSpec } from "./claude-models.js";
-import { isModelRejection, isModelUnavailable } from "./model-rejection.js";
+import { isModelRejection, isModelUnavailable, isProviderErrorLine } from "./model-rejection.js";
 
 export const T3_AGENT_HOME = process.env.T3_AGENT_HOME || "/Users/you/.t3-agent";
 export const T3_AGENT_ORIGIN = process.env.T3_AGENT_ORIGIN || "http://127.0.0.1:4773";
@@ -587,17 +587,28 @@ export function finalTextAfterProjection(current, events) {
 }
 
 /** Rows a run writes before the model has said or done anything. */
-const IDLE_ITEMS = new Set(["user_message", "error", "checkpoint", "reasoning", "notification"]);
+const IDLE_ITEMS = new Set([
+  "user_message",
+  "error",
+  "checkpoint",
+  "reasoning",
+  "notification",
+  "system_notice",
+  "handoff",
+  "compaction",
+]);
 
 /**
  * True once the run answered or used a tool. An unknown row counts, so a turn
- * that may have acted is never offered again as if it had not.
+ * that may have acted is never offered again as if it had not. For a failed
+ * run only: Claude Code's own error line is not an answer.
  * @param {any[]} items the rows of one run
  */
 export function runDidWork(items) {
   return (items || []).some((item) => {
     if (!item?.type || IDLE_ITEMS.has(item.type)) return false;
-    return item.type !== "assistant_message" || Boolean(String(item.text || "").trim());
+    if (item.type !== "assistant_message") return true;
+    return Boolean(String(item.text || "").trim()) && !isProviderErrorLine(item.text);
   });
 }
 
@@ -611,18 +622,26 @@ function settleTurnResult(waitResult, items, cancelled, threadId, strictModel = 
   const result = resultFromT3(waitResult, items, cancelled);
   if (strictModel && result.status === "error") {
     if (runDidWork(items)) result.started = true;
+    if (isProviderErrorLine(result.result)) result.result = "";
     if (result.t3Status === "failed") {
       // T3 takes any setting when it is configured. A bad one fails the run.
       // The wait only says "failed", so the reason is read from the thread.
       const errors = (items || []).filter((item) => item?.type === "error");
       const last = errors.findLast((item) => item.status === "failed") || errors.at(-1);
       const said = String(last?.text || "");
-      if (isModelRejection(said)) {
-        return { ...result, t3Status: "model_rejected", result: "", error: said };
+      // T3 can cut the reason down to "the model returned an error". Claude
+      // Code's own line, saved as an assistant row, still has it.
+      const line = (items || []).findLast(
+        (item) => item?.type === "assistant_message" && isProviderErrorLine(item.text)
+      );
+      const reasons = [said, String(line?.text || "")];
+      const rejection = reasons.find(isModelRejection);
+      if (rejection) {
+        return { ...result, t3Status: "model_rejected", result: "", error: rejection };
       }
       // T3 puts this title on a usage or rate limit it recognized.
-      if (last?.title === "Usage limit reached" || isModelUnavailable(said)) {
-        return { ...result, t3Status: "capacity", error: said };
+      if (last?.title === "Usage limit reached" || reasons.some(isModelUnavailable)) {
+        return { ...result, t3Status: "capacity", error: said || reasons[1] };
       }
     }
   }
@@ -1218,6 +1237,8 @@ function createRun(opts) {
   let finalWait = null;
   /** @type {any[]} */
   let lastItems = [];
+  /** An error line in the chat's own voice. Shown only if the run goes on. @type {any} */
+  let heldLine = null;
   const seen = new Set(priorIds);
 
   function wake() {
@@ -1242,6 +1263,12 @@ function createRun(opts) {
       if (id) seen.add(id);
       const event = mapActivityItem(item);
       if (!event) continue;
+      if (heldLine) queue.push(heldLine);
+      heldLine = null;
+      if (opts.strictModel && event.type === "assistant" && isProviderErrorLine(item.text)) {
+        heldLine = event;
+        continue;
+      }
       queue.push(event);
       wake();
       if (
@@ -1326,6 +1353,8 @@ function createRun(opts) {
           // line stays in the thread until the next send.
           const tail = await readActivity();
           if (await takeActivity(tail)) return;
+          if (heldLine && t3Kind(finalWait.status) === "completed") queue.push(heldLine);
+          heldLine = null;
           follow = true;
           continue;
         }

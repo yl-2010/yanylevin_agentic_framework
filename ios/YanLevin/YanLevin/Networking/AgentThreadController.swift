@@ -85,6 +85,8 @@ final class AgentThreadController: ObservableObject {
     private var startingNewChat = false
     /// Queued bubble held before the server assigned a queueId.
     private var pendingQueueInterruptID: UUID?
+    /// Errors whose message is on its way again.
+    private var retrying: Set<String> = []
     private var lastIngestedNavigateKey = ""
 
     var isStartingNewChat: Bool { startingNewChat }
@@ -241,7 +243,8 @@ final class AgentThreadController: ObservableObject {
                 queueId: (queueId?.isEmpty == false) ? queueId : nil,
                 widgets: row.widgets ?? [],
                 files: row.files ?? [],
-                mailFrom: (mailFrom?.isEmpty == false) ? mailFrom : nil
+                mailFrom: (mailFrom?.isEmpty == false) ? mailFrom : nil,
+                retry: row.retry
             )
         }
         // Keep SwiftUI identities stable across poll and SSE snapshots so MapKit
@@ -775,6 +778,52 @@ final class AgentThreadController: ObservableObject {
         } catch {
             failAgentSend(ticket, error: error)
             return false
+        }
+    }
+
+    /// Send a message again that its model could not take, on the model picked
+    /// now. The server holds its text and files, and moves it to the end of the
+    /// chat. Asking twice is safe: the error is gone once the first is accepted.
+    func retryMessage(_ id: String, uiContext: AgentUiContext? = nil, token: String) async {
+        noteLiveToken(token)
+        guard let sid = sessionId, !sid.isEmpty, retrying.insert(id).inserted else { return }
+        defer { retrying.remove(id) }
+        let gen = agentViewGen
+        let choice = choosesModel ? modelStore.choiceToSend : nil
+        messages.removeAll(where: \.notice)
+        do {
+            let res: AgentMessageResponse = try await APIClient.shared.request(
+                api("agent/message"),
+                method: "POST",
+                body: AgentMessageBody(
+                    sessionId: sid,
+                    message: "",
+                    attachments: nil,
+                    uiContext: uiContext ?? AgentUiContext(client: "ios", view: "chat", title: "Personal Agent"),
+                    modelChoice: choice,
+                    retry: id,
+                    clientId: "retry-\(id)"
+                ),
+                bearer: token
+            )
+            modelStore.didSend(sessionId: sid, with: choice)
+            if gen == agentViewGen, sessionId == sid {
+                applyWireMessages(res.messages)
+                applyAgentRunState(status: res.status ?? "running", workingLabel: res.workingLabel)
+                if busy { startAgentPolling(token: token) }
+            }
+            await loadChatList(token: token)
+        } catch {
+            // A limit may have just been reached. Show it on that model.
+            if case APIError.refused = error { reloadModelOptions() }
+            // The server may have taken it and lost the answer, or another device
+            // got there first. The error is gone then, and there is nothing to say.
+            await refreshAgentState(token: token, sessionId: sid)
+            guard gen == agentViewGen, sessionId == sid,
+                  messages.contains(where: { $0.retry?.id == id }) else { return }
+            var said = Self.failure(for: error)
+            said.notice = true
+            messages.append(said)
         }
     }
 
