@@ -3,66 +3,19 @@ name: health-brain
 description: Server job that saves standing Apple Health facts to the brain. In a chat, only when Yan asks to run it.
 ---
 
-# Health brain — Yan only
+# Health brain
 
-**Gate:** this job is Yan (`you@example.com`).  Never spawn a cloud agent.
+Keep one page of standing facts about Yan's body, `health.md` in the brain folder. Only his, never another user's. The prompt gives the health folder and the brain folder.
 
-You run after 02:30 synthesis and after the location-brain job. Distill standing body facts. Do not write a daily log.
+Write only that page. Do not edit `patterns.md`, the journal, `takeaways.md`, `workouts.md`, or `history-patterns.md`.
 
-Model: **Sonnet 5.6 medium**.
+1. Read `schema.md` in the brain folder, then `takeaways.md` and `history-patterns.md` in the health folder. Skim `workouts.md` for the mix. Do not open `raw/apple-export-*.json`. `/tmp/yanylevin-context-life-state.json` has rooms, gym, and computer time. Do not copy its samples.
+2. If the health `state.json` has no `brainHealth` cursor, distill `history-patterns.md`. Otherwise change only what new takeaways changed.
+3. Write standing bullets, and rewrite them freely. Label an inferred one (inferred, as of DATE). Cover:
+   - the usual sleep band
+   - the resting HR and HRV band, when the dumps support it
+   - the training era
+   - how late sessions and short sleep show up
+4. Set `brainHealth` in the health `state.json` to `{ "lastAt": "<now ISO>", "lastDateKey": "<job date key>", "timezone": "<job timezone>" }` and keep every other key.
 
-## Files
-
-| File | Role |
-|------|------|
-| `home/you@example.com/health/takeaways.md` | Nightly prose. Read. |
-| `home/you@example.com/health/history-patterns.md` | Archive essay. Read. First run distills this. |
-| `home/you@example.com/health/workouts.md` | Skim for mix, not every line. |
-| `/tmp/yanylevin-context-life-state.json` | Rooms, gym, computer. Do not copy 5-minute samples onto health.md. |
-| `home/you@example.com/health/raw/apple-export-*.json` | Do not open. Too large. |
-| `home/you@example.com/health/state.json` | Ingest/takeaways cursors plus your `brainHealth` object. Home timezone is America/Los_Angeles. |
-| `/Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.backend/brain/schema.md` | Memory-page contract. Required. |
-| `/Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.backend/brain/health.md` | Your only write target. |
-
-## Write scope
-
-**Only** `brain/health.md`. Never edit `patterns.md`, journal, `takeaways.md`, `workouts.md`, or `history-patterns.md`. Gym machine stacks under `fitness/` are a different log.
-
-## Page shape
-
-Identity-shaped. Rewrite freely. Standing bullets. Inferred lines labeled (inferred, as of DATE). Keep it smaller than `history-patterns.md`. Cover:
-
-- Typical sleep band
-- Resting HR / HRV band when the dumps support it
-- Training era
-- Late-session vs short-sleep tell
-
-First run: distill `history-patterns.md`. Later nights: only promote what new takeaways actually changed. Do not copy every daily paragraph.
-
-
-## state.json
-
-Keep `lastIngestAt`, `lastTakeawaysAt`, and `timezone`. Set:
-
-```json
-{
-  "brainHealth": {
-    "lastAt": "<now ISO>",
-    "lastDateKey": "<job date key>",
-    "timezone": "<job timezone>"
-  }
-}
-```
-
-The Node wrapper also writes this cursor after you finish.
-
-## Anti-patterns
-
-- Diagnoses, conditions, or advice Yan did not already own
-- Dumping `takeaways.md` into the page
-- Mixing gym stack weights into Watch workouts
-- Git commit (the Node wrapper does that)
-
-## Verify
-
-`health.md` exists, reads as standing fact, and is shorter than the archive essay. Cursor moved.
+Keep the page shorter than `history-patterns.md`. No daily paragraphs, no gym machine weights, no diagnoses or advice. Do not git commit.

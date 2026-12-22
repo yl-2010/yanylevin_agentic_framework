@@ -62,7 +62,7 @@ export function isQuietScheduledReply(text) {
 }
 
 const QUIET_CHECK_LINE =
-  "If the task says to stay quiet unless something changed, the whole reply is exactly (no update) or (no response) and nothing else. Do not call send_chat_message. The server does not post those lines to Teams or iMessage, and it does not post a reply that ends with one of them. That is the exception to the rule that everything you write is posted. A task that asks you to send a message still posts your final reply.";
+  "If the task says to stay quiet unless something changed, and nothing did, the whole reply is exactly (no update) or (no response). Do not send anything yourself either. The server does not post those lines, or any reply that ends with one, although it posts everything else you write. For a task that asks you to send a message, your final reply is posted.";
 
 function httpError(message, status) {
   const err = new Error(message);
@@ -194,16 +194,13 @@ export function formatScheduledSystemBlock(record, opts = {}) {
   const lines = [];
   if (kickoff) {
     lines.push(
-      `You are a scheduled agent. Another agent created this thread to run at ${when}.`,
-      "That time has arrived. You are a normal agent for this chat. Do the task. You can start subagents with the Agent tool.",
-      "The first user message is the task. Do that task now. Do not copy the task into a new user bubble."
+      `You are a scheduled agent for this chat, set to run at ${when}. That time is now. Do the task below. The first user message repeats it.`
     );
   } else {
     const status = String(record?.status || "pending").trim() || "pending";
     lines.push(
-      `You are a scheduled agent. This thread was set to run at ${when}.`,
-      `Status: ${status}.`,
-      "The first user message is the original task. If the status is done, do not repeat that task unless the new message asks. If the status is pending, answer the new message. The scheduled run still happens at that time."
+      `You are a scheduled agent, set to run at ${when}. Status: ${status}.`,
+      "Answer the new message. If the status is done, do not repeat the task unless that message asks. If it is pending, the run still happens at its time."
     );
   }
   lines.push("", "Task:", task, "", "Situation from the agent that scheduled you:", context || "None stored.");
@@ -224,18 +221,18 @@ export function formatScheduledSystemBlock(record, opts = {}) {
     if (asked.kind === "dm") {
       lines.push(
         "",
-        `${asked.name} asked in a private ${where} DM. A real update goes there. Stay quiet when the task says to reply only if something changed.`
+        `${asked.name} asked in a private ${where} DM. A real update goes there.`
       );
     } else if (asked.kind === "group") {
       const room = asked.chat || "that group";
       lines.push(
         "",
-        `${asked.name} asked in the ${where} group ${room}. A real update goes in that group. Stay quiet when the task says to reply only if something changed.`
+        `${asked.name} asked in the ${where} group ${room}. A real update goes in that group.`
       );
     } else {
       lines.push(
         "",
-        `${asked.name} asked on ${where}. A real update goes in that same chat. Stay quiet when the task says to reply only if something changed.`
+        `${asked.name} asked on ${where}. A real update goes in that same chat.`
       );
     }
   }
@@ -258,7 +255,7 @@ export function formatScheduledSystemBlock(record, opts = {}) {
     lines.push(
       "",
       kickoff
-        ? `This run answers in Teams chat ${origin.chatId}. Send a real update there yourself. Read the personal-agent skill, Teams @agent. A reply that is only (no update) or (no response), or that ends with that line, stays off Teams. Do not send on a quiet check.`
+        ? `This run answers in Teams chat ${origin.chatId}. Send a real update there yourself. Read the personal-agent skill, Teams @agent.`
         : `The scheduled run was tied to Teams chat ${origin.chatId}. A later message typed in the app stays in the app unless this message asks you to post there.`
     );
   } else if (kind === "imessage" && (origin.to || origin.chatGuid)) {
@@ -266,7 +263,7 @@ export function formatScheduledSystemBlock(record, opts = {}) {
     lines.push(
       "",
       kickoff
-        ? `This run answers in the iMessage chat ${target}. Send a real update there yourself. Read the personal-agent skill, iMessage @agent. A reply that is only (no update) or (no response), or that ends with that line, stays off iMessage. Do not send on a quiet check.`
+        ? `This run answers in the iMessage chat ${target}. Send a real update there yourself. Read the personal-agent skill, iMessage @agent.`
         : `The scheduled run was tied to iMessage chat ${target}. A later message typed in the app stays in the app unless this message asks you to text that chat.`
     );
   } else if (kind === "tiktok" && (origin.chatId || origin.to)) {
@@ -276,7 +273,7 @@ export function formatScheduledSystemBlock(record, opts = {}) {
     lines.push(
       "",
       kickoff
-        ? `This run answers in the TikTok chat ${target}. The server sends a real update there with sendTikTok. A reply that is only (no update) or (no response), or that ends with that line, stays off TikTok. Do not send that same final text yourself.`
+        ? `This run answers in the TikTok chat ${target}. The server sends a real update there. Do not send that text yourself.`
         : `The scheduled run was tied to TikTok chat ${target}. A later message typed in the app stays in the app unless this message asks you to send there.`
     );
   } else if (kind === "instagram" && (origin.threadId || origin.thread || origin.chatId || origin.to)) {
@@ -284,7 +281,7 @@ export function formatScheduledSystemBlock(record, opts = {}) {
     lines.push(
       "",
       kickoff
-        ? `This run answers in the Instagram chat ${thread}. The server sends a real update there with sendInstagram. A reply that is only (no update) or (no response), or that ends with that line, stays off Instagram. Do not send that same final text yourself.`
+        ? `This run answers in the Instagram chat ${thread}. The server sends a real update there. Do not send that text yourself.`
         : `The scheduled run was tied to Instagram chat ${thread}. A later message typed in the app stays in the app unless this message asks you to send there.`
     );
   } else if (kickoff) {

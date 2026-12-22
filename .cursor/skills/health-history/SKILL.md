@@ -5,45 +5,19 @@ description: How the health-takeaways job updates Yan's long-term health pattern
 
 # Health history patterns
 
-**Gate:** Yan (`you@example.com`) only.  Never spawn a cloud agent.
+How to keep `history-patterns.md`, the standing essay on Yan's body. Only his, never another user's. The health takeaways job reads this when a new day might change a pattern.
 
-The 01:00 health takeaways job reads this when a new day might change a standing pattern. This is not a separate agent and it is not on the dashboard.
+Read `digest-history.md`, the monthly rollup, and skim `workouts.md` for the training mix. Do not open `raw/apple-export-*.json`. It is too large.
 
-Clock times are America/Los_Angeles.
+Edit the essay only when something that repeats has changed:
 
-## Files
+- Training mix since 2022
+- Sleep timing, such as late nights or short nights before hard days.
+- Recovery signs seen more than once, such as a resting HR jump or an HRV crash.
+- A clear change after a move or a season.
 
-All under `home/you@example.com/health/`:
+One ordinary workout is not a pattern. Change the paragraph that moved, not the whole essay.
 
-| File | Role |
-|------|------|
-| `digest-history.md` | Monthly rollup of the XML archive. Read this. |
-| `workouts.md` | Session list. Skim for mix. Node owns the file. Do not rewrite it. |
-| `history-patterns.md` | Standing essay. Edit it when a pattern actually changed. |
-| `takeaways.md` | Daily prose. The takeaways skill owns the day's section. |
-| `raw/apple-export-*.json` | Do not open. Too large. |
+Write inferences, not diagnoses or advice. No sample dumps. Leave out gym machine weights unless a Watch workout name clearly matches. Do not touch `workouts.md`, digest files, or `brain/health.md`. Do not git commit.
 
-`brain/health.md` belongs to the 03:00 health brain job. Leave it alone.
-
-## When to edit
-
-After the day's takeaway is written, read `history-patterns.md`. Update it when the new evidence changes something that repeats:
-
-- Training mix over 2022–2026
-- Sleep timing that repeats (late nights, short nights before hard days).
-- Recovery tells that show up more than once (RHR jumps, HRV crashes)
-- Anything that clearly changed after a move or a season
-
-If the day already fits the essay, do not touch the file. One ordinary workout is not a new pattern.
-
-Edit in place. Change the paragraph that moved. Do not replace the whole essay for a single day.
-
-Inferences. Not diagnoses. Not advice he did not ask for.
-
-## Anti-patterns
-
-- Opening yearly JSON
-- Pasting sample arrays
-- Mixing gym stack weights into Watch workouts
-- Rewriting `workouts.md`, digest files, or `brain/health.md`
-- Git commit (the Node wrapper does that)
+Times are America/Los_Angeles.

@@ -6,6 +6,7 @@ import {
   factCheckModelSpec,
   shouldStartFactCheck,
 } from "./fact-check-agent.js";
+import { promptWithSkills } from "./job-prompt.js";
 
 describe("fact-check model", () => {
   it("uses claude-sonnet-5-6 with Fast off", () => {
@@ -25,29 +26,32 @@ describe("fact-check prompt", () => {
       journalKey: "2026-08-23",
       force: false,
     });
-    assert.match(prompt, /nightly-fact-check skill/);
-    assert.match(prompt, /Never spawn a Cursor cloud agent/);
-    assert.match(prompt, /you@example.com/);
+    const rules = promptWithSkills(prompt);
+    assert.match(prompt, /Follow \.cursor\/skills\/nightly-fact-check\/SKILL\.md/);
+    assert.doesNotMatch(rules, /cloud agent/i);
     assert.match(prompt, /journal\/2026-08-23\.md/);
-    assert.match(prompt, /who\/fromMe/);
-    assert.match(prompt, /JSON at is UTC ISO with Z/);
-    assert.match(prompt, /atLocal/);
-    assert.match(prompt, /yanylevin-context-tiktok\.json/);
-    assert.match(prompt, /Do not open tiktok\.com\/messages/);
-    assert.match(prompt, /Do not mark a chat read/);
-    assert.match(prompt, /yanylevin-context-instagram\.json/);
-    assert.match(prompt, /Do not open instagram\.com\/direct/);
-    assert.match(prompt, /Do not mark a chat seen/);
-    assert.match(prompt, /Do not fetch view-once media/);
-    assert.match(prompt, /Mail claims/);
-    assert.match(prompt, /Do not scan OneNote/);
-    assert.match(prompt, /missing dump is expected/);
-    assert.match(prompt, /timezoneAfter is not a boarding pass/);
-    assert.match(prompt, /notes\.factCheck/);
-    assert.match(prompt, /Do not compile news/);
-    assert.match(prompt, /life-state/);
-    assert.match(prompt, /places\.md is name, address, times only/);
-    assert.match(prompt, /America\/Los_Angeles/);
+    assert.match(rules, /`workouts\.md` times are already local, normally America\/Los_Angeles/);
+    assert.match(rules, /Never do this for another user/);
+    assert.match(rules, /`handle` and `chatId` are the other person even on Yan\'s texts/);
+    assert.match(rules, /`at` and `latestAt` are UTC\. Copy `atLocal`/);
+    assert.match(rules, /yanylevin-context-tiktok\.json/);
+    assert.match(rules, /Do not open tiktok\.com\/messages/);
+    assert.match(rules, /Do not mark a chat read/);
+    assert.match(rules, /yanylevin-context-instagram\.json/);
+    assert.match(rules, /or instagram\.com\/direct/);
+    assert.match(rules, /Do not mark a chat seen/);
+    assert.match(rules, /Do not fetch view-once media/);
+    assert.match(rules, /only `From Yan on \.\.\.` is Yan/);
+    assert.match(rules, /search older mail/);
+    assert.match(rules, /Do not scan OneNote/);
+    assert.match(rules, /a missing dump is expected/);
+    assert.match(rules, /`timezoneAfter` and an Airbnb checkout are not a boarding pass/);
+    assert.match(rules, /notes\.factCheck/);
+    assert.match(rules, /Do not write news or the briefing/);
+    assert.match(rules, /life-state/);
+    assert.match(rules, /`places\.md` is name, address, and times only/);
+    assert.match(rules, /Never edit or delete an old row/);
+    assert.match(rules, /Never edit an older one/);
   });
 });
 

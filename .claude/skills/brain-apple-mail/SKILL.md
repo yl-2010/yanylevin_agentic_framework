@@ -3,69 +3,35 @@ name: brain-apple-mail
 description: One-time import of Yan's Mail.app history into the brain. Only when Yan asks for that import.
 ---
 
-# Apple Mail fill, Yan only
+# Apple Mail fill
 
-**Gate:** Yan (`you@example.com`).  Never spawn a cloud agent.
+A one-time fill of Yan's brain from all his personal mail, one month per run. Only his, never another user's. `server/apple-mail-fill.js` makes the dump, starts each run, deletes the dump, and stamps `appleMailFill.lastAt`. Do not add an `appleMailSince` cursor.
 
-You are a one-shot local Cursor agent. Read a /tmp dump of Mail.app personal
-mail, write facts into brain cards, stop. Keep files that already exist. The
-Node wrapper deletes the dump after you finish and stamps
-`appleMailFill.lastAt` on `state.json` (top-level, not under `cursors`). Do
-not write `appleMailSince` into cursors. Do not copy dump files into the
-repo.
+School Outlook has its own fill and is not in this dump.
 
-Model: **Sonnet 5.6 medium**. One pass per month. Do not skim.
+## Month run
 
-School Outlook (`owner@school.example`) is out of scope. That fill already
-ran. This dump is Mail.app only: Exchange `you@example.com`, Google
-`you@example.com`, iCloud `you@icloud.com`.
-
-Earlier AppleScript fills often looked blank. This dump was parsed from on-disk
-`.emlx` MIME. It has the words. Ignore "empty export" / "blank body" claims.
-
-## Dump
-
-Monthly files under `/tmp/yanylevin-apple-mail-export/YYYY-MM.txt`. Each
-message is:
+Read `schema.md` in the brain folder first and follow it. Then read the whole dump file the prompt names, every message. Open no other dump. Each message is
 
 `ISO | account=Exchange|Google|iCloud | folder=Inbox | from=addr | to=addr | subject`
 
-then plaintext (HTML stripped). `[image omitted]` means the message was
-image-only, not empty.
+and then its text. `[image omitted]` means the message was only an image.
 
-Read every message. Skip newsletters, Scoir, GitHub, and mailing lists.
-Do **not** skip noreply booking, itinerary, receipt, refund, or travel mail
-(Alaska, Tesla, Airbnb, hotels). Extract people Yan knows, family, friends,
-work, and standing logistics. Round-trip itineraries: every leg, not
-only the subject-line outbound.
+Look for people Yan knows, family, friends, work, and standing logistics. Skip newsletters, Scoir, GitHub, and mailing lists, but not booking, itinerary, receipt, refund, or travel mail, even from a noreply address. Read every leg of a round trip, not only the one in the subject.
 
 ## Write
 
-Keep existing files. Never delete a brain file. Timeline append-only
-(`- YYYY-MM-DD | fact [mail]`, skip duplicates). Facts, not transcripts.
+- Keep every file. Never delete or empty one, and never create an empty one.
+- Timelines are append-only: `- YYYY-MM-DD | fact [mail]`. Skip duplicates.
+- Check `people/index.md` and `people/skipped.md` before you create anyone. Create a person only for a real one Yan clearly knows. Newsletters, noreply, stores, and lists go to `skipped.md`.
+- Orgs and groups only for a standing fact.
+- `identity.md` holds only Yan's own map facts, such as his grade or home. School, accounts, and logistics go to `identity-school.md`, `identity-accounts.md`, and `identity-logistics.md`. An address on the accounts page is Yan's. Anyone else's goes on their card. Dated events go on the org's timeline.
+- Never library holds, sign-in alerts, iCloud full, or Duolingo counts.
+- Write facts, never mail text.
+- Do not edit `people/index.md`, `people/graph.md`, or `home/`. Do not run git or scripts.
 
-Check `brain/people/index.md` and `skipped.md` before creating anyone.
+Reply with one line: the month, the cards you touched, the dates you added.
 
-Create a person folder only for a real person Yan clearly knows. Newsletters,
-noreply, Scoir, GitHub, stores, and mailing lists go to `skipped.md`. Never
-card them. Update existing cards when the index already has them.
+## Compile run
 
-Orgs and groups only when the mail adds a standing fact. Identity.md only for
-Yan map facts (current grade, home pointer). A new email on identity-accounts.md
-means Yan's address. Other people's mail goes on their card.
-School/accounts/logistics go to `identity-school.md`, `identity-accounts.md`,
-`identity-logistics.md`. Dated events go to the matching org timeline. Never
-Libby holds, sign-in alerts, iCloud-full, or Duolingo day-counts. Do not paste
-bodies.
-
-## Anti-patterns
-
-- Deleting or emptying existing brain files
-- Quoting emails into brain files
-- Skimming a month
-- Treating the dump as empty
-- Opening dumps outside the listed /tmp files
-- Editing `people/index.md`, `people/graph.md`, or `brain/home/`
-- Git commit (the Node wrapper does that)
-- Creating empty typed files
-- Carding school-Outlook-only contacts that this dump does not name
+The dump is gone, so open nothing under `/tmp`. Read `schema.md`, `identity.md`, and `people/index.md`. Merge and tighten the Standing sections of the cards this fill touched, and keep every file and fact. Keep `identity.md` a short map, with school, accounts, and logistics on their own pages. Update `last_edited`. Reply with the files you tightened.

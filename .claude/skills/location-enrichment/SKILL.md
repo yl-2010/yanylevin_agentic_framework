@@ -3,153 +3,61 @@ name: location-enrichment
 description: Server job that names the places and trips in Yan's location history. In a chat, only when Yan asks to run it.
 ---
 
-# Location enrichment — Yan only
+# Location enrichment
 
-**Gate:** this job is Yan (`you@example.com`).  Never spawn a cloud agent.
+Give Yan's vague stays a real name and his vague trips a real mode. Only his, never another user's. The prompt gives the location folder and the chat history folder.
 
-You run **after** the location-history compose job has written `places.md` and `trips.md`. Do not re-cluster GPS. Read those markdown files (and `state.json`, live `.location.json`, raw JSONL only if a stay is unnamed) and name the place and the trip mode. Do not write what Yan was doing inside the place.
+`places.md` and `trips.md` were just written. Do not re-cluster GPS or add stays. Rewrite the vague lines in place, keep the times, and keep the newest day on top. The two files are equal work: named places do not finish the job.
 
-Model: **Sonnet 5.6 medium**.
+If `state.json` has no `enrichment` cursor, cover the last 14 days. Otherwise do the vague lines and the ones newer than `enrichment.lastEnrichmentAt`, and leave older days.
 
-Places and trips are **two equal passes**. A good `places.md` does not finish the job. If `trips.md` still says generic `car`, you are not done.
+## Places
 
-## Files
+A stay is vague when it is only a street, a neighborhood, or a pin. Name the business, building, campus, house, airport, or park. Check, as far as you need:
 
-All under `home/you@example.com/location/` unless noted:
+- Calendar: `node server/calendar-cli.js events --from <ISO> --to <ISO>`. An event title at that hour usually wins for where.
+- iMessage: `node server/imessage-read.js search "..."` or `thread "Name"`. `.claude/skills/personal-contacts/SKILL.md` turns a number into a name.
+- Chat history, required every time: search the folder for the address, the neighborhood, and the place you suspect. `.claude/skills/past-chats/SKILL.md` says how.
+- Life state, required every time: `node server/life-state.js day <date>` shows home, school, or the gym.
+- Mail, and web search for the street address.
+- Raw `log-YYYY-MM.jsonl`, only when a stay has no usable name at all.
 
-| File | Role |
-|------|------|
-| `places.md` | Stays. Rewrite vague lines in place. Newest day on top. |
-| `trips.md` | Legs. Rewrite **mode** in place. Newest day on top. This pass is required. |
-| `state.json` | Compose cursor plus your `enrichment` object. |
-| `log-YYYY-MM.jsonl` | Raw GPS. Only if a stay has no usable name. |
+If nothing settles it, keep the street. Never turn a name another job or Yan gave back into a street.
 
-Personal Agent transcripts (required source): `home/you@example.com/.chat-history/`. See `.claude/skills/past-chats/SKILL.md`.
+A line is name, address, arrive, leave, and length. Never add rooms, apps, classes, gym sets, showers, sleep, or who he texted. One home stay is one line. A note about the pin is fine: "GPS named the shop next door; Yan was at the cafe".
 
-Live last-known fix: `home/you@example.com/.location.json` (do not treat as history).
+## Trips
 
-## What "enriched" means
-
-A stay is still vague if it is only a street address, a neighborhood, or a pin with no business/building name. After you finish, each stay should say **where** (business, building, campus, home, someone's house, airport, park, or "unknown street" if you truly cannot tell) plus arrive/leave/dwell.
-
-Do **not** add what happened inside that address: rooms (bedroom, office, bathroom, kitchen), apps, class periods, gym machines, shower/sleep, ping lists, who he texted. That is life-state. One home stay stays one home stay. One school stay stays one school stay. GPS identity notes are fine ("GPS named the shop next door; Yan was at the cafe").
-
-The 02:30 context-synthesis job may rewrite these files later when it infers more (whose house, gym not street, robotaxi not car). Leave those name/mode corrections in place on the next 01:00 run. Do not revert a specific name back to a street. Do not fill the stay with life-state.
-
-### Trips (required)
-
-Compose labels almost every road leg `car`. That is a GPS default, **not** a conclusion. A trip is still vague if the mode is `car` or `rideshare` with no receipt/text evidence.
-
-You **must** search Mail.app for ride receipts covering the trip dates **before** you keep `car`. Do this even when every stay already has a business name, and even in the home metro (the compose job skips Mail at home; you do not).
-
-Upgrade when a receipt or text matches:
-
-- `robotaxi` — Tesla Robotaxi, Waymo, Zoox, Cruise, or any autonomous receipt
-- `uber` / `lyft` / `rideshare` — human driver receipts
-- `driven` — texts like "I'll pick you up" / "on my way"
-- `walk` / `plane` — keep if compose already got this right
-- `bike` — Watch cycling or Yan chat. One workout is one trip. Do not split it back into walks
-- `car` — only after Mail + iMessage + chat history turned up nothing for that leg
-
-## Context you may use
-
-Look as far as you need. Yan only. Do not dump full threads into the markdown.
-
-- **Calendar:** `node server/calendar-cli.js events --from <ISO> --to <ISO>` (see `.claude/skills/personal-calendar/SKILL.md`)
-- **iMessage:** `node server/imessage-read.js search "…"` / `thread "Name"` (see `.claude/skills/personal-imessage/SKILL.md`)
-- **Mail.app:** ride receipts, reservations, tickets. Required for every `car` trip. Details below.
-- **Contacts:** resolve names from numbers (`.claude/skills/personal-contacts/SKILL.md`)
-- **Chat history (required):** Grep and Read `home/you@example.com/.chat-history/` for stay addresses, business/building names, and trip modes. Same rank as Calendar and iMessage. Do not skip because mail or GPS already named something. Do not paste transcripts or indoor activity into `places.md` / `trips.md`. `.claude/skills/past-chats/SKILL.md`
-- **Life state (required):** `/tmp/yanylevin-context-life-state.json` or `node server/life-state.js day <date>`. Use it to name the place (home vs still at school, gym vs street). Do **not** copy kinds, rooms, apps, class periods, or gym sets into `places.md`. Fan-only is not a shower. `.cursor/skills/life-state/SKILL.md`
-- **Web search:** street address → business/building. Prefer a real name over leaving the street number.
-
-## Trip pass: Mail.app ride receipts
-
-Do this **after** (or in parallel with) places. One needle per command, against Mail's Envelope Index. Never iterate the inbox in AppleScript. `whose date received` on Exchange stalls.
-
-**Where the receipts actually are:** The command below already searches Exchange, Gmail, and iCloud.
-
-Tesla subjects look like `Robotaxi Ride Receipt on January 15, 2026`. Uber subjects look like `Your Saturday afternoon trip with Uber` (sometimes prefixed `[Family]`).
-
-`--since` is 14 days before the job, ISO UTC. One needle per command:
+`car` is only the GPS default. A trip is not done while it says `car` or `rideshare` with no evidence. Search mail for receipts on those dates before you keep `car`, also for trips near home, and also when every place has a name.
 
 ```bash
-node server/apple-mail.js since --since 2026-01-15T08:00:00.000Z --subject Robotaxi
-node server/apple-mail.js since --since 2026-01-15T08:00:00.000Z --from tesla.com
-node server/apple-mail.js since --since 2026-01-15T08:00:00.000Z --from uber.com
-node server/apple-mail.js since --since 2026-01-15T08:00:00.000Z --subject "trip with"
-node server/apple-mail.js since --since 2026-01-15T08:00:00.000Z --subject Waymo
-node server/apple-mail.js since --since 2026-01-15T08:00:00.000Z --subject Lyft
-node server/apple-mail.js since --since 2026-01-15T08:00:00.000Z --subject Zoox
+node server/apple-mail.js since --since <ISO, 14 days back> --subject Robotaxi
+node server/apple-mail.js since --since <ISO> --from tesla.com
+node server/apple-mail.js since --since <ISO> --from uber.com
+node server/apple-mail.js since --since <ISO> --subject "trip with"
+node server/apple-mail.js since --since <ISO> --subject Waymo
+node server/apple-mail.js since --since <ISO> --subject Lyft
+node server/apple-mail.js since --since <ISO> --subject Zoox
 ```
 
-If `count` is 0, there is no receipt. If a row came back, read that one body (`content` of the message whose subject is that exact subject). Do not add a date to that AppleScript. Extract **only** service, pickup address, dropoff address, start time, end time, duration/distance if present. No fares, no card digits, no full bodies into `trips.md`.
+One search per command. It covers the Exchange Inbox, the Gmail INBOX, and iCloud. `count` 0 means there is no receipt. Otherwise read the body of the message with exactly that subject, with no date filter in the AppleScript, and take only the service, pickup, dropoff, times, and distance.
 
-Match a receipt to a GPS leg by overlapping **local** time (job timezone) and pickup/dropoff vs nearby stays. Receipt wins for mode. GPS keeps the path. A stay tagged "ride pickup" makes the **following** trip a ride until receipts say otherwise.
+Match a receipt to the leg that overlaps in local time and shares an end. It wins for the mode, and GPS keeps the path. With several receipts in one day, match each to its own leg. Do not mark every `car` that day from one receipt. A stay noted as a ride pickup means the next trip is a ride. After mail, check iMessage and search chat history for robotaxi, Uber, pickups, and flights on those dates.
 
-If several Tesla receipts share one calendar day, read each body and match each to a different leg. Do not label every `car` that day `robotaxi` from a single receipt, and do not leave a matching leg as `car`.
+- `robotaxi`: Tesla Robotaxi, Waymo, Zoox, or Cruise. Never `car` or `uber`.
+- `uber`, `lyft`, `rideshare`: a human driver's receipt.
+- `driven`: a text such as "I'll pick you up" or "on my way".
+- `bike`: Watch cycling, or Yan said so. One workout is one trip. Never split it into walks.
+- `walk`, `plane`: keep them. Add an airline or flight number only from a ticket or mail.
+- `car`: only after mail, iMessage, and chat history all had nothing.
 
-## Steps
+## Finish
 
-1. Read `state.json` (`enrichment.lastEnrichmentAt` / `lastEnrichmentDateKey`). If missing, backfill the **last 14 days** only. Leave older days unless `--force`.
-2. Read `places.md` **and** `trips.md`. Skip a stay only if it already has a business/building. **Do not skip** a trip whose mode is still `car` / `rideshare`. Force: re-check those even if you enriched places today.
-3. Stay pass: calendar, texts, **chat history**, address search. Grep `.chat-history/` for each unenriched stay (address, neighborhood, business guess).
-4. **Trip pass (required):** Mail.app receipts as above, then iMessage if mail is empty. Also grep chat history for robotaxi / Uber / "picked me up" / flight mentions covering those dates. Rewrite matching legs.
-5. Rewrite that day's sections in place. Keep arrive/leave/dwell. Newest day on top. Do not invent overnight stays.
-6. Write `state.json` **keeping** existing compose fields (`lastProcessedReceivedAt`, `lastComposeAt`, `timezone`) and set:
-
-```json
-{
-  "lastProcessedReceivedAt": "<keep>",
-  "lastComposeAt": "<keep>",
-  "timezone": "<keep>",
-  "enrichment": {
-    "lastEnrichmentAt": "<now ISO>",
-    "lastEnrichmentDateKey": "<job date key>",
-    "timezone": "<job timezone>"
-  }
-}
-```
-
-## Markdown shape
-
-`places.md`:
+Set `enrichment` in `state.json` to `{ "lastEnrichmentAt": "<now ISO>", "lastEnrichmentDateKey": "<job date key>", "timezone": "<job timezone>" }` and keep every other key.
 
 ```markdown
-# Places
-
-Name, address, arrive/leave. What happened inside a place is life-state, not here.
-
-## 2026-01-15
-
-- **Example Flats** (100 Example St) — 18:28–23:30 (5h 2m)
 - **Example Climbing Gym** (200 Example Rd) — 15:58–18:17 (2h 19m)
-- **Alex's house** (300 Example Ave) — 14:40–15:44 (1h 4m)
-```
-
-`trips.md`:
-
-```markdown
-# Trips
-
-## 2026-01-15
-
 - **robotaxi** 18:17–18:28 — Example Climbing Gym → Example Flats
-- **robotaxi** 14:24–14:40 — Downtown → Alex's house
 ```
 
-Keep lines short. Real names. No coordinates unless the place is unknown. No fares. Never em dashes in chat replies; markdown here may use `—` as in the existing files.
-
-## Heuristics
-
-- Calendar title at that hour usually wins for **where**, not for class periods or gym sets.
-- A Personal Agent chat that names a place or house around that hour can win for where.
-- Tesla / Waymo / Zoox / Uber / Lyft receipt wins for mode. Tesla Robotaxi → `robotaxi`, not `car` and not `uber`.
-- Texts like "on my way" / "I'll pick you up" → `driven`. Chat mentions of the same ride count as evidence too.
-- Airport + city jump already in trips.md as `plane` — add airline/flight only if a ticket/email says so.
-- If you cannot tell after Mail + texts + chat history, keep `car` (or the street) rather than guessing a business.
-- Do not copy other people's full messages into these files.
-
-## Do not
-
-Do not git-commit. Do not spawn a nested agent. Do not touch another user's files. Do not send mail or iMessage. Do not skip the trip/mail pass because places already look enriched. Do not skip chat history because Calendar, Mail, or GPS already ran. Do not dump life-state (rooms, apps, classes, sleep, shower, gym sets) into `places.md`.
+No fares, card digits, mail text, or pasted messages. No coordinates unless the place is unknown. Do not send anything, and do not git commit.

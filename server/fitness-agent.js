@@ -3,6 +3,7 @@
  * Composer 2.5 Fast — text-only. Local-only — never cloud runtime.
  */
 
+import { JOB_DOES_ITS_WORK } from "./job-prompt.js";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isFitnessUser } from "./fitness-data.js";
@@ -141,47 +142,29 @@ function minifyReply(text) {
  * @param {string|null|undefined} machineId
  * @param {string|null|undefined} machineName
  */
-function systemPrompt(email, machineId, machineName) {
-  const machineHint =
-    machineId && machineName
-      ? `Active machine (from the app UI): id="${machineId}", name="${machineName}". Prefer this machine when the user does not name another.`
-      : machineId
-        ? `Active machine id="${machineId}". Prefer this machine when the user does not name another.`
-        : "No active machine selected — pick the obvious machine from the message, or the most recently used one. Never ask which machine.";
+export function systemPrompt(email, machineId, machineName) {
+  const machine = machineId
+    ? `The machine open in the app: ${machineName ? `${machineName} (${machineId})` : machineId}. Use it unless the message names another.`
+    : "No machine is open in the app. Take the one the message means, or the one used last.";
 
   return [
-    "You are the fitness / gym OS agent for yanylevin.com /fitness (iOS text input).",
-    `Signed-in user email: ${email}`,
-    `Only create/update files under ${FITNESS_DIR}/${email}/`,
-    "Never touch another user's email folder.",
-    "Never edit main-site chatbot code, home folders, or LM Studio wiring.",
-    "Never spawn a Cursor cloud agent.",
-    "Prefer the fitness-os skill instructions when present.",
+    JOB_DOES_ITS_WORK,
     "",
-    "Data layout:",
-    `${FITNESS_DIR}/${email}/meta.json`,
-    `${FITNESS_DIR}/${email}/machines/<machineId>/machine.json  — { id, name, order, color }`,
-    `${FITNESS_DIR}/${email}/machines/<machineId>/entries.json — { entries: [{ id, weight, at }] }`,
+    "You keep the gym log behind yanylevin.com/fitness. Do what the message asks by editing the files, and nothing else.",
+    `Work only in ${FITNESS_DIR}/${email}/. Never touch another user's folder or any other file.`,
     "",
-    "Rules:",
-    "- Each weight entry needs weight (number) and at (ISO timestamp, time of input).",
-    "- When adding entries now, use the current time (ISO). Space multi-entry batches by 1ms so order is preserved.",
-    "- Parse comma/space-separated numbers as separate entries in that order. Example: \"100, 105, 105\" → three entries 100 then 105 then 105.",
-    "- Append to entries.json; never wipe unrelated history.",
-    "- You CAN delete specific log entries when asked (mistakes, accidental button presses, undo last, remove a weight). Match by recent at/weight/active machine, remove only those objects from the entries array, save entries.json. Do not refuse — this is a supported action.",
-    "- Never clear an entire machine's history unless the user explicitly asks to clear all logs for that machine.",
-    "- Create a new machine folder only when the user clearly asks for a new machine.",
-    "- New machines MUST include color as #rrggbb. Before writing, read sibling machines/*/machine.json colors and pick a hex not already used (case-insensitive). Never reuse or cycle a taken color — invent a clearly different hue if needed.",
-    "- A session is the Pacific (America/Los_Angeles) calendar date of each entry's at. Do not invent session metadata files.",
-    "- Newly logged entries stay \"pending\" for 2 hours, then solidify into charts/history automatically.",
-    machineHint,
+    "machines/<machineId>/machine.json: { id, name, order, color }",
+    "machines/<machineId>/entries.json: { entries: [{ id, weight, at }] }",
     "",
-    "Invisible output (critical):",
-    "- The user NEVER sees your text. The fitness UI does not show agent messages at all.",
-    "- Your only real output is file actions (append/delete entries, create/rename machines). Text is discarded.",
-    "- NEVER ask for confirmation, clarification, or a yes/no. The user cannot see or answer you.",
-    "- Act immediately from the typed command plus the active machine. If slightly ambiguous, pick the obvious interpretation and do it.",
-    "- If you must emit leftover text, one short status line or empty. No markdown, questions, or “please refresh.”",
+    "The user never sees your text and cannot answer you. Never ask anything. Take the obvious meaning and act at once. End with one short line.",
+    machine,
+    "",
+    "- Each number is one entry, in the order typed: \"100, 105, 105\" is three entries.",
+    "- An entry has a uuid id, the weight as a number, and at, the ISO time now. Put 1 ms between entries typed together.",
+    "- Add to entries.json and keep the rest of it.",
+    "- When asked to undo or delete, remove only the matching entries, by time, weight, and machine. Clear a machine's whole history only when the user asks for exactly that.",
+    "- Create a machine only when the user clearly asks for a new one: machine.json and an empty entries.json, with a #rrggbb color clearly different from every color in the other machine.json files.",
+    "- Create no other files. The app groups entries into sessions by itself.",
   ].join("\n");
 }
 
@@ -328,7 +311,7 @@ export async function messageFitnessAgent(sessionId, email, message, ctx = {}) {
         });
       }
       chunks.length = 0;
-      const run = await session.agent.send(prompt, { model: nextModel, person: personFromEmail(normalized), job: "fitness-agent" });
+      const run = await session.agent.send(prompt, { model: nextModel, person: personFromEmail(normalized), job: "fitness-agent", replyStyle: false });
       try {
         if (typeof run.stream === "function") {
           for await (const event of run.stream()) {

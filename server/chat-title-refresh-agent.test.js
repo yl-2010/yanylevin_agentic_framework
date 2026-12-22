@@ -44,7 +44,7 @@ describe("chat title refresh model", () => {
 });
 
 describe("chat title refresh prompt", () => {
-  it("points at the skill, title rules, and listed paths", () => {
+  it("carries the title rules once and the listed paths", () => {
     const prompt = buildChatTitleRefreshPrompt({
       dateKey: "2026-08-18",
       timezone: "America/Chicago",
@@ -57,9 +57,11 @@ describe("chat title refresh prompt", () => {
         },
       ],
     });
-    assert.match(prompt, /chat-title-refresh skill/);
+    assert.doesNotMatch(prompt, /SKILL\.md/);
     assert.match(prompt, /Never start with Yan/);
-    assert.match(prompt, /Never spawn a Cursor cloud agent/);
+    assert.match(prompt, /change only the title: line/);
+    assert.match(prompt, /every message as it is/);
+    assert.match(prompt, /Do not git commit/);
     assert.match(prompt, /\.chat-history\/aaaa1111-bbbb-4ccc-8ddd-eeeeffff0001\.md/);
     assert.match(prompt, /Nearby Places to Eat/);
     assert.match(prompt, /3-8 words/);
@@ -100,9 +102,10 @@ describe("chat title refresh prompt", () => {
         },
       ],
     });
-    assert.match(prompt, /jype-chat-title-refresh skill/);
-    assert.match(prompt, /jype-chat-title-refresh\/SKILL\.md/);
-    assert.match(prompt, /Keep starter:/);
+    assert.doesNotMatch(prompt, /SKILL\.md/);
+    assert.match(prompt, /Retitle JYPE chats/);
+    assert.match(prompt, /Do not write Name: yourself/);
+    assert.match(prompt, /Keep every other header line \(.*starter/);
     assert.match(prompt, /starter=Alex/);
     assert.doesNotMatch(prompt, /Never start with Yan/);
   });

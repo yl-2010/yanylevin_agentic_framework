@@ -22,7 +22,7 @@ import {
   sleep,
 } from "./cursor-sdk-auth.js";
 import { gitAddCommitPush } from "./git-publish.js";
-import { BRAIN_REL, YAN_EMAIL } from "./context-synthesis-agent.js";
+import { BRAIN_REL } from "./context-synthesis-agent.js";
 import { YAN_HOME_DIR } from "./onedrive-projects.js";
 import { weekDateHelper } from "./local-clock.js";
 import {
@@ -33,6 +33,7 @@ import { isHealthBrainBusy, healthBrainRanOn } from "./health-brain-agent.js";
 import { LOCATION_HISTORY_REL } from "./phone-location.js";
 import { HEALTH_REL } from "./phone-health.js";
 import { jobModelSpec, SONNET_MEDIUM_SPEC } from "./claude-models.js";
+import { jobPrompt, skillPath } from "./job-prompt.js";
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -186,31 +187,17 @@ export function chainFactCheck(dateKey) {
 }
 
 export function buildFactCheckPrompt({ dateKey, timezone, journalKey, force }) {
-  const brain = BRAIN_REL;
-  const loc = LOCATION_HISTORY_REL;
-  const health = HEALTH_REL;
-  const rebuild = force
-    ? "Force: run even if factCheck.lastDateKey is already today's date key. Still verify; do not only append a re-ran line."
-    : "If factCheck.lastDateKey is already today's date key, the wrapper skips this job.";
-  return [
-    "Follow the nightly-fact-check skill (.cursor/skills/nightly-fact-check/SKILL.md).",
-    "Fact-check overnight agent writes against source dumps. Yan only (you@example.com).",
-    "Local only. Never spawn a Cursor cloud agent.",
-    `Today's date key: ${dateKey} (timezone ${timezone}). Journal file is ${brain}/journal/${journalKey}.md.`,
+  return jobPrompt([
+    `Follow ${skillPath("nightly-fact-check")}.`,
+    `Job date key: ${dateKey} (${timezone}).`,
     weekDateHelper(dateKey, timezone),
-    "Do not compile news or the Daily Briefing. Those run at 06:00 on the context you leave clean.",
-    `Read git-visible overnight writes under ${brain}/, ${loc}/, ${health}/, and home dates/classes/projects/todos if phase 4 or Canvas touched them.`,
-    "Life-state source: /tmp/yanylevin-context-life-state.json or node server/life-state.js day <journalKey>. The 01:30 cleanup already rewrote yesterday's JSONL. Check activity claims (in class, showering, gym, sleep) against that timeline. Do not rewrite the JSONL. Prefer correcting journal/takeaways for activity. places.md is name, address, times only; if a stay has rooms, apps, class periods, gym sets, shower, or sleep, strip that.",
-    "Re-read iMessage with who/fromMe/speaker (never handle as speaker in a 1:1). JSON at is UTC ISO with Z; use atLocal for Pacific clocks. TikTok DMs and group chats are /tmp/yanylevin-context-tiktok.json. A preview line that starts with Yan: is Yan. latestAt is UTC. Do not open tiktok.com/messages. Do not mark a chat read. Instagram DMs and group chats are /tmp/yanylevin-context-instagram.json. A preview line that starts with Yan: is Yan. latestAt is UTC. Do not open instagram.com/direct. Do not mark a chat seen. Do not fetch view-once media.",
-    "Check who said each [chat] line dated today or yesterday, on cards, identity, health, and threads. /tmp/yanylevin-context-chats.json lists the chat files. The first line of a user message says who sent it: `From NAME on PLATFORM:` is NAME, `From \"TITLE\":` is another agent, and only `From Yan on ...` or no such line in Yan's chat is Yan. A guest's or an agent's words must not stand as Yan's.",
-    "Mail claims (flights, refunds, bookings, 'not in mail') need Mail.app (personal-mail skill). List with `node server/apple-mail.js since --since <ISO>`. Do not AppleScript `whose date received` on Exchange. That call stalls. /tmp/yanylevin-apple-mail-export only exists during a one-shot fill and is deleted after; a missing dump is expected. mailSince is new overnight mail only; search older mail with an earlier --since. Round-trips: every leg. timezoneAfter is not a boarding pass.",
-    "Do not scan OneNote. Open school-onenote.js only if a claim you are already checking is specifically about a OneNote page.",
-    "Health clocks: standing America/Los_Angeles" +
-      ".",
-    `Write corrections in place per brain/schema.md. Set ${brain}/state.json notes.factCheck (what you fixed, or that nothing was wrong). Keep lastSynthesis* and cursors.`,
-    "Git commit is the Node wrapper. After frontmatter changes, node server/brain-graph.js (wrapper also runs it).",
-    rebuild,
-  ].join("\n");
+    `Brain folder: ${BRAIN_REL}`,
+    `Last night's journal: journal/${journalKey}.md`,
+    `Home folder: ${YAN_HOME_DIR}`,
+    `Location folder: ${LOCATION_HISTORY_REL}`,
+    `Health folder: ${HEALTH_REL}`,
+    force && "This is a forced run. Check everything again, and do not only append a line about the second run.",
+  ]);
 }
 
 async function waitUntilIdle(label, isBusy) {

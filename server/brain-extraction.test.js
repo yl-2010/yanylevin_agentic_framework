@@ -73,9 +73,10 @@ describe("brain extraction prompt", () => {
     const prompt = buildExtractionPrompt({ speaker: OWNER, userText: "Ada spelling is Ada only", assistantText: "Got it" });
     assert.match(prompt, /identity\.md/);
     assert.match(prompt, /facts about Yan himself/);
-    assert.match(prompt, /Person spelling, emails, nicknames, phones/);
-    assert.match(prompt, /never go on identity\.md as prose/);
-    assert.match(prompt, /You may still edit identity\.md for Yan facts/);
+    assert.match(prompt, /Another person's spelling, email, nickname, phone, birthday, death, or job goes on that person's card, never on identity\.md/);
+    assert.match(prompt, /Never create a card/);
+    assert.match(prompt, /Save only what Yan's own words state/);
+    assert.match(prompt, /Write nothing outside the brain, send nothing, and never write anything for another user/);
     assert.match(prompt, /brain-glossary\.js/);
     assert.match(prompt, /not a person nickname/);
     assert.match(prompt, /Duplicate means do nothing/);

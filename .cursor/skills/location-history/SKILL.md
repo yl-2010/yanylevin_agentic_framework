@@ -3,73 +3,34 @@ name: location-history
 description: Server job that turns Yan's GPS points into stays and trips. In a chat, only when Yan asks to run it.
 ---
 
-# Location history compose — Yan only
+# Location history
 
-**Gate:** this job is Yan (`you@example.com`).  Never spawn a cloud agent.
+Turn Yan's new GPS points into stays and trips. Only his. Never do this for another user, and never search anyone else's mail.
 
-You are a one-shot local Cursor agent. Read new GPS points, compose coherent stays and trips, write markdown, update the cursor, stop.
+The prompt gives the location folder. In it:
 
-Model: **Sonnet 5.6 medium**. Also the every-4h compose when new GPS has landed.
+- `log-YYYY-MM.jsonl` has the raw points, by UTC month. Never rewrite it.
+- `places.md` has the stays and `trips.md` the paths, newest day on top.
+- `state.json` has the cursor.
 
-## Files
-
-All under `home/you@example.com/location/`:
-
-| File | Role |
-|------|------|
-| `log-YYYY-MM.jsonl` | Raw ingest lines (UTC month). Do not rewrite. |
-| `state.json` | Cursor. Update when you finish. |
-| `places.md` | Date-grouped stays. Newest day on top. |
-| `trips.md` | Date-grouped paths. Newest day on top. |
-
-Live last-known fix (do not use as history): `home/you@example.com/.location.json`.
-
-## Life state (required context)
-
-Yesterday's collapsed 5-minute activity log:
-`/tmp/yanylevin-context-life-state.json` (written at 02:30; at 01:00 run
-`node server/life-state.js day <yesterday>` yourself). Use kinds to name
-the place (home vs still at school) and to avoid calling 8:20 `in_class` when
-GPS was still home. Do **not** split a long home stay into sleeping vs
-showering vs office. Do not copy rooms, apps, class periods, or gym sets
-into `places.md`. Do not rewrite that log. Skill:
-`.cursor/skills/life-state/SKILL.md`.
+Do not use the live `.location.json` as history.
 
 ## Steps
 
-1. Read `state.json` if it exists (`lastProcessedReceivedAt`). If missing, treat all JSONL as new, but still merge into existing markdown instead of wiping it.
-2. Read JSONL months that could contain new lines. Each line is one GPS object: `latitude`, `longitude`, `receivedAt`, optional `timestamp`, place labels, `speedMps`, `courseDegrees`, `altitudeMeters`, `visitKind` (`arrival` / `departure`).
-3. Keep only lines with `receivedAt` (or `timestamp`) **after** `lastProcessedReceivedAt`. If none, stop without rewriting markdown.
-4. Cluster nearby points into **stays**: same named place or roughly the same block (hundreds of meters). `visitKind` arrival/departure is a strong stay boundary. Use reverse-geocoded `placeName` / `areasOfInterest` / `locality` when present; otherwise a short real-world name from coords (campus, airport, neighborhood). Arrive = first point, leave = last point, dwell = leave − arrive. A single ping is a brief stay, not a trip.
-5. Infer **trips** between consecutive stays:
-   - **walk:** short distance, slow or missing speed, and no overlapping Watch cycling workout
-   - **bike:** Watch cycling (or Yan chat) wins over GPS walk splits. One workout is one trip even if GPS cut it into two short walks around a park cluster
-   - **car:** tens of km, minutes to a couple of hours, personal/unknown driver unless a receipt matches
-   - **plane:** city/region jump, hundreds of km, or a multi-hour gap with a new metro (phone often off in flight)
-   - **uber / robotaxi / lyft / rideshare:** receipt wins (below)
-6. **Mail.app ride receipts, traveling only.** After GPS clustering, if **every** new stay/trip is inside the home metro, **skip Mail.app**. Do not search for Uber/robotaxi/Lyft at home. That is a waste of tokens.
+1. Read the points with `receivedAt` (or `timestamp`) after `lastProcessedReceivedAt` in `state.json`. Check last month's file too, because a late evening can be in either. If there are none, stop and write nothing. If there is no cursor, read everything, and still merge.
+2. Group nearby points into **stays**: one named place, or a few hundred meters. A `visitKind` arrival or departure beats the grouping. Name a stay from `placeName`, `areasOfInterest`, or `locality`, or give the campus, airport, or neighborhood. A single ping is a short stay, not a trip. A quiet night at home is one stay. Do not invent a stay for missing hours.
+3. Run `node server/life-state.js day <yesterday>` and use it to tell places apart, such as home or still at school. Do not rewrite that log.
+4. Work out the **trips** between stays:
+   - `walk`: short, about 1 to 2 m/s or no speed, and no Watch cycling workout at that time.
+   - `bike`: a Watch cycling workout, or Yan said so in chat. One workout is one trip, even if GPS split it into walks.
+   - `car`: about 10 to 30 m/s, up to a couple of hours.
+   - `plane`: a jump to a new metro, or an airport name, even across a gap in GPS.
+   - `uber`, `lyft`, `robotaxi`, `rideshare`: only with a receipt.
+5. Look for ride receipts only when a new stay or trip is outside the home metro. At home, skip mail entirely. List them with `node server/apple-mail.js since --since <ISO> --from uber.com`, one search per command, and try Lyft, Waymo, Zoox, Cruise, and Tesla Robotaxi too. Read only the matching body (`.cursor/skills/personal-mail/SKILL.md`). A receipt that overlaps in time decides the mode, the ends, and the duration. If GPS disagrees, keep both facts: "uber per receipt; GPS sparse".
+6. Merge into both files, in local time. Leave older days alone unless a receipt clearly corrects one. Keep a specific name (someone's house, a business, a gym) and a `bike` that a chat or a later job corrected. Never turn them back into a street number or a walk.
+7. Write `state.json`: `lastProcessedReceivedAt` (the last point you read), `lastComposeAt` (now), and `timezone`. Keep every other key.
 
-   Search mail **only** when at least one new stay or trip is **outside** that metro. Yan-only. Same Mail.app `osascript` pattern as `.cursor/skills/personal-mail/SKILL.md`. Search Exchange first (`mailbox "Inbox" of account "Exchange"`), then Google / iCloud if needed (`mailbox "INBOX"` all caps on both; `"Inbox"` fails). Use `whose` filters + date. Do **not** iterate the whole inbox.
-
-   Subjects / senders to try: Uber (`uber.com`, "Your trip", "Thanks for riding"), Lyft, Waymo, Zoox, Cruise, Tesla robotaxi, and other ride receipts that show pickup, dropoff, and time.
-
-   From each match, extract **only** trip facts: service, pickup, dropoff, start/end time, duration, distance if present. Do **not** copy fare, payment, card digits, or full email bodies into `trips.md`.
-
-   Match a receipt to a GPS leg by overlapping time (and pickup/dropoff vs nearby stays). Receipt wins for mode, endpoints, and duration. GPS fills the path if it exists. Label `uber` / `robotaxi` / `lyft` / `rideshare`, not generic `car`.
-7. Merge into `places.md` and `trips.md`. Newest calendar day on top. Update that day's section; do not rewrite older days unless a receipt clearly corrects one. Local dates use the job timezone from the prompt. If a stay already has a specific name (person's house, business, gym) for the same address, **keep it**. Do not revert "Alex's house" back to the street number. Do not revert a chat-corrected `bike` trip back to `walk`. The 02:30 context-synthesis job may correct names after you run.
-8. Write `state.json`:
-
-```json
-{
-  "lastProcessedReceivedAt": "<ISO of last JSONL line you consumed>",
-  "lastComposeAt": "<now ISO>",
-  "timezone": "<job timezone>"
-}
-```
-
-## Markdown shape
-
-`places.md` (example):
+## Shape
 
 ```markdown
 # Places
@@ -79,10 +40,7 @@ Name, address, arrive/leave. What happened inside a place is life-state, not her
 ## 2026-01-15
 
 - **Example University** (100 Example St) — 11:20–14:05 (2h 45m)
-- **Denver International Airport** (Denver, CO) — 14:40–16:10 (1h 30m)
 ```
-
-`trips.md` (example):
 
 ```markdown
 # Trips
@@ -90,17 +48,7 @@ Name, address, arrive/leave. What happened inside a place is life-state, not her
 ## 2026-01-15
 
 - **uber** 14:12–14:38 — Example University → DEN (~20 mi)
-- **walk** 11:05–11:20 — hotel → Example University
 - **plane** 16:10–19:05 — DEN → SEA (phone off in flight)
 ```
 
-Keep lines short. Real place names. No coordinates in the markdown unless the place is unknown. No fares. No indoor activity (rooms, apps, classes, gym sets). That is life-state.
-
-## Heuristics
-
-- Airport names and sudden metro jumps → plane, even with a GPS gap.
-- `visitKind` arrival/departure beats clustering when they disagree.
-- Speed ~1–2 m/s → walk unless Apple Health has an overlapping cycling workout, then **bike**. ~10–30 m/s → car/rideshare; hundreds of km/h equivalent or a city jump → plane.
-- Receipt vs GPS mismatch: keep both facts if needed ("uber per receipt; GPS sparse").
-- Do not invent stays for missing hours at home overnight unless a visit says so; a quiet night is one stay.
-- Do not split one GPS stay into indoor rooms. Home overnight is one line even if he showered, slept, and worked.
+One home stay is one line. Never split it into rooms, and never write apps, classes, gym sets, showers, or sleep. No coordinates unless the place is unknown. No fares, payment details, or mail text.

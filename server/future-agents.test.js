@@ -179,7 +179,7 @@ describe("future agent schedule", () => {
       const block = formatScheduledSystemBlock(jype.record, { kickoff: true });
       assert.match(block, /19:abc@thread\.v2/);
       assert.match(block, /https:\/\/yanylevin\.com\/biology-ma\//);
-      assert.match(block, /You can start subagents with the Agent tool/);
+      assert.match(block, /That time is now\. Do the task below/);
 
       const repeated = await scheduleFutureAgent({
         root,
@@ -529,7 +529,7 @@ describe("tiktok schedule origin", () => {
       assert.equal(stored.origin.group, "0");
       const block = formatScheduledSystemBlock(stored, { kickoff: true });
       assert.match(block, /0:1:9:8 source src-9/);
-      assert.match(block, /sendTikTok/);
+      assert.match(block, /The server sends a real update there\. Do not send that text yourself/);
       assert.equal(
         (await deliverScheduledTikTok(stored.origin, "(no update)")).skipped,
         "quiet"
@@ -570,7 +570,7 @@ describe("instagram schedule origin", () => {
       assert.equal(stored.origin.group, "1");
       const block = formatScheduledSystemBlock(stored, { kickoff: true });
       assert.match(block, /thread-9/);
-      assert.match(block, /sendInstagram/);
+      assert.match(block, /The server sends a real update there\. Do not send that text yourself/);
       assert.equal(
         (await deliverScheduledInstagram(stored.origin, "(no update)")).skipped,
         "quiet"

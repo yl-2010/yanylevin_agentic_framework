@@ -1524,7 +1524,9 @@ function createHandle(opts) {
      *   job?: string,
      *   releaseWhen?: () => boolean,
      *   keepWaiting?: boolean,
-     * }} [sendOpts] releaseWhen: see createRun. keepWaiting: T3 going away for
+     *   replyStyle?: boolean,
+     * }} [sendOpts] replyStyle: false for a job whose text nobody reads.
+     *   releaseWhen: see createRun. keepWaiting: T3 going away for
      *   a while does not end the turn. It is over when T3 says so. strictModel: a person picked this model. A turn that cannot
      *   be put on it fails and is not tried again. person: whose turn it is, and
      *   job: what kind of run, both for the usage page.
@@ -1574,9 +1576,8 @@ function createHandle(opts) {
       const allowCua = sendOpts.local?.allowCua === true;
       const hasTools = tools && Object.keys(tools).length > 0;
       const ticket = hasTools || allowCua ? openToolTurn({ tools, allowCua }) : "";
-      let text = ensureReplyStyle(
-        typeof payload === "string" ? payload : String(payload?.text || "")
-      );
+      let text = typeof payload === "string" ? payload : String(payload?.text || "");
+      if (sendOpts.replyStyle !== false) text = ensureReplyStyle(text);
       if (ticket) {
         const names = toolNamesForTicket(ticket);
         text = [
