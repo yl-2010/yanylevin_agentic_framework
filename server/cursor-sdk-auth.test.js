@@ -37,11 +37,14 @@ import {
   createMemoryT3Client,
   createT3LocalAgent,
   delegateContinuationPrompt,
+  isDisabledCursorProviderError,
+  isLegacyCursorAgentId,
   selectAgentRuntime,
   setT3CatalogLookupForTests,
   setT3ClientForTests,
   setT3DelegatePollForTests,
   t3ModelSelection,
+  t3ThreadNeedsClaudeMigration,
 } from "./t3-runtime.js";
 import { dispatchAgentTool, openToolTurn, resetAgentToolsForTests } from "./t3-agent-tools.js";
 
@@ -1120,6 +1123,65 @@ describe("t3 runtime", () => {
           }),
         /resume failed/
       );
+      await assert.rejects(
+        () =>
+          resumeLocalCursorAgent({
+            agentId: "agent-c5be0010-87bc-4c79-91b7-e46947c8960c",
+            model: { id: "claude-opus-5-6", params: [] },
+            cwd: "/tmp",
+          }),
+        /resume failed/
+      );
+    });
+  });
+
+  it("fails resume when the saved T3 thread is still on Cursor", async () => {
+    await withT3(async (fake) => {
+      fake.threads.set("mcp:launch:old-cursor-thread", {
+        pending: 0,
+        running: false,
+        items: [],
+        status: "completed",
+        result: "old",
+        providerInstanceId: "cursor",
+      });
+      await assert.rejects(
+        () =>
+          resumeLocalCursorAgent({
+            agentId: "mcp:launch:old-cursor-thread",
+            model: { id: "claude-opus-5-6", params: [] },
+            cwd: "/tmp",
+          }),
+        /resume failed for mcp:launch:old-cursor-thread: provider cursor/
+      );
+      assert.equal(isLegacyCursorAgentId("agent-abc"), true);
+      assert.equal(isLegacyCursorAgentId("mcp:launch:abc"), false);
+      assert.equal(
+        t3ThreadNeedsClaudeMigration({ thread: { providerInstanceId: "cursor" } }),
+        true
+      );
+      assert.equal(
+        t3ThreadNeedsClaudeMigration({ thread: { providerInstanceId: "claudeAgent" } }),
+        false
+      );
+      assert.equal(
+        isDisabledCursorProviderError(
+          new Error('Provider instance "cursor" is disabled for project x.')
+        ),
+        true
+      );
+    });
+  });
+
+  it("starts a new thread on Claude", async () => {
+    await withT3(async (fake) => {
+      const created = await createLocalCursorAgent({
+        model: { id: "claude-opus-5-6", params: [] },
+        cwd: "/tmp",
+      });
+      const launch = fake.calls.find((call) => call.name === "t3_thread_launch");
+      assert.equal(launch?.args?.modelSelection?.instanceId, "claudeAgent");
+      assert.equal(fake.threads.get(created.agentId).providerInstanceId, "claudeAgent");
     });
   });
 
