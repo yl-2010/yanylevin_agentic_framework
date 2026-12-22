@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { brotliCompress, constants } from "node:zlib";
 import { canonicalizeEmail } from "./identity.js";
 import { YAN_BACKEND_DIR } from "./onedrive-projects.js";
+import { allCreditBalances } from "./usage-credits.js";
 
 /**
  * Live snapshot folder, written every few minutes by scripts/brain-data/refresh.mjs (LaunchAgent
@@ -79,5 +80,24 @@ export function createBrainSnapshotHandler({ file = "brain.json", snapshotPath, 
       ok: false,
       error: lastErr?.code === "ENOENT" ? "brain snapshot missing" : "brain read failed",
     });
+  };
+}
+
+/** Usage credits for the person cards, by node id. Read per request, so a card shows what is left now. */
+export function createBrainCreditsHandler() {
+  return async function brainCreditsHandler(req, res) {
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    if (canonicalizeEmail(req.user?.email) !== "you@example.com") {
+      res.status(403).json({ ok: false, error: "forbidden" });
+      return;
+    }
+    try {
+      const balances = Object.fromEntries(Object.entries(allCreditBalances()).map(([slug, row]) => [`people/${slug}`, row]));
+      res.json({ ok: true, balances });
+    } catch (err) {
+      console.error("[/api/brain-credits]", err);
+      res.status(500).json({ ok: false, error: "credits read failed" });
+    }
   };
 }

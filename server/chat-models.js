@@ -21,11 +21,14 @@ import {
   SONNET_MEDIUM_SPEC,
 } from "./claude-models.js";
 import {
+  counterFor,
+  creditsPathFor,
   dayKey,
   formatRetryAt,
+  giveBackUse,
   GUEST_LIMITS_PATH,
   GUEST_TZ,
-  hourKey,
+  guestCredits,
   loadLimitState,
   mentionLimitFor,
   saveLimitState,
@@ -35,6 +38,7 @@ import {
 import { canonicalizeEmail, isFullAccessEmail, isJypeAccessEmail } from "./identity.js";
 import { jypeMember } from "./jype.js";
 import { zonedLocalToUtc } from "./local-clock.js";
+import { refundCredit, refundLostCredits, settleCredit } from "./usage-credits.js";
 import { personFromEmail } from "./usage-log.js";
 
 /** @typedef {"haiku"|"sonnet"|"opus"|"fable"} ModelKey */
@@ -212,20 +216,22 @@ function requestedChoice(raw, policy, models) {
  *   saved?: unknown,
  *   ownSpec?: object|null,
  *   asked?: unknown,
+ *   statePath?: string,
  * }} opts saved: their last sent choice here. ownSpec: what the chat runs on
  *   when nobody picks, such as the model of the mention that started it.
  */
-export function resolveChoice({ email, saved, ownSpec, asked }) {
+export function resolveChoice({ email, saved, ownSpec, asked, statePath }) {
   const policy = chatModelPolicy(email);
   if (!policy) return null;
   // A capped person starts on their own default in every chat. Someone else's
   // Fable chat must not spend theirs.
   const own = policy.capped ? null : choiceFromSpec(ownSpec);
+  const credits = policy.capped ? guestCredits(limitSlug(email), "", statePath) : null;
   // A chat that already runs on a model outside the list keeps it selectable.
   const models = MODEL_KEYS.filter(
     (key) =>
       (policy.models.includes(key) || own?.model === key) &&
-      !(policy.capped && limitFor(email, key).kind === "blocked")
+      !(credits && limitFor(email, key).kind === "blocked" && !credits[MODELS[key].command])
   );
   const requested = requestedChoice(asked, policy, models);
   let kept = storedChoice(saved);
@@ -247,30 +253,6 @@ export function resolveChoice({ email, saved, ownSpec, asked }) {
 /** @param {string} email @param {ModelKey} key */
 function limitFor(email, key) {
   return mentionLimitFor(limitSlug(email), "", MODELS[key].command);
-}
-
-/** Row fields takeGuestSlot counts in. The first field is the hour or day. */
-const COUNTERS = {
-  hourly: {
-    agent: ["hourKey", "hourCount"],
-    "agent+": ["plusHourKey", "plusHourCount"],
-  },
-  daily: {
-    "agent+": ["plusDayKey", "plusDayCount"],
-    "agent!": ["bangDayKey", "bangDayCount"],
-    "agent$": ["dollarDayKey", "dollarDayCount"],
-  },
-};
-
-/** @param {string} kind @param {string} command @param {Date} now */
-function counterFor(kind, command, now) {
-  const fields = COUNTERS[kind]?.[command];
-  if (!fields) return null;
-  return {
-    keyField: fields[0],
-    countField: fields[1],
-    window: kind === "hourly" ? hourKey(now) : dayKey(now),
-  };
 }
 
 /** When a used-up limit opens again: the next Pacific hour, or Pacific midnight. */
@@ -295,18 +277,20 @@ function limitError(key, kind, now) {
 }
 
 /**
+ * Used up means nothing left at all: the limit is reached and no credit pays.
  * @param {any} state
  * @param {string} email
  * @param {ModelKey} key
  * @param {Date} now
+ * @param {Record<string, number>} credits
  */
-function limitStatus(state, email, key, now) {
+function limitStatus(state, email, key, now, credits) {
   const limit = limitFor(email, key);
   const counter = counterFor(limit.kind, MODELS[key].command, now);
   if (!counter) return { limited: false, resetAt: null, kind: limit.kind };
   const row = state[PLATFORM]?.[limitSlug(email)] || {};
   const used = row[counter.keyField] === counter.window ? Number(row[counter.countField]) || 0 : 0;
-  const limited = used >= limit.n;
+  const limited = used >= limit.n && !credits[MODELS[key].command];
   return { limited, resetAt: limited ? limitResetAt(limit.kind, now) : null, kind: limit.kind };
 }
 
@@ -317,18 +301,19 @@ function limitStatus(state, email, key, now) {
  */
 export async function modelOptions({ email, saved, ownSpec, pinned, now = new Date(), statePath = GUEST_LIMITS_PATH }) {
   const me = senderKey(email);
-  const found = resolveChoice({ email, saved: pinned ? null : saved, ownSpec });
+  const found = resolveChoice({ email, saved: pinned ? null : saved, ownSpec, statePath });
   if (!found || pinned) {
     const only = choiceFromSpec(ownSpec) || FULL_POLICY.start;
     return { me, models: [], default: only, current: only };
   }
   const { policy, models, current } = found;
   const state = policy.capped ? await withLimitState(statePath, () => loadLimitState(statePath)) : null;
+  const credits = guestCredits(limitSlug(email), "", statePath);
   return {
     me,
     models: models.map((key) => {
       const { limited, resetAt } = state
-        ? limitStatus(state, email, key, now)
+        ? limitStatus(state, email, key, now, credits)
         : { limited: false, resetAt: null };
       return {
         key,
@@ -351,7 +336,7 @@ export async function modelOptions({ email, saved, ownSpec, pinned, now = new Da
 export async function requireModelLeft({ email, choice, now = new Date(), statePath = GUEST_LIMITS_PATH }) {
   if (!chatModelPolicy(email)?.capped) return;
   const state = await withLimitState(statePath, () => loadLimitState(statePath));
-  const status = limitStatus(state, email, choice.model, now);
+  const status = limitStatus(state, email, choice.model, now, guestCredits(limitSlug(email), "", statePath));
   if (status.limited) throw limitError(choice.model, status.kind, now);
 }
 
@@ -373,7 +358,7 @@ export async function requireModelLeft({ email, choice, now = new Date(), stateP
  * @returns {Promise<AppTurn|null>} null for a person with no selector
  */
 export async function openAppTurn({ email, sessionId, saved, ownSpec, asked, now = new Date(), statePath = GUEST_LIMITS_PATH }) {
-  const found = resolveChoice({ email, saved, ownSpec, asked });
+  const found = resolveChoice({ email, saved, ownSpec, asked, statePath });
   if (!found) return null;
   const { policy, picked, current } = found;
   const chargeId = randomUUID();
@@ -381,6 +366,7 @@ export async function openAppTurn({ email, sessionId, saved, ownSpec, asked, now
   const personKey = limitSlug(email);
   const kind = policy.capped ? limitFor(email, current.model).kind : "unlimited";
   await withLimitState(statePath, async () => {
+    let credit = "";
     if (policy.capped) {
       const slot = await takeGuestSlotNow({
         platform: PLATFORM,
@@ -389,7 +375,9 @@ export async function openAppTurn({ email, sessionId, saved, ownSpec, asked, now
         now,
         statePath,
         command,
+        ref: `app:${chargeId}`,
       });
+      credit = slot.credit || "";
       if (slot.blocked) throw notAllowed(`${fullName(current.model)} is not available to you.`);
       if (slot.overHourly || slot.overDaily) throw limitError(current.model, kind, now);
     }
@@ -402,6 +390,7 @@ export async function openAppTurn({ email, sessionId, saved, ownSpec, asked, now
       kind,
       window: counterFor(kind, command, now)?.window || "",
       choice: current,
+      ...(credit ? { credit } : {}),
       at: now.toISOString(),
     };
     await saveLimitState(state, statePath);
@@ -419,18 +408,16 @@ export async function openAppTurn({ email, sessionId, saved, ownSpec, asked, now
   };
 }
 
-/** @param {any} state @param {string} chargeId @param {boolean} answered */
-function closePending(state, chargeId, answered) {
+/** @param {any} state @param {string} chargeId @param {boolean} answered @param {string} statePath */
+function closePending(state, chargeId, answered, statePath) {
   const row = state.pending[chargeId];
   if (!row) return;
   delete state.pending[chargeId];
-  const fields = COUNTERS[row.kind]?.[row.command];
-  const bag = state[PLATFORM]?.[row.personKey];
-  // A use from an earlier hour or day is gone with that hour or day.
-  if (answered || !fields || !bag || bag[fields[0]] !== row.window) return;
-  bag[fields[1]] = Math.max(0, (Number(bag[fields[1]]) || 0) - 1);
-  // The old name of the same count. A leftover 1 would be read back.
-  if (fields[1] === "plusHourCount") bag.agentgHourCount = bag.plusHourCount;
+  if (row.credit) {
+    (answered ? settleCredit : refundCredit)(row.credit, creditsPathFor(statePath));
+  } else if (!answered) {
+    giveBackUse(state, { ...row, platform: PLATFORM });
+  }
 }
 
 /**
@@ -446,7 +433,7 @@ export async function settleAppTurn(turn, { answered }) {
   try {
     await withLimitState(path, async () => {
       const state = await loadLimitState(path);
-      closePending(state, turn.chargeId, answered);
+      closePending(state, turn.chargeId, answered, path);
       await saveLimitState(state, path);
     });
   } catch (err) {
@@ -462,6 +449,13 @@ export async function settleAppTurn(turn, { answered }) {
  */
 export async function lostAppTurns(statePath = GUEST_LIMITS_PATH) {
   const state = await withLimitState(statePath, () => loadLimitState(statePath));
+  // The limits file is in /tmp, so a reboot loses it. The credits are not.
+  try {
+    const known = Object.values(state.pending).map((row) => String(row?.credit || ""));
+    refundLostCredits(new Set(known), creditsPathFor(statePath));
+  } catch (err) {
+    console.error("[chat-models] lost credits", err);
+  }
   /** @type {Map<string, AppTurn>} */
   const out = new Map();
   const rows = Object.entries(state.pending).sort((a, b) => (a[1]?.at < b[1]?.at ? -1 : 1));

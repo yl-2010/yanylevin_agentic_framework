@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { defaultMessagesDb, recentMessages } from "./imessage-read.js";
 import { findChatGuid } from "./imessage-send.js";
 import {
+  closeGuestCharge,
   deliverGuestRateLimit,
   evaluateGuestMention,
 } from "./guest-agent.js";
@@ -195,6 +196,8 @@ export async function pollIMessageAgentMentions(deps = {}) {
     );
     /** @type {object} */
     const message = { ...hit };
+    /** What this mention was charged. Null for Yan. */
+    let charge = null;
     if (isMutedChatThread(message)) continue;
     if (!message.chatGuid) {
       try {
@@ -220,6 +223,7 @@ export async function pollIMessageAgentMentions(deps = {}) {
           listContacts: deps.listContacts,
           people: deps.people,
           statePath: deps.limitsPath,
+          messageKey: key,
         });
       } catch (err) {
         console.error("[imessage-agent] guest", err);
@@ -240,15 +244,18 @@ export async function pollIMessageAgentMentions(deps = {}) {
       }
       if (decision.action === "start" && decision.caller) {
         message.guestCaller = decision.caller;
+        charge = decision.charge;
       } else {
         continue;
       }
     }
     try {
       await start(message);
+      await closeGuestCharge(charge, { started: true });
       started += 1;
     } catch (err) {
       console.error("[imessage-agent] start", err);
+      await closeGuestCharge(charge, { started: false });
       removeSeenMentionKey(nextSeen, seen, key);
       const createdMs = Date.parse(messageAtIso(hit));
       if (Number.isFinite(createdMs)) {
