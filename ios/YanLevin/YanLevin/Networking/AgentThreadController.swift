@@ -1300,11 +1300,11 @@ final class AgentThreadController: ObservableObject {
         case APIError.refused, APIError.http(429, _):
             return ChatMessage(role: "assistant", content: queueFull)
         default:
-            return ChatMessage(role: "assistant", content: "Home agent unavailable (Mac / Cursor offline).")
+            return ChatMessage(role: "assistant", content: "Home agent unavailable (Mac offline).")
         }
     }
 
-    /// Tear down the live Cursor agent for this thread. Prefer `startNewChat`
+    /// Tear down the live agent for this thread. Prefer `startNewChat`
     /// so background work on the previous thread can finish.
     func stopAgent(token: String) async {
         noteLiveToken(token)

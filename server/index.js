@@ -51,7 +51,7 @@ import {
 import { noteStudioInstall, startStudioSourceLoop } from "./app-build-studio.js";
 import { healthTokenMatches, writeHealthDump } from "./phone-health.js";
 import { writeLifeStateIntent } from "./life-state-intent.js";
-import { briefingRunner, startDailyBriefingScheduler } from "./daily-briefing-agent.js";
+import { startDailyBriefingScheduler } from "./daily-briefing-agent.js";
 import { startApStudyScheduler } from "./ap-study.js";
 import { startLocationHistoryScheduler } from "./location-history-agent.js";
 import { startLocationEnrichmentScheduler } from "./location-enrichment-agent.js";
@@ -526,7 +526,6 @@ app.get("/api/agent-actions", requireAuth, async (req, res) => {
       mtimeMs: read.mtimeMs,
       size: read.size,
       entries,
-      briefingRunner: briefingRunner(),
     });
   } catch (err) {
     console.error("[/api/agent-actions]", err);
@@ -578,7 +577,7 @@ app.get("/api/login-log", requireAuth, async (req, res) => {
 
 /**
  * Home academic OS — gated to the operator.
- * Separate from /api/chat (LM Studio). Local Cursor SDK only.
+ * Separate from /api/chat (LM Studio). Local agents only.
  */
 function requireHomeUser(req, res, next) {
   requireAuth(req, res, () => {
@@ -1885,8 +1884,7 @@ async function runAgeSync() {
   }
 }
 
-// A Cursor SDK call can reject outside any awaited promise (HTTP 503, API key
-// exchange reset). Log it instead of letting one network blip restart the server
+// A network call can reject outside any awaited promise. Log it instead of letting one network blip restart the server
 // and kill the nightly jobs running in it.
 process.on("unhandledRejection", (reason) => {
   console.error("[yanylevin-server] unhandled rejection", reason);

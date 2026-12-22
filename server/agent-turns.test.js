@@ -1,46 +1,35 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 import {
-  isCursorAuthFailure,
-  isCursorCapacityFailure,
-  isCursorRetryableFailure,
+  isAuthFailure,
+  isCapacityFailure,
+  isRetryableFailure,
   isAgentBusyError,
   sendLocalAgentTurn,
   promptWithAuthRetry,
   createLaterAuthRetry,
-  reloadCursorApiKeyFromEnv,
-  scheduledPreferredDelaysMs,
-  NIGHTLY_GROK_DELAYS_MS,
   CAPACITY_LATER_RETRY_MS,
   INTERACTIVE_MODEL_DELAYS_MS,
   INTERACTIVE_FALLBACK_DELAYS_MS,
-  AUTO_MODEL_SELECTION,
-  WORKING_LABEL_AUTO,
+  WORKING_LABEL_FALLBACK,
   WORKING_LABEL_DEFAULT,
-  WORKING_LABEL_GROK,
+  WORKING_LABEL_RETRY,
   workingLabelForAttempt,
   formatLogValue,
   runWithModelFallback,
-  evictLocalCursorExecutor,
-  onLocalCursorExecutorEvict,
-  beginScheduledCursorWork,
-  endScheduledCursorWork,
-  scheduledCursorWorkCount,
-  createLocalCursorAgent,
-  resumeLocalCursorAgent,
-  setLocalSdkFactoryForTests,
-} from "./cursor-sdk-auth.js";
+  BRIEFING_AUTH_DELAYS_MS,
+  createLocalAgent,
+  recreateLocalAgent,
+  resumeLocalAgent,
+  setLocalAgentFactoryForTests,
+} from "./agent-turns.js";
 import {
   createMemoryT3Client,
   createT3LocalAgent,
   delegateContinuationPrompt,
   isDisabledCursorProviderError,
   isLegacyCursorAgentId,
-  selectAgentRuntime,
-  setT3CatalogLookupForTests,
   setT3ClientForTests,
   setT3DelegatePollForTests,
   t3ModelSelection,
@@ -48,10 +37,10 @@ import {
 } from "./t3-runtime.js";
 import { dispatchAgentTool, openToolTurn, resetAgentToolsForTests } from "./t3-agent-tools.js";
 
-describe("isCursorAuthFailure", () => {
-  it("matches the SDK logout-and-back-in error_code", () => {
+describe("isAuthFailure", () => {
+  it("matches the logout-and-back-in error_code", () => {
     assert.equal(
-      isCursorAuthFailure(null, {
+      isAuthFailure(null, {
         status: "error",
         error_code:
           "Authentication error If you are logged in, try logging out and back in.",
@@ -63,66 +52,64 @@ describe("isCursorAuthFailure", () => {
   it("matches AuthenticationError by name", () => {
     const err = new Error("nope");
     err.name = "AuthenticationError";
-    assert.equal(isCursorAuthFailure(err), true);
+    assert.equal(isAuthFailure(err), true);
   });
 
   it("treats a fast empty status=error as auth (wait() omits error_code)", () => {
     assert.equal(
-      isCursorAuthFailure(null, { status: "ERROR", result: "" }, 267),
+      isAuthFailure(null, { status: "ERROR", result: "" }, 267),
       true
     );
   });
 
   it("does not treat a long failed run with no text as auth", () => {
     assert.equal(
-      isCursorAuthFailure(null, { status: "error", result: "" }, 60_000),
+      isAuthFailure(null, { status: "error", result: "" }, 60_000),
       false
     );
   });
 
   it("does not treat a finished run as auth", () => {
     assert.equal(
-      isCursorAuthFailure(null, { status: "finished", result: "ok" }, 200),
+      isAuthFailure(null, { status: "finished", result: "ok" }, 200),
       false
     );
   });
 
-  it("does not treat Grok high-load as auth", () => {
+  it("does not treat a high-load error as auth", () => {
     const err = new Error(
-      "High Load. We're experiencing high demand for Cursor Grok 4.7 right now. Please switch to Auto, another model, or try again in a few moments."
+      "High Load. We're experiencing high demand for Claude Opus 5.6 right now. Please switch to another model, or try again in a few moments."
     );
     err.status = 429;
-    assert.equal(isCursorAuthFailure(err), false);
+    assert.equal(isAuthFailure(err), false);
   });
 });
 
-describe("isCursorCapacityFailure", () => {
-  it("matches Grok high-load copy", () => {
+describe("isCapacityFailure", () => {
+  it("matches high-load copy that names the model", () => {
     const err = new Error(
-      "High Load. We're experiencing high demand for Cursor Grok 4.7 right now. Please switch to Auto, another model, or try again in a few moments. Request ID: 11111111-2222-4333-8444-555555555555"
+      "High Load. We're experiencing high demand for Claude Opus 5.6 right now. Please switch to another model, or try again in a few moments. Request ID: 11111111-2222-4333-8444-555555555555"
     );
-    assert.equal(isCursorCapacityFailure(err), true);
+    assert.equal(isCapacityFailure(err), true);
   });
 
-  it("matches Auto high-load copy (no model name)", () => {
+  it("matches high-load copy without a model name", () => {
     const err = new Error(
       "High Load. We're experiencing high demand right now. Please try again in a few moments. Request ID: 11111111-2222-4333-8444-555555555555"
     );
-    assert.equal(isCursorCapacityFailure(err), true);
-    assert.equal(isCursorAuthFailure(err), false);
+    assert.equal(isCapacityFailure(err), true);
+    assert.equal(isAuthFailure(err), false);
   });
 });
 
 describe("retry schedules", () => {
-  it("gives interactive agents a first send plus two Grok reconnects", () => {
+  it("gives interactive agents a first send plus two reconnects", () => {
     assert.deepEqual(INTERACTIVE_MODEL_DELAYS_MS, [0, 2000, 2000]);
     assert.equal(INTERACTIVE_FALLBACK_DELAYS_MS.length, 2);
   });
 
-  it("gives nightly Grok jobs eight preferred-model attempts", () => {
-    assert.equal(NIGHTLY_GROK_DELAYS_MS.length, 8);
-    assert.equal(scheduledPreferredDelaysMs({ id: "grok-4.7" }).length, 8);
-    assert.ok(scheduledPreferredDelaysMs({ id: "claude-sonnet-5-6" }).length < 8);
+  it("gives scheduled jobs four attempts in the process", () => {
+    assert.deepEqual(BRIEFING_AUTH_DELAYS_MS, [0, 3000, 15000, 45000]);
   });
 
   it("waits 5 minutes three times before escalating nightly high-load retries", () => {
@@ -133,172 +120,104 @@ describe("retry schedules", () => {
 });
 
 describe("workingLabelForAttempt", () => {
-  it("uses Working on the first Grok attempt", () => {
-    assert.equal(
-      workingLabelForAttempt({
-        model: { id: "grok-4.7" },
-        isFallback: false,
-        recreate: false,
-      }),
-      WORKING_LABEL_DEFAULT
-    );
+  it("says Working on the first attempt", () => {
+    assert.equal(workingLabelForAttempt({ isFallback: false, recreate: false }), WORKING_LABEL_DEFAULT);
   });
 
-  it("uses Grok reconnect copy on a Grok retry", () => {
-    assert.equal(
-      workingLabelForAttempt({
-        model: { id: "grok-4.7" },
-        isFallback: false,
-        recreate: true,
-      }),
-      WORKING_LABEL_GROK
-    );
+  it("says Reconnecting on a retry of the same model", () => {
+    assert.equal(workingLabelForAttempt({ isFallback: false, recreate: true }), WORKING_LABEL_RETRY);
   });
 
-  it("uses Auto reconnect copy on fallback", () => {
-    assert.equal(
-      workingLabelForAttempt({
-        model: { id: "auto" },
-        isFallback: true,
-        recreate: true,
-      }),
-      WORKING_LABEL_AUTO
-    );
-  });
-});
-
-describe("reloadCursorApiKeyFromEnv", () => {
-  it("loads CURSOR_API_KEY from a dotenv file", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "cursor-auth-"));
-    const envPath = join(dir, ".env");
-    const prev = process.env.CURSOR_API_KEY;
-    try {
-      await writeFile(envPath, 'CURSOR_API_KEY="cursor_test_reload"\n');
-      const ok = await reloadCursorApiKeyFromEnv(envPath);
-      assert.equal(ok, true);
-      assert.equal(process.env.CURSOR_API_KEY, "cursor_test_reload");
-    } finally {
-      if (prev === undefined) delete process.env.CURSOR_API_KEY;
-      else process.env.CURSOR_API_KEY = prev;
-      await rm(dir, { recursive: true, force: true });
-    }
+  it("says another model on the fallback", () => {
+    assert.equal(workingLabelForAttempt({ isFallback: true, recreate: true }), WORKING_LABEL_FALLBACK);
   });
 });
 
 describe("promptWithAuthRetry", () => {
   it("retries on AuthenticationError then succeeds", async () => {
-    const prev = process.env.CURSOR_API_KEY;
-    process.env.CURSOR_API_KEY = "cursor_test_retry";
     let n = 0;
-    try {
-      const { result, authFailed } = await promptWithAuthRetry({
-        prefix: "test",
-        delaysMs: [0, 1, 1],
-        laterDelaysMs: [],
-        fallbackModel: null,
-        promptFn: async () => {
-          n += 1;
-          if (n === 1) {
-            const err = new Error("nope");
-            err.name = "AuthenticationError";
-            throw err;
-          }
-          return { status: "finished", result: "ok" };
-        },
-      });
-      assert.equal(n, 2);
-      assert.equal(authFailed, false);
-      assert.equal(result.status, "finished");
-    } finally {
-      if (prev === undefined) delete process.env.CURSOR_API_KEY;
-      else process.env.CURSOR_API_KEY = prev;
-    }
+    const { result, authFailed } = await promptWithAuthRetry({
+      prefix: "test",
+      delaysMs: [0, 1, 1],
+      laterDelaysMs: [],
+      fallbackModel: null,
+      promptFn: async () => {
+        n += 1;
+        if (n === 1) {
+          const err = new Error("nope");
+          err.name = "AuthenticationError";
+          throw err;
+        }
+        return { status: "finished", result: "ok" };
+      },
+    });
+    assert.equal(n, 2);
+    assert.equal(authFailed, false);
+    assert.equal(result.status, "finished");
   });
 
   it("returns authFailed after exhausting retries", async () => {
-    const prev = process.env.CURSOR_API_KEY;
-    process.env.CURSOR_API_KEY = "cursor_test_retry";
-    try {
-      const { authFailed, result } = await promptWithAuthRetry({
-        prefix: "test",
-        delaysMs: [0, 1],
-        laterDelaysMs: [],
-        fallbackModel: null,
-        promptFn: async () => ({ status: "error", result: "" }),
-      });
-      assert.equal(authFailed, true);
-      assert.equal(String(result?.status).toLowerCase(), "error");
-    } finally {
-      if (prev === undefined) delete process.env.CURSOR_API_KEY;
-      else process.env.CURSOR_API_KEY = prev;
-    }
+    const { authFailed, result } = await promptWithAuthRetry({
+      prefix: "test",
+      delaysMs: [0, 1],
+      laterDelaysMs: [],
+      fallbackModel: null,
+      promptFn: async () => ({ status: "error", result: "" }),
+    });
+    assert.equal(authFailed, true);
+    assert.equal(String(result?.status).toLowerCase(), "error");
   });
 
   it("stays on the preferred model after high-load failures", async () => {
-    const prev = process.env.CURSOR_API_KEY;
-    process.env.CURSOR_API_KEY = "cursor_test_retry";
     /** @type {string[]} */
     const ids = [];
-    try {
-      await assert.rejects(
-        () =>
-          promptWithAuthRetry({
-            prefix: "test",
-            model: { id: "grok-4.7", params: [] },
-            delaysMs: [0, 1],
-            fallbackDelaysMs: [0],
-            laterDelaysMs: [],
-            promptFn: async (_key, model) => {
-              ids.push(model.id);
-              const err = new Error(
-                "High Load. We're experiencing high demand right now. Please try again in a few moments."
-              );
-              err.status = 429;
-              throw err;
-            },
-          }),
-        /high demand/
-      );
-      assert.deepEqual(ids, ["claude-opus-5-6", "claude-opus-5-6"]);
-      assert.equal(ids.includes("auto"), false);
-    } finally {
-      if (prev === undefined) delete process.env.CURSOR_API_KEY;
-      else process.env.CURSOR_API_KEY = prev;
-    }
-  });
-
-  it("waits then retries the preferred model after high-load", async () => {
-    const prev = process.env.CURSOR_API_KEY;
-    process.env.CURSOR_API_KEY = "cursor_test_retry";
-    let n = 0;
-    const t0 = Date.now();
-    try {
-      const { result, usedFallback } = await promptWithAuthRetry({
-        prefix: "test",
-        model: { id: "grok-4.7", params: [] },
-        delaysMs: [0, 0],
-        fallbackDelaysMs: [0, 0],
-        laterDelaysMs: [25],
-        promptFn: async () => {
-          n += 1;
-          if (n < 3) {
+    await assert.rejects(
+      () =>
+        promptWithAuthRetry({
+          prefix: "test",
+          model: { id: "claude-opus-5-6", params: [] },
+          delaysMs: [0, 1],
+          fallbackDelaysMs: [0],
+          laterDelaysMs: [],
+          promptFn: async (model) => {
+            ids.push(model.id);
             const err = new Error(
               "High Load. We're experiencing high demand right now. Please try again in a few moments."
             );
             err.status = 429;
             throw err;
-          }
-          return { status: "finished", result: "ok" };
-        },
-      });
-      assert.equal(n, 3);
-      assert.equal(usedFallback, false);
-      assert.equal(result.status, "finished");
-      assert.ok(Date.now() - t0 >= 20);
-    } finally {
-      if (prev === undefined) delete process.env.CURSOR_API_KEY;
-      else process.env.CURSOR_API_KEY = prev;
-    }
+          },
+        }),
+      /high demand/
+    );
+    assert.deepEqual(ids, ["claude-opus-5-6", "claude-opus-5-6"]);
+  });
+
+  it("waits then retries the preferred model after high-load", async () => {
+    let n = 0;
+    const t0 = Date.now();
+    const { result, usedFallback } = await promptWithAuthRetry({
+      prefix: "test",
+      model: { id: "claude-opus-5-6", params: [] },
+      delaysMs: [0, 0],
+      fallbackDelaysMs: [0, 0],
+      laterDelaysMs: [25],
+      promptFn: async () => {
+        n += 1;
+        if (n < 3) {
+          const err = new Error(
+            "High Load. We're experiencing high demand right now. Please try again in a few moments."
+          );
+          err.status = 429;
+          throw err;
+        }
+        return { status: "finished", result: "ok" };
+      },
+    });
+    assert.equal(n, 3);
+    assert.equal(usedFallback, false);
+    assert.equal(result.status, "finished");
+    assert.ok(Date.now() - t0 >= 20);
   });
 });
 
@@ -329,36 +248,29 @@ describe("formatLogValue", () => {
 });
 
 describe("runWithModelFallback interactive ladder", () => {
-  it("reconnects the preferred model and does not fall back to Auto", async () => {
-    const prev = process.env.CURSOR_API_KEY;
-    process.env.CURSOR_API_KEY = "cursor_test_retry";
+  it("reconnects the preferred model and does not switch to another model", async () => {
     /** @type {{ id: string, recreate: boolean, isFallback: boolean }[]} */
     const calls = [];
-    try {
-      await runWithModelFallback({
-        prefix: "test",
-        preferredModel: { id: "grok-4.7", params: [] },
-        delaysMs: [0, 0, 0],
-        fallbackDelaysMs: [0, 0],
-        laterDelaysMs: [],
-        onBeforeAttempt: async ({ model, recreate, isFallback }) => {
-          calls.push({
-            id: String(model.id),
-            recreate: Boolean(recreate),
-            isFallback: Boolean(isFallback),
-          });
-        },
-        run: async () => ({ status: "error", result: "" }),
-      });
-      assert.deepEqual(calls, [
-        { id: "claude-opus-5-6", recreate: false, isFallback: false },
-        { id: "claude-opus-5-6", recreate: true, isFallback: false },
-        { id: "claude-opus-5-6", recreate: true, isFallback: false },
-      ]);
-    } finally {
-      if (prev === undefined) delete process.env.CURSOR_API_KEY;
-      else process.env.CURSOR_API_KEY = prev;
-    }
+    await runWithModelFallback({
+      prefix: "test",
+      preferredModel: { id: "claude-opus-5-6", params: [] },
+      delaysMs: [0, 0, 0],
+      fallbackDelaysMs: [0, 0],
+      laterDelaysMs: [],
+      onBeforeAttempt: async ({ model, recreate, isFallback }) => {
+        calls.push({
+          id: String(model.id),
+          recreate: Boolean(recreate),
+          isFallback: Boolean(isFallback),
+        });
+      },
+      run: async () => ({ status: "error", result: "" }),
+    });
+    assert.deepEqual(calls, [
+      { id: "claude-opus-5-6", recreate: false, isFallback: false },
+      { id: "claude-opus-5-6", recreate: true, isFallback: false },
+      { id: "claude-opus-5-6", recreate: true, isFallback: false },
+    ]);
   });
 });
 
@@ -428,116 +340,88 @@ describe("sendLocalAgentTurn", () => {
   });
 });
 
-describe("evictLocalCursorExecutor", () => {
-  it("notifies owners so they can drop disposed handles", async () => {
+describe("recreateLocalAgent", () => {
+  it("replaces only the failing chat's agent", async () => {
     let n = 0;
-    const stop = onLocalCursorExecutorEvict(() => {
-      n += 1;
+    /** @type {number[]} */
+    const disposed = [];
+    setLocalAgentFactoryForTests(async () => {
+      const id = (n += 1);
+      return { id, async [Symbol.asyncDispose]() { disposed.push(id); } };
     });
     try {
-      await evictLocalCursorExecutor();
-      assert.equal(n, 1);
-    } finally {
-      stop();
-    }
-  });
-
-  it("skips a full evict while a scheduled job holds the lease", async () => {
-    let n = 0;
-    const stop = onLocalCursorExecutorEvict(() => {
-      n += 1;
-    });
-    beginScheduledCursorWork();
-    try {
-      assert.equal(scheduledCursorWorkCount(), 1);
-      const out = await evictLocalCursorExecutor({ skipIfScheduledAtLeast: 1 });
-      assert.equal(out.skipped, true);
-      assert.equal(n, 0);
-    } finally {
-      endScheduledCursorWork();
-      stop();
-    }
-  });
-
-  it("evicts after a short lease ends inside the wait", async () => {
-    let n = 0;
-    const stop = onLocalCursorExecutorEvict(() => {
-      n += 1;
-    });
-    beginScheduledCursorWork();
-    setTimeout(() => endScheduledCursorWork(), 300);
-    try {
-      const out = await evictLocalCursorExecutor({
-        skipIfScheduledAtLeast: 1,
-        waitMs: 2000,
+      const model = { id: "claude-sonnet-5-6", params: [] };
+      const a = await createLocalAgent({ model, cwd: "/tmp" });
+      const b = await createLocalAgent({ model, cwd: "/tmp" });
+      let attached = null;
+      const fresh = await recreateLocalAgent({
+        model,
+        cwd: "/tmp",
+        previous: a,
+        attach: (agent) => {
+          attached = agent;
+        },
       });
-      assert.equal(out.skipped, false);
-      assert.equal(n, 1);
+      assert.equal(attached, fresh);
+      assert.deepEqual(disposed, [a.id]);
+      assert.notEqual(fresh.id, b.id);
     } finally {
-      endScheduledCursorWork();
-      stop();
+      setLocalAgentFactoryForTests(null);
     }
   });
 
-  it("still skips when the lease outlasts the wait", async () => {
-    let n = 0;
-    const stop = onLocalCursorExecutorEvict(() => {
-      n += 1;
-    });
-    beginScheduledCursorWork();
+  it("archives the previous T3 thread", async () => {
+    const fake = createMemoryT3Client({ cwd: "/tmp" });
+    setT3ClientForTests(fake);
     try {
-      const out = await evictLocalCursorExecutor({
-        skipIfScheduledAtLeast: 1,
-        waitMs: 400,
-      });
-      assert.equal(out.skipped, true);
-      assert.equal(n, 0);
+      const model = { id: "claude-opus-5-6", params: [] };
+      const first = await createLocalAgent({ model, cwd: "/tmp" });
+      const next = await recreateLocalAgent({ model, cwd: "/tmp", previous: first });
+      assert.notEqual(next.agentId, first.agentId);
+      assert.ok(
+        fake.calls.some(
+          (call) =>
+            call.name === "t3_thread_organize" &&
+            call.args.action === "archive" &&
+            call.args.threadId === first.agentId
+        )
+      );
     } finally {
-      endScheduledCursorWork();
-      stop();
+      setT3ClientForTests(null);
     }
   });
 });
 
-describe("Grok remap before SDK and T3", () => {
-  it("remaps a plain Grok id and cursor-grok-4.7 on create, resume, and one-shot", async () => {
-    const prevRuntime = process.env.AGENT_RUNTIME;
-    const prevKey = process.env.CURSOR_API_KEY;
-    process.env.AGENT_RUNTIME = "sdk";
-    process.env.CURSOR_API_KEY = process.env.CURSOR_API_KEY || "cursor_test_remap";
+describe("old model ids", () => {
+  it("remaps an old Grok id on create, resume, and one-shot", async () => {
     /** @type {string[]} */
     const created = [];
-    setLocalSdkFactoryForTests(async ({ model }) => {
+    setLocalAgentFactoryForTests(async ({ model }) => {
       created.push(String(model.id));
-      return { agentId: `sdk-${created.length}` };
+      return { agentId: `fake-${created.length}` };
     });
     try {
-      await createLocalCursorAgent({
+      await createLocalAgent({
         model: { id: "grok-4.7", params: [] },
         cwd: "/tmp",
-        runtime: "sdk",
       });
-      await createLocalCursorAgent({
+      await createLocalAgent({
         model: { id: "cursor-grok-4.7", params: [] },
         cwd: "/tmp",
-        runtime: "sdk",
       });
-      await createLocalCursorAgent({
+      await createLocalAgent({
         model: { id: "grok-mini", params: [] },
         cwd: "/tmp",
-        runtime: "sdk",
       });
-      await resumeLocalCursorAgent({
-        agentId: "sdk-resume",
+      await resumeLocalAgent({
+        agentId: "fake-resume",
         model: { id: "grok-4.7", params: [] },
         cwd: "/tmp",
-        runtime: "sdk",
       });
-      await resumeLocalCursorAgent({
-        agentId: "sdk-resume-cursor",
+      await resumeLocalAgent({
+        agentId: "fake-resume-cursor",
         model: { id: "cursor-grok-4.7", params: [] },
         cwd: "/tmp",
-        runtime: "sdk",
       });
       assert.deepEqual(created, [
         "claude-opus-5-6",
@@ -557,8 +441,7 @@ describe("Grok remap before SDK and T3", () => {
         delaysMs: [0],
         laterDelaysMs: [],
         fallbackModel: null,
-        runtime: "sdk",
-        promptFn: async (_key, model) => {
+        promptFn: async (model) => {
           prompted.push(String(model.id));
           return { status: "finished", result: "ok" };
         },
@@ -571,32 +454,22 @@ describe("Grok remap before SDK and T3", () => {
         delaysMs: [0],
         laterDelaysMs: [],
         fallbackModel: null,
-        runtime: "sdk",
-        promptFn: async (_key, model) => {
+        promptFn: async (model) => {
           prompted.push(String(model.id));
           return { status: "finished", result: "ok" };
         },
       });
       assert.deepEqual(prompted, ["claude-opus-5-6", "claude-opus-5-6"]);
     } finally {
-      setLocalSdkFactoryForTests(null);
-      if (prevRuntime == null) delete process.env.AGENT_RUNTIME;
-      else process.env.AGENT_RUNTIME = prevRuntime;
-      if (prevKey == null) delete process.env.CURSOR_API_KEY;
-      else process.env.CURSOR_API_KEY = prevKey;
+      setLocalAgentFactoryForTests(null);
     }
   });
 
-  it("remaps Grok on T3 create, resume, and one-shot", async () => {
-    const prevRuntime = process.env.AGENT_RUNTIME;
-    const prevKey = process.env.CURSOR_API_KEY;
-    process.env.AGENT_RUNTIME = "t3";
-    process.env.CURSOR_API_KEY = process.env.CURSOR_API_KEY || "cursor_test_t3";
+  it("launches the remapped model on T3", async () => {
     const fake = createMemoryT3Client({ cwd: "/tmp" });
     setT3ClientForTests(fake);
-    setT3CatalogLookupForTests(async () => true);
     try {
-      const created = await createLocalCursorAgent({
+      const created = await createLocalAgent({
         model: { id: "grok-4.7", params: [] },
         cwd: "/tmp",
       });
@@ -604,13 +477,13 @@ describe("Grok remap before SDK and T3", () => {
       assert.equal(launch?.args?.modelSelection?.model, "claude-opus-5-6");
 
       fake.calls.length = 0;
-      const resumed = await resumeLocalCursorAgent({
+      const resumed = await resumeLocalAgent({
         agentId: created.agentId,
         model: { id: "cursor-grok-4.7", params: [] },
         cwd: "/tmp",
       });
       assert.equal(resumed.agentId, created.agentId);
-      const cursorLaunch = await createLocalCursorAgent({
+      const cursorLaunch = await createLocalAgent({
         model: { id: "cursor-grok-4.7", params: [] },
         cwd: "/tmp",
       });
@@ -638,36 +511,21 @@ describe("Grok remap before SDK and T3", () => {
       assert.equal(shotLaunch?.args?.modelSelection?.model, "claude-opus-5-6");
     } finally {
       setT3ClientForTests(null);
-      setT3CatalogLookupForTests(null);
-      setLocalSdkFactoryForTests(null);
-      if (prevRuntime == null) delete process.env.AGENT_RUNTIME;
-      else process.env.AGENT_RUNTIME = prevRuntime;
-      if (prevKey == null) delete process.env.CURSOR_API_KEY;
-      else process.env.CURSOR_API_KEY = prevKey;
+      setLocalAgentFactoryForTests(null);
     }
   });
 });
 
 describe("t3 runtime", () => {
-  const prevRuntime = process.env.AGENT_RUNTIME;
-  const prevKey = process.env.CURSOR_API_KEY;
-
   async function withT3(run) {
-    process.env.AGENT_RUNTIME = "t3";
-    process.env.CURSOR_API_KEY = process.env.CURSOR_API_KEY || "cursor_test_t3";
     const fake = createMemoryT3Client({ cwd: "/tmp" });
     setT3ClientForTests(fake);
     try {
       await run(fake);
     } finally {
       setT3ClientForTests(null);
-      setT3CatalogLookupForTests(null);
-      setLocalSdkFactoryForTests(null);
+      setLocalAgentFactoryForTests(null);
       resetAgentToolsForTests();
-      if (prevRuntime == null) delete process.env.AGENT_RUNTIME;
-      else process.env.AGENT_RUNTIME = prevRuntime;
-      if (prevKey == null) delete process.env.CURSOR_API_KEY;
-      else process.env.CURSOR_API_KEY = prevKey;
     }
   }
 
@@ -680,7 +538,7 @@ describe("t3 runtime", () => {
   it("maps the existing model params onto T3 option ids", () => {
     assert.deepEqual(
       t3ModelSelection({
-        id: "grok-4.7",
+        id: "claude-fable-5-2",
         params: [
           { id: "context", value: "500k" },
           { id: "effort", value: "high" },
@@ -689,7 +547,7 @@ describe("t3 runtime", () => {
       }),
       {
         instanceId: "claudeAgent",
-        model: "grok-4.7",
+        model: "claude-fable-5-2",
         options: {
           effort: "high",
           fastMode: false,
@@ -698,7 +556,7 @@ describe("t3 runtime", () => {
     );
   });
 
-  it("drops the SDK-only cyber param that T3 rejects", () => {
+  it("drops the old cyber param that T3 rejects", () => {
     assert.deepEqual(
       t3ModelSelection({
         id: "claude-fable-5-2",
@@ -784,22 +642,9 @@ describe("t3 runtime", () => {
     );
   });
 
-  it("keeps forced SDK jobs off T3 and leaves routers on T3", () => {
-    const prev = process.env.AGENT_RUNTIME;
-    process.env.AGENT_RUNTIME = "t3";
-    try {
-      assert.equal(selectAgentRuntime({ runtime: "sdk" }), "sdk");
-      assert.equal(selectAgentRuntime({ role: "router", shellGate: false }), "t3");
-      assert.equal(selectAgentRuntime({ role: "router", shellGate: true }), "t3");
-    } finally {
-      if (prev == null) delete process.env.AGENT_RUNTIME;
-      else process.env.AGENT_RUNTIME = prev;
-    }
-  });
-
-  it("classifies T3 status without the old SDK sentences", () => {
+  it("classifies a run by its T3 status, not by its text", () => {
     assert.equal(
-      isCursorCapacityFailure(null, {
+      isCapacityFailure(null, {
         status: "error",
         t3Status: "capacity",
         result: "authentication error",
@@ -807,7 +652,7 @@ describe("t3 runtime", () => {
       true
     );
     assert.equal(
-      isCursorAuthFailure(null, {
+      isAuthFailure(null, {
         status: "error",
         t3Status: "capacity",
         result: "authentication error",
@@ -815,19 +660,19 @@ describe("t3 runtime", () => {
       false
     );
     assert.equal(
-      isCursorRetryableFailure(null, { status: "error", t3Status: "needs_input" }),
+      isRetryableFailure(null, { status: "error", t3Status: "needs_input" }),
       false
     );
     assert.equal(
-      isCursorRetryableFailure(null, { status: "error", t3Status: "failed" }),
+      isRetryableFailure(null, { status: "error", t3Status: "failed" }),
       true
     );
   });
 
   it("sends on a T3 thread, then archives", async () => {
     await withT3(async (fake) => {
-      const agent = await createLocalCursorAgent({
-        model: { id: "grok-4.7", params: [{ id: "fast", value: "false" }] },
+      const agent = await createLocalAgent({
+        model: { id: "claude-opus-5-6", params: [{ id: "fast", value: "false" }] },
         cwd: "/tmp",
       });
       assert.equal(agent.agentId, "thread-1");
@@ -863,7 +708,6 @@ describe("t3 runtime", () => {
     setT3DelegatePollForTests(80);
     setT3ClientForTests({
       registerTools: false,
-      seesToolCalls: true,
       async call(name, args) {
         if (name === "t3_project_list") {
           return { projects: [{ projectId: "proj", workspaceRoot: "/tmp" }] };
@@ -899,7 +743,7 @@ describe("t3 runtime", () => {
     });
     try {
       const agent = await createT3LocalAgent({
-        model: { id: "grok-4.7" },
+        model: { id: "claude-opus-5-6" },
         cwd: "/tmp",
       });
       const run = await agent.send("measure the wall hole");
@@ -937,7 +781,6 @@ describe("t3 runtime", () => {
     setT3DelegatePollForTests(20);
     setT3ClientForTests({
       registerTools: false,
-      seesToolCalls: true,
       async call(name, args) {
         if (name === "t3_project_list") {
           return { projects: [{ projectId: "proj", workspaceRoot: "/tmp" }] };
@@ -990,7 +833,7 @@ describe("t3 runtime", () => {
     });
     try {
       const agent = await createT3LocalAgent({
-        model: { id: "grok-4.7" },
+        model: { id: "claude-opus-5-6" },
         cwd: "/tmp",
       });
       const run = await agent.send("measure the wall hole");
@@ -1040,7 +883,6 @@ describe("t3 runtime", () => {
     const calls = [];
     setT3ClientForTests({
       registerTools: false,
-      seesToolCalls: true,
       async call(name, args) {
         calls.push(name);
         if (name === "t3_project_list") {
@@ -1072,7 +914,7 @@ describe("t3 runtime", () => {
     });
     try {
       const agent = await createT3LocalAgent({
-        model: { id: "grok-4.7" },
+        model: { id: "claude-opus-5-6" },
         cwd: "/tmp",
       });
       const run = await agent.send("turn in just the word doc");
@@ -1100,8 +942,8 @@ describe("t3 runtime", () => {
 
   it("leaves reply style in place when the prompt already includes it", async () => {
     await withT3(async (fake) => {
-      const agent = await createLocalCursorAgent({
-        model: { id: "grok-4.7", params: [] },
+      const agent = await createLocalAgent({
+        model: { id: "claude-opus-5-6", params: [] },
         cwd: "/tmp",
       });
       const run = await agent.send("No period when the reply is one word. User: hi");
@@ -1116,16 +958,16 @@ describe("t3 runtime", () => {
     await withT3(async () => {
       await assert.rejects(
         () =>
-          resumeLocalCursorAgent({
+          resumeLocalAgent({
             agentId: "bc-old-cursor-agent",
-            model: { id: "grok-4.7", params: [] },
+            model: { id: "claude-opus-5-6", params: [] },
             cwd: "/tmp",
           }),
         /resume failed/
       );
       await assert.rejects(
         () =>
-          resumeLocalCursorAgent({
+          resumeLocalAgent({
             agentId: "agent-c5be0010-87bc-4c79-91b7-e46947c8960c",
             model: { id: "claude-opus-5-6", params: [] },
             cwd: "/tmp",
@@ -1147,7 +989,7 @@ describe("t3 runtime", () => {
       });
       await assert.rejects(
         () =>
-          resumeLocalCursorAgent({
+          resumeLocalAgent({
             agentId: "mcp:launch:old-cursor-thread",
             model: { id: "claude-opus-5-6", params: [] },
             cwd: "/tmp",
@@ -1175,7 +1017,7 @@ describe("t3 runtime", () => {
 
   it("starts a new thread on Claude", async () => {
     await withT3(async (fake) => {
-      const created = await createLocalCursorAgent({
+      const created = await createLocalAgent({
         model: { id: "claude-opus-5-6", params: [] },
         cwd: "/tmp",
       });
@@ -1187,7 +1029,7 @@ describe("t3 runtime", () => {
 
   it("interrupts a live run before the next prompt", async () => {
     await withT3(async (fake) => {
-      const agent = await createLocalCursorAgent({
+      const agent = await createLocalAgent({
         model: { id: "claude-sonnet-5-6", params: [] },
         cwd: "/tmp",
       });
@@ -1203,8 +1045,8 @@ describe("t3 runtime", () => {
 
   it("does not send the user's message as the answer to a T3 question", async () => {
     await withT3(async (fake) => {
-      const agent = await createLocalCursorAgent({
-        model: { id: "grok-4.7", params: [] },
+      const agent = await createLocalAgent({
+        model: { id: "claude-opus-5-6", params: [] },
         cwd: "/tmp",
       });
       fake.threads.get(agent.agentId).pending = 1;
@@ -1218,7 +1060,7 @@ describe("t3 runtime", () => {
 
   it("interrupts a shell tool on a router turn", async () => {
     await withT3(async (fake) => {
-      const agent = await createLocalCursorAgent({
+      const agent = await createLocalAgent({
         model: { id: "claude-sonnet-5-6", params: [] },
         cwd: "/tmp",
         role: "router",
@@ -1233,74 +1075,31 @@ describe("t3 runtime", () => {
     });
   });
 
-  it("keeps a router on T3 when tool calls are invisible", async () => {
+  it("runs a one-shot on T3 Claude", async () => {
     await withT3(async (fake) => {
-      fake.seesToolCalls = false;
-      let sdkCreates = 0;
-      setLocalSdkFactoryForTests(async () => {
-        sdkCreates += 1;
-        return { agentId: "sdk-router", runtime: "sdk" };
-      });
-      const agent = await createLocalCursorAgent({
-        model: { id: "claude-sonnet-5-6", params: [] },
-        cwd: "/tmp",
-        role: "router",
-      });
-      assert.equal(sdkCreates, 0);
-      assert.equal(
-        fake.calls.some((call) => call.name === "t3_thread_launch"),
-        true
-      );
-      assert.match(String(agent.agentId), /^thread-/);
-    });
-  });
-
-  it("runs a one-shot and an AP packet on T3 Claude", async () => {
-    await withT3(async (fake) => {
-      setT3CatalogLookupForTests(async () => true);
-      const shot = await promptWithAuthRetry({
-        prefix: "test",
-        prompt: "nightly",
-        model: { id: "grok-4.7", params: [{ id: "fast", value: "false" }] },
-        cwd: "/tmp",
-        delaysMs: [0],
-        laterDelaysMs: [],
-        fallbackModel: null,
-      });
-      assert.equal(shot.result.status, "finished");
-      assert.ok(fake.calls.some((call) => call.name === "t3_thread_launch"));
-
-      fake.calls.length = 0;
-      setT3CatalogLookupForTests(async () => false);
-      let sdk = 0;
       const packet = await promptWithAuthRetry({
         prefix: "test",
         prompt: "packet",
-        model: {
-          id: "claude-opus-5-6",
-          params: [
-            { id: "context", value: "300k" },
-            { id: "effort", value: "high" },
-          ],
-        },
+        model: { id: "claude-opus-5-6", params: [{ id: "effort", value: "high" }] },
         cwd: "/tmp",
         delaysMs: [0],
         laterDelaysMs: [],
         fallbackModel: null,
-        promptFn: async () => {
-          sdk += 1;
-          return { status: "finished", result: "sdk" };
-        },
       });
-      assert.equal(sdk, 0);
       assert.equal(packet.result.status, "finished");
-      assert.equal(
-        fake.calls.some((call) => call.name === "t3_thread_launch"),
-        true
-      );
       const launch = fake.calls.find((call) => call.name === "t3_thread_launch");
       assert.equal(launch.args.modelSelection.instanceId, "claudeAgent");
+      assert.equal(launch.args.modelSelection.model, "claude-opus-5-6");
     });
+  });
+
+  it("starts no real thread from a test that set no fake T3", async () => {
+    setT3ClientForTests(null);
+    setLocalAgentFactoryForTests(null);
+    await assert.rejects(
+      () => createLocalAgent({ model: { id: "claude-sonnet-5-6", params: [] }, cwd: "/tmp" }),
+      (err) => isRetryableFailure(err) === false
+    );
   });
 
   it("rejects a custom tool call with the wrong ticket", async () => {

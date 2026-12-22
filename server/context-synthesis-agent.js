@@ -14,7 +14,6 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { addLocalDays } from "./calendar-cli.js";
@@ -27,12 +26,7 @@ import {
 } from "./daily-briefing-agent.js";
 import { chatHistoryDirRel, parseChatHistoryMeta } from "./home-chat-history.js";
 import { gitAddCommitPush } from "./git-publish.js";
-import {
-  createLaterAuthRetry,
-  promptWithAuthRetry,
-  reloadCursorApiKeyFromEnv,
-  requireCursorApiKey,
-} from "./cursor-sdk-auth.js";
+import { createLaterAuthRetry, promptWithAuthRetry } from "./agent-turns.js";
 import { nextLocalHmAt } from "./location-history-agent.js";
 import { loadHomeActionIndex } from "./home-match.js";
 import { jobPrompt, skillPath } from "./job-prompt.js";
@@ -86,7 +80,6 @@ export const SCHOOL_NAMES_PREFETCH_PATH = "/tmp/yanylevin-context-school-names.j
 export const SCREENTIME_PREFETCH_PATH = "/tmp/yanylevin-context-screentime.json";
 export const CHAT_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 export const SCREENTIME_LOOKBACK_DAYS = 7;
-const USER_QUERY_RE = /<user_query>\s*([\s\S]*?)\s*<\/user_query>/i;
 const META_PATH = join(YAN_HOME_DIR, "daily-briefing", "meta.json");
 export const SYNTHESIS_LOCK_STALE_MS = 90 * 60 * 1000;
 const LOCK_STALE_MS = SYNTHESIS_LOCK_STALE_MS;
@@ -101,22 +94,22 @@ export const PIPELINE_PHASES = [
 ];
 
 export const CONTEXT_SYNTHESIS_MODEL_SPEC = jobModelSpec(
-  process.env.CURSOR_CONTEXT_SYNTHESIS_MODEL,
+  process.env.CONTEXT_SYNTHESIS_MODEL,
   OPUS_56_HIGH_SPEC
 );
 
 export const PEOPLE_ENRICH_MODEL_SPEC = jobModelSpec(
-  process.env.CURSOR_PEOPLE_ENRICH_MODEL,
+  process.env.PEOPLE_ENRICH_MODEL,
   SONNET_MEDIUM_SPEC
 );
 
 export const NIGHTLY_ACTIONS_MODEL_SPEC = jobModelSpec(
-  process.env.CURSOR_NIGHTLY_ACTIONS_MODEL,
+  process.env.NIGHTLY_ACTIONS_MODEL,
   SONNET_MEDIUM_SPEC
 );
 
 export const NIGHTLY_LINT_MODEL_SPEC = jobModelSpec(
-  process.env.CURSOR_NIGHTLY_LINT_MODEL,
+  process.env.NIGHTLY_LINT_MODEL,
   HAIKU_MEDIUM_SPEC
 );
 
@@ -174,41 +167,6 @@ function modelSelection(spec) {
       value: String(p.value),
     })),
   };
-}
-
-/**
- * @param {string} apiKey
- * @param {{ id: string, params: { id: string, value: string }[] }} spec
- */
-async function resolveModelSelection(apiKey, spec) {
-  const fallback = modelSelection(spec);
-  if (String(process.env.AGENT_RUNTIME || "").trim().toLowerCase() === "t3") {
-    return fallback;
-  }
-  try {
-    const { Cursor } = await import("@cursor/sdk");
-    const models = await Cursor.models.list({ apiKey });
-    const listed = models?.find((m) => m?.id === fallback.id);
-    if (!listed) return fallback;
-    const wanted = fallback.params;
-    const variant = (listed.variants || []).find((v) => {
-      const params = v?.params || [];
-      if (wanted.length === 0) return !params.length;
-      return wanted.every((w) =>
-        params.some((p) => p.id === w.id && p.value === w.value)
-      );
-    });
-    if (variant?.params?.length) {
-      return modelSelection({ id: listed.id, params: variant.params });
-    }
-    return fallback;
-  } catch (err) {
-    console.warn(
-      "[context-synthesis] model catalog lookup failed; using explicit ModelSelection",
-      err instanceof Error ? err.message : err
-    );
-    return fallback;
-  }
 }
 
 async function readMeta() {
@@ -532,7 +490,7 @@ async function releaseLock(handle) {
 }
 
 /**
- * LaunchAgent node can open chat.db; Cursor agent shells often cannot.
+ * LaunchAgent node can open chat.db; agent shells often cannot.
  * Write a JSON dump the synthesis agent can read.
  * @param {Record<string, unknown>} [state]
  */
@@ -855,7 +813,7 @@ export async function prefetchInstagram(state = {}, opts = {}) {
 }
 
 /**
- * LaunchAgent node can open knowledgeC.db; Cursor shells often cannot.
+ * LaunchAgent node can open knowledgeC.db; agent shells often cannot.
  * 7-day Screen Time summary for the synthesis agent.
  * @param {Record<string, unknown>} [_state]
  * @param {{ timezone?: string, days?: number, now?: Date, outPath?: string }} [opts]
@@ -891,55 +849,6 @@ export async function prefetchScreenTime(_state = {}, opts = {}) {
     console.warn("[context-synthesis] Screen Time prefetch failed", payload.error);
     return payload;
   }
-}
-
-/**
- * Cursor Desktop stores this repo's chats under ~/.cursor/projects/<path-slug>/agent-transcripts.
- * @param {string} [repoRoot]
- */
-export function defaultAgentTranscriptsDir(repoRoot = REPO_ROOT) {
-  const slug = String(repoRoot).replace(/^\/+/, "").replace(/\//g, "-");
-  return join(homedir(), ".cursor/projects", slug, "agent-transcripts");
-}
-
-/**
- * @param {string} jsonl
- * @param {{ maxQueries?: number, maxChars?: number }} [opts]
- * @returns {string[]}
- */
-export function extractUserQueriesFromTranscript(jsonl, opts = {}) {
-  const maxQueries = Math.max(1, Number(opts.maxQueries) || 16);
-  const maxChars = Math.max(80, Number(opts.maxChars) || 800);
-  /** @type {string[]} */
-  const queries = [];
-  for (const line of String(jsonl || "").split("\n")) {
-    if (!line.trim() || queries.length >= maxQueries) continue;
-    /** @type {Record<string, unknown>} */
-    let obj;
-    try {
-      obj = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    if (obj?.role !== "user") continue;
-    const message =
-      obj.message && typeof obj.message === "object"
-        ? /** @type {Record<string, unknown>} */ (obj.message)
-        : {};
-    const content = Array.isArray(message.content) ? message.content : [];
-    for (const part of content) {
-      const text =
-        part && typeof part === "object"
-          ? String(/** @type {Record<string, unknown>} */ (part).text || "")
-          : "";
-      const m = text.match(USER_QUERY_RE);
-      if (!m) continue;
-      let q = m[1].trim().replace(/\s+/g, " ");
-      if (q.length > maxChars) q = `${q.slice(0, maxChars).trim()}…`;
-      if (q) queries.push(q);
-    }
-  }
-  return queries;
 }
 
 /**
@@ -1001,70 +910,12 @@ async function collectRecentChatsFromDir(root, relDir, sinceMs, chats) {
 }
 
 /**
- * Parent Cursor Desktop chats only (skip Task subagents).
- * @param {number} sinceMs
- * @param {string} [transcriptsDir]
- */
-export async function listRecentCursorDesktopChats(
-  sinceMs,
-  transcriptsDir = defaultAgentTranscriptsDir()
-) {
-  /** @type {{
-    id: string,
-    title: string,
-    updated: string,
-    path: string,
-    userQueries: string[],
-  }[]} */
-  const chats = [];
-  let names;
-  try {
-    names = await readdir(transcriptsDir, { withFileTypes: true });
-  } catch (err) {
-    if (err && /** @type {{ code?: string }} */ (err).code === "ENOENT") {
-      return chats;
-    }
-    throw err;
-  }
-  for (const ent of names) {
-    if (!ent.isDirectory()) continue;
-    const id = ent.name;
-    if (id.startsWith("agent-")) continue;
-    const jsonlPath = join(transcriptsDir, id, `${id}.jsonl`);
-    let st;
-    try {
-      st = await stat(jsonlPath);
-    } catch {
-      continue;
-    }
-    if (st.mtimeMs < sinceMs) continue;
-    let text = "";
-    try {
-      text = await readFile(jsonlPath, "utf8");
-    } catch {
-      continue;
-    }
-    const userQueries = extractUserQueriesFromTranscript(text);
-    chats.push({
-      id,
-      title: userQueries[0] || id,
-      updated: new Date(st.mtimeMs).toISOString(),
-      path: jsonlPath,
-      userQueries,
-    });
-  }
-  chats.sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated));
-  return chats;
-}
-
-/**
- * Index + bodies for Personal Agent; user prompts for Cursor Desktop.
+ * Index and bodies of the Personal Agent chats.
  * Always last ~24 hours, not only since chatHistorySince.
  * @param {Record<string, unknown>} [state]
  * @param {{
  *   now?: Date,
  *   root?: string,
- *   transcriptsDir?: string,
  *   outPath?: string,
  * }} [opts]
  */
@@ -1074,16 +925,12 @@ export async function prefetchRecentChats(state = {}, opts = {}) {
   const since = new Date(sinceMs).toISOString();
   const outPath = opts.outPath || CHATS_PREFETCH_PATH;
   const root = opts.root || REPO_ROOT;
-  const transcriptsDir = opts.transcriptsDir || defaultAgentTranscriptsDir(root);
   const cursors =
     state && typeof state === "object" && state.cursors && typeof state.cursors === "object"
       ? /** @type {Record<string, unknown>} */ (state.cursors)
       : {};
   try {
-    const [personalAgent, cursorDesktop] = await Promise.all([
-      listRecentPersonalAgentChats(sinceMs, root),
-      listRecentCursorDesktopChats(sinceMs, transcriptsDir),
-    ]);
+    const personalAgent = await listRecentPersonalAgentChats(sinceMs, root);
     const payload = {
       ok: true,
       at: now.toISOString(),
@@ -1094,14 +941,10 @@ export async function prefetchRecentChats(state = {}, opts = {}) {
         count: personalAgent.length,
         chats: personalAgent,
       },
-      cursorDesktop: {
-        count: cursorDesktop.length,
-        chats: cursorDesktop,
-      },
     };
     await writeFile(outPath, `${JSON.stringify(payload, null, 2)}\n`);
     console.log(
-      `[context-synthesis] chats prefetch personal=${personalAgent.length} cursorDesktop=${cursorDesktop.length} since=${since}`
+      `[context-synthesis] chats prefetch personal=${personalAgent.length} since=${since}`
     );
     return payload;
   } catch (err) {
@@ -1305,12 +1148,10 @@ async function runContextSynthesisOnce({
       return { ok: true, skipped: true, reason: "already-ran", dateKey };
     }
 
-    await reloadCursorApiKeyFromEnv();
-    const apiKey = requireCursorApiKey();
     const modelSpec = enrichPeople
       ? PEOPLE_ENRICH_MODEL_SPEC
       : CONTEXT_SYNTHESIS_MODEL_SPEC;
-    const model = await resolveModelSelection(apiKey, modelSpec);
+    const model = modelSelection(modelSpec);
     const mode = enrichPeople
       ? " enrich-people"
       : bootstrapPeople
@@ -1353,7 +1194,7 @@ async function runContextSynthesisOnce({
         });
         if (usedFallback) {
           console.warn(
-            `[context-synthesis] enrich batch ${i + 1} used auto after preferred-model retries`
+            `[context-synthesis] enrich batch ${i + 1} used the fallback model after retries`
           );
         }
         if (transientFailed) {
@@ -1407,7 +1248,7 @@ async function runContextSynthesisOnce({
           cwd: REPO_ROOT,
         });
       if (usedFallback) {
-        console.warn("[people-bootstrap] used auto after grok retries");
+        console.warn("[people-bootstrap] used the fallback model after retries");
       }
       if (transientFailed) {
         laterAuthRetry.schedule(dateKey);
@@ -1437,9 +1278,9 @@ async function runContextSynthesisOnce({
       PIPELINE_PHASES.indexOf(startPhase) <= PIPELINE_PHASES.indexOf(name);
     console.log(`[context-synthesis] start phase=${startPhase}`);
 
-    const sonnet = await resolveModelSelection(apiKey, PEOPLE_ENRICH_MODEL_SPEC);
-    const actionsModel = await resolveModelSelection(apiKey, NIGHTLY_ACTIONS_MODEL_SPEC);
-    const lintModel = await resolveModelSelection(apiKey, NIGHTLY_LINT_MODEL_SPEC);
+    const sonnet = modelSelection(PEOPLE_ENRICH_MODEL_SPEC);
+    const actionsModel = modelSelection(NIGHTLY_ACTIONS_MODEL_SPEC);
+    const lintModel = modelSelection(NIGHTLY_LINT_MODEL_SPEC);
 
     let existingIndex = "";
     try {
@@ -1469,7 +1310,7 @@ async function runContextSynthesisOnce({
         cwd: REPO_ROOT,
       });
       if (outcome.usedFallback) {
-        console.warn(`[nightly-${name}] used auto after preferred-model retries`);
+        console.warn(`[nightly-${name}] used the fallback model after retries`);
       }
       console.log(
         `[nightly-${name}] status=${outcome.result?.status || (outcome.transientFailed ? "error" : "finished")} in ${Math.round((Date.now() - t0) / 1000)}s`

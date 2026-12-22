@@ -5,13 +5,13 @@ description: Log, delete, or look up gym weights and machines for /fitness. Appl
 
 # Fitness OS
 
-Gym weights for /fitness and the iOS Gym tab. The iOS Gym text bar and Cursor Desktop both edit these files. Run on this Mac, never as a cloud agent.
+Gym weights for /fitness and the iOS Gym tab. The iOS Gym text bar and T3 Code both edit these files. Run on this Mac, never as a cloud agent.
 
 ## Whose files
 
 - Allowed users: `you@example.com`, `you@example.com`
 - Write only in `/Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.fitness/<signed-in email>/`, and never in the other user's folder.
-- On Cursor Desktop, use Yan's folder unless the user names another account
+- In T3 Code, use Yan's folder unless the user names another account
 - Do not edit home data, the site chatbot, or LM Studio config.
 
 ## Files

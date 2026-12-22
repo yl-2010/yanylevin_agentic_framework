@@ -1526,7 +1526,7 @@ final class EducationStore: ObservableObject {
         await thread.resumeReply(id, uiContext: uiContext, token: token)
     }
 
-    /// Tear down the live Cursor agent for this thread. Prefer `startNewChat`
+    /// Tear down the live agent for this thread. Prefer `startNewChat`
     /// so background work on the previous thread can finish.
     func stopAgent(token: String) async {
         await thread.stopAgent(token: token)

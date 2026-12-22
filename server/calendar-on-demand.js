@@ -69,11 +69,11 @@ export function nextObservedStamp(prev, rows, field = "received") {
 }
 
 export const CALENDAR_ON_DEMAND_MODEL_SPEC = jobModelSpec(
-  process.env.CURSOR_CALENDAR_ON_DEMAND_MODEL,
+  process.env.CALENDAR_ON_DEMAND_MODEL,
   SONNET_MEDIUM_SPEC
 );
 
-/** Yes is a calendar event or a specific assigned task. Composer picks which. */
+/** Yes is a calendar event or a specific assigned task. The agent picks which. */
 export const CALENDAR_SIGNAL_QUESTION = noul(
   "Could this include a calendar event Yan might attend, or a specific task the message assigns to him?",
   {
@@ -768,12 +768,12 @@ export function buildOnDemandPrompt(pack) {
  * @returns {Promise<{ result: any, capacityFailed: boolean }|null>} null when it did not get to the end
  */
 async function earlierRun(job, deps) {
-  const { isCursorCapacityFailure } = await import("./cursor-sdk-auth.js");
+  const { isCapacityFailure } = await import("./agent-turns.js");
   const resume = deps.resumeRun || (await import("./t3-runtime.js")).t3OneShotResume;
   console.log(`[calendar-on-demand] ${job.key} has an earlier run ${job.t3Thread}; waiting for it`);
   const result = await resume(job.t3Thread, { strictModel: true });
   if (!result) return null;
-  const capacityFailed = isCursorCapacityFailure(null, result);
+  const capacityFailed = isCapacityFailure(null, result);
   if (result.status === "finished" || capacityFailed || result.t3Status === "needs_input") {
     return { result, capacityFailed };
   }
@@ -795,7 +795,7 @@ async function defaultRunJob(job, deps) {
     job.t3Thread = "";
     saveJob(job);
   }
-  const { promptWithAuthRetry } = await import("./cursor-sdk-auth.js");
+  const { promptWithAuthRetry } = await import("./agent-turns.js");
   const run = deps.prompt || promptWithAuthRetry;
   const context = deps.prefetch
     ? await deps.prefetch(job)

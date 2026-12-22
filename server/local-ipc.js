@@ -1,6 +1,6 @@
 /**
- * Loopback Unix socket for Cursor-sandboxed agents. chat.db needs Full Disk
- * Access on the LaunchAgent node process; Cursor shells cannot open it.
+ * Loopback Unix socket for sandboxed agents. chat.db needs Full Disk
+ * Access on the LaunchAgent node process; Agent shells cannot open it.
  * Not exposed on :3004 / Cloudflare Tunnel.
  */
 

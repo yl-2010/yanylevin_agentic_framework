@@ -1,5 +1,5 @@
 /**
- * Last-known iPhone location for Yan's Personal Agent (web + iOS + Cursor).
+ * Last-known iPhone location for Yan's Personal Agent (web + iOS).
  * Written by the iOS app (or an iPhone Shortcut) via POST /api/home/location.
  * iPhone Always: significant-change, visits, and a 5-minute `periodic` heartbeat.
  * Stored as home/<email>/.location.json plus

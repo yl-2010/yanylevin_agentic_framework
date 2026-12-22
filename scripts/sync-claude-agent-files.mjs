@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Copy .cursor/skills and .cursor/rules into .claude/ so Claude Code sessions
- * get the same skills and rules. .cursor/ is the source of truth while the
- * server agents run on Cursor. Nothing here writes to .cursor/.
+ * get the same skills and rules. .cursor/ is the source of truth.
+ * Nothing here writes to .cursor/.
  *
  *   npm run claude:sync            write the copies
  *   npm run claude:sync -- --check exit 1 if any copy is stale
@@ -10,7 +10,7 @@
  * Only git-tracked files are copied, with their working-tree contents. A rule
  * `<name>.mdc` becomes `<name>.md`, the extension Claude Code loads. Text files
  * point at the .claude copy of a skill or rule when there is one. Home-folder
- * paths like ~/.cursor/skills/unslop are left alone, and so is a bare
+ * paths are left alone, and so is a bare
  * `.cursor/skills/`, which names the source tree.
  *
  * MANIFEST lists what this script generated. Only those files are ever
@@ -30,7 +30,6 @@ const MANIFEST = ".claude/cursor-sync-manifest.json";
 
 // Rules that are not copied from .cursor/rules.
 const SKIP_RULES = new Set([
-  "subagent-model", // only about Cursor's own model list
 ]);
 
 function git(...args) {

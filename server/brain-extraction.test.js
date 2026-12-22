@@ -1,6 +1,6 @@
 /** Every name here is made up. The last suite runs real routers and threads with a fake model. */
 
-import { after, before, describe, it, mock } from "node:test";
+import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,8 +13,6 @@ process.env.USAGE_DIR = join(ROOT, "usage");
 process.env.USAGE_LIVE_DIR = join(ROOT, "usage-live");
 process.env.BRAIN_ROOT = join(ROOT, "brain");
 process.env.T3_AGENT_HOME = join(ROOT, "t3");
-process.env.AGENT_RUNTIME = "sdk";
-process.env.CURSOR_API_KEY ||= "test-key";
 
 const cardPath = (slug) => join(ROOT, "brain", "people", slug, "person.md");
 function card(slug, name) {
@@ -29,7 +27,7 @@ card("ben-ito", "Ben Ito");
 
 const { accountSpeaker, buildExtractionPrompt, mentionSpeaker, parseClaims, wantsExtraction, writeGuestClaims } =
   await import("./brain-extraction.js");
-const { setLocalSdkFactoryForTests } = await import("./cursor-sdk-auth.js");
+const { setLocalAgentFactoryForTests } = await import("./agent-turns.js");
 const { discardAgentSessionForTests, installAgentSessionForTests, messageAgent } = await import("./personal-agent.js");
 
 after(() => rmSync(ROOT, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
@@ -144,19 +142,16 @@ describe("the speaker a turn carries", () => {
       const tools = opts.local.customTools;
       if (opts.role === "router") await (route ? tools.message_agent.execute({ sessionId: route, text: "x" }) : tools.start_thread.execute({}));
       // Ends without the git push and memory pass that follow a reply.
-      return { cancel: async () => {}, async *stream() {}, wait: async () => { throw new Error("CURSOR_API_KEY missing"); } };
+      return { cancel: async () => {}, async *stream() {}, wait: async () => { throw Object.assign(new Error("agent runtime unavailable"), { isRetryable: false }); } };
     },
     close() {},
     async [Symbol.asyncDispose]() {},
   });
   before(async () => {
-    const { Cursor } = await import("@cursor/sdk");
-    mock.method(Cursor.models, "list", async () => []);
-    setLocalSdkFactoryForTests(async () => agent());
+    setLocalAgentFactoryForTests(async () => agent());
   });
   after(() => {
-    setLocalSdkFactoryForTests(null);
-    mock.restoreAll();
+    setLocalAgentFactoryForTests(null);
   });
   /** On an account that is not Yan's, so no finished turn could start a real pass. */
   const EMAIL = "someone@example.com";

@@ -8,6 +8,6 @@ export function teamsPeopleInChat(...args) { return args[0]; }
 export function normalizeTeamsOrigin(...args) { return ""; }
 export function formatTeamsThreadPreview(...args) { return ""; }
 export function formatTeamsOriginBlock(...args) { return ""; }
-export function jypeComposerScheduleLine(...args) { return args[0]; }
+export function jypeScheduleLine(...args) { return args[0]; }
 export const JYPE_TEAMS_CHAT_ID = undefined;
 export const stripAgentSentFooter = undefined;

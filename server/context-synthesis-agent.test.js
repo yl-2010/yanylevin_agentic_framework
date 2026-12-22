@@ -36,10 +36,8 @@ import {
   buildTriagePrompt,
   chunkArray,
   contextSynthesisModelSpec,
-  defaultAgentTranscriptsDir,
   digestHasActionWork,
   digestSectionIsNone,
-  extractUserQueriesFromTranscript,
   listThinPeopleSlugs,
   lockMtimeIsFresh,
   nextContextSynthesisAt,
@@ -439,45 +437,10 @@ describe("people enrich prompt", () => {
 });
 
 describe("context synthesis chats prefetch", () => {
-  it("maps the repo path to the Cursor Desktop transcripts dir", () => {
-    assert.equal(
-      defaultAgentTranscriptsDir("$HOME/yanylevin_agentic_framework"),
-      join(
-        process.env.HOME || "",
-        ".cursor/projects/Users-you-github-yanylevin/agent-transcripts"
-      )
-    );
-  });
-
-  it("extracts user_query turns from a Cursor transcript", () => {
-    const jsonl = [
-      JSON.stringify({
-        role: "user",
-        message: {
-          content: [
-            {
-              type: "text",
-              text: "<user_query>\nwhich flight is Alex on\n</user_query>",
-            },
-          ],
-        },
-      }),
-      JSON.stringify({
-        role: "assistant",
-        message: { content: [{ type: "text", text: "BA57 likely" }] },
-      }),
-    ].join("\n");
-    assert.deepEqual(extractUserQueriesFromTranscript(jsonl), [
-      "which flight is Alex on",
-    ]);
-  });
-
-  it("dumps past-day Personal Agent and Cursor Desktop chats", async () => {
+  it("dumps past-day Personal Agent chats", async () => {
     const dir = await mkdtemp(join(tmpdir(), "context-chats-"));
     const sid = "11111111-1111-1111-1111-111111111111";
     const chatDir = join(dir, "home/you@example.com/.chat-history");
-    const convoId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
-    const transcriptsDir = join(dir, "transcripts");
     const outPath = join(dir, "chats.json");
     const now = new Date("2026-08-17T18:00:00.000Z");
     try {
@@ -498,52 +461,17 @@ describe("context synthesis chats prefetch", () => {
         ].join("\n"),
         "utf8"
       );
-      await mkdir(join(transcriptsDir, convoId), { recursive: true });
-      await writeFile(
-        join(transcriptsDir, convoId, `${convoId}.jsonl`),
-        `${JSON.stringify({
-          role: "user",
-          message: {
-            content: [
-              {
-                type: "text",
-                text: "<user_query>tell the context synthesizer to read chats</user_query>",
-              },
-            ],
-          },
-        })}\n`,
-        "utf8"
-      );
-      await mkdir(join(transcriptsDir, "agent-skip-me"), { recursive: true });
-      await writeFile(
-        join(transcriptsDir, "agent-skip-me", "agent-skip-me.jsonl"),
-        `${JSON.stringify({
-          role: "user",
-          message: {
-            content: [
-              { type: "text", text: "<user_query>subagent noise</user_query>" },
-            ],
-          },
-        })}\n`,
-        "utf8"
-      );
-
       const payload = await prefetchRecentChats(
         { cursors: { chatHistorySince: "2026-08-17T16:51:00.000Z" } },
-        { now, root: dir, transcriptsDir, outPath }
+        { now, root: dir, outPath }
       );
       assert.equal(payload.ok, true);
       assert.equal(payload.personalAgent.count, 1);
       assert.equal(payload.personalAgent.chats[0].sessionId, sid);
       assert.match(payload.personalAgent.chats[0].markdown, /which flight/);
-      assert.equal(payload.cursorDesktop.count, 1);
-      assert.equal(payload.cursorDesktop.chats[0].id, convoId);
-      assert.deepEqual(payload.cursorDesktop.chats[0].userQueries, [
-        "tell the context synthesizer to read chats",
-      ]);
       assert.equal(payload.chatHistorySince, "2026-08-17T16:51:00.000Z");
       const written = JSON.parse(await readFile(outPath, "utf8"));
-      assert.equal(written.cursorDesktop.count, 1);
+      assert.equal(written.personalAgent.count, 1);
       assert.equal(CHATS_PREFETCH_PATH, "/tmp/yanylevin-context-chats.json");
     } finally {
       await rm(dir, { recursive: true, force: true });

@@ -8,7 +8,6 @@ import {
   AGENT_GROK_MENTION_RE,
   AGENT_MENTION_RE,
   guestCallerLines,
-  messageForcesGrok,
   messageMentionsAgent,
   replyReaderLine,
   textHasAgentSentFooter,

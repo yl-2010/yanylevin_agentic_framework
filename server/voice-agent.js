@@ -1,6 +1,6 @@
 /**
  * Tap-to-stop voice. The phone posts one recording. Parakeet writes the
- * transcript. A Composer 2.5 Fast router routes it and never answers.
+ * transcript. A router routes it and never answers.
  * The thread's words are spoken by Orpheus Dan on 127.0.0.1:3016.
  *
  * The original file stays for 24 hours so that thread can open it.
@@ -19,7 +19,7 @@ export const VOICE_AUDIO_MAX_BYTES = 16 * 1024 * 1024;
 export const VOICE_KEEP_MS = 24 * 60 * 60 * 1000;
 const TRANSCRIBE_PORT = Number(process.env.VOICE_TRANSCRIBE_PORT) || 3017;
 
-/** Leftover note for a live Composer turn. The recording path does not use it. */
+/** Leftover note for a live voice turn. The recording path does not use it. */
 export const VOICE_TURN_NOTE =
   "This request was spoken. You are the voice on this call, and you do the Personal Agent work in this same turn. Talk in short spoken sentences. The final text is what he hears. Do the lookup or the change here. If the task is really hard, start a subagent on Opus, effort high. A normal question stays on this turn.";
 
@@ -236,7 +236,7 @@ export function replaceVoiceUserText(turn) {
 export function takeVoiceTextBeforeSend() {
   return "";
 }
-export function onVoiceGrokFinished() {}
+export function onVoiceTurnFinished() {}
 export function onVoiceUtteranceDropped() {}
 
 let transcribeChild = null;

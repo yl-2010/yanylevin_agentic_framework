@@ -4,9 +4,9 @@
  * Never the desktop home ~/.t3 on port 3773.
  * Calls are async HTTP. The worker keeps serving custom tools while a turn runs.
  *
- * Live product turns run on the T3 Claude provider. Cursor is not a
- * fallback runner. Mention routers stay on T3 while activity items name a
- * shell (command_execution) and t3_thread_interrupt can kill that turn.
+ * Every turn and scheduled job runs on the T3 Claude provider. There is no
+ * other runtime to fall back to. A router turn that starts a shell
+ * (command_execution) is stopped with t3_thread_interrupt.
  */
 
 import { spawn } from "node:child_process";
@@ -41,8 +41,8 @@ const OPTION_TO_T3 = {
   fast: "fastMode",
 };
 
-/** Cursor/SDK params the Claude provider does not accept. */
-const SDK_ONLY_PARAMS = new Set(["cyber", "context", "contextWindow"]);
+/** Stored params the Claude provider does not accept. */
+const DROPPED_PARAMS = new Set(["cyber", "context", "contextWindow"]);
 
 /** T3 cuts each item at 500 chars unless the read asks for more. Max is 20000. */
 const T3_READ_CHARS = 20000;
@@ -63,8 +63,6 @@ const STEER_READ_MS = 10_000;
 let steerReadMs = STEER_READ_MS;
 /** @type {((threadId: string) => void)|null} */
 let delegateHoldHook = null;
-/** @type {((modelId: string, contextValue: string) => Promise<boolean>)|null} */
-let catalogLookup = null;
 /** @type {Promise<string>|null} */
 let projectPromise = null;
 let projectCwd = "";
@@ -72,17 +70,10 @@ let toolsRegisteredFor = "";
 
 /**
  * @typedef {{
- *   seesToolCalls?: boolean,
  *   registerTools?: boolean,
  *   call: (name: string, args: Record<string, unknown>) => Promise<any>,
  * }} T3Client
  */
-
-export function agentRuntime() {
-  return String(process.env.AGENT_RUNTIME || "sdk").trim().toLowerCase() === "t3"
-    ? "t3"
-    : "sdk";
-}
 
 /**
  * @param {T3Client|null} client
@@ -133,55 +124,6 @@ export function setT3DelegateHoldHook(fn) {
 }
 
 /**
- * @param {((modelId: string, contextValue: string) => Promise<boolean>)|null} fn
- */
-export function setT3CatalogLookupForTests(fn) {
-  catalogLookup = fn;
-}
-
-/**
- * Live activity includes command_execution. A test client can say it cannot
- * see tool calls. Live product turns still stay on T3 Claude.
- */
-export function t3RouterShellGate() {
-  if (testClient && testClient.seesToolCalls === false) return false;
-  return true;
-}
-
-/**
- * @param {{
- *   runtime?: string,
- *   forceSdk?: boolean,
- *   role?: string,
- *   shellGate?: boolean,
- * }} [opts]
- */
-export function selectAgentRuntime(opts = {}) {
-  if (opts.runtime === "sdk" || opts.forceSdk) return "sdk";
-  if (agentRuntime() !== "t3") return "sdk";
-  return "t3";
-}
-
-/**
- * @param {{ id?: string, params?: { id: string, value: string }[] }|null|undefined} model
- */
-export function modelAsksForOpus300k(model) {
-  if (String(model?.id || "") !== "claude-opus-5-6") return false;
-  return (model?.params || []).some((p) => p.id === "context" && p.value === "300k");
-}
-
-/**
- * Claude on T3 does not take a context-window option. A test lookup can
- * still answer. Live turns stay on T3 Claude either way.
- * @param {string} modelId
- * @param {string} contextValue
- */
-export async function agentHomeCatalogHasContext(modelId, contextValue) {
-  if (catalogLookup) return catalogLookup(modelId, contextValue);
-  return true;
-}
-
-/**
  * ModelSelection for the T3 Claude provider. Option ids are the names
  * that provider accepts. Model ids are unchanged.
  * @param {{ id: string, params?: { id: string, value: string }[] }} model
@@ -191,7 +133,7 @@ export function t3ModelSelection(model) {
   /** @type {Record<string, string|boolean>} */
   const options = {};
   for (const param of spec?.params || []) {
-    if (SDK_ONLY_PARAMS.has(param.id)) continue;
+    if (DROPPED_PARAMS.has(param.id)) continue;
     const id = OPTION_TO_T3[param.id] || param.id;
     if (id === "fastMode") options[id] = param.value === true || param.value === "true";
     else options[id] = param.value;
@@ -349,7 +291,6 @@ export function createLiveT3Client() {
   }
 
   return {
-    seesToolCalls: true,
     registerTools: true,
     /**
      * @param {string} name
@@ -398,8 +339,16 @@ export function createLiveT3Client() {
 }
 
 let liveClient = null;
+/** A test that forgot its fake T3 must not start a real agent. */
+const IN_TEST = Boolean(process.env.NODE_TEST_CONTEXT);
+
 function client() {
   if (testClient) return testClient;
+  if (IN_TEST) {
+    throw Object.assign(new Error("a test has no T3. Use setT3ClientForTests or setLocalAgentFactoryForTests"), {
+      isRetryable: false,
+    });
+  }
   if (!liveClient) liveClient = createLiveT3Client();
   return liveClient;
 }
@@ -523,7 +472,8 @@ function threadIsMissing(read) {
 }
 
 /**
- * Cursor SDK ids saved before T3. T3 thread ids look like mcp:launch:…
+ * Ids in chats saved before T3, when agents ran on the Cursor SDK. T3 thread ids
+ * look like mcp:launch:…
  * @param {string} agentId
  */
 export function isLegacyCursorAgentId(agentId) {
@@ -2086,7 +2036,6 @@ function createRun(opts) {
  * own token.
  */
 export async function hostAgentTools() {
-  if (agentRuntime() !== "t3") return null;
   const t3 = client();
   const projectId = await ensureProject(t3, join(dirname(fileURLToPath(import.meta.url)), ".."));
   await ensureToolsRegistered(t3, projectId);
@@ -2329,7 +2278,7 @@ export async function t3ClaudeText(prompt, opts = {}) {
  */
 /**
  * In-memory T3 server for tests. No port 4773.
- * @param {{ cwd?: string, seesToolCalls?: boolean }} [opts]
+ * @param {{ cwd?: string }} [opts]
  */
 export function createMemoryT3Client(opts = {}) {
   const cwd = opts.cwd || "/tmp";
@@ -2339,7 +2288,6 @@ export function createMemoryT3Client(opts = {}) {
   const calls = [];
   let n = 0;
   return {
-    seesToolCalls: opts.seesToolCalls !== false,
     registerTools: false,
     threads,
     calls,

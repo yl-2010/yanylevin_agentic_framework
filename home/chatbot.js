@@ -4777,7 +4777,7 @@
         let words = data.error || "Something went wrong.";
         if (!data.error && res.status === 503) {
           words =
-            "Personal agent unavailable (CURSOR_API_KEY / SDK). You can still edit via Cursor Desktop with the personal-agent skill.";
+            "The personal agent is unavailable. Try again in a minute.";
         } else if (!data.error && res.status === 429) {
           words = `Queue full (max ${MAX_QUEUED}). Wait for a reply before sending more.`;
         } else if (res.status === 0) {

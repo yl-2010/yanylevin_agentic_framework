@@ -1,6 +1,6 @@
 /**
  * Send an iMessage via Messages.app (osascript). LaunchAgent node has
- * Automation access; Cursor shells often hang on TCC. Prefer local IPC.
+ * Automation access; agent shells often hang on TCC. Prefer local IPC.
  */
 
 import { execFile } from "node:child_process";

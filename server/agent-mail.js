@@ -1,6 +1,6 @@
 /**
  * Pure helpers for agent-to-agent mail.
- * No session map, no filesystem, no Cursor SDK.
+ * No session map, no filesystem, no agent runtime.
  */
 
 export const AGENT_MAIL_RULE =

@@ -101,7 +101,7 @@ export function titleSeedFromUserMessage(raw) {
 }
 
 /**
- * Live fallback / copied-wrapper titles. Composer should replace these.
+ * Live fallback / copied-wrapper titles. The title job should replace these.
  * @param {unknown} title
  * @param {unknown} firstUserMessage
  */

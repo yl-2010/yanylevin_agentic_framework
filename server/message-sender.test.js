@@ -2,17 +2,15 @@ import assert from "node:assert/strict";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, describe, it, mock } from "node:test";
+import { after, before, describe, it } from "node:test";
 
 // Before any import, so nothing here touches the live files.
 const ROOT = await mkdtemp(join(tmpdir(), "message-sender-"));
 process.env.GUEST_LIMITS_PATH = join(ROOT, "limits.json");
 process.env.USAGE_DIR = join(ROOT, "usage");
 process.env.USAGE_LIVE_DIR = join(ROOT, "usage-live");
-process.env.AGENT_RUNTIME = "sdk";
-process.env.CURSOR_API_KEY ||= "test-key";
 
-const { setLocalSdkFactoryForTests } = await import("./cursor-sdk-auth.js");
+const { setLocalAgentFactoryForTests } = await import("./agent-turns.js");
 const { formatChatHistoryMarkdown, parseChatHistoryMessages } = await import("./home-chat-history.js");
 const { hasSeveralSenders, messageSender, sanitizeSender, senderLine, senderRecord, whoSaidWhat, withSenderLines } =
   await import("./message-sender.js");
@@ -118,13 +116,10 @@ describe("a thread with two people", () => {
   /** @type {(() => void)|null} */
   let hold = null;
   before(async () => {
-    const { Cursor } = await import("@cursor/sdk");
-    mock.method(Cursor.models, "list", async () => []);
-    setLocalSdkFactoryForTests(async () => agent());
+    setLocalAgentFactoryForTests(async () => agent());
   });
   after(() => {
-    setLocalSdkFactoryForTests(null);
-    mock.restoreAll();
+    setLocalAgentFactoryForTests(null);
   });
   function agent() {
     return {
@@ -136,7 +131,7 @@ describe("a thread with two people", () => {
         return {
           cancel: async () => hold?.(),
           async *stream() { if (wait) await wait; },
-          wait: async () => { throw new Error("CURSOR_API_KEY missing"); },
+          wait: async () => { throw Object.assign(new Error("agent runtime unavailable"), { isRetryable: false }); },
         };
       },
       close() {},

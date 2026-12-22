@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classifyMailRow } from "./apple-mail-file.js";
-import { promptWithAuthRetry } from "./cursor-sdk-auth.js";
+import { promptWithAuthRetry } from "./agent-turns.js";
 import { createMemoryT3Client, setT3ClientForTests } from "./t3-runtime.js";
 import {
   buildOnDemandPrompt,
@@ -255,8 +255,6 @@ describe("a run that fails", () => {
    */
   async function runOne(failures, limitRetryMs) {
     resetCalendarOnDemandForTests();
-    const before = process.env.AGENT_RUNTIME;
-    process.env.AGENT_RUNTIME = "t3";
     const fake = createMemoryT3Client({ cwd: "/tmp" });
     const call = fake.call.bind(fake);
     /** @type {string[]} */
@@ -291,8 +289,6 @@ describe("a run that fails", () => {
     } finally {
       resetCalendarOnDemandForTests();
       setT3ClientForTests(null);
-      if (before === undefined) delete process.env.AGENT_RUNTIME;
-      else process.env.AGENT_RUNTIME = before;
     }
   }
 

@@ -1,6 +1,6 @@
 /**
- * Cursor SDK local agent sessions for /fitness text input (iOS).
- * Composer 2.5 Fast — text-only. Local-only — never cloud runtime.
+ * Agent sessions for /fitness text input (iOS). Haiku 5.5 medium, text only.
+ * Local only, never a cloud agent.
  */
 
 import { JOB_DOES_ITS_WORK } from "./job-prompt.js";
@@ -13,25 +13,16 @@ import { FITNESS_DIR } from "./onedrive-projects.js";
 import {
   INTERACTIVE_FALLBACK_DELAYS_MS,
   INTERACTIVE_MODEL_DELAYS_MS,
-  createLocalCursorAgent,
-  disposeCursorAgent,
-  recreateLocalCursorAgent,
-  onLocalCursorExecutorEvict,
-  reloadCursorApiKeyFromEnv,
-  requireCursorApiKey,
+  createLocalAgent,
+  disposeLocalAgent,
+  recreateLocalAgent,
   runWithModelFallback,
-} from "./cursor-sdk-auth.js";
+} from "./agent-turns.js";
 import { HAIKU_MEDIUM_SPEC, jobModelSpec } from "./claude-models.js";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** @typedef {{ agent: any, email: string, createdAt: number, lastUsedAt: number }} Session */
-
-onLocalCursorExecutorEvict(() => {
-  for (const session of sessions.values()) {
-    session.agent = null;
-  }
-});
 
 /** @type {Map<string, Session>} */
 const sessions = new Map();
@@ -44,7 +35,7 @@ const SESSION_TTL_MS = 60 * 60 * 1000;
  */
 
 const DEFAULT_MODEL_SPEC = jobModelSpec(
-  process.env.CURSOR_FITNESS_MODEL,
+  process.env.FITNESS_MODEL,
   HAIKU_MEDIUM_SPEC
 );
 
@@ -60,53 +51,6 @@ function modelSelection(spec) {
       value: String(p.value),
     })),
   };
-}
-
-/**
- * @param {string} apiKey
- * @param {{ id: string, params: ModelParam[] }} spec
- * @returns {Promise<ModelSelection>}
- */
-async function resolveModelSelection(apiKey, spec) {
-  const fallback = modelSelection(spec);
-  if (String(process.env.AGENT_RUNTIME || "").trim().toLowerCase() === "t3") {
-    return fallback;
-  }
-  try {
-    const { Cursor } = await import("@cursor/sdk");
-    const models = await Cursor.models.list({ apiKey });
-    const listed = models?.find((m) => m?.id === fallback.id);
-    if (!listed) return fallback;
-
-    const wanted = fallback.params;
-    const variant = (listed.variants || []).find((v) => {
-      const params = v?.params || [];
-      if (wanted.length === 0) return !params.length;
-      if (params.length !== wanted.length) {
-        return wanted.every((w) =>
-          params.some((p) => p.id === w.id && p.value === w.value)
-        );
-      }
-      return wanted.every((w) =>
-        params.some((p) => p.id === w.id && p.value === w.value)
-      );
-    });
-
-    if (variant?.params?.length) {
-      return modelSelection({ id: listed.id, params: variant.params });
-    }
-    return fallback;
-  } catch (err) {
-    console.warn(
-      "[fitness-agent] model catalog lookup failed; using explicit ModelSelection",
-      err instanceof Error ? err.message : err
-    );
-    return fallback;
-  }
-}
-
-function requireKey() {
-  return requireCursorApiKey();
 }
 
 function minifyReply(text) {
@@ -173,7 +117,7 @@ function sweepExpired() {
   for (const [id, session] of sessions) {
     if (now - session.lastUsedAt > SESSION_TTL_MS) {
       sessions.delete(id);
-      disposeCursorAgent(session.agent).catch(() => {});
+      disposeLocalAgent(session.agent).catch(() => {});
     }
   }
 }
@@ -191,9 +135,7 @@ export async function startFitnessAgent(email) {
     throw err;
   }
 
-  await reloadCursorApiKeyFromEnv();
-  const apiKey = requireKey();
-  const model = await resolveModelSelection(apiKey, DEFAULT_MODEL_SPEC);
+  const model = modelSelection(DEFAULT_MODEL_SPEC);
   /** @type {any} */
   let agent = null;
   await runWithModelFallback({
@@ -204,7 +146,7 @@ export async function startFitnessAgent(email) {
     fallbackDelaysMs: INTERACTIVE_FALLBACK_DELAYS_MS,
     laterDelaysMs: [],
     run: async (currentModel) => {
-      agent = await createLocalCursorAgent({
+      agent = await createLocalAgent({
         model: currentModel,
         cwd: REPO_ROOT,
       });
@@ -261,8 +203,7 @@ export async function messageFitnessAgent(sessionId, email, message, ctx = {}) {
   }
 
   session.lastUsedAt = Date.now();
-  const apiKey = requireKey();
-  const model = await resolveModelSelection(apiKey, DEFAULT_MODEL_SPEC);
+  const model = modelSelection(DEFAULT_MODEL_SPEC);
 
   const prompt = [
     systemPrompt(
@@ -288,7 +229,7 @@ export async function messageFitnessAgent(sessionId, email, message, ctx = {}) {
       if (recreate) {
         const previous = session.agent;
         session.agent = null;
-        await recreateLocalCursorAgent({
+        await recreateLocalAgent({
           model: nextModel,
           cwd: REPO_ROOT,
           previous,
@@ -297,7 +238,7 @@ export async function messageFitnessAgent(sessionId, email, message, ctx = {}) {
           },
         });
       } else if (!session.agent) {
-        session.agent = await createLocalCursorAgent({
+        session.agent = await createLocalAgent({
           model: nextModel,
           cwd: REPO_ROOT,
         });
@@ -305,7 +246,7 @@ export async function messageFitnessAgent(sessionId, email, message, ctx = {}) {
     },
     run: async (nextModel) => {
       if (!session.agent) {
-        session.agent = await createLocalCursorAgent({
+        session.agent = await createLocalAgent({
           model: nextModel,
           cwd: REPO_ROOT,
         });
@@ -377,6 +318,6 @@ export async function stopFitnessAgent(sessionId, email) {
     throw err;
   }
   sessions.delete(sid);
-  await disposeCursorAgent(session.agent);
+  await disposeLocalAgent(session.agent);
   return { ok: true, stopped: true };
 }

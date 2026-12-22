@@ -17,7 +17,7 @@ import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gitAddCommitPush } from "./git-publish.js";
-import { promptWithAuthRetry } from "./cursor-sdk-auth.js";
+import { promptWithAuthRetry } from "./agent-turns.js";
 import { BRAIN_ROOT, ENTITY_DIRS, parseFrontmatter } from "./brain-lib.js";
 import { BRAIN_DIR } from "./onedrive-projects.js";
 import { formatGuestUserBubble } from "./guest-agent.js";
@@ -36,7 +36,7 @@ const TIMELINE = "<!-- timeline -->";
 const NODE = BRAIN_ROOT === BRAIN_DIR ? "node" : `BRAIN_ROOT=${JSON.stringify(BRAIN_ROOT)} node`;
 
 const EXTRACTION_MODEL = jobModelSpec(
-  process.env.CURSOR_BRAIN_EXTRACTION_MODEL,
+  process.env.BRAIN_EXTRACTION_MODEL,
   SONNET_MEDIUM_SPEC
 );
 

@@ -25,7 +25,7 @@ The tool copies this session's Teams or iMessage chat, so do not pass a chat id.
 
 It returns `runAtLocal`, `replyChat` (where the later run answers), and `pending`. If `pending` has another job for the same task, cancel that one. Tell them the clock time, not "at the end of the period". The thread is in the chat list right away, titled `Scheduled: …`. One scheduled from an `@agent` mention leaves the list 10 minutes after it goes idle. Do not mention that or the list unless they ask.
 
-## On Cursor Desktop
+## In T3 Code
 
 There is no tool, so run this from the repo root:
 

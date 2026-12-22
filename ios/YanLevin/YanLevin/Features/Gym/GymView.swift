@@ -130,7 +130,7 @@ struct GymView: View {
                     ContentUnavailableView(
                         "No machines yet",
                         systemImage: "dumbbell",
-                        description: Text("Add machines from Cursor or wait for history seed.")
+                        description: Text("Add machines in chat or wait for history seed.")
                     )
                 } else {
                     gymBody

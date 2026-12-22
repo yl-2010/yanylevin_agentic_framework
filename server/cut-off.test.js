@@ -1,4 +1,4 @@
-import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
+import { after, afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,8 +14,6 @@ process.env.DELEGATE_WATCH_FILE = join(ROOT, "watches.json");
 process.env.SUBAGENT_LIMITS_DIR = join(ROOT, "subagent-limits");
 process.env.OPEN_TURNS_FILE = join(ROOT, "open-turns.json");
 process.env.T3_AGENT_HOME = join(ROOT, "t3");
-process.env.AGENT_RUNTIME = "t3";
-process.env.CURSOR_API_KEY ||= "test-key";
 await mkdir(join(ROOT, "t3", "userdata"), { recursive: true });
 
 const { setT3AtWorkForTests, setT3ClientForTests, setT3DelegatePollForTests, setT3LostForTests, setT3SteerReadForTests } = await import("./t3-runtime.js");
@@ -145,7 +143,6 @@ function fakeT3() {
     connect() {
       const client = {
         registerTools: false,
-        seesToolCalls: true,
         dead: false,
         async call(name, args) {
           if (client.dead) return new Promise(() => {});
@@ -234,11 +231,6 @@ let client;
 /** @type {string[]} */
 let chats = [];
 
-before(async () => {
-  const { Cursor } = await import("@cursor/sdk");
-  mock.method(Cursor.models, "list", async () => []);
-});
-after(() => mock.restoreAll());
 beforeEach(async () => {
   t3 = fakeT3();
   client = t3.connect();

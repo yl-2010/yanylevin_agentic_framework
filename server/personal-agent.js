@@ -1,5 +1,5 @@
 /**
- * Cursor SDK local agent sessions for the Personal Agent
+ * Agent sessions for the Personal Agent, one T3 Claude thread each
  * (iOS Chat tab / /home chat). Local-only — never cloud runtime.
  */
 
@@ -131,7 +131,7 @@ import {
   VOICE_TURN_NOTE,
   attachVoiceUserMessage,
   bindVoiceUtterance,
-  onVoiceGrokFinished,
+  onVoiceTurnFinished,
   onVoiceUtteranceDropped,
   publishVoiceReply,
   registerVoiceSessions,
@@ -175,7 +175,6 @@ import {
   AGENTG_OFF_REPLY,
   agentgIsOff,
   effectiveMentionCommand,
-  messageForcesGrok,
   messageMentionCommand,
   messagesInOriginChat,
   normalizeIMessageOrigin,
@@ -192,13 +191,12 @@ import { runSchoolTeams, sendTeamsMessage } from "./school-teams.js";
 import {
   formatTeamsOriginBlock,
   formatTeamsThreadPreview,
-  jypeComposerScheduleLine,
+  jypeScheduleLine,
   normalizeTeamsOrigin,
 } from "./teams-mention.js";
 import {
   copyModelSpec,
   formatGuestUserBubble,
-  GUEST_GROK_SPEC,
   GUEST_HAIKU_SPEC,
   GUEST_SONNET_SPEC,
   mentionModelSpec,
@@ -210,7 +208,6 @@ import {
   personLabelForHandle,
   platformLabel,
   settleCharge,
-  withoutFast,
 } from "./guest-agent.js";
 import {
   claudeIdFromEnv,
@@ -259,24 +256,20 @@ import {
   INTERACTIVE_FALLBACK_DELAYS_MS,
   INTERACTIVE_MODEL_DELAYS_MS,
   WORKING_LABEL_DEFAULT,
-  createLocalCursorAgent,
-  resumeLocalCursorAgent,
-  disposeCursorAgent,
-  evictLocalCursorExecutor,
-  recreateLocalCursorAgent,
-  onLocalCursorExecutorEvict,
-  reloadCursorApiKeyFromEnv,
-  requireCursorApiKey,
+  createLocalAgent,
+  resumeLocalAgent,
+  disposeLocalAgent,
+  recreateLocalAgent,
   runWithModelFallback,
   workingLabelForAttempt,
   isAgentBusyError,
-  isCursorCapacityFailure,
+  isCapacityFailure,
   sendLocalAgentTurn,
-} from "./cursor-sdk-auth.js";
+} from "./agent-turns.js";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PA_ERROR_REPLY =
-  "The personal agent hit an error. Try again or use Cursor Desktop with the personal-agent skill.";
+  "The personal agent hit an error. Try again in a minute.";
 
 /** @typedef {{ role: 'user'|'assistant', content: string, queued?: boolean, queueId?: string, widgets?: object[], files?: { name: string, mimeType: string }[], at?: string, endOfTurn?: boolean, scratch?: boolean, mailFrom?: string, from?: import("./message-sender.js").MessageSender, resume?: ResumeMark, kept?: boolean }} ChatMessage
  * from: who the server says sent it, see message-sender.js
@@ -761,7 +754,7 @@ const MAX_ATTACHMENTS = 16;
 /** Per-file and per-message decoded caps. JSON+base64 is ~4/3 on the wire (~86MB at 64MB), under Express 100mb and Cloudflare ~100MB. */
 const MAX_ATTACHMENT_BYTES = 64 * 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_BYTES = 64 * 1024 * 1024;
-/** Grok/xAI image input is ~20MiB; larger images still stage on disk, just skip inline. */
+/** Inline images stop at ~20MiB; larger images still stage on disk, just skip inline. */
 const MAX_GROK_IMAGE_BYTES = 20 * 1024 * 1024;
 /** Max user messages waiting behind the in-flight Personal Agent turn. */
 export const MAX_QUEUED_TURNS = 8;
@@ -800,7 +793,7 @@ export function interruptClarificationNote(kind, steered = false) {
 export const EMPTY_TURN_REPLY = "Done";
 
 /**
- * ModelSelection shape required by Agent.create / agent.send:
+ * ModelSelection shape that createLocalAgent and agent.send take:
  *   { id: string, params?: [{ id: string, value: string }] }
  * Parameterized models need explicit params (not a separate "-fast" / "-high" id).
  *
@@ -810,7 +803,6 @@ export const EMPTY_TURN_REPLY = "Done";
 
 /**
  * Personal Agent ModelSelection from an env id.
- * A Grok or Composer env id is remapped. Claude uses effort.
  * @param {string|undefined} envId
  * @param {string} fallbackId
  * @param {"medium"|"high"} [effort]
@@ -824,13 +816,13 @@ function personalModelSpec(envId, fallbackId, effort = "high") {
 
 /** Text-only Personal Agent. Default Claude Opus 5.6, effort high. */
 export const DEFAULT_MODEL_SPEC = personalModelSpec(
-  process.env.CURSOR_PERSONAL_MODEL || process.env.CURSOR_HOME_MODEL,
+  process.env.PERSONAL_MODEL,
   "claude-opus-5-6",
   "high"
 );
 
 /**
- * Live voice turns. Sonnet 5.6, effort medium. Used to be Composer 2.5 Fast.
+ * Live voice turns. Sonnet 5.6, effort medium.
  */
 export const VOICE_LIVE_MODEL_SPEC = claudeModelSpec("claude-sonnet-5-6", "medium");
 
@@ -856,46 +848,9 @@ export function writeTurnModelLog(model, fileCount) {
   return `[personal-agent] write turn model ${String(model?.id || "")} ${params.join(" ")} files=${files}`;
 }
 
-/**
- * SDK subagent Composer may start on a really hard spoken turn.
- * The key is the name in the Agent tool.
- */
-export function voiceHardAgents() {
-  return {
-    hard: {
-      description:
-        "Really hard spoken work only. Claude Opus 5.6, effort high. Do not take a normal question.",
-      prompt: [
-        "You are the Personal Agent on a spoken turn that was really hard for Sonnet 5.6.",
-        "Do the work. Same permissions as the parent turn.",
-        "Read the skill this task needs.",
-        "The final text is a normal chat answer, not a phone call.",
-      ].join(" "),
-      model: copyModelSpec(VOICE_HARD_MODEL_SPEC),
-    },
-  };
-}
-
-/** Create options for a live voice session. Summary does not use these. */
-export function voiceCursorCreateOpts() {
-  return {
-    model: copyModelSpec(VOICE_LIVE_MODEL_SPEC),
-    agents: voiceHardAgents(),
-  };
-}
-
-/**
- * @param {{ voiceMode?: boolean }} session
- */
-function cursorVoiceExtras(session) {
-  if (!session?.voiceMode) return {};
-  return { agents: voiceHardAgents() };
-}
-
 /** Attachment / image Personal Agent. Same Opus 5.6 high as the text default. */
 export const ATTACHMENT_MODEL_SPEC = personalModelSpec(
-  process.env.CURSOR_PERSONAL_ATTACHMENT_MODEL ||
-    process.env.CURSOR_HOME_ATTACHMENT_MODEL,
+  process.env.PERSONAL_ATTACHMENT_MODEL,
   "claude-opus-5-6",
   "high"
 );
@@ -913,53 +868,6 @@ function modelSelection(spec) {
       value: String(p.value),
     })),
   };
-}
-
-/**
- * Prefer an exact catalog variant's params when available (SDK-recommended).
- * @param {string} apiKey
- * @param {{ id: string, params: ModelParam[] }} spec
- * @returns {Promise<ModelSelection>}
- */
-async function resolveModelSelection(apiKey, spec) {
-  const fallback = modelSelection(spec);
-  if (String(process.env.AGENT_RUNTIME || "").trim().toLowerCase() === "t3") {
-    return fallback;
-  }
-  try {
-    const { Cursor } = await import("@cursor/sdk");
-    const models = await Cursor.models.list({ apiKey });
-    const listed = models?.find((m) => m?.id === fallback.id);
-    if (!listed) return fallback;
-
-    const wanted = fallback.params;
-    const variant = (listed.variants || []).find((v) => {
-      const params = v?.params || [];
-      if (wanted.length === 0) return !params.length;
-      if (params.length !== wanted.length) {
-        // Still match if every wanted param is present (extra params ok).
-        return wanted.every((w) =>
-          params.some((p) => p.id === w.id && p.value === w.value)
-        );
-      }
-      return wanted.every((w) =>
-        params.some((p) => p.id === w.id && p.value === w.value)
-      );
-    });
-
-    if (variant?.params?.length) {
-      return modelSelection({ id: listed.id, params: variant.params });
-    }
-
-    // Catalog has the model but no matching variant — keep explicit params.
-    return fallback;
-  } catch (err) {
-    console.warn(
-      "[personal-agent] model catalog lookup failed; using explicit ModelSelection",
-      err instanceof Error ? err.message : err
-    );
-    return fallback;
-  }
 }
 
 const IMAGE_MIME = new Set([
@@ -1301,7 +1209,7 @@ function queuedTurnCount(session) {
 export const TRANSCRIPT_REPLAY_MAX = 20;
 
 /**
- * Visible thread for a recreated Cursor agent.
+ * Visible thread for a recreated agent.
  * Last 20 messages. The new Agent has an empty cache, so the model only sees what we put here.
  * Omits the in-flight user bubble (already in this turn's prompt).
  * Queued waiting bubbles are not included; they have not started yet.
@@ -3245,9 +3153,9 @@ export async function startDelegatedWatch(sessionId, email, prompt = "", takeCha
   if (!threadId) return false;
   let model;
   try {
-    model = await resolveModelSelection(requireKey(), guestTurnModelSpec(session, false));
+    model = modelSelection(guestTurnModelSpec(session, false));
   } catch {
-    model = copyModelSpec(GUEST_GROK_SPEC);
+    model = copyModelSpec(GUEST_SONNET_SPEC);
   }
   let agent;
   try {
@@ -3262,12 +3170,10 @@ export async function startDelegatedWatch(sessionId, email, prompt = "", takeCha
     );
     session.cursorAgentId = "";
     session.replayUiTranscript = true;
-    agent = await createLocalCursorAgent({
+    agent = await createLocalAgent({
       model,
       cwd: REPO_ROOT,
       role: session.role,
-      runtime: cursorRuntimeFor(session),
-      ...cursorVoiceExtras(session),
     });
   }
   restoreSender(session);
@@ -3557,7 +3463,7 @@ async function recoverChat(sid, rows) {
  */
 async function followOpenTurn(sid, session, row, sent) {
   const app = await pendingAppTurn(row.chargeId);
-  const model = await resolveModelSelection(requireKey(), app?.spec || guestTurnModelSpec(session, false));
+  const model = modelSelection(app?.spec || guestTurnModelSpec(session, false));
   keepReplySoFar(session, sent);
   session.cursorAgentId = row.thread;
   session.workingLabel = WORKING_LABEL_DEFAULT;
@@ -3739,7 +3645,7 @@ async function createThreadSession(routerSid, router, text, from) {
     : null;
   if (pickingVoice) router.voiceNextModel = null;
   const pickedSpec = router.pendingApp?.spec || voiceSpec;
-  const agent = await createPersonalCursorAgent(
+  const agent = await createPersonalAgent(
     pickedSpec ? { model: pickedSpec } : modelLockCreateOpts(router.modelLock)
   );
   const id =
@@ -4494,7 +4400,7 @@ function persistSessionHistory(sid, session) {
   return persistChatHistory(opts)
     .then(() => {
       // Wait for the first assistant bubble so the title agent is not
-      // racing the live Grok turn (Teams @agent was getting the truncated
+      // racing the live turn (Teams @agent was getting the truncated
       // first message as the title).
       if (userTurns === 1 && hasAssistant) {
         enqueueChatTitle({
@@ -5437,33 +5343,23 @@ async function disposeSession(id, beforeClose) {
     activeByEmail.delete(focusKey(s.email, s.workspace));
   }
   await beforeClose?.();
-  await disposeCursorAgent(s?.agent);
-  if (s?.warming) await disposeCursorAgent(await s.warming);
+  await disposeLocalAgent(s?.agent);
+  if (s?.warming) await disposeLocalAgent(await s.warming);
   await closeAgentBrowser().catch(() => {});
-}
-
-function requireKey() {
-  return requireCursorApiKey();
 }
 
 /**
  * @param {Session} session
  * @param {ModelSelection} model
  */
-function cursorRuntimeFor(session) {
-  return undefined;
-}
-
 async function replaceSessionAgent(session, model) {
   const previous = session.agent;
   session.agent = null;
-  await recreateLocalCursorAgent({
+  await recreateLocalAgent({
     model,
     cwd: REPO_ROOT,
     previous,
     role: session.role,
-    runtime: cursorRuntimeFor(session),
-    ...cursorVoiceExtras(session),
     attach: (agent) => {
       session.agent = agent;
       session.freshAgent = false;
@@ -5475,41 +5371,29 @@ async function replaceSessionAgent(session, model) {
 }
 
 /**
- * Reuse the live handle, resume the saved Cursor agent, or create a new one.
+ * Reuse the live handle, resume the saved thread, or create a new one.
  * A failed resume clears the saved id and creates. Replay stays off after a
  * resume because that agent still has its own cache. freshAgent is a chat
  * opened from the list: it starts a new agent with the thread replayed.
  * @param {Session} session
  * @param {ModelSelection} model
  */
-async function ensureCursorAgent(session, model) {
-  const runtime = cursorRuntimeFor(session);
-  if (session.agent && !(runtime === "sdk" && session.agent.runtime === "t3")) {
-    return session.agent;
-  }
-  if (runtime === "sdk" && session.agent) {
-    await disposeCursorAgent(session.agent);
-    session.agent = null;
-    session.cursorAgentId = "";
-    session.replayUiTranscript = true;
-  }
-  const extras = cursorVoiceExtras(session);
+async function ensureSessionAgent(session, model) {
+  if (session.agent) return session.agent;
   if (session.cursorAgentId && !session.freshAgent) {
     if (isLegacyCursorAgentId(session.cursorAgentId)) {
       console.warn(
-        `[personal-agent] moving Cursor agent ${session.cursorAgentId} onto a Claude thread`
+        `[personal-agent] starting a Claude thread for a chat from before T3, ${session.cursorAgentId}`
       );
       session.cursorAgentId = "";
       session.replayUiTranscript = true;
     } else {
       try {
-        const resumed = await resumeLocalCursorAgent({
+        const resumed = await resumeLocalAgent({
           agentId: session.cursorAgentId,
           model,
           cwd: REPO_ROOT,
           role: session.role,
-          runtime,
-          ...extras,
         });
         session.agent = resumed;
         session.replayUiTranscript = false;
@@ -5528,12 +5412,10 @@ async function ensureCursorAgent(session, model) {
   session.warming = null;
   const created =
     warmed ||
-    (await createLocalCursorAgent({
+    (await createLocalAgent({
       model,
       cwd: REPO_ROOT,
       role: session.role,
-      runtime,
-      ...extras,
     }));
   session.agent = created;
   session.freshAgent = false;
@@ -5541,16 +5423,6 @@ async function ensureCursorAgent(session, model) {
   session.replayUiTranscript = true;
   return created;
 }
-
-/** Only a full executor evict (scheduled-job retry in this process) lands here. */
-onLocalCursorExecutorEvict(() => {
-  for (const session of sessions.values()) {
-    if (!session.agent || session.agent.runtime === "t3") continue;
-    session.agent = null;
-    session.replayUiTranscript = true;
-    session.lastSentContext = null;
-  }
-});
 
 /** Live rank. A changed string here forces the next turn of an existing agent to resend the full prompt. */
 export const CURRENT_RANK_LINE =
@@ -6699,17 +6571,6 @@ async function stageAttachments(session, sessionId, attachments) {
   return files;
 }
 
-/**
- * Mention command for this text. Kept so older tests can ask whether the
- * text is the @agentg token. The live path does not request Grok.
- * @param {'imessage'|'teams'} platform
- * @param {object|null|undefined} guest
- * @param {string} raw
- */
-export function mentionRunUsesGrok(_platform, _guest, raw) {
-  return messageForcesGrok(raw);
-}
-
 function specForModelLock(modelLock) {
   const lock = String(modelLock || "");
   if (lock === WRITE_MODEL_LOCK || lock === "opus" || lock === "grok" || lock === "grok-fast") {
@@ -6778,12 +6639,10 @@ function guestTurnFallback(session) {
 /**
  * @returns {Promise<any>}
  */
-async function createPersonalCursorAgent(opts = {}) {
-  await reloadCursorApiKeyFromEnv();
-  const apiKey = requireKey();
+async function createPersonalAgent(opts = {}) {
   const preferred = opts.model || DEFAULT_MODEL_SPEC;
   const fallback = opts.fallbackModel || copyModelSpec(SONNET_MEDIUM_SPEC);
-  const model = await resolveModelSelection(apiKey, preferred);
+  const model = modelSelection(preferred);
 
   /** @type {any} */
   let agent = null;
@@ -6795,10 +6654,9 @@ async function createPersonalCursorAgent(opts = {}) {
     fallbackDelaysMs: INTERACTIVE_FALLBACK_DELAYS_MS,
     laterDelaysMs: [],
     run: async (currentModel) => {
-      agent = await createLocalCursorAgent({
+      agent = await createLocalAgent({
         model: currentModel,
         cwd: REPO_ROOT,
-        agents: opts.agents,
         role: opts.role,
       });
       return { status: "finished", result: "ok" };
@@ -6811,7 +6669,7 @@ async function createPersonalCursorAgent(opts = {}) {
   }
   if (outcome.usedFallback) {
     console.warn(
-      `[personal-agent] created session on ${outcome.model?.id || "auto"} after preferred create failed`
+      `[personal-agent] created session on ${outcome.model?.id} after preferred create failed`
     );
   }
   return agent;
@@ -6836,7 +6694,7 @@ function writeTargetFromOpts(opts) {
 
 /**
  * workspace write, origin write, or model "write" all start a Write chat.
- * model "write" is that selector, not an SDK model id.
+ * model "write" is that selector, not a model id.
  * @param {object|null|undefined} opts
  */
 function wantsWriteAgent(opts) {
@@ -6884,9 +6742,7 @@ export async function startAgent(email, opts = {}) {
   const createOpts = { ...opts };
   if (write) {
     createOpts.model = copyModelSpec(WRITE_MODEL_SPEC);
-  } else if (opts.voice) {
-    Object.assign(createOpts, voiceCursorCreateOpts());
-  } else if (opts.voiceDesk) {
+  } else if (opts.voice || opts.voiceDesk) {
     createOpts.model = copyModelSpec(VOICE_LIVE_MODEL_SPEC);
   } else if (workspace === "jype") {
     createOpts.model = opts.model || copyModelSpec(DEFAULT_MODEL_SPEC);
@@ -6896,7 +6752,7 @@ export async function startAgent(email, opts = {}) {
   // Used up and not asked for by name: open the chat and start no agent. The
   // first message brings a model, or is refused.
   const agent =
-    opts.agent || (pick?.usedUp ? null : await createPersonalCursorAgent(createOpts));
+    opts.agent || (pick?.usedUp ? null : await createPersonalAgent(createOpts));
 
   const id =
     typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -7126,7 +6982,7 @@ async function routeChannelMention(platform, message) {
     session.modelLock = command;
     session.mailScope = guest ? "family" : "open";
     if (key) session.routerKey = key;
-    await ensureCursorAgent(session, guestTurnModelSpec(session, false));
+    await ensureSessionAgent(session, guestTurnModelSpec(session, false));
   }
   const personLabel =
     channelOriginIsGroup(platform, origin) === false
@@ -7337,7 +7193,7 @@ async function attachIMessageThreadPreview(origin) {
 }
 
 /**
- * The Nov 5 agent worker writes a big shell result to a file. Composer reads
+ * The Nov 5 agent worker writes a big shell result to a file. An agent reads
  * the start of that file, which is the people card, and answers before it
  * sees the thread. Put the recent messages in the prompt first.
  * @param {object} origin
@@ -7845,7 +7701,7 @@ function replyBlock(rows, from) {
 }
 
 /**
- * Run Cursor send/wait in the background; mutate session when done.
+ * Run one turn in the background; mutate session when done.
  * @param {string} sid
  * @param {Session} session
  * @param {object} opts
@@ -8012,27 +7868,15 @@ async function executeAgentTurn(sid, session, opts) {
         setSessionWorkingLabel(
           session,
           sid,
-          workingLabelForAttempt({
-            model: nextModel,
-            isFallback,
-            recreate,
-          })
+          workingLabelForAttempt({ isFallback, recreate })
         );
         // It stays in the session that has the message.
         if (opts.follow) return;
         if (recreate && !(modelBusy && opts.resume?.kind)) {
-          // The SDK keeps one local executor per cwd and key. Replacing this
-          // chat's handle leaves that executor up while any other chat still
-          // holds it, so an auth failure repeats. Drop every handle first
-          // unless a scheduled job is using the executor.
-          await evictLocalCursorExecutor({
-            skipIfScheduledAtLeast: 1,
-            waitMs: 25_000,
-          });
           await replaceSessionAgent(session, nextModel);
         } else {
           const beforeId = session.cursorAgentId || "";
-          await ensureCursorAgent(session, nextModel);
+          await ensureSessionAgent(session, nextModel);
           if (sessions.get(sid) === session && session.cursorAgentId !== beforeId) {
             persistSessionHistory(sid, session);
           }
@@ -8064,7 +7908,7 @@ async function executeAgentTurn(sid, session, opts) {
         const canSend = typeof session.agent?.send === "function";
         const canWatch = opts.delegateWatch && typeof session.agent?.watch === "function";
         if (!session.agent || (!canSend && !canWatch)) {
-          await ensureCursorAgent(session, nextModel);
+          await ensureSessionAgent(session, nextModel);
         }
         const liveId = String(session.agent?.agentId || "");
         if (liveId && liveId !== beforeId) {
@@ -8178,7 +8022,7 @@ async function executeAgentTurn(sid, session, opts) {
         // Stopped while its agent was starting. Nothing else holds that agent.
         const orphan = session.agent;
         session.agent = null;
-        await disposeCursorAgent(orphan);
+        await disposeLocalAgent(orphan);
       }
       session.pendingNavigate = null;
       await closeTurnCharges(sid, session, opts);
@@ -8242,7 +8086,7 @@ async function executeAgentTurn(sid, session, opts) {
     }
     if (outcome.usedFallback) {
       console.warn(
-        `[personal-agent] turn used ${outcome.model?.id || "auto"} after grok/auto retries`
+        `[personal-agent] turn used ${outcome.model?.id} after its first choice failed`
       );
     }
 
@@ -8377,7 +8221,7 @@ async function executeAgentTurn(sid, session, opts) {
     const heard = content;
     if (session.voiceRouteReply) content = session.voiceRouteReply;
     if (opts.voiceUtteranceId) {
-      onVoiceGrokFinished({
+      onVoiceTurnFinished({
         sessionId: sid,
         utteranceId: opts.voiceUtteranceId,
         content: heard,
@@ -8464,7 +8308,7 @@ async function executeAgentTurn(sid, session, opts) {
       }
       await futureAgents.finish(sid, "failed");
     }
-    const unavailable = pickedOnly && !started && isCursorCapacityFailure(err);
+    const unavailable = pickedOnly && !started && isCapacityFailure(err);
     const rejected = isRejectedModel(opts, err?.t3Status, err?.message);
     // Nothing new ran, but an earlier attempt can have done something.
     modelRefused = unavailable || rejected;
@@ -8472,7 +8316,7 @@ async function executeAgentTurn(sid, session, opts) {
     if ((unavailable && !kind) || (canResume && err?.t3Status === "needs_input")) {
       // This agent still holds the message it never answered, or a question
       // nobody can see. The next turn starts a new one from the transcript.
-      await disposeCursorAgent(session.agent).catch(() => {});
+      await disposeLocalAgent(session.agent).catch(() => {});
       session.agent = null;
       session.cursorAgentId = "";
       session.replayUiTranscript = true;
@@ -8496,7 +8340,7 @@ async function executeAgentTurn(sid, session, opts) {
     session.lastUsedAt = Date.now();
     releaseTurnRun(session);
     if (opts.voiceUtteranceId) {
-      onVoiceGrokFinished({
+      onVoiceTurnFinished({
         sessionId: sid,
         utteranceId: opts.voiceUtteranceId,
         content: fallback,
@@ -8743,12 +8587,10 @@ export async function warmAgent(sessionId, email) {
   session.lastUsedAt = Date.now();
   session.warming = (async () => {
     try {
-      return await createLocalCursorAgent({
-        model: await resolveModelSelection(requireKey(), guestTurnModelSpec(session, false)),
+      return await createLocalAgent({
+        model: modelSelection(guestTurnModelSpec(session, false)),
         cwd: REPO_ROOT,
         role: session.role,
-        runtime: cursorRuntimeFor(session),
-        ...cursorVoiceExtras(session),
       });
     } catch (err) {
       // The first message starts one as usual, and reports what is wrong.
@@ -9062,13 +8904,9 @@ async function acceptMessage(
     }
   }
 
-  const apiKey = requireKey();
   let model;
   try {
-    model = await resolveModelSelection(
-      apiKey,
-      appTurn?.spec || guestTurnModelSpec(session, hasSessionFiles)
-    );
+    model = modelSelection(appTurn?.spec || guestTurnModelSpec(session, hasSessionFiles));
   } catch (err) {
     if (claimedIdleSlot || interrupting) session.status = "idle";
     throw err;
@@ -9196,11 +9034,11 @@ async function acceptMessage(
   if (instagramBlock) {
     channelParts.push(instagramBlock);
   }
-  const composerSchedule = router
+  const scheduleLine = router
     ? ""
-    : jypeComposerScheduleLine(model, session.teamsOrigin);
-  if (composerSchedule) {
-    channelParts.push(composerSchedule);
+    : jypeScheduleLine(model, session.teamsOrigin);
+  if (scheduleLine) {
+    channelParts.push(scheduleLine);
   }
   if (!router && session.futureAgentRecord) {
     channelParts.push(
@@ -9570,7 +9408,7 @@ export async function promoteQueuedTurn(sessionId, email, queueIdRaw, opts = {})
 /**
  * Worker restart and the one-hour idle prune drop the in-memory session.
  * The transcript is still on disk. A state poll that 404s makes the app
- * wipe the open chat, so load the file instead of creating a Cursor agent.
+ * wipe the open chat, so load the file instead of creating an agent.
  * The agent is created on the next send.
  * @param {string} sid
  * @param {string} email
@@ -10112,8 +9950,7 @@ async function scheduledTurnPrompt(session, record, kickoff) {
 
 /**
  * Model for a future-agent kickoff.
- * Player watches used to stay on Composer. They now use
- * the same Sonnet default as other watches.
+ * Sonnet unless the record is locked to Opus.
  * @param {object|null|undefined} record
  */
 export function scheduledAgentModelSpec(record) {
@@ -10193,8 +10030,7 @@ async function startScheduledTurn(record, claim) {
   session.scheduledKickoff = true;
   session.replayUiTranscript = true;
   const built = await scheduledTurnPrompt(session, claimed, true);
-  const apiKey = requireKey();
-  const model = await resolveModelSelection(apiKey, built.model);
+  const model = modelSelection(built.model);
   /** @type {TurnOpts} */
   const turnOpts = {
     prompt: built.prompt,
@@ -10265,11 +10101,10 @@ async function restoreGitDirty(before) {
 async function hiddenAgentText(session, prompt) {
   const model = copyModelSpec(DEFAULT_MODEL_SPEC);
   if (!session.agent || typeof session.agent.send !== "function") {
-    await ensureCursorAgent(session, model);
+    await ensureSessionAgent(session, model);
   }
   const chunks = [];
   // Same send shape as a normal turn, without the extra chat tools.
-  // This checkout has no SDK types that show a tools-off flag, so none is passed.
   // Tracked file edits from this turn are checked out. Tool bubbles are dropped.
   // Voice summary stays on the slow default. Do not pass the live voice spec.
   const run = await sendLocalAgentTurn({
@@ -10307,7 +10142,7 @@ async function hiddenAgentText(session, prompt) {
 }
 
 /**
- * Hidden Grok turn for the voice summary. Does not take website focus.
+ * Hidden turn for the voice summary. Does not take website focus.
  * @param {string} sid
  * @param {string} email
  * @param {string} prompt
@@ -10395,7 +10230,7 @@ export async function commitVoiceSummary(sid, email, bubbles) {
 }
 
 /**
- * Stop a live voice turn without starting another Grok send.
+ * Stop a live voice turn without starting another send.
  * @param {string} sid
  * @param {string} email
  */

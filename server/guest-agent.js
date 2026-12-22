@@ -108,7 +108,7 @@ export function isUncappedGuest(slug, personKey = "") {
   return mentionLimitBand(rankSlugForQuota(slug, personKey)) === "top";
 }
 
-export function isUnlimitedComposerGuest(slug, personKey = "") {
+export function isUnlimitedAgentGuest(slug, personKey = "") {
   return isUncappedGuest(slug, personKey);
 }
 
@@ -200,15 +200,6 @@ export const TEAMS_GRADE_CHAT_ALLOW_SLUGS = new Set([
 export const TEAMS_GRADE_CHAT_ALLOW_GIVEN = new Set([
 ]);
 
-/**
- * Old Composer guest spec. Now Sonnet, so a leftover import does not
- * request Composer.
- */
-export const GUEST_COMPOSER_SPEC = SONNET_MEDIUM_SPEC;
-
-/** Old friend Composer spec. Same Sonnet fallback as GUEST_COMPOSER_SPEC. */
-export const GUEST_FRIEND_COMPOSER_SPEC = SONNET_MEDIUM_SPEC;
-
 /** @agent. Haiku 5.5, effort medium. */
 export const GUEST_HAIKU_SPEC = HAIKU_MEDIUM_SPEC;
 
@@ -220,12 +211,6 @@ export const GUEST_OPUS_56_SPEC = OPUS_56_HIGH_SPEC;
 
 /** @agent$. Fable 5.2, effort high. */
 export const GUEST_FABLE_SPEC = FABLE_HIGH_SPEC;
-
-/**
- * Old name for the @agentg model. Now Sonnet, so a leftover import
- * does not request Grok.
- */
-export const GUEST_GROK_SPEC = SONNET_MEDIUM_SPEC;
 
 /**
  * @param {string} command
@@ -1313,7 +1298,7 @@ export function getCachedPeople(deps = {}) {
 }
 
 /**
- * JYPE group @agent. Composer 2.5, Fast off, on every platform.
+ * JYPE group @agent. Haiku 5.5 medium on every platform.
  * @agentg does not use this.
  * @param {string} [_platform]
  */
@@ -1335,7 +1320,7 @@ function isJypeGuestCaller(slug, email, name) {
   return TEAMS_GRADE_CHAT_ALLOW_GIVEN.has(givenNameOf(name).toLowerCase());
 }
 
-/** Preferred + fallback for a guest mention. A failed Claude turn falls back to Haiku, not Grok. */
+/** Preferred + fallback for a guest mention. A failed Claude turn falls back to Haiku. */
 export function guestRunModels(caller) {
   const preferred = caller?.model ? copyModelSpec(caller.model) : null;
   const claudeFallback = Boolean(caller?.forceGrok) || Boolean(caller?.mentionCommand);

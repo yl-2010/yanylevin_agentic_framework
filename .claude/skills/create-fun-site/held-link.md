@@ -16,7 +16,7 @@ A guess gets no future agent: "when we finish the book", "after the unit", a dat
 
 ## How
 
-Read the future-agents skill. In a Personal Agent or JYPE chat, call `schedule_future_agent`, which copies the chat by itself. On Cursor Desktop, from the repo root:
+Read the future-agents skill. In a Personal Agent or JYPE chat, call `schedule_future_agent`, which copies the chat by itself. In T3 Code, from the repo root:
 
 ```bash
 node server/future-agents.js schedule --at "2026-10-13T09:35:00-07:00" --prompt "Send the site link in this chat. The URL is in your context. Send that URL and stop." --context "Live URL https://yanylevin.com/<folder>/. Already deployed. Who asked, and which chat." --workspace jype --email you@example.com --teams-chat "<id>"

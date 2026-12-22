@@ -2,17 +2,15 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
+import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 
 // Before any import: the usage rows and chats of this file stay in a folder of
 // their own.
 const ROOT = await mkdtemp(join(tmpdir(), "chat-repeat-"));
 process.env.USAGE_DIR = join(ROOT, "usage");
 process.env.USAGE_LIVE_DIR = join(ROOT, "usage-live");
-process.env.AGENT_RUNTIME = "sdk";
-process.env.CURSOR_API_KEY ||= "test-key";
 
-const { setLocalSdkFactoryForTests } = await import("./cursor-sdk-auth.js");
+const { setLocalAgentFactoryForTests } = await import("./agent-turns.js");
 const { loadChatHistory } = await import("./home-chat-history.js");
 const { onHomeNotify } = await import("./home-events.js");
 const { FULL_ACCESS_EMAILS, JYPE_ACCESS_EMAILS } = await import("./identity.js");
@@ -99,22 +97,19 @@ describe("a chat that gets the same answer twice", { skip: MEMBER ? false : "nee
   const sent = [];
 
   before(async () => {
-    const { Cursor } = await import("@cursor/sdk");
-    mock.method(Cursor.models, "list", async () => []);
     offNotify = onHomeNotify((_email, event, data) => {
       if (event === "chat") sent.push(data);
     });
   });
   after(() => {
     offNotify?.();
-    setLocalSdkFactoryForTests(null);
-    mock.restoreAll();
+    setLocalAgentFactoryForTests(null);
   });
   beforeEach(() => {
     events = [];
     next = ["Done"];
     setT3ChatSendEventsForTests(() => events);
-    setLocalSdkFactoryForTests(async () => ({
+    setLocalAgentFactoryForTests(async () => ({
       agentId: "repeat-thread",
       async send() {
         const say = next;
