@@ -50,7 +50,7 @@ Every fun site is a full-screen, real-time 3D world unless they ask for somethin
 
 - Physical materials with an environment map, ACES tone mapping, and a key, fill, and rim light. Real shadows when things stand on a ground
 - Bloom plus a grade pass with light grain and vignette
-- At least one custom shader that carries the look, such as a sky, water, lava, or a morphing point cloud
+- At least one custom shader that carries the look, such as a sky, water, lava, or a morphing point cloud. Never give GLSL `pow()` a base that can go below zero. The result is undefined, and a Mac may still draw it right. Write `x * x`
 - Modeled objects with bevels and detail, built in code. No bare boxes and spheres standing in for a thing, and no stock model
 - Depth in every shot. Something near, something far, and fog or haze between
 - Eased camera moves with a little pointer sway, and tens of thousands of instances or points where the idea calls for a crowd
@@ -64,25 +64,30 @@ Words stay in HTML over the canvas, short and large, with enough shade behind th
 
 **On a phone.** The same world and the same scenes, lighter where they have to be. Plan it when you plan the scenes. Phone values sit next to the desktop ones and never replace them.
 
-- Settings. Decide once at the start, `const phone = Math.min(innerWidth, innerHeight) < 600`, and write both values where they are used, like `phone ? 2600 : 6200`. A narrow window on a computer keeps the desktop set. Cut background scatter and particles to about half, shadow maps to 1024, and the pixel ratio to 1.75 at most. The thing the scene is about keeps its detail
-- First frame. Draw the first scene before you prepare the rest. Building every mesh and compiling every shader up front freezes the page, and a phone is far slower at both than this Mac. Do the later scenes in small steps, with a pause between them and `renderer.compileAsync` for the shaders. Until the world is up, show the words
-- Framing. Portrait is its own shot, picked by `width / height < 0.9` and read again on resize. Set the camera distance scene by scene, from about the same to almost three times as far back. Drop the sideways slide that makes room for the words, and lift the subject 15 to 20 percent of the screen with `setViewOffset`. Shrink a wide title or break it into two lines. Start the fog farther out to match, and clear anything that now stands between the camera and the subject
+- Settings. Decide once at the start, `const phone = matchMedia("(pointer: coarse)").matches && Math.min(innerWidth, innerHeight) < 600`, and write both values where they are used, like `phone ? 2600 : 6200`. A narrow window on a computer keeps the desktop set. Cut background scatter and particles to about half and shadow maps to 1024. The thing the scene is about keeps its detail
+- Triangles. Aim for about 500,000 a frame on a phone, shadows included. That number and the 600px above come from fixing one page, so treat them as a place to start. Cut curve segments, generated meshes, and instanced crowds first. `renderer.info` leaves shadows out unless you set `renderer.info.autoReset = false` and call `renderer.info.reset()` yourself before each frame
+- Resolution. Cap the pixel ratio at 1.75, or 2 if the phone skips the composer. If the page lowers it when frames run long, compare the frame time after, and put it back if nothing got faster. Never go down to 1x on a phone
+- No composer. A phone can draw straight to an `antialias` canvas and skip bloom and the grade. Three.js then adds fog after tone mapping, which can leave a seam where the ground meets the sky. Look for it, and mix the fog in before tone mapping if it is there. A custom sky shader also needs its own `#include <tonemapping_fragment>` and `#include <colorspace_fragment>` now, or its color will not match
+- Canvas. Make it `100lvh` tall, read its height from `canvas.clientHeight`, and pass `false` as the third argument of `renderer.setSize`. Skip a resize that changes neither number, so the toolbar sliding away mid-scroll does not reallocate every buffer. Put `overflow-x: clip` on the page wrapper
+- First frame. Draw the first scene before you prepare the rest. Building every mesh and compiling every shader up front freezes the page, and a phone is far slower at both than this Mac. Do the later scenes in small steps, with a pause between them and `renderer.compileAsync` for the shaders. Until the world is up, show the real title and words, not a blank screen or a bare spinner
+- Framing. Portrait is its own shot, picked by `width / height < 0.9` and read again on resize. Landscape on a phone is as wide as a small laptop and half as tall, so the type and panels need their own sizes there. Set the camera distance scene by scene, from about the same to almost three times as far back. Drop the sideways slide that makes room for the words, and lift the subject 15 to 20 percent of the screen with `setViewOffset`. Shrink a wide title or break it into two lines. Start the fog farther out to match, and clear anything that now stands between the camera and the subject
 - Words. The world fills the whole screen, behind the words too. Keep them short and low, with shade only as big as the text. A solid panel across the bottom half leaves half a scene
-- Touch. Scroll is the browser's own scroll. Tap does what click does. Sway follows a mouse only, so the scene needs its own motion. Anything on hover also has a tap or a button at least 44px tall. Something you steer gets a drag or on-screen controls, with `touch-action: none` on that area only. Size the panels in `svh` and keep buttons out of the safe areas
+- Touch. Scroll is the browser's own scroll. A tap does what a click does, but do not count on a `click` listener on `window` to hear it. Safari in the iPhone simulator sent touch events and no click for a tap on the world. For touch, save the spot on `pointerdown` and fire on `pointerup` if the finger moved under about 12px in half a second. Drop it on `pointercancel`, which is how a scroll ends. Keep `click` for the mouse, and ignore one that comes right after a touch. Sway follows a mouse only, so the scene needs its own motion. Anything on hover also has a tap or a button at least 44px tall. Something you steer gets a drag or on-screen controls, with `touch-action: none` on that area only. Size the panels in `svh` and keep buttons out of the safe areas
 
 
 With `prefers-reduced-motion`, keep the world and drop the drift, the shake, and the long camera flights.
 
-**Look at it.** Take a headless Chrome screenshot of every scene at 1440x900 and at 390x844, and open each one. Pass `--use-angle=metal` and leave out `--disable-gpu`, or WebGL will not draw. Check for console errors, type that is hard to read, a subject cut off by the edge, and a scene that looks empty. Fix the weakest scene, then shoot it again. The first version that renders is a draft.
+**Look at it.** Take a headless Chrome screenshot of every scene at 1440x900, 390x844, and 844x390, and open each one. Pass `--use-angle=metal` and leave out `--disable-gpu`, or WebGL will not draw. `--window-size=390,844` is not a phone. Chrome lays that page out 500px wide with a mouse, so `phone` stays false. Set the two phone sizes over DevTools with `Emulation.setDeviceMetricsOverride` and `mobile: true`, turn on `Emulation.setTouchEmulationEnabled`, and check that `phone` is true. Check how many triangles each scene draws while you are there. Check for console errors, type that is hard to read, a subject cut off by the edge, and a scene that looks empty. Fix the weakest scene, then shoot it again. The first version that renders is a draft.
 
-**Then on a phone.** A phone-sized Chrome screenshot checks the framing and nothing else. It runs on this Mac's GPU and can look perfect while the page barely renders on a real phone. Open the page in Safari in an iPhone simulator and go through all of it, the way a person would:
+**Then on a phone.** A phone-sized Chrome screenshot checks the framing and nothing else. It is not Safari, and it runs on this Mac's GPU. Open the page in Safari in an iPhone simulator and go through all of it, the way a person would:
 
 - From load to the first frame, the page is never blank or stuck
 - Scroll from the first scene to the last and back. Every scene draws, and the subject is whole and not under the words
-- Tap every toy and button, and turn the phone sideways once
+- Tap the world itself, then every toy and button. Each tap does its thing once, and a scroll sets nothing off
+- Turn the phone sideways and go through it again
 - Load it again in Chrome with the CPU slowed 6x. Fix a single freeze of more than a second or two
 
-The simulator uses the Mac's GPU too, so it will not show a phone running slow or running out of memory. Use a real phone when one is connected. If you could not do one of these checks, say which one in the reply. Do both the computer and the phone check before the deploy, and again after a change to the world. If a phone fix changes a shared value, look at the computer version again.
+The simulator uses the Mac's GPU too, so it will not show a phone running slow or running out of memory. Use a real phone when one is connected. If not, say in the reply that speed and memory still need a real one, and name any other check you could not do. Do both the computer and the phone check before the deploy, and again after a change to the world. If a phone fix changes a shared value, look at the computer version again.
 
 ## Look
 
@@ -170,9 +175,9 @@ After a held-link deploy, the curl is for you. The reply still omits the URL.
 
 - [ ] Serious topic went to yanylevin-webpage-create instead
 - [ ] Full 3D world by default, flat only because they asked
-- [ ] Every scene opened as a screenshot, desktop and phone, and the weakest one redone
+- [ ] Every scene opened as a screenshot, desktop, phone portrait, and phone landscape, and the weakest one redone
 - [ ] Desktop has the full counts and effects, with separate phone values beside them
-- [ ] Whole page scrolled and tapped in iPhone Safari, first frame to last scene
+- [ ] Whole page scrolled and tapped in iPhone Safari, first frame to last scene, and the reply says what still needs a real phone
 - [ ] Page still makes sense without WebGL, or when the build throws
 - [ ] House CSS, fonts, orbs, and glass left off
 - [ ] One finished front page. A couple of extra pages only if they earn it
