@@ -1751,7 +1751,8 @@ export async function resumeT3LocalAgent({ agentId, model, cwd }) {
 /**
  * One-shot prompt. No custom tools. Archive when the turn ends.
  * @param {string} prompt
- * @param {{ model: { id: string, params?: { id: string, value: string }[] }, cwd?: string, person?: string, job?: string }} opts
+ * @param {{ model: { id: string, params?: { id: string, value: string }[] }, cwd?: string, person?: string, job?: string, strictModel?: boolean }} opts
+ *   strictModel: name a usage limit or a refused model. Otherwise each is only "failed".
  */
 export async function t3OneShotPrompt(prompt, opts) {
   const t3 = client();
@@ -1810,7 +1811,7 @@ export async function t3OneShotPrompt(prompt, opts) {
       }
     },
   });
-  return settleTurnResult(waited, items, false, threadId);
+  return settleTurnResult(waited, items, false, threadId, opts.strictModel === true);
 }
 
 /** @type {((prompt: string, opts: { model: { id: string, params?: { id: string, value: string }[] }, cwd?: string }) => Promise<{ status: string, result: string }>)|null} */

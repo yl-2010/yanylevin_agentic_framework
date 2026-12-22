@@ -21,6 +21,11 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 export const CALENDAR_SIGNAL_THRESHOLD = 0.35;
 export const DEBOUNCE_MS = 45_000;
+/**
+ * Waits before a message that hit a usage limit is tried again. The Claude
+ * plan's window is 5 hours, so these add up to 6.
+ */
+export const LIMIT_RETRY_MS = [10, 20, 30, 60, 60, 60, 60, 60].map((min) => min * 60_000);
 export const SCHOOL_MAIL_POLL_MS = 30_000;
 export const TEAMS_CHANNEL_POLL_MS = 60_000;
 export const SEEN_PATH = "/tmp/yanylevin-calendar-on-demand-seen.json";
@@ -79,6 +84,9 @@ const slots = new Map();
 /** @type {object[]} */
 const queue = [];
 let running = false;
+/** Jobs waiting out a usage limit. In memory only, so a restart drops them.
+ * @type {Set<ReturnType<typeof setTimeout>>} */
+const limitTimers = new Set();
 /** @type {Map<string, Set<string>>} */
 const memorySeen = new Map();
 /** @type {Set<string>} */
@@ -107,6 +115,8 @@ export function resetCalendarOnDemandForTests() {
     if (slot.timer) clearTimeout(slot.timer);
   }
   slots.clear();
+  for (const timer of limitTimers) clearTimeout(timer);
+  limitTimers.clear();
   queue.length = 0;
   running = false;
   memorySeen.clear();
@@ -559,6 +569,8 @@ export function pacificWeekdayLines(now = new Date(), days = 21) {
  *   deletedTodos?: string,
  *   skillText?: string,
  *   calendarOnly?: boolean,
+ *   now?: Date,
+ *   delayed?: boolean,
  * }} pack
  */
 export function buildOnDemandPrompt(pack) {
@@ -649,6 +661,11 @@ export function buildOnDemandPrompt(pack) {
       );
     }
   }
+  if (pack.delayed === true) {
+    parts.push(
+      `A usage limit held this run back. The time now is ${new Date().toISOString()}. The weekday list starts on the day the message arrived. Read today, tonight, and tomorrow from when the message was sent. If a later message in the thread changed or settled it, the later one wins. If it is already on the calendar or the todo list, stop.`
+    );
+  }
   parts.push(
     "Weekdays in America/Los_Angeles, today first:",
     pacificWeekdayLines(pack.now instanceof Date ? pack.now : new Date()),
@@ -706,6 +723,8 @@ async function defaultRunJob(job, deps) {
     handleNames: context.handleNames,
     skillText,
     calendarOnly: job.calendarOnly === true,
+    now: job.arrivedAt,
+    delayed: job.limitTries > 0,
   });
   console.log(`[calendar-on-demand] run ${job.key} messages=${job.messages.length}`);
   return run({
@@ -713,6 +732,10 @@ async function defaultRunJob(job, deps) {
     prompt,
     model: modelSelection(CALENDAR_ON_DEMAND_MODEL_SPEC),
     cwd: ROOT,
+    // The wait for a limit is in retryOrDrop. It reads the calendar and the
+    // thread again, and other messages do not queue behind it.
+    strictModel: true,
+    laterDelaysMs: [],
   });
 }
 
@@ -811,6 +834,37 @@ async function prefetchContext(job, deps) {
   return { thread, events, tombstones, todos, deletedTodos, projects, handleNames };
 }
 
+/**
+ * The row is already marked seen, so nothing polls it again. A run that hit a
+ * usage limit goes back on the queue later. Any other failure is dropped, and
+ * the log says so.
+ * @param {object} job
+ * @param {{ result?: any, capacityFailed?: boolean }|undefined} outcome
+ */
+function retryOrDrop(job, outcome) {
+  const result = outcome?.result;
+  if (String(result?.status || "").toLowerCase() !== "error") return;
+  const reason = String(result.error || result.t3Status || "error").slice(0, 200);
+  const tries = job.limitTries || 0;
+  const waits = job.deps?.limitRetryMs || LIMIT_RETRY_MS;
+  if (outcome.capacityFailed && tries < waits.length) {
+    const waitMs = waits[tries];
+    console.warn(
+      `[calendar-on-demand] ${job.key} hit a limit (${reason}); retry ${tries + 1}/${waits.length} in ${Math.round(waitMs / 60_000)} min`
+    );
+    const timer = setTimeout(() => {
+      limitTimers.delete(timer);
+      queue.push({ ...job, limitTries: tries + 1 });
+      void pump();
+    }, waitMs);
+    timer.unref?.();
+    limitTimers.add(timer);
+    return;
+  }
+  const ids = job.messages.map((item) => rowKey(job.source, item.message)).join(", ");
+  console.error(`[calendar-on-demand] dropped ${job.key} ${ids}: ${reason}`);
+}
+
 async function pump() {
   if (running) return;
   running = true;
@@ -819,7 +873,7 @@ async function pump() {
       const job = queue.shift();
       const run = job.run || defaultRunJob;
       try {
-        await run(job, job.deps || {});
+        retryOrDrop(job, await run(job, job.deps || {}));
       } catch (err) {
         console.error(
           "[calendar-on-demand] run",
@@ -836,7 +890,7 @@ async function pump() {
 
 /**
  * @param {{ source: string, message: object }} item
- * @param {{ debounceMs?: number, runJob?: Function, prefetch?: Function, now?: () => Date, skillText?: string, prompt?: Function }} [deps]
+ * @param {{ debounceMs?: number, limitRetryMs?: number[], runJob?: Function, prefetch?: Function, now?: () => Date, skillText?: string, prompt?: Function }} [deps]
  */
 export function enqueueCalendarThread(item, deps = {}) {
   const key = threadKey(item.source, item.message);
@@ -858,6 +912,7 @@ export function enqueueCalendarThread(item, deps = {}) {
       source: item.source,
       messages,
       calendarOnly: messages.length > 0 && messages.every((row) => row.calendarOnly === true),
+      arrivedAt: new Date(),
       run: slot.run,
       deps: snapshotDeps,
     });

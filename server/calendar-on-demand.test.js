@@ -4,6 +4,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classifyMailRow } from "./apple-mail-file.js";
+import { promptWithAuthRetry } from "./cursor-sdk-auth.js";
+import { createMemoryT3Client, setT3ClientForTests } from "./t3-runtime.js";
 import {
   buildOnDemandPrompt,
   pacificWeekdayLines,
@@ -23,6 +25,7 @@ import {
   CALENDAR_ON_DEMAND_MODEL_SPEC,
   CALENDAR_SIGNAL_QUESTION,
   CALENDAR_SIGNAL_THRESHOLD,
+  LIMIT_RETRY_MS,
 } from "./calendar-on-demand.js";
 
 function wait(ms) {
@@ -229,6 +232,90 @@ describe("calendar on-demand queue", () => {
       resetCalendarOnDemandForTests();
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+/** The rows T3 gives for a run that hit the limit. Its wait only says "failed". */
+const LIMIT_ROWS = [
+  { itemId: "u", type: "user_message", status: "completed", text: "prompt" },
+  { itemId: "w", type: "command_execution", status: "completed", title: "Workspace ready", text: "$ Preparing workspace" },
+  { itemId: "n", type: "system_notice", status: "completed", text: "Claude usage limit reached. This turn is paused until the 5-hour limit resets in 1h 9m." },
+  { itemId: "a", type: "assistant_message", status: "completed", text: "You've hit your 5-hour limit · resets 1:40am (America/Los_Angeles)" },
+  { itemId: "e", type: "error", status: "failed", title: "Usage limit reached", text: "Claude API rate limit reached. Try again later." },
+];
+const CLOSED_ROWS = [
+  { itemId: "e", type: "error", status: "failed", title: "Provider error", text: "The provider event stream closed unexpectedly." },
+];
+
+describe("a run that fails", () => {
+  /**
+   * The real job on a fake T3. Nothing reaches a model, the calendar, or a todo.
+   * @param {object[][]} failures the rows of each failed launch. Later launches finish.
+   * @param {number[]} limitRetryMs
+   */
+  async function runOne(failures, limitRetryMs) {
+    resetCalendarOnDemandForTests();
+    const before = process.env.AGENT_RUNTIME;
+    process.env.AGENT_RUNTIME = "t3";
+    const fake = createMemoryT3Client({ cwd: "/tmp" });
+    const call = fake.call.bind(fake);
+    /** @type {string[]} */
+    const prompts = [];
+    let prefetches = 0;
+    fake.call = async (name, args) => {
+      const out = await call(name, args);
+      if (name === "t3_thread_launch") {
+        const items = failures[prompts.length];
+        prompts.push(String(args.message));
+        if (items) Object.assign(fake.threads.get(out.threadId), { status: "failed", result: "", items });
+      }
+      return out;
+    };
+    setT3ClientForTests(fake);
+    try {
+      enqueueCalendarThread(
+        { source: "imessage", message: { chatId: "c1", text: "dinner Friday at 7", guid: "G1" } },
+        {
+          debounceMs: 1,
+          limitRetryMs,
+          skillText: "",
+          prefetch: async () => {
+            prefetches += 1;
+            return { thread: [], events: [], tombstones: [], todos: [], projects: [] };
+          },
+          prompt: (opts) => promptWithAuthRetry({ ...opts, cwd: "/tmp", delaysMs: [0], usage: false }),
+        }
+      );
+      await wait(400);
+      return { prompts, prefetches };
+    } finally {
+      resetCalendarOnDemandForTests();
+      setT3ClientForTests(null);
+      if (before === undefined) delete process.env.AGENT_RUNTIME;
+      else process.env.AGENT_RUNTIME = before;
+    }
+  }
+
+  it("tries a usage limit again later, with the calendar read again", async () => {
+    const { prompts, prefetches } = await runOne([LIMIT_ROWS, LIMIT_ROWS], [10, 10, 10]);
+    assert.equal(prompts.length, 3);
+    assert.equal(prefetches, 3);
+    assert.doesNotMatch(prompts[0], /usage limit held this run back/);
+    assert.match(prompts[1], /usage limit held this run back/);
+  });
+
+  it("stops after the last wait", async () => {
+    const { prompts } = await runOne([LIMIT_ROWS, LIMIT_ROWS, LIMIT_ROWS, LIMIT_ROWS], [10, 10]);
+    assert.equal(prompts.length, 3);
+  });
+
+  it("does not wait on a failure that is not a limit", async () => {
+    const { prompts } = await runOne([CLOSED_ROWS], [10, 10]);
+    assert.equal(prompts.length, 1);
+  });
+
+  it("waits longer than the plan's 5-hour window", () => {
+    assert.ok(LIMIT_RETRY_MS.reduce((a, b) => a + b, 0) > 5 * 3600_000);
   });
 });
 
