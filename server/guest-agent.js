@@ -148,7 +148,7 @@ export function hourlyLimitForSlug(slug, personKey = "", command = "agent") {
 
 /**
  * True when this caller uses a daily bag for @agent+.
- * Bottom band only. Top is unlimited. Middle is hourly.
+ * General population only. Everyone with another cap is unlimited or hourly.
  * @param {string} [slug]
  * @param {string} [personKey]
  */
@@ -622,6 +622,8 @@ export function parseLimitState(raw) {
         ),
         plusDayKey: String(rec.plusDayKey || ""),
         plusDayCount: Math.max(0, Number(rec.plusDayCount) || 0),
+        bangHourKey: String(rec.bangHourKey || ""),
+        bangHourCount: Math.max(0, Number(rec.bangHourCount) || 0),
         bangDayKey: String(rec.bangDayKey || ""),
         bangDayCount: Math.max(0, Number(rec.bangDayCount) || 0),
         dollarDayKey: String(rec.dollarDayKey || ""),
@@ -692,7 +694,7 @@ export function withLimitState(path, job) {
 }
 
 /**
- * One @agent! against the Pacific day on this platform.
+ * One @agent! against the Pacific hour or day on this platform.
  * Limit 0 never starts. Unlimited does not write a counter.
  * @param {{ platform?: string, personKey: string, slug?: string, now?: Date, statePath?: string }} opts
  */
@@ -720,6 +722,7 @@ const COUNTERS = {
   hourly: {
     agent: ["hourKey", "hourCount"],
     "agent+": ["plusHourKey", "plusHourCount"],
+    "agent!": ["bangHourKey", "bangHourCount"],
   },
   daily: {
     "agent+": ["plusDayKey", "plusDayCount"],
@@ -790,6 +793,8 @@ function emptyPlatformRow() {
     plusHourCount: 0,
     plusDayKey: "",
     plusDayCount: 0,
+    bangHourKey: "",
+    bangHourCount: 0,
     bangDayKey: "",
     bangDayCount: 0,
     dollarDayKey: "",
@@ -923,6 +928,10 @@ async function takeLimitSlot(opts) {
     row.agentgHourKey = hour;
     row.agentgHourCount = 0;
   }
+  if (row.bangHourKey !== hour) {
+    row.bangHourKey = hour;
+    row.bangHourCount = 0;
+  }
   if (row.plusDayKey !== day) {
     row.plusDayKey = day;
     row.plusDayCount = 0;
@@ -941,7 +950,12 @@ async function takeLimitSlot(opts) {
   }
 
   if (limit.kind === "hourly") {
-    const count = countPlus ? row.plusHourCount : row.hourCount;
+    const bang = command === "agent!";
+    const count = countPlus
+      ? row.plusHourCount
+      : bang
+        ? row.bangHourCount
+        : row.hourCount;
     if (count >= limit.n) {
       bag[personKey] = row;
       await saveLimitState(state, path);
@@ -956,6 +970,8 @@ async function takeLimitSlot(opts) {
     if (countPlus) {
       row.plusHourCount += 1;
       row.agentgHourCount = row.plusHourCount;
+    } else if (bang) {
+      row.bangHourCount += 1;
     } else {
       row.hourCount += 1;
     }
@@ -966,7 +982,7 @@ async function takeLimitSlot(opts) {
       overHourly: false,
       overDaily: false,
       useGrok: countPlus,
-      hourCount: countPlus ? row.plusHourCount : row.hourCount,
+      hourCount: count + 1,
       agentgCount: countPlus ? row.plusHourCount : undefined,
     };
   }
