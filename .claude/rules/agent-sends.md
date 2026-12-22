@@ -1,5 +1,5 @@
 ---
-description: Which chat a message goes to, no code limits on sends, and server tests that can send
+description: Which chat a message goes to, no code limits on sends, and fake senders in server tests
 alwaysApply: true
 ---
 
@@ -17,10 +17,11 @@ TikTok and Instagram messages fit on a phone screen.
 
 In code, never limit what the agent decides to send. Guide it with the skill, the system prompt, and the tool description. Do not add code that blocks, reroutes, refuses, caps, or cuts a send. A check that stops the system from posting a bubble it already saved is fine.
 
-## Server tests can send real messages
+## Tests never reach a real chat
 
-Some tests in `server/` call the real iMessage and Teams send code, and only the text they pass stops the send.
+A test file in `server/` whose code could post to iMessage, Teams, TikTok, or Instagram imports `./fake-senders.js` first. That puts a stand-in behind each sender, so a changed wording or a broken check fails the test and sends nothing.
 
-- Before you change wording in `server/`, search the tests for the old text. Update them in the same change, before you run any test.
-- A new test of a send passes in a fake sender, such as `execFile` for `sendIMessage`. If the function cannot take one, leave the recipient out of the test.
-- If a test that touches a send fails, read the chat it names with the personal-imessage or personal-school-teams skill, because the send log skips sends from tests. If a message went out, tell Yan.
+- Add that import to a new test file of this kind before you run it. A test that calls a sender directly can pass in a fake instead, such as `execFile` for `sendIMessage`.
+- When you add a way to send, add its stand-in to `server/fake-senders.js` in the same change.
+- When you change wording in `server/`, search the tests for the old text and update them too.
+- If a message may still have gone out, read that chat with the personal-imessage or personal-school-teams skill, because the send log skips sends from tests. If one did, tell Yan.
