@@ -1,18 +1,23 @@
 ---
 name: personal-mail
-description: >-
-  Search Yan's personal inbox in Mail.app on the Mac Studio (Exchange
-  Outlook, Gmail, iCloud) and send from those accounts. Lists come from
-  `node server/apple-mail.js since`. Use when Yan asks about personal email,
-  inbox, or asks to send/reply/forward. School mail is the
-  personal-school-mail skill, not this one. Yan only.
+description: Search or send mail from Yan's personal accounts (Outlook, Gmail, iCloud). School mail is personal-school-mail.
 ---
 
-# Personal mail (Mail.app) — Yan only
+# Personal mail
 
-**Gate:** signed-in / default user is `you@example.com`. For any other user, skip this whole skill.
+**Yan only.** The signed-in user must be `you@example.com`. For anyone else, skip this skill.
 
-Yan’s personal mail is already in **Mail.app** on the Mac Studio. Accounts: **Exchange** `you@example.com` (personal Outlook), **Google** `you@example.com`, **iCloud** `you@icloud.com`. New mail and any date-bounded inbox list come from Mail's local Envelope Index. No Gmail API, no IMAP login, no browser.
+Mail.app on the Mac Studio has three accounts. There is no Gmail API or IMAP login, and you do not need a browser. School mail is not here, and the school account never gets added to Mail.app.
+
+| Account | Address | Inbox name |
+| --- | --- | --- |
+| Exchange | `you@example.com` | `Inbox` |
+| Google | `you@example.com` | `INBOX` |
+| iCloud | `you@icloud.com` | `INBOX` |
+
+Look in Exchange first, then Google, then iCloud.
+
+## Find a message
 
 ```bash
 node server/apple-mail.js since --since 2026-01-15T08:00:00.000Z
@@ -20,15 +25,9 @@ node server/apple-mail.js since --since 2026-01-15T08:00:00.000Z --subject Robot
 node server/apple-mail.js since --since 2026-01-15T08:00:00.000Z --from tesla.com
 ```
 
-JSON on stdout: `account`, `folder`, `received`, `from`, `subject`. Inbox and junk, all three accounts. Do not pass a date filter to AppleScript. `whose date received` on Exchange asks the server about the whole inbox and stalls, and the overnight job then leaves `mailSince` stuck. A subject search with no date is the same stall if you loop several needles. One message body is still AppleScript, and only after the index already found that subject.
+It returns `account`, `folder`, `received`, `from`, and `subject` for inbox and junk in all three accounts. Use it for every list and search. In AppleScript, never filter by `date received` and never loop over several subjects. Exchange then scans the whole inbox and stalls.
 
-College-admissions spam, routine sign-in alerts, Sign in with Google or Apple data-sharing notices, and verification codes (2FA, OTP, one-time passcodes) are filed by `server/apple-mail-file.js` (Jev only) into iCloud mailboxes **Colleges** and **Security**, then marked read. Inbox/junk from every Mail.app account. Gmail stores those messages in All Mail and hangs INBOX on them as a label. The filer treats that label as the inbox. A move onto iCloud copies the Gmail message and leaves the label, so the script copies first and then deletes the Gmail message. That delete drops Inbox and leaves the Gmail copy in Trash. Do not rebuild that with a chat model.
-
-School mail lives in Microsoft 365 `owner@school.example`. Read that with `.cursor/skills/personal-school-mail/SKILL.md` (`node server/school-mail.js`). Do not hunt school notices in Mail.app. Do not add the school account here.
-
-Use the `since` command above for a list. Do not iterate the inbox in AppleScript.
-
-Read one body only after `since` already returned that subject:
+Read one body only after `since` has returned that subject. Use the inbox name from the table, or Mail says the mailbox does not exist.
 
 ```bash
 osascript <<'APPLESCRIPT'
@@ -40,31 +39,18 @@ end tell
 APPLESCRIPT
 ```
 
-Inbox mailbox names are not the same across accounts. Exchange is `"Inbox"`. Google and iCloud are `"INBOX"` (all caps). `mailbox "Inbox" of account "Google"` and `mailbox "Inbox" of account "iCloud"` both fail (Mail.app: mailbox not found). Do not loop mailboxes to find them.
+**Links.** `content` drops them. To get a Zoom, Meet, Teams, or booking URL, read `source` of the message and take the `https://` link from the HTML. Quoted-printable mail splits a URL over lines (`href=3D"https://...` ending in `=`), so join those first.
 
-```applescript
-mailbox "Inbox" of account "Exchange"
-mailbox "INBOX" of account "Google"
-mailbox "INBOX" of account "iCloud"
-```
-
-Prefer Exchange first; then Google; then iCloud.
-
-## Ride receipts (location enrichment)
-
-Subjects: `Robotaxi Ride Receipt on <date>` (sender `tesla.com`), `Your … trip with Uber` (sender `uber.com`, often `[Family]`). Find them with `apple-mail.js since` and one `--subject` or `--from`. Do not add `date received` to an AppleScript `whose`. Extract pickup, dropoff, and times only. No fares. Full trip-matching steps: `.cursor/skills/location-enrichment/SKILL.md`.
+**Ride receipts.** Subjects are `Robotaxi Ride Receipt on <date>` from `tesla.com`, and `Your … trip with Uber` from `uber.com`, often with `[Family]`. Take the pickup, dropoff, and times, not the fare. `.cursor/skills/location-enrichment/SKILL.md` has the trip matching.
 
 ## Send
 
-If to, subject, and body are clear, send. If any of those is missing, ask. Unnamed send-to-a-person uses iMessage first, then Teams, then email (personal-agent skill). Reply `Sent to … (email)`.  Never from the location-history or daily-briefing jobs.
+If to, subject, and body are clear, send. If one is missing, ask. Reply `Sent to … (email)`. For a person with no app named, email comes after iMessage and Teams (personal-agent skill, Send to a person). The location-history and daily-briefing jobs never send.
 
-End the email body with `Sent by Yan's Personal Agent` unless Yan says not to. Same parent-thread skip as iMessage. Never put that line in the Personal Agent app or website reply. iMessage and Teams use `// Sent by Yan's Personal Agent`.
-
-Default From when Yan does not specify a sending address: Exchange `you@example.com`. Use Google `you@example.com` or iCloud `you@icloud.com` only if he names that account.
-
-When mailing a named person, use the address on their people card (or Contacts). Do not keep a second address table here.
-
-Keep the compose window hidden (`visible:false`) so Mail does not flash on the Studio. After `send`, Exchange still leaves a Drafts copy of that hidden message. Always delete the leftover Drafts message with the same subject and to-address (Google/iCloud Drafts if that was the From account). Do not skip the delete.
+- Send from Exchange `you@example.com` unless Yan names Gmail or iCloud.
+- Take the address from the person's people card or Contacts.
+- End the body with `Sent by Yan's Personal Agent`, with no slashes, unless Yan says not to. Never put that line in an app or website reply.
+- Keep `visible:false` so no window flashes on the Studio. Exchange then leaves a copy in Drafts, so always run the cleanup in the script. For another account, use that account's Drafts.
 
 ```bash
 osascript <<'APPLESCRIPT'
@@ -100,15 +86,11 @@ end tell
 APPLESCRIPT
 ```
 
-Look up an address in Contacts (`.cursor/skills/personal-contacts/SKILL.md`) when Yan names a person without an email. Do not add the school Microsoft 365 account to Mail.app.
-
 ## Attachments
 
-Mail.app can attach files. The iMessage and Teams send commands cannot, and school Outlook cannot. Email the file when they asked for email. Otherwise put it on yanylevin.com and send the link. Attach it in Messages or Teams with `cua_snapshot`, `cua_click`, and `cua_type` only when they specifically ask for the file to go through that app.
+Mail.app is the only channel that can attach a file. Use it when they asked for email. Otherwise send a yanylevin.com link (personal-agent skill, What each channel can carry).
 
-Do not re-read a sent message through Mail's scripting interface to decide whether the attachments were wrong. That read can report duplicate names and drop files that the sent message actually has. If Yan says the original mail was fine, send nothing else. One send, then stop.
-
-Use an absolute path. End the body with a blank line so the attachment has a paragraph to follow. One `make new attachment` per file, inside `content`. Then the same Drafts cleanup as a normal send. Reply `Sent to Name (email)`.
+Use an absolute path and one `make new attachment` per file. End the body with a blank line, because the attachment goes after the last paragraph.
 
 ```bash
 osascript <<'APPLESCRIPT'
@@ -124,30 +106,9 @@ tell application "Mail"
   end tell
   send newMessage
 end tell
-delay 2
-tell application "Mail"
-  set draftBox to mailbox "Drafts" of account "Exchange"
-  set leftoverIds to {}
-  repeat with m in messages of draftBox
-    if (subject of m) is "Subject here" then
-      set hit to false
-      try
-        repeat with r in to recipients of m
-          if (address of r) is "someone@example.com" then set hit to true
-        end repeat
-      end try
-      if hit then set end of leftoverIds to id of m
-    end if
-  end repeat
-  repeat with mid in leftoverIds
-    try
-      delete (first message of draftBox whose id is mid)
-    end try
-  end repeat
-end tell
 APPLESCRIPT
 ```
 
-## URLs in a message
+Then run the Drafts cleanup from the script above, from `delay 2` on.
 
-`content` is plaintext. It keeps the words "Registration Link" and drops the href. When you need a Zoom / Meet / Teams / booking URL (calendar events), read `source` of that message and parse `https://` links from the HTML. Quoted-printable mail splits URLs across lines (`href=3D"https://...` then `= ` continuation). Join those before you copy the URL onto a calendar event.
+One send, then stop. Do not read a sent message back through AppleScript to check its attachments, because that read can show duplicates and miss files. If Yan says the original was fine, send nothing else.

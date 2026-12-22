@@ -1,50 +1,32 @@
 ---
 name: class-schedule
-description: >-
-  Weekly class schedule PDF and per-user schedule.json (bells, weekday
-  periods, closed dates, day overrides). Use when asking what class is now,
-  bells, A-H days, free periods, or when editing the school schedule.
+description: School bells, class periods, free periods, and days off. Use when asked what class is when, or to edit a school schedule.
 ---
 
 # Class schedule
 
-Canonical weekly PDF (shared):
+- The weekly PDF, shared: `home/2026-27 Weekly Class Schedule.pdf`
+- Each person's bells: `home/<email>/schedule.json`. Keep it in line with the PDF.
 
-```
-home/2026-27 Weekly Class Schedule.pdf
-```
-
-Per-user JSON (keep aligned with that PDF):
-
-```
-home/<email>/schedule.json
-```
-
-Example: `home/you@example.com/schedule.json`
-
-That JSON is Yan's live bell schedule.
-
-Express injects a Live context clock plus the current class (in class, heading there, or a free period), and next or previous when you are between classes. Trust that for what class is now. Do not guess from the clock alone. Classes are in person: say "in a class", never "class meeting". The rest of the day and the week are not in the prompt. Open this skill, the PDF, or `schedule.json` when you need another period, or when editing the schedule.
+Live context already has the clock and the current class, heading there, or free period. Trust it for what class is now. Open the JSON or the PDF for any other period or day. Classes are in person: say "in a class", never "class meeting".
 
 ## `schedule.json`
 
-- `schoolStart` / `schoolEnd` gate the year
-- `trimesters.{fall,winter,spring}.{start,end}` gate class visibility on the server
-- `weekdayPeriods` map weekday `1`–`5` → period letters
-- `bells` hold default start/end
-- `closedDates` skip holidays/PDDs/US reading days
-- `dayOverrides` override a date’s class periods via `slots` (A–H special days **and** final-exam days with only 2–3 periods)
+- `schoolStart`, `schoolEnd`: the school year
+- `trimesters.{fall,winter,spring}.{start,end}`: which classes are visible
+- `weekdayPeriods`: weekday `1` to `5` to period letters
+- `bells`: default start and end
+- `closedDates`: holidays, PDDs, and reading days
+- `dayOverrides`: a date's own periods in `slots`, for A–H days and for final-exam days with only 2 or 3 periods
 
-## Classes UI (home panels)
+## Home panels
 
-Home **Classes** is two day panels, each sorted by **clock start time** (never period letter):
+Home **Classes** shows two day panels, each sorted by start time, never by period letter.
 
-- School day before last bell + 15 min (3:00 + buffer = 3:15 on a normal day): today + following school day
-- After that, or weekend / closed day: next school day + the one after
-- **A–H days** (`dayOverrides.*.allPeriods`): only the first panel — all eight periods in time order; no second day box
-- Current class highlighted in place (no pin-to-top)
-- Empty A–H slots (no real class that day) show the matching free-period shell when one exists
-- Final-exam days (no `allPeriods`): labels `ABC` / `DEF` / `GH` with exam bells. Only enrolled periods appear in the UI.
-- Day panels match classes by period using server-provided `activeClassIdsByDate` (so Fall G vs Winter G never collide). The UI does not show or mention trimester type.
+- Until 15 min after the last bell: today and the next school day. After that, and on a weekend or closed day: the next two school days.
+- An A–H day (`dayOverrides.*.allPeriods`) shows only that day, with all eight periods. An empty slot shows the matching free-period shell if there is one.
+- Final-exam days have no `allPeriods`. Labels are `ABC`, `DEF`, and `GH`, with exam bells and only the periods they take.
+- The current class is highlighted in place.
+- Classes match periods through `activeClassIdsByDate` from the server, so Fall G and Winter G never mix. The page does not mention trimesters.
 
-When creating or editing class folders / free-period shells, also Read `.cursor/skills/personal-agent/home-dashboard.md`.
+Before you create or edit class folders or free-period shells, read `.cursor/skills/personal-agent/home-dashboard.md`.

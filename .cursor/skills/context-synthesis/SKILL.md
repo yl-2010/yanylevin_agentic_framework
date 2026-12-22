@@ -1,10 +1,6 @@
 ---
 name: context-synthesis
-description: >-
-  Phase 3 of Yan's nightly pipeline (02:30): the thinking pass. Synthesize
-  the day into identity.md and its siblings, patterns.md, threads/, and
-  journal/, and correct location history. Opus 5.6 high. Yan only. The
-  server runs it. In a chat, use it only when Yan asks for a manual run.
+description: Server job that updates Yan's brain from the day. In a chat, only when Yan asks to run it.
 ---
 
 # Context synthesis — phase 3 of 5

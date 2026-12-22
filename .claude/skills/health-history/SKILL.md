@@ -1,9 +1,6 @@
 ---
 name: health-history
-description: >-
-  How the 01:00 health takeaways job updates standing Apple Health files,
-  especially history-patterns.md. Yan only. Not its own agent. A health
-  question in a chat is personal-health.
+description: How the health-takeaways job updates Yan's long-term health patterns. A health question is personal-health.
 ---
 
 # Health history patterns

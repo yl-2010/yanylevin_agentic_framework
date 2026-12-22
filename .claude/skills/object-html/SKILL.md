@@ -1,63 +1,35 @@
 ---
 name: object-html
-description: >-
-  Create a self-contained static HTML file for an home object
-  (todo, date, project, class, or user-level folder). Quotes.html lake/teal
-  theme with light and dark palettes; desktop follows sunrise/sunset, phone
-  follows the device. Class HTML is stored in that class's OneDrive folder.
-  Todo / date / project HTML still sits next to todo.json / date.json /
-  project.json. Not a public yanylevin.com page. Serious public pages
-  are yanylevin-webpage-create. A joke or for-fun public page is create-fun-site.
+description: Make an HTML file that lives on a dashboard todo, date, project, or class. A public page is yanylevin-webpage-create or create-fun-site.
 ---
 
-# Static HTML in an object
+# HTML in a dashboard object
 
-**One `.html` file. That is the whole page.** Inline `<style>` and `<script>`. No `styles.css`, no `theme.js`, no `sun-theme.js` sitting next to it, no `<link>` / `<script src>`. The dashboard opens a blob of that single file (web) or Quick Look (iOS). Sibling assets do not load.
+**One `.html` file is the whole page.** Put the CSS and JS inside it. The dashboard opens that single file as a blob, and iOS opens it in Quick Look, so nothing beside it loads: no `<link>`, no `<script src>`, no Google Fonts. Images are data URIs.
 
-Dropped next to `todo.json` / `date.json` / `project.json`, or in the class OneDrive folder only when the page is class-level (not a todo). No `/home/styles.css`, no liquid glass, no Karla, no YL orbs.
+- A public page is another skill: yanylevin-webpage-create for a serious one, create-fun-site for a joke. HTML in a chat reply is chat-widgets.
+- This look has no `/home/styles.css`, liquid glass, Karla, or YL orbs. Copy it from the two files below. No Inter, no purple, no new display font.
+  - Layout and light colors: `$HOME/Documents/<class>/<todo>/quotes.html`
+  - Dark colors and good/bad marks: `$HOME/Documents/<class>/<todo>/errores.html`
+- A copy of a live liquid-glass page stays a copy of that page.
 
-A serious public page is `.claude/skills/yanylevin-webpage-create/SKILL.md`. A joke or for-fun public page is `.claude/skills/create-fun-site/SKILL.md`. Chat HTML fences are `.claude/skills/chat-widgets/SKILL.md`. Copies of a live liquid-glass page into a project stay copies of that page.
-
-**Canonical clone.** Copy chrome from these, do not invent a new look:
-
-- Layout + light tokens: `$HOME/Documents/<class>/<todo>/quotes.html`
-- Dark tokens + optional good/bad marks: `$HOME/Documents/<class>/<todo>/errores.html`
-
-Do not run the frontend-design unique-aesthetic playbook. No Inter, no purple, no new display font.
-
-Apply Unslop to headings and agent-written copy. Quoted source text can keep the book's punctuation.
-
-## 1. Where it lives
+## Where it goes
 
 | Ask | File |
 |---|---|
-| Quotes on a class todo | that class’s OneDrive Finder folder `/quotes.html` (`HW Sep 15 Title/quotes.html`) |
-| Errors on a class todo | `…/<Finder name>/errores.html` (or `errors.html`) |
-| Notes on a project | `home/<email>/projects/<id>/notes.html` |
-| Anything on a **class** page | the visible class OneDrive folder (e.g. `…/<grade folder>/<class>/quotes.html`). Not `.education/`, not `home/<email>/classes/`. |
+| On a class todo | that todo's OneDrive folder: `HW Sep 15 Title/quotes.html` |
+| On a class page | the visible class folder in OneDrive: `…/<grade folder>/<class>/quotes.html`. Not `.education/`, and not `home/<email>/classes/` |
+| On a project, date, or home todo | next to its JSON: `home/<email>/projects/<id>/notes.html` |
 
-Todo / date / project HTML still sits beside the properties JSON. Class HTML shows in the class file tiles from OneDrive (live). Basename the user would tap. Show in the file tiles unless they asked to hide (`hiddenFiles`).
+Give it a name the user would tap. It shows in the file tiles unless they ask to hide it (`hiddenFiles`). Class files in OneDrive are not git data and refresh by themselves, so do not run `npm run deploy:web` or restart Express.
 
-Images that must work in a blob are data URIs. No Google Fonts.
+## Colors
 
-Class OneDrive writes are not git home data. Do not `npm run deploy:web`. Do not restart the Express API. The SSE watcher on the grade folder refreshes the class page.
+Put both palettes in the one `<style>` block. A phone, Quick Look, or a page with no JS follows the device. A desktop browser is light from sunrise to sunset, like `/home`, through the script in the skeleton. Never fix one theme when you write the file.
 
-## 2. Theme
+Dark changes colors only. It never changes a font, size, weight, spacing, radius, padding, or width.
 
-Both palettes live in the same `<style>` block. Solar math lives in the same file's `<script>`. Duplicate that script into every page. Do **not** bake a single theme from the clock at generation time.
-
-| Surface | How it picks light vs dark |
-|---|---|
-| Phone, iOS Quick Look, no JS | `@media (prefers-color-scheme: dark)` |
-| Desktop browser (hover + fine pointer) | Sunrise → sunset light, else dark. Same lat/lng and solar math as `yan-sun-theme.js` |
-
-That matches `/home`: desktop follows the sun, phone stays on the device.
-
-**Light vs dark may change colors only.** The dark block retints the custom properties below. It must not change `font-family`, font size, weight, line-height, letter-spacing, `border-radius`, padding, margin, max-width, or `text-transform`.
-
-### Tokens
-
-Light (`:root`) from quotes.html. Dark from errores.html. The `--accent` and `--ok` values come from `brand/palette.mjs` (personal) through `npm run brand`. Copy whatever this block says today. Files you already wrote keep their colors.
+`npm run brand` writes these blocks from `brand/palette.mjs`. Copy what they say today. Files you already wrote keep their colors.
 
 <!-- brand:object-html-personal -->
 ```css
@@ -107,11 +79,9 @@ html[data-resolved-theme="dark"] {
 ```
 <!-- brand:end -->
 
-`--bad` / `--good` / `--ok` are for marked-up corrections. A quotes page can omit using them. Do not invent a second teal.
+Keep both the media query and the `html[data-resolved-theme="dark"]` block. Desktop at night with the OS set to light only matches the attribute. `--bad`, `--good`, and `--ok` are for marked-up corrections. Do not invent a second accent.
 
-Need both the media query **and** `html[data-resolved-theme="dark"]`. Desktop night with OS set to light only hits the attribute. Desktop day with OS set to dark is why the media query is `:not([data-resolved-theme="light"])`.
-
-**JYPE objects** (`home/projects/jype/…`) use the same layout with the red wash from `/jype/styles.css`, not lake/teal. Accent values come from `brand/palette.mjs` (jype):
+**JYPE objects** (`home/projects/jype/…`) use the same layout in red. Override these, and keep the other tokens as above. Do not mix the personal accent in.
 
 <!-- brand:object-html-jype -->
 ```css
@@ -137,24 +107,23 @@ html[data-resolved-theme="dark"] {
 ```
 <!-- brand:end -->
 
-`--fg`, `--muted`, `--line`, `--bad`, `--good` stay as above. Do not mix teal onto a JYPE page.
-
-### Layout defaults (quotes.html)
-
-Keep these on every page. Dark mode does not restyle them.
+## Layout
 
 - `body`: `margin: 0; padding: 28px 20px 64px; background: var(--bg); color: var(--fg); font: 17px/1.45 var(--font);`
 - `main`: `max-width: 40rem; margin: 0 auto;`
 - `h1`: `28px`, weight `650`, `letter-spacing: -0.02em`
 - `.sub`: `15px`, `color: var(--muted)`
-- Section `h2`: `13px`, weight `650`, `letter-spacing: 0.06em`, uppercase, `color: var(--accent)`
-- Cards (`blockquote`, `article`, or equivalent): `background: var(--card); border: 1px solid var(--line); border-radius: 12px;`
+- `h2`: `13px`, weight `650`, `letter-spacing: 0.06em`, uppercase, `color: var(--accent)`
+- Cards (`blockquote`, `article`): `background: var(--card); border: 1px solid var(--line); border-radius: 12px;`
+- Corrections may use `del`, `ins`, and `.fix` like errores.html, with the 12px radius.
 
-A corrections page may use `del` / `ins` / `.fix` like errores.html. Radius and type stay as above. errores.html's 14px cards were the old one-off; new files use 12px.
+## Content
 
-## 3. Skeleton
+An `h1` and one `.sub` line, sentence-case headings, and a card for each quote, question, or note. Write like a person and apply unslop. No emoji in headings. Quoted text keeps its own punctuation.
 
-Copy this into the new file, then fill in title and `<main>`. The second `<script>` is the solar math. Leave it intact. Do not move it to another file.
+## Skeleton
+
+Copy this, then fill in the title, the styles, and `<main>`. Leave the second `<script>`, the sun math, as it is.
 
 ```html
 <!DOCTYPE html>
@@ -279,21 +248,3 @@ Copy this into the new file, then fill in title and `<main>`. The second `<scrip
 </body>
 </html>
 ```
-
-If JS never runs, the media query still switches. If the sun script never runs, the boot + media query still follow the device. Hardcoding light or dark at write time is a stuck file. Do not do that.
-
-## 4. Content
-
-1. `h1` + one `.sub` line
-2. Sentence-case headings
-3. Cards for each chunk (quote, question, note)
-4. Write like a person. No "Additionally", no emoji in headings
-
-## Checklist
-
-- [ ] Class pages: one `.html` in the class OneDrive folder. Todo / date / project: one `.html` beside the JSON. No sibling `.css` / `.js`
-- [ ] No `<link rel="stylesheet">`, no `<script src>`
-- [ ] Both palettes; dark block is colors only
-- [ ] Boot script + solar math inlined in `<head>`
-- [ ] System font stack from `--font`, not Karla
-- [ ] No liquid glass / orbs / Vercel deploy

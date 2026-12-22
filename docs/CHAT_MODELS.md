@@ -158,4 +158,4 @@ T3's `t3_thread_configure` accepts any model and setting. A bad one fails later,
 
 ## Trying it next to the live server
 
-Give the test worker its own limits file, along with the ports in `AGENTS.md`: `GUEST_LIMITS_PATH=/tmp/chat-models-limits.json`.
+Give the test worker its own limits file, along with its own ports: `GUEST_LIMITS_PATH=/tmp/chat-models-limits.json`.

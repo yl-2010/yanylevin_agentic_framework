@@ -1,11 +1,6 @@
 ---
 name: agent-recap
-description: >-
-  Build the Agent Recap card for Yan's morning Daily Briefing. Summarize
-  overnight scheduled agents (not the briefing itself): failures, actions
-  taken, and what was learned. Phase 2 of the daily-briefing pipeline. The
-  server runs it. In a chat, use it only when Yan asks for a manual run.
-  Not for recapping a chat.
+description: Server job that writes the Agent Recap card for the Daily Briefing. In a chat, only when Yan asks to run it.
 ---
 
 # Agent recap

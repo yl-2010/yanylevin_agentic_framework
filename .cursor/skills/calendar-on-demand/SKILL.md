@@ -1,11 +1,6 @@
 ---
 name: calendar-on-demand
-description: >-
-  Realtime Apple Calendar and home-todo writer that the server starts. One
-  Sonnet 5.6 medium run when Jev flags a new iMessage, Mail, school Outlook, or
-  Teams message as a calendar event or a specific task the message assigns
-  to Yan. Sonnet 5.6 medium picks one. Not the nightly scan. Not
-  for an event Yan asks for in a chat, which is personal-calendar.
+description: Server job that turns a new message into a calendar event or a todo. Never for a chat request, which is personal-calendar.
 ---
 
 # Realtime calendar and todo

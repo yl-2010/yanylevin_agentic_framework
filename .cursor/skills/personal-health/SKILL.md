@@ -1,39 +1,31 @@
 ---
 name: personal-health
-description: >-
-  Read Yan's Apple Health dump (workouts, sleep, HR, recovery). Use when he
-  asks how he slept, what he trained, resting HR, HRV, steps, or Apple
-  Watch activity. Yan only. Not the gym machine log (fitness-os).
+description: Yan's sleep, workouts, heart rate, steps, and recovery from Apple Health. Gym weights are fitness-os.
 ---
 
-# Apple Health — Yan only
+# Apple Health
 
-**Gate:** signed-in / default user is `you@example.com`. For any other user, skip this whole skill.
+**Yan only.** The signed-in user must be `you@example.com`. For anyone else, skip this skill and do not read `health/`.
 
-An iPhone Shortcut posts a daily dump to the Mac. Sonnet 5.6 medium at 01:00 writes prose takeaways. You read those files. You do not talk to HealthKit or the phone.
-
-Clock times in the markdown are **America/Los_Angeles**.
+An iPhone Shortcut posts a daily dump to this Mac, and a nightly job writes the takeaways. Read those files. You cannot reach HealthKit or the phone.
 
 ## Read
 
-Do not dump the whole tree into every turn. Start here:
+Start with these, and open only what the question needs:
 
-- `home/you@example.com/health/takeaways.md` — nightly prose, newest day on top
-- `home/you@example.com/health/workouts.md` — every Apple Workout session Node has merged
-- `home/you@example.com/health/history-patterns.md` — standing patterns from the full archive, when it exists
-- `/Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.backend/brain/health.md` — standing body facts (sleep band, training era, recovery tells), when it exists
+- `home/you@example.com/health/takeaways.md`: nightly notes, newest day on top
+- `home/you@example.com/health/workouts.md`: every Apple Workout
+- `home/you@example.com/health/history-patterns.md`: long-term patterns
+- `/Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.backend/brain/health.md`: standing facts, such as his sleep band and training era
 
-Open `raw/*.json` only when the markdown is missing a day or the question needs a number that is not in the takeaways (exact HRV, a specific sleep stage). `log-YYYY-MM.jsonl` is an ingest index, not a chart.
+Open `raw/*.json` only for a missing day or an exact number, such as HRV or a sleep stage. `raw/apple-export-YYYY.json` holds a whole year (2022 to 2026) in the same format. Query it with a script and never paste it. `log-YYYY-MM.jsonl` is an ingest index, not data.
 
-`raw/apple-export-YYYY.json` is the compact full Apple Health XML archive (2022–2026). Same schema as a Shortcut dump, one year per file. Do not JSON.parse a whole year into the prompt. For history, start with `workouts.md`. If you need a series (swim yards, workout effort, daylight, physical effort), read that year's file with a script or a tight query, not by pasting it.
+Times are Pacific.
 
 
-Gym stack weights live under `/Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.fitness/you@example.com/` (fitness-os skill). Different log. Use both when he asks about "the gym" in a way that could mean machines or Watch workouts.
+Gym machine weights are a different log (fitness-os skill). Use both when "the gym" could mean either.
 
-## Staleness
+## Answer
 
-Yan runs the Shortcut by hand. Several dumps a day are fine. If `state.json` `lastIngestAt` is more than about 36 hours old, say the dump may be stale and answer from what is on disk anyway.
-
-## Tone
-
-Lifestyle context, not a medical chart. No diagnoses. No advice he did not ask for. Workouts by name and duration. Sleep as hours plus anything that looked off.
+- Yan runs the Shortcut by hand. If `lastIngestAt` in `state.json` is more than about 36 hours old, say the data may be stale and answer anyway.
+- Talk about it as daily life, not a medical chart. No diagnoses, and no advice he did not ask for. Give workouts by name and length, and sleep as hours plus anything that looked off.

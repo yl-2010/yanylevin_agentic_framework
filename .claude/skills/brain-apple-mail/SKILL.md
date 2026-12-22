@@ -1,9 +1,6 @@
 ---
 name: brain-apple-mail
-description: >-
-  One-shot Sonnet 5.6 medium pass: dump Mail.app (Exchange, Google,
-  iCloud) full history to /tmp, fill brain from every month, then delete
-  the dump. Yan only. Do not run unless asked.
+description: One-time import of Yan's Mail.app history into the brain. Only when Yan asks for that import.
 ---
 
 # Apple Mail fill, Yan only

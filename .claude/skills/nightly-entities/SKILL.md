@@ -1,10 +1,6 @@
 ---
 name: nightly-entities
-description: >-
-  Phase 2 of Yan's nightly pipeline: update entity cards (people, groups,
-  orgs, places) for entities that appeared in the triage digest. Yan only.
-  Sonnet 5.6 medium. The server runs it. In a chat, use it only when
-  Yan asks for a manual run.
+description: Server job that updates brain cards from the nightly digest. In a chat, only when Yan asks to run it.
 ---
 
 # Nightly entities — phase 2 of 5

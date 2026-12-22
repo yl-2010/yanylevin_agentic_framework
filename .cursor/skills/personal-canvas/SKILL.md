@@ -1,11 +1,6 @@
 ---
 name: personal-canvas
-description: >-
-  Sync Yan's school Canvas into the home dashboard (assignments, syllabus
-  dates, canvasLink), submit file/text/URL when Yan asks, pull teacher
-  attachments into OneDrive todos. Nightly also dumps comments, pages,
-  modules, and course files for agent context. Teacher comments also show
-  on the todo page. Pages, modules, and course files stay off the UI. Yan only.
+description: Yan's school Canvas. Use to sync assignments, get teacher files and comments, or submit work.
 ---
 
 # Canvas sync — Yan only

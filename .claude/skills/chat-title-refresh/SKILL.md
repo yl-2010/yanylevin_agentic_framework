@@ -1,12 +1,6 @@
 ---
 name: chat-title-refresh
-description: >-
-  Nightly retitle of Personal Agent chats (yanylevin, not JYPE) from the
-  full transcript as a short title-case noun phrase under 40 characters.
-  Never prefix Yan:. Guest @agent threads in this folder keep Name: via
-  the Node wrapper. Also used for a one-shot historical backfill. Not live
-  first-message titles. The server runs it. In a chat, use it only when
-  Yan asks for a manual run.
+description: Server job that retitles Personal Agent chats. In a chat, only when Yan asks to run it.
 ---
 
 # Chat title refresh (Personal Agent)

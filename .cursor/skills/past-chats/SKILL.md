@@ -1,29 +1,33 @@
 ---
 name: past-chats
-description: >-
-  Search this user's past Personal Agent chat transcripts under
-  home/<email>/.chat-history/. Use when earlier threads could matter
-  (callbacks, last time, decisions, unfinished work, preferences).
+description: Search earlier Personal Agent chats, or show or hide one in the chat list. Use when an earlier thread could matter.
 ---
 
 # Past chats
 
-Text transcripts of every web / iOS Personal Agent thread are kept forever under `home/<email>/.chat-history/<sessionId>.md`. The chat UI lists those threads (iOS swipe-in drawer, web shift-click send or the collapsed plus) and can reopen them.
+Every web and iOS Personal Agent thread is saved for good as `home/<email>/.chat-history/<sessionId>.md`. JYPE threads are in `home/projects/jype/.chat-history/`.
 
-Each file header has two list lines. `visibility: showing` or `visibility: hidden` is the Chat tab history. `writeVisibility: showing` or `writeVisibility: hidden` is the Write tab history. Call `set_chat_list` to change one list. Leave the other line alone. Hiding a thread in one list does not hide it in the other.
+## Search
 
-A missing `writeVisibility` line is an old file. Leave that thread listed wherever it is listed today. Do not add the line unless Yan asked to show or hide that thread in one list.
+When earlier chats could matter, Grep and Read this user's folder, plus the JYPE folder on a JYPE turn. Hidden threads count. Do not recap old chats unprompted, and do not mention searching files unless they ask. These files are not dashboard objects.
 
-A new Write chat is hidden from the Chat tab until `set_chat_list` shows it there (`list` main, `visibility` showing). A chat started outside Write is hidden from the Write history until `set_chat_list` shows it there (`list` write, `visibility` showing). That choice sticks.
+## Show or hide a thread
 
-Do **not** delete the file or the messages. Hidden threads stay on disk and in Grep/Read. They are omitted from the list that is hidden.
+Each file header has two list lines, and each is `showing` or `hidden`:
 
-iMessage and Teams `@agent` threads may also have `ephemeral: true`. The server drops those from the UI list 10 minutes after the reply finishes, unless Yan sends in that thread from web or iOS (which clears ephemeral). Do not set or clear `ephemeral` or `ephemeralAt` by hand. Call `hide_chat_soon` to drop a thread 10 minutes after the reply. Immediate hide of the Chat tab is `set_chat_list` with `list` main and `visibility` hidden. Immediate hide of the Write history is `hide_chat`, or `set_chat_list` with `list` write.
+- `visibility` is the Chat tab's list.
+- `writeVisibility` is the Write tab's list. If the line is missing, the file is old. Leave it alone unless Yan asks to change that thread.
 
-Starting a new chat does **not** stop the previous thread. Queued messages on that thread still run one by one in the background, and the finished reply is written into that session's markdown so it shows up when the user reopens it. Unsaved uploads in `.chat-uploads/` still expire with the in-memory session (1 hour idle after the last turn). Transcripts do not.
+Change one with `set_chat_list` (`list` is `main` or `write`), and leave the other as it is. A new Write tab chat starts out hidden from the Chat list, and a chat from anywhere else starts out hidden from the Write list.
 
-JYPE agent threads live in `home/projects/jype/.chat-history/`. Nightly context jobs read those too. They stay in the JYPE history list (no 10-minute hide). Personal `@agent` in a 1:1 with Yan still uses this user’s folder and still hides after 10 minutes.
+- Hide from the Chat list now: `set_chat_list` with `list` main and `visibility` hidden.
+- Hide from the Write list now: `hide_chat`, or `set_chat_list` with `list` write.
+- Hide 10 minutes after this reply: `hide_chat_soon`.
 
-When earlier chats could matter, **Grep and Read** that folder. Only this user’s `.chat-history/`, plus `home/projects/jype/.chat-history/` when the turn is JYPE. Hidden threads count. Do not recap old chats unprompted. Do not treat those files as home dashboard objects (no todos/dates there). Do not tell the user you are searching files unless they ask.
+Never delete the file or its messages.
 
+`ephemeral: true` marks an iMessage or Teams `@agent` thread. The server drops it from the list 10 minutes after the reply, unless Yan writes in it from the web or iOS. Do not set or clear `ephemeral` or `ephemeralAt` by hand. JYPE threads stay in the JYPE list.
 
+## Running threads
+
+Starting a new chat does not stop the old one. Its queued messages still run, and the reply is saved to its file. Unsaved uploads in `.chat-uploads/` expire after an hour idle. Transcripts do not.

@@ -1,10 +1,6 @@
 ---
 name: location-history
-description: >-
-  Scheduled Sonnet 5.6 medium job: turn Yan's GPS JSONL into stays and trips
-  (walk / bike / car / plane / uber / robotaxi). Yan only. Not for live
-  "where am I" chat — that is phone-location. The server runs it. In a
-  chat, use it only when Yan asks for a manual run.
+description: Server job that turns Yan's GPS points into stays and trips. In a chat, only when Yan asks to run it.
 ---
 
 # Location history compose — Yan only

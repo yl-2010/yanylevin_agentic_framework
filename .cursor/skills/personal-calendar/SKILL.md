@@ -1,111 +1,74 @@
 ---
 name: personal-calendar
-description: >-
-  Read and write Yan's Apple Calendar on the Mac Studio via yl-calendar
-  (EventKit). Use for appointments, family events, travel, timed holds.
-  Yan only.
+description: Read or change Yan's Apple Calendar, such as appointments, family events, and travel.
 ---
 
-# Apple Calendar — Yan only
+# Apple Calendar
 
-**Gate:** signed-in / default user is `you@example.com`. For any other user, skip this whole skill.
+**Yan only.** The signed-in user must be `you@example.com`. For anyone else, skip this skill.
 
-Apple Calendar is on the **Mac Studio**, not the phone. Web / iOS / Cursor chat all write through this helper so changes are live.
-
-## Binary
-
-From the repo root:
+These commands change the live calendar on the Mac Studio. Live context already lists today and tomorrow. Use this for other days, or to change something.
 
 ```bash
 node server/calendar-cli.js list
 node server/calendar-cli.js events --from 2026-08-16T07:00:00Z --to 2026-08-18T06:59:59Z
 node server/calendar-cli.js create --title "Dentist" --start 2026-08-20T16:00:00Z --end 2026-08-20T16:45:00Z --calendar "iCloud Personal" --source iCloud
-node server/calendar-cli.js create --title "College webinar" --start 2026-09-06T23:00:00Z --end 2026-09-07T00:00:00Z --calendar "iCloud School/Work" --source iCloud --location "https://us06web.zoom.us/webinar/register/<id-from-mail>" --url "https://us06web.zoom.us/webinar/register/<id-from-mail>" --notes "Zoom registration: https://us06web.zoom.us/webinar/register/<id-from-mail>"
-node server/calendar-cli.js create --title "Dinner with Alex" --start 2026-08-20T02:00:00Z --end 2026-08-20T04:00:00Z --calendar "Calendar" --source Exchange --attendees "you@example.com"
 node server/calendar-cli.js create --title "No school" --start 2026-09-07T07:00:00Z --end 2026-09-08T07:00:00Z --all-day --calendar "iCloud School/Work" --source iCloud
+node server/calendar-cli.js create --title "Dinner with Alex" --start 2026-08-20T02:00:00Z --end 2026-08-20T04:00:00Z --calendar "Calendar" --source Exchange --attendees "you@example.com"
 node server/calendar-cli.js update --id "<eventIdentifier>" --title "Dentist (moved)"
 node server/calendar-cli.js delete --id "<eventIdentifier>"
 ```
 
-`delete` records the event itself. It appends `home/you@example.com/calendar/deleted-events.jsonl` and a row in `home/you@example.com/deleted.md`:
+Output is JSON. Take the `id` for an update or a delete from `events` or `create`. `delete` records the event itself in `home/you@example.com/calendar/deleted-events.jsonl` and `home/you@example.com/deleted.md`.
 
-`- deleted YYYY-MM-DD HH:MM | calendar | Title | on YYYY-MM-DD HH:MM | Calendar Name | was <eventIdentifier>`
+If `yl-calendar` says Calendar access denied, `osascript` with Calendar.app still works. Set `location`, `url`, and `description` on the event.
 
-Use the event's local start as `on`. Do not append that row again yourself. A later create of the same title, start, end, location, and link is refused. A new time, place, or link is allowed. If Yan explicitly asks for that exact event back, create it with `--force` and remove the matching `deleted.md` row plus the jsonl line.
+## Before you create
 
-If the error says Calendar access denied, macOS refused the program that started `yl-calendar`, not `yl-calendar` itself. That is **node** for the API and the agent worker, and **t3** for an agent chat. Tell Yan to set that row to Full Access in System Settings > Privacy & Security > Calendars. The yl-calendar row does not cover them, and neither does Full Disk Access. Add Only is not enough, because every create reads the calendar first. For that one write, use Calendar.app osascript (location, url, description).
+List that day's events first. The command refuses an event that is already there, or that Yan deleted before. A similar title at the same start is the same event: ignore case, year numbers, a plural last word, and advisor against advisory.
 
-Never run `tccutil reset`. It wipes the Calendar permission of every app on the Mac, and only Yan can give it back. Do not edit the TCC database either.
-
-Output is JSON. Use `id` from create/list when updating or deleting. `--calendar` matches calendar title (or `--calendar-id`).
+- `skipped: deleted-identical` or `skipped: already-on-calendar` means stop. Use `--force` only when Yan asked for that exact event back.
+- A different time, place, or link is a new event. Update the live one, or create it if the old one was deleted.
 
 ## Start and end
 
-Pass a real `--start` and a real `--end`. A game, practice, dinner, gym session, appointment, flight, show, or meeting happens at a clock. If the message names the time, use it. If it does not, look it up before you create. Check the thread, the mail, the invite, the official page (team schedule, venue, school, airline), and any earlier copy of the same event. The end is when it finishes. Use the published length, or the length of the last copy of that event. A one-hour default is only for a short appointment whose length was never published.
+Pass a real `--start` and `--end`. If the message has no time, look in the thread, the mail, the invite, the official page, and any earlier copy of the event. The end is when it finishes. Use the published length or the length of the last copy. One hour is a default only for a short appointment with no published length.
 
-`--all-day` is for a date that has no clock. No school, a birthday, a holiday, a delivery window that is a range of dates. Pass `--all-day`, with `--start` at local midnight and `--end` at the next local midnight, or the morning after the last day. That flag is what Calendar shows as an all-day event.
+`--all-day` is only for a date with no clock time, such as a holiday, a birthday, or a delivery window. Start at local midnight and end at the next local midnight, or at the midnight after the last day. A timed event of 20 hours or more is refused. To turn a wrong all-day event into a timed one, pass `--all-day 0` with the new start and end.
 
-A start at midnight and an end a day later, without `--all-day`, is a timed block that fills the day. The CLI refuses a timed event that lasts 20 hours or more. When you correct a wrong all-day event to a real window, pass `--all-day 0` with the new start and end.
-
-If you still cannot find a start and end after looking, do not create the event. Say what you could not find.
+If you still have no start and end, do not create the event. Say what you could not find. Never invent a day nobody named.
 
 ## Which calendar
 
-Each of iCloud, Exchange, and Google has Personal, School/Work, and Family. New events go on iCloud unless Yan is inviting someone else, in which case they go on Exchange. Never create on Google.
+Do not ask which one. A new event goes on iCloud. If it invites someone, it goes on Exchange. Never create on Google.
 
-Category, in this order:
+Pick the category in this order:
 
 - Family if a family member is part of it. Family wins even when the topic is also school.
 - School/Work for school, work, college prep, ExampleCo, debate, and college visits. A hangout with friends is not school.
 - Personal otherwise. Friends are Personal. Unclear is Personal.
 
-Pass both flags. The calendars are named with the account so three Family calendars are not the same title. Exchange Personal is still titled Calendar, because that is the Outlook default invites land on.
+| | No guests | With guests, add `--attendees a@b.com,c@d.com` |
+| --- | --- | --- |
+| Personal | `--calendar "iCloud Personal" --source iCloud` | `--calendar Calendar --source Exchange` |
+| School/Work | `--calendar "iCloud School/Work" --source iCloud` | `--calendar "Outlook School/Work" --source Exchange` |
+| Family | `--calendar "iCloud Family" --source iCloud` | `--calendar "Outlook Family" --source Exchange` |
 
 
-- Solo personal: `--calendar "iCloud Personal" --source iCloud`
-- Solo school or work: `--calendar "iCloud School/Work" --source iCloud`
-- Solo family: `--calendar "iCloud Family" --source iCloud`
-- Inviting someone, personal: `--calendar Calendar --source Exchange --attendees email`
-- Inviting someone, school or work: `--calendar "Outlook School/Work" --source Exchange --attendees email`
-- Inviting someone, family: `--calendar "Outlook Family" --source Exchange --attendees email`
+A guest's address comes from their people card or Contacts. Never move an existing event to another calendar, because that resends the invites.
 
-Use the address on their people card. `--attendees` is a comma-separated list. Do not ask which calendar. Nightly actions uses the same rules and does not ask. College spam, the weekly school college-visit list, and dashboard todos stay off. Do not invent a day that nobody named.
+## Meeting links
 
-Do not move an existing event to another calendar. That resends invites, including a move on the same account. Pick Personal, School/Work, or Family when you create the event. New events go on iCloud unless you are inviting someone else, then Exchange.
+If the source has a join, register, or booking URL, put it on the event. An event that only says "virtual" or "Zoom" is not done. Write the URL to `--location`, to `--url`, and as one line in `--notes` (`Zoom registration: <url>`). If you cannot get it this turn, say so.
 
-When adding a named person as a guest, use the address on their people card (or Contacts). Do not keep a second address table here.
+## What belongs here
 
-## Meeting links (required)
+Events Yan is showing up for: appointments, meetings, meals, hangouts, travel, reservations. These stay off unless he asked for that item:
 
-Whenever the source has a join, register, or booking URL, put that URL on the event. Mail, chat, an invite, Zoom, Google Meet, Teams, FaceTime. Do not leave location as `virtual` or `Zoom` with no URL.
+- Homework, Canvas assignments, and todos. They go on the home dashboard. If he asks for one on the calendar, write the event and keep the todo.
+- College marketing, and info sessions he did not register for. A date in an email is not an event.
+- The weekly school college-visit list. Add a visit only when he said he signed up or there is a form receipt.
+- Optional school outings without a signup confirmation, a form receipt, or his word. A school newsletter announcement is not enough.
+- The bell schedule.
 
-Write the same URL to `--location` (tappable on iPhone), `--url` (EventKit URL field), and `--notes` as one backup line (`Zoom registration: <url>`).
-
-
-If you cannot get the URL this turn, say so. A linkless virtual event is not done.
-
-If `yl-calendar` returns Calendar access denied, Calendar.app osascript still works: set `location`, `url`, and `description` on that event.
-
-## Schoolwork vs Calendar
-
-- Homework, CW/HW/QA/MA, class due dates → home todos/dates (home-dashboard skill)
-- Appointments, family, travel, timed events → Apple Calendar
-- If Yan says to put a specific homework item or todo on the calendar, write the Calendar event **and** keep the home todo
-
-Do not duplicate the school bell schedule (`schedule.json`) as Calendar events unless asked.
-
-## What stays off
-
-The calendar is events he is showing up for. Appointments, meetings, hangouts, meals, travel, reservations.
-
-Leave these off unless Yan explicitly asked for that item on the calendar:
-
-- College spam. Recruitment and marketing from colleges, Scoir blasts, apply-now mail, and info sessions he did not register for. A date in the email is not an event.
-- The weekly school college-visit list. School sends one about once a week. Do not add each visit. Only a visit Yan said he signed up for, or a form receipt for that visit. The announcement is not a signup.
-- Home todos, homework, Canvas assignments, and other dashboard items. Those stay on the home dashboard.
-
-An optional school outing stays off unless there is a signup confirmation, a form receipt or Yan said he signed up. A school newsletter announcement is not enough.
-
-Before creating, list overlapping events that day. The CLI also refuses the create when a similar title is already at that start, or when `calendar/deleted-events.jsonl` (and older `deleted.md` calendar rows) describe the same title, start, end, location, and link. Similar means the same event: lowercase, strip year tokens (`2026`, `2026-27`), treat advisor/advisory as one word, singular/plural on the last word. If the JSON says `skipped: deleted-identical` or `skipped: already-on-calendar`, stop. Do not retry with `--force` unless Yan explicitly asked for that exact event back. A different time, place, or link is a new event: update the live one if it is still there, or create it if the old one was only a tombstone. Nightly actions uses this same rule, and leaves an event the realtime agent already filed. College spam, the weekly school college-visit list, and dashboard todos stay off, per What stays off above. An optional school outing stays off unless there is a signup confirmation.
-
-Express live context already lists today + tomorrow. Open this skill when you need other days, or to create/change events.
+Nightly actions follows these same rules, and leaves an event the realtime agent already filed.

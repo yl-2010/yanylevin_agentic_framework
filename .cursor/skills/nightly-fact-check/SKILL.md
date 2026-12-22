@@ -1,10 +1,6 @@
 ---
 name: nightly-fact-check
-description: >-
-  After both 03:00 brain jobs finish: Sonnet 5.6 medium verifies overnight
-  agent facts against source dumps before the 06:00 briefing. Yan only.
-  Not news, not agent-recap. The server runs it. In a chat, use it only
-  when Yan asks for a manual run.
+description: Server job that checks overnight facts against their sources. In a chat, only when Yan asks to run it.
 ---
 
 # Nightly fact-check — Yan only

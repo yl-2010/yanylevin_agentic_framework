@@ -1,10 +1,6 @@
 ---
 name: nightly-lint
-description: >-
-  Phase 5 of Yan's nightly pipeline: structure police for the brain.
-  Schema check, dedup scan, cursor verification. Haiku 5.5 medium.
-  Yan only. The server runs it. In a chat, use it only when Yan asks for a
-  manual run.
+description: Server job that checks the structure of the brain. In a chat, only when Yan asks to run it.
 ---
 
 # Nightly lint — phase 5 of 5
