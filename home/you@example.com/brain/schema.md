@@ -23,7 +23,7 @@ brain/
     graph.md             GENERATED edge index (all entity kinds)
     skipped.md           ambient names deliberately not carded
     <slug>/              one folder per person, identical allowed file set
-  groups/<slug>.md       friend groups, family chat, clubs
+  groups/<slug>.md       friend groups, families, clubs
   orgs/<slug>.md         school, work, projects
   places/<slug>.md       durable place identity (not the GPS day log)
   glossary/
