@@ -27,6 +27,7 @@ node server/apple-mail.js since --since 2026-01-15T08:00:00.000Z --from tesla.co
 
 It returns `account`, `folder`, `received`, `from`, and `subject` for inbox and junk in all three accounts. Use it for every list and search. In AppleScript, never filter by `date received` and never loop over several subjects. Exchange then scans the whole inbox and stalls.
 
+
 Read one body only after `since` has returned that subject. Use the inbox name from the table, or Mail says the mailbox does not exist.
 
 ```bash

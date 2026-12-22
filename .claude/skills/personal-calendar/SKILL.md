@@ -21,13 +21,13 @@ node server/calendar-cli.js delete --id "<eventIdentifier>"
 
 Output is JSON. Take the `id` for an update or a delete from `events` or `create`. `delete` records the event itself in `home/you@example.com/calendar/deleted-events.jsonl` and `home/you@example.com/deleted.md`.
 
-If `yl-calendar` says Calendar access denied, `osascript` with Calendar.app still works. Set `location`, `url`, and `description` on the event.
+If `yl-calendar` says Calendar access denied, write that one event with Calendar.app `osascript` (`location`, `url`, `description`). Then ask Yan to give Full Access to `node` (the API and the agent worker) or `t3` (an agent chat) in System Settings, Privacy & Security, Calendars. Never run `tccutil reset`, which wipes the Calendar permission of every app, and never edit the TCC database.
 
 ## Before you create
 
 List that day's events first. The command refuses an event that is already there, or that Yan deleted before. A similar title at the same start is the same event: ignore case, year numbers, a plural last word, and advisor against advisory.
 
-- `skipped: deleted-identical` or `skipped: already-on-calendar` means stop. Use `--force` only when Yan asked for that exact event back.
+- `skipped: deleted-identical` or `skipped: already-on-calendar` means stop. Use `--force` only when Yan asked for that exact event back, and then remove its `deleted.md` row and its line in `deleted-events.jsonl`.
 - A different time, place, or link is a new event. Update the live one, or create it if the old one was deleted.
 
 ## Start and end

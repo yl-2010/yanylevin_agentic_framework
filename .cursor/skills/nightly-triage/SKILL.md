@@ -68,7 +68,7 @@ Use these eight headings. Write "None" under an empty one. Every fact has a sour
 
 **Location corrections needed.** Vague stays and trips, with the evidence that names them.
 
-**Suggested actions.** Sends Yan asked for, todo or project writes, and repo work, each with its evidence quote. Never suggest a todo for:
+**Suggested actions.** Sends Yan asked for, todo or project writes, and repo work, each with its evidence quote. Calendar plans and big dates go only in their own sections. Never suggest a todo for:
 
 - a call to @agent, @agent+, @agent!, @agent$, or @agentg. That is the agent's job, including a site or a page.
 - a survey, poll, or form a student sent to his school email, such as a stats project, a classmate blast, or the student newsletter. A form a teacher or the school assigned him is not that.

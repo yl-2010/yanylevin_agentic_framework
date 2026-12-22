@@ -286,6 +286,39 @@ describe("loadHomeActionIndex", () => {
     }
   });
 
+  it("lists project items, and gives the folder that is really on disk", async () => {
+    const base = await mkdtemp(join(tmpdir(), "home-match-projects-"));
+    const root = join(base, "home");
+    const project = join(base, "Example Project");
+    const put = async (dir, file, props) => {
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, file), JSON.stringify(props));
+    };
+    try {
+      await put(join(root, "todos", ".hidden-form"), "todo.json", { name: "Hidden form", dueDate: "2026-12-30" });
+      await put(join(project, "todos", "essay-draft"), "todo.json", { name: "Essay draft", dueDate: "2026-12-31" });
+      await put(join(project, "dates", "tournament"), "date.json", { name: "Tournament", date: "2027-02-06" });
+      const index = await loadHomeActionIndex(root, {
+        since: "2026-12-08",
+        projects: [{ id: "example-project", dir: project }],
+      });
+      const lines = index.text.split("\n");
+      assert.ok(lines.includes('- 2026-12-30 -- "Hidden form" user-level todos/.hidden-form'));
+      assert.ok(
+        lines.includes(
+          `- 2026-12-31 -- "Essay draft" project:example-project ${join(project, "todos", "essay-draft")}`
+        )
+      );
+      assert.ok(
+        lines.includes(
+          `- 2027-02-06 -- "Tournament" project:example-project ${join(project, "dates", "tournament")}`
+        )
+      );
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
   it("formatHomeActionIndex says None when empty", () => {
     const text = formatHomeActionIndex([], []);
     assert.match(text, /never a new slug/);

@@ -6,7 +6,7 @@
  */
 
 import { readdir, readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isFixture, listClassEntriesForRoot } from "./home-data.js";
 import { objectDirId, resolveBookkeepingFile } from "./home-onedrive.js";
@@ -201,12 +201,14 @@ async function readJson(path) {
 }
 
 /**
+ * Each row's path is the folder on disk: relative to the home folder when it is
+ * inside it, otherwise absolute. A job writes to that path, so it must be real.
+ * @param {string} userRoot
  * @param {string} parentDir
  * @param {string} fileName
  * @param {string} parent
- * @param {string} pathPrefix
  */
-async function loadObjects(parentDir, fileName, parent, pathPrefix) {
+async function loadObjects(userRoot, parentDir, fileName, parent) {
   const names = await listObjectDirs(parentDir);
   /** @type {Map<string, string>} */
   const dirById = new Map();
@@ -225,13 +227,15 @@ async function loadObjects(parentDir, fileName, parent, pathPrefix) {
     );
     const props = jsonPath ? await readJson(jsonPath) : null;
     if (!props || typeof props !== "object") continue;
+    const dir = join(parentDir, dirName);
+    const inHome = relative(userRoot, dir);
     const item = { id, ...props };
     if (isFixture(item) || isFixture({ id })) continue;
     out.push({
       id,
       name: String(props.name || id),
       parent,
-      path: `${pathPrefix}/${id}`,
+      path: inHome.startsWith("..") ? dir : inHome,
       date: typeof props.date === "string" ? props.date : "",
       time: typeof props.time === "string" ? props.time : "",
       dueDate: typeof props.dueDate === "string" ? props.dueDate : "",
@@ -272,15 +276,17 @@ function mergeUniqueById(existing, incoming) {
 
 /**
  * @param {string} [userRoot]
- * @param {{ since?: string }} [opts] since: leave older dates and older class
- *   todos out of the text. Canvas keeps finished work, so those lists are long.
+ * @param {{ since?: string, projects?: { id: string, dir: string }[] }} [opts]
+ *   since: leave older dates and older class todos out of the text. Canvas keeps
+ *   finished work, so those lists are long. projects: folders outside the home
+ *   folder, which is where all of Yan's projects are.
  */
 export async function loadHomeActionIndex(userRoot = defaultHomeRoot(), opts = {}) {
   let dates = [
-    ...(await loadObjects(join(userRoot, "dates"), "date.json", "user-level", "dates")),
+    ...(await loadObjects(userRoot, join(userRoot, "dates"), "date.json", "user-level")),
   ];
   let todos = [
-    ...(await loadObjects(join(userRoot, "todos"), "todo.json", "user-level", "todos")),
+    ...(await loadObjects(userRoot, join(userRoot, "todos"), "todo.json", "user-level")),
   ];
 
   for (const entry of await listClassEntriesForRoot(userRoot)) {
@@ -288,60 +294,30 @@ export async function loadHomeActionIndex(userRoot = defaultHomeRoot(), opts = {
     const classFolder = entry.classFolder || entry.objectDir;
     dates = mergeUniqueById(
       dates,
-      await loadObjects(
-        classFolder,
-        "date.json",
-        parent,
-        `classes/${entry.id}/dates`
-      )
+      await loadObjects(userRoot, classFolder, "date.json", parent)
     );
     dates = mergeUniqueById(
       dates,
-      await loadObjects(
-        join(entry.objectDir, "dates"),
-        "date.json",
-        parent,
-        `classes/${entry.id}/dates`
-      )
+      await loadObjects(userRoot, join(entry.objectDir, "dates"), "date.json", parent)
     );
     todos = mergeUniqueById(
       todos,
-      await loadObjects(
-        classFolder,
-        "todo.json",
-        parent,
-        `classes/${entry.id}/todos`
-      )
+      await loadObjects(userRoot, classFolder, "todo.json", parent)
     );
     todos = mergeUniqueById(
       todos,
-      await loadObjects(
-        join(entry.objectDir, "todos"),
-        "todo.json",
-        parent,
-        `classes/${entry.id}/todos`
-      )
+      await loadObjects(userRoot, join(entry.objectDir, "todos"), "todo.json", parent)
     );
   }
 
-  for (const projectId of await listDirs(join(userRoot, "projects"))) {
-    const parent = `project:${projectId}`;
-    dates.push(
-      ...(await loadObjects(
-        join(userRoot, "projects", projectId, "dates"),
-        "date.json",
-        parent,
-        `projects/${projectId}/dates`
-      ))
-    );
-    todos.push(
-      ...(await loadObjects(
-        join(userRoot, "projects", projectId, "todos"),
-        "todo.json",
-        parent,
-        `projects/${projectId}/todos`
-      ))
-    );
+  const projects = (await listDirs(join(userRoot, "projects"))).map((id) => ({
+    id,
+    dir: join(userRoot, "projects", id),
+  }));
+  for (const { id, dir } of [...projects, ...(opts.projects || [])]) {
+    const parent = `project:${id}`;
+    dates.push(...(await loadObjects(userRoot, join(dir, "dates"), "date.json", parent)));
+    todos.push(...(await loadObjects(userRoot, join(dir, "todos"), "todo.json", parent)));
   }
 
   dates.sort((a, b) => compareByDayThenPath(a, b, "date"));

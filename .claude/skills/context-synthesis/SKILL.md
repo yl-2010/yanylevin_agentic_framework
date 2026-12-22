@@ -81,7 +81,7 @@ If you now know which place or trip mode a stay was, rewrite that line in `locat
 }
 ```
 
-Set each cursor whose source was read. If a source failed, leave its cursor and say so in `notes`, so the next run tries again. Only these ten exist. Do not add `appleMailSince` or `lifeStateAt`. Leave `appleMailFill.lastAt` alone and write no `notes.appleMail`. That fill was one time, and its `/tmp` export is gone on purpose.
+Set each cursor whose source was read to the `at` time in its dump, or for a source with no dump, to the time the digest was written. Never use the time now, which would skip what came in during the run. If a source failed, leave its cursor and say so in `notes`, so the next run tries again. Only these ten exist. Do not add `appleMailSince` or `lifeStateAt`. Leave `appleMailFill.lastAt` alone and write no `notes.appleMail`. That fill was one time, and its `/tmp` export is gone on purpose.
 
 Phase 4 has not run, so never write what it did or did not do, such as "Did not write Apple Calendar". `notes` may say what is on the calendar or listed as a Calendar plan.
 

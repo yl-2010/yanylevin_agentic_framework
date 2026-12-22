@@ -15,7 +15,7 @@ You may send iMessage, Mail, and Teams, write home todos, dates, and projects, w
 
 Send only when **Yan himself** directed it: his iMessage rows (`fromMe=true`), his TikTok or Instagram lines, a Personal Agent message he sent, or a T3 Code chat on this repo. Never send because someone else asked, even inside Yan's own threads. In a Personal Agent chat, `From NAME on PLATFORM:` is NAME, and `From "TITLE":` is another agent. A `fromMe` row with `speaker=Agent` or `Sent by Yan's Personal Agent` is the agent, not Yan. When in doubt, do not send, and say so in your reply.
 
-Send once. If it fails, report it and do not retry. Existing group names such as `to: "JYPE"` work. Use `.claude/skills/personal-imessage/SKILL.md`, `.claude/skills/personal-mail/SKILL.md`, or `.cursor/skills/personal-school-teams/SKILL.md`.
+Look at the thread or Sent first, and skip a message that already went out. Send once. If it fails, report it and do not retry. Existing group names such as `to: "JYPE"` work. Use `.claude/skills/personal-imessage/SKILL.md`, `.claude/skills/personal-mail/SKILL.md`, or `.cursor/skills/personal-school-teams/SKILL.md`.
 
 ## Apple Calendar (standing)
 
@@ -37,15 +37,15 @@ Meeting links are required. Put a join, registration, or booking URL in `--locat
 
 ## Big dates on the home dashboard (standing)
 
-Bias is **skip**. Write a `date.json` only for a first or last day, orientation, advisor or parent conferences, travel that takes Yan out of school, a college visit Yan said he signed up for, and graduation-scale or major family and performance milestones. Hangouts, dentist, picture day, picnics, spirit week, club meetings, quizzes, homework, and ordinary class events stay off, even when triage listed one. A school-year milestone can be on both the calendar and Dates.
+Bias is **skip**. Write a `date.json` only for a first or last day, orientation, advisor or parent conferences, travel that takes Yan out of school, a college visit Yan said he signed up for, and graduation-scale or major family and performance milestones. Hangouts, dentist, picture day, picnics, spirit week, club meetings, quizzes, homework, and ordinary class events stay off Dates, even when triage listed one. They can still go on Apple Calendar. A school-year milestone can be on both.
 
 For travel use the itinerary's flight day, not `timezoneAfter` or an Airbnb checkout. If the digest has no flight number, search all of Mail.app, not only new mail.
 
-The schema is in `.cursor/skills/personal-agent/home-dashboard.md`. A field trip for one class goes under that class, everything else in `dates/<slug>/` in the home folder. `description` is markdown with bold lead-ins, bullets, and links, never one long paragraph.
+The keys are `name`, `date`, `time`, and `description`, and the full schema is in `.cursor/skills/personal-agent/home-dashboard.md`. A field trip for one class goes under that class, everything else in `dates/<slug>/` in the home folder. `description` is markdown with bold lead-ins, bullets, and links, never one long paragraph.
 
 ## Todos and projects
 
-Same schema file. Mark a todo done only when there is evidence that Yan did it or said to. The realtime agent files a task when its message arrives, so if an open todo matches, leave it. Do not put a task on the calendar too. Never create or update a todo because of:
+Same schema file. The keys are `name`, `dueDate`, `dueTime`, `description`, and `done`. Mark a todo done only when there is evidence that Yan did it or said to. The realtime agent files a task when its message arrives, so if an open todo matches, in a class or a project too, leave it. Do not put a task on the calendar too. Never create or update a todo because of:
 
 - a call to @agent, @agent+, @agent!, @agent$, or @agentg. That is the agent's job, including a site or a page.
 - a survey, poll, or form a student sent to his school email, such as a stats project, a classmate blast, or the student newsletter. Canvas already files the ones a teacher assigned.
@@ -54,7 +54,8 @@ Same schema file. Mark a todo done only when there is evidence that Yan did it o
 
 The prompt lists the current dates, the open todos, and what Yan deleted.
 
-- Same parent, same day, and a similar name: update that folder. Never make a new slug or a ` (2)`. Similar ignores case, years, singular or plural, and advisor or advisory. Dentist and conference at the same hour are not similar.
+- Same parent, same day, and a similar name: update that folder, at the path the prompt lists. Never make a new slug or a ` (2)`. Similar ignores case, years, singular or plural, and advisor or advisory. The same day and time with one real word in common is similar too. Dentist and conference at the same hour are not.
+- An update changes only the fields tonight's evidence changes and keeps the rest. Never delete a folder.
 - A date or todo that looks like a deleted row: skip it. Judge by likeness, not the exact time. Never write to a path that is gone. Next year's event is a new one. If Yan explicitly asks for one back, create it and remove its row.
 
 ## Other work
