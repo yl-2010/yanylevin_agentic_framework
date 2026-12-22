@@ -249,6 +249,85 @@ test("a finished turn in the agents' own log names its person, also for use from
   assert.deepEqual(byPerson(await usage.index({ now: NOW })), { Ana: 3 });
 });
 
+/** Output tokens by agent, from what the page is sent. */
+const byJob = ({ names, events }) => {
+  const sums = {};
+  for (const event of events) sums[names.job[event[14]]] = (sums[names.job[event[14]]] || 0) + event[7];
+  return sums;
+};
+const total = (sums) => Object.values(sums).reduce((a, b) => a + b, 0);
+const NOTE = "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\n";
+
+test("every agent is listed before it has run", async () => {
+  const { names } = await createClaudeUsage(dir).index({ now: NOW });
+  for (const label of ["nightly synthesis", "daily briefing", "chat title refresh", "personal chat"]) assert.ok(names.job.includes(label), label);
+  assert.equal(new Set(names.job).size, names.job.length);
+});
+
+test("a run has the job it said when it started, and so does everything it starts", async () => {
+  const usage = createClaudeUsage(dir);
+  await usage.ingest({
+    machine: "studio",
+    rows: [
+      thread("s1"), { ...turn("t-s1", 4, OWNER), job: "synthesis" },
+      thread("child", { at: ago(3), parent: "t-s1", root: "t-s1" }),
+      thread("deep", { at: ago(2), parent: "t-child", root: "t-s1" }),
+      call("m1", { app: "t3-code", out: 1 }),
+      call("m2", { app: "t3-code", out: 2, sub: true }),
+      call("m3", { app: "t3-code", out: 4, session: "child", prompt: "c" }),
+      call("m4", { app: "t3-code", out: 8, session: "deep", prompt: "d" }),
+      thread("new"), { ...turn("t-new", 4, OWNER), job: "some-new-job" }, call("m5", { app: "t3-code", out: 16, session: "new", prompt: "n" }),
+      thread("none"), call("m6", { app: "t3-code", out: 32, session: "none", prompt: "x" }),
+      thread("own", { home: "own" }), call("m7", { app: "t3-code", out: 64, session: "own", prompt: "o" }),
+      call("m8", { app: "cli", out: 128, session: "typed", prompt: "t" }),
+    ],
+  });
+  const index = await usage.index({ now: NOW });
+  assert.deepEqual(byJob(index), { "nightly synthesis": 15, "some new job": 16, other: 32, "coding chats": 192 });
+  assert.equal(total(byJob(index)), total(byPerson(index)));
+  const { prompts } = await usage.sessionPrompts({ session: "child" });
+  assert.deepEqual(prompts[0].parts.map((part) => part.job), ["nightly synthesis"]);
+});
+
+test("one chat's turns can be different jobs", async () => {
+  const usage = createClaudeUsage(dir);
+  await usage.ingest({
+    machine: "studio",
+    rows: [
+      thread("s1"), { ...turn("t-s1", 4, "Ana"), job: "personal-chat" }, { ...turn("t-s1", 2, "Ana"), job: "future-agent" },
+      call("m1", { app: "t3-code", out: 1, prompt: "p1", at: ago(3) }), call("m2", { app: "t3-code", out: 2, prompt: "p2", at: ago(1) }),
+    ],
+  });
+  assert.deepEqual(byJob(await usage.index({ now: NOW })), { "personal chat": 1, "future agent": 2 });
+});
+
+test("an older run gets its job from the agents' log, by its whole prompt, and nothing stored changes", async () => {
+  const log = join(dir, "turn-log");
+  await mkdir(log);
+  const long = "Compose the day.\n" + "x".repeat(5000);
+  const row = (kind, prompt, more) => JSON.stringify({ source: "sdk", kind, prompt, startedAt: ago(3), at: ago(2), person: OWNER, ...more }) + "\n";
+  await appendFile(
+    join(log, "2030-01-10.jsonl"),
+    row("location-history", long) + row("lint", "Same words") + row("actions", "Same words") + row("lint", "Same words") + row("imessage-agent", "hello", { conversationId: "t-chat" })
+  );
+  const usage = createClaudeUsage(dir, log);
+  const prompt = (session, text) => ({ t: "prompt", id: `p-${session}`, at: ago(2.9), session, text: (NOTE + text).slice(0, 2000) });
+  await usage.ingest({
+    machine: "studio",
+    rows: [
+      thread("a"), prompt("a", long), call("m1", { app: "t3-code", session: "a", prompt: "p-a", out: 1 }),
+      thread("b"), prompt("b", "Same words"), call("m2", { app: "t3-code", session: "b", prompt: "p-b", out: 2 }),
+      thread("c"), prompt("c", "Reply with only a short chat list title for this first user message.\nhi"), call("m3", { app: "t3-code", session: "c", prompt: "p-c", out: 4 }),
+      thread("own", { home: "own" }), prompt("own", long), call("m4", { app: "t3-code", session: "own", prompt: "p-own", out: 8 }),
+      thread("chat"), call("m5", { app: "t3-code", session: "chat", prompt: "p-chat", out: 16 }),
+    ],
+  });
+  const stored = async () => lines("rows/" + (await readdir(join(dir, "rows")))[0]);
+  const before = await stored();
+  assert.deepEqual(byJob(await usage.index({ now: NOW })), { "location history": 1, other: 2, "chat title": 4, "coding chats": 8, "imessage agent": 16 });
+  assert.deepEqual(await stored(), before);
+});
+
 test("the same thread, turn or start is stored once", async () => {
   const usage = createClaudeUsage(dir);
   const rows = [thread("s1"), turn("t-s1", 1, "Ana"), { t: "start", id: "s2", by: "s1" }];

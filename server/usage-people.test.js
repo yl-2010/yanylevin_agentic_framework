@@ -27,6 +27,12 @@ test("a turn is noted with its thread, person and time, and one with no person i
   });
 });
 
+test("a turn that names its job is noted with it", async () => {
+  await noteTurn({ thread: "t1", person: "Ana", job: "daily-briefing", at: 0 });
+  const [name] = await readdir(join(dir, "rows"));
+  assert.equal(JSON.parse(await readFile(join(dir, "rows", name), "utf8")).job, "daily-briefing");
+});
+
 test("reads the thread behind each Claude session, with what started it", async () => {
   await mkdir(join(dir, "userdata"));
   const db = new DatabaseSync(join(dir, "userdata", "statev2.sqlite"));
