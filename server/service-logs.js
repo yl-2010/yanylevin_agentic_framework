@@ -12,7 +12,6 @@ export const SERVICE_LOG_ARCHIVE_DIR = join(SERVICE_LOG_DIR, "archive");
 export const SERVICE_LOG_FILES = {
   server: "personal-agent-server.log",
   agentWorker: "personal-agent-worker.log",
-  cursorUsage: "personal-agent-cursor-usage.log",
   claudeUsage: "personal-agent-claude-usage.log",
   homeSync: "personal-agent-home-sync.log",
   lmstudioGptOss: "personal-agent-lmstudio-gpt-oss.log",
@@ -29,7 +28,6 @@ export const SERVICE_LOGS = Object.fromEntries(
 
 export const SERVER_LOG_PATH = SERVICE_LOGS.server;
 export const AGENT_WORKER_LOG_PATH = SERVICE_LOGS.agentWorker;
-export const CURSOR_USAGE_LOG_PATH = SERVICE_LOGS.cursorUsage;
 export const HOME_SYNC_LOG_PATH = SERVICE_LOGS.homeSync;
 export const LMSTUDIO_GPT_OSS_LOG_PATH = SERVICE_LOGS.lmstudioGptOss;
 export const VOICE_SPEECH_LOG_PATH = SERVICE_LOGS.voiceSpeech;

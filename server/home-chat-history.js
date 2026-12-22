@@ -19,11 +19,7 @@ import {
   jypeGivenName,
   normalizeJypeWorkspace,
 } from "./jype.js";
-import {
-  JYPE_DIR,
-  YAN_HOME_DIR,
-  chatHistoryAbsDir,
-} from "./onedrive-projects.js";
+import { chatHistoryAbsDir } from "./onedrive-projects.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const CHAT_HISTORY_DIRNAME = ".chat-history";
@@ -1377,14 +1373,6 @@ export function formatChatHistoryHint(opts) {
   return lines.join("\n");
 }
 
-/**
- * @param {string} [root]
- */
-function resolveRoot(root) {
-  const explicit = String(root || "").trim();
-  return explicit || ROOT;
-}
-
 /** A test temp dir. The repo root means the live OneDrive trees. */
 function customRoot(root) {
   const explicit = String(root || "").trim();
@@ -1473,83 +1461,6 @@ function absChatFile(email, rel, workspace, root) {
  */
 function chatReadFileAbs(email, opts) {
   return absChatFile(email, chatHistoryReadFileRel(email, opts?.workspace), opts?.workspace, opts?.root);
-}
-
-const CHAT_TITLE_HEAD_BYTES = 2048;
-
-/**
- * Title line from the top of a chat file. Messages stay unread.
- * @param {string} abs
- */
-async function readChatTitleHead(abs) {
-  const fh = await open(abs, "r");
-  try {
-    const buf = Buffer.alloc(CHAT_TITLE_HEAD_BYTES);
-    const { bytesRead } = await fh.read(buf, 0, CHAT_TITLE_HEAD_BYTES, 0);
-    return parseChatHistoryMeta(buf.slice(0, bytesRead).toString("utf8")).title;
-  } finally {
-    await fh.close();
-  }
-}
-
-/**
- * Stored chat titles for session ids that already have one.
- * Personal Agent, @agent, and JYPE files. Empty titles are left out.
- * @param {Iterable<string>} sessionIds
- * @param {string} [root]
- * @returns {Promise<Record<string, string>>}
- */
-export async function chatTitlesForSessions(sessionIds, root = ROOT) {
-  /** @type {Set<string>} */
-  const wanted = new Set();
-  for (const id of sessionIds || []) {
-    const sid = sanitizeSessionId(id);
-    if (sid) wanted.add(sid);
-  }
-  /** @type {Record<string, string>} */
-  const titles = {};
-  if (!wanted.size) return titles;
-  /** @type {string[]} */
-  const dirs = [];
-  if (customRoot(root)) {
-    const edu = join(resolveRoot(root), "home");
-    let entries = [];
-    try {
-      entries = await readdir(edu, { withFileTypes: true });
-    } catch {
-      entries = [];
-    }
-    for (const ent of entries) {
-      if (!ent.isDirectory() || !ent.name.includes("@")) continue;
-      dirs.push(join(edu, ent.name, CHAT_HISTORY_DIRNAME));
-    }
-    dirs.push(join(edu, "projects", "jype", CHAT_HISTORY_DIRNAME));
-  } else {
-    dirs.push(
-      join(YAN_HOME_DIR, CHAT_HISTORY_DIRNAME),
-      join(JYPE_DIR, CHAT_HISTORY_DIRNAME)
-    );
-  }
-  for (const dir of dirs) {
-    let names = [];
-    try {
-      names = await readdir(dir);
-    } catch {
-      continue;
-    }
-    for (const name of names) {
-      if (!name.endsWith(".md")) continue;
-      const sessionId = sanitizeSessionId(name.slice(0, -3));
-      if (!sessionId || !wanted.has(sessionId) || titles[sessionId]) continue;
-      try {
-        const title = await readChatTitleHead(join(dir, name));
-        if (title) titles[sessionId] = title;
-      } catch {
-        /* unreadable chat */
-      }
-    }
-  }
-  return titles;
 }
 
 /**

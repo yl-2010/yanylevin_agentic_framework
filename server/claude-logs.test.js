@@ -3,7 +3,7 @@ import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { projectOf, promptText, readNewUsage } from "./claude-logs.js";
+import { projectOf, projectRepo, promptText, readNewUsage } from "./claude-logs.js";
 
 let root = "";
 beforeEach(async () => {
@@ -115,4 +115,13 @@ test("a worktree or scratch copy counts as its repo", () => {
   assert.equal(projectOf("/Users/someone", "/Users/someone"), "Home folder");
   assert.equal(projectOf("/Users/someone/github/gone-repo/src", "/Users/someone"), "gone-repo");
   assert.equal(projectOf(""), "Other");
+});
+
+test("names the repo from a path written with dashes", () => {
+  const home = "/Users/sam";
+  const repo = `${home}/github/my-site`;
+  const known = new Set([`${home}/github`, repo, `${repo}/.git`, `${repo}/data`, `${repo}/data/study`]);
+  const name = "Users-sam-github-my-site-data-study-abcdefabcdefabcdefabcd";
+  assert.equal(projectRepo(name, home, (path) => known.has(path)), "my-site");
+  assert.equal(projectRepo("var-folders-tmp", home, () => false), "temp");
 });

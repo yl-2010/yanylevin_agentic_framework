@@ -13,7 +13,6 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { open, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
-import { projectRepo } from "./usage-local.js";
 
 export const CLAUDE_PROJECTS = join(homedir(), ".claude", "projects");
 const PROMPT_MAX = 2000;
@@ -21,6 +20,47 @@ const CHUNK_BYTES = 8 * 1024 * 1024;
 const NEWLINE = 0x0a;
 
 /** @typedef {{ offset: number, route?: string, owner?: string, prompt?: string, title?: string, named?: boolean }} FileMark */
+
+/**
+ * The repo in a workspace path whose slashes were turned into dashes.
+ * @param {string} folderName
+ * @param {string} [home]
+ * @param {(path: string) => boolean} [exists]
+ */
+export function projectRepo(folderName, home = homedir(), exists = existsSync) {
+  const name = String(folderName || "");
+  if (!name || name === "empty-window" || /^\d+$/.test(name) || /^var-folders-/i.test(name)) return "temp";
+  const prefix = `Users-${basename(home)}-`;
+  if (!name.startsWith(prefix) && name !== `Users-${basename(home)}`) return "Other";
+  let rest = name.startsWith(prefix) ? name.slice(prefix.length) : "";
+  rest = rest.replace(/-[0-9a-f]{16,}$/i, "");
+  if (!rest) return "temp";
+  const parts = rest.split("-");
+  let current = home;
+  let i = 0;
+  while (i < parts.length) {
+    let found = -1;
+    for (let j = parts.length; j > i; j--) {
+      const candidate = join(current, parts.slice(i, j).join("-"));
+      if (exists(candidate)) {
+        found = j;
+        break;
+      }
+    }
+    if (found < 0) break;
+    current = join(current, parts.slice(i, found).join("-"));
+    i = found;
+  }
+  if (current === home) return "Other";
+  let dir = current;
+  while (dir.startsWith(home)) {
+    if (exists(join(dir, ".git"))) return basename(dir);
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return basename(current);
+}
 
 /**
  * The repo a folder belongs to. A worktree or a scratch copy counts as its repo.
