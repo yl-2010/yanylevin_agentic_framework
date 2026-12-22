@@ -12,8 +12,8 @@
  * The watch icon document gets its background and glass tint from the palette.
  * The mark SVG is copied from the iOS icon.
  * When T3 Code is installed, the Yanylevin agent theme file is rewritten.
- * Send, stop, and the project mark follow agent.accent. The mark file is
- * brand/t3-project-icon.svg. A check run leaves the theme file alone.
+ * The project mark and sidebar Working follow agent.accent. The mark file
+ * is brand/t3-project-icon.svg. A check run leaves the theme file alone.
  */
 
 import { spawnSync } from "node:child_process";

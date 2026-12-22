@@ -328,6 +328,7 @@ export function createLocalIpcHandler(deps = {}) {
       if (method === "GET" && path === "/screentime/summary") {
         const payload = await screenSummary({
           days: q.get("days") || undefined,
+          timezone: q.get("timezone") || "America/Los_Angeles",
         });
         return sendJson(res, 200, payload);
       }

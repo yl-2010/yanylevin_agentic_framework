@@ -1,8 +1,9 @@
-// T3 Code theme that keeps the stock palette. The composer send and stop
-// circles follow brand/palette.mjs agent.accent. So does the yanylevin
-// project mark, once T3 is pointed at brand/t3-project-icon.svg.
-// Background fills get a light tint of personal.accent, the main site
-// color. `npm run brand` rewrites the theme file, and T3 reloads that folder.
+// T3 Code theme that keeps the stock palette. The yanylevin project mark
+// follows brand/palette.mjs agent.accent, once T3 is pointed at
+// brand/t3-project-icon.svg. Sidebar Working and Setting up use the same
+// gold. Background fills get a light tint of personal.accent, the main
+// site color. `npm run brand` rewrites the theme file, and T3 reloads
+// that folder.
 //
 // scripts/t3-code-stock.json is the built-in T3 Code palette.
 
@@ -38,53 +39,6 @@ function mixHex(from, to, amount) {
     g: a.g + (b.g - a.g) * amount,
     b: a.b + (b.b - a.b) * amount,
   });
-}
-
-function channel(c) {
-  const x = c / 255;
-  return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
-}
-
-function luminance(hex) {
-  const { r, g, b } = hexToRgb(hex);
-  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
-}
-
-function contrast(a, b) {
-  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-  return (hi + 0.05) / (lo + 0.05);
-}
-
-function foreground(fill) {
-  const options = ["#18181b", "#000000", "#ffffff"];
-  for (const ink of options) {
-    if (contrast(fill, ink) >= 4.5) return ink;
-  }
-  return options.toSorted((a, b) => contrast(fill, b) - contrast(fill, a))[0];
-}
-
-// Send and stop only. The composer footer also carries
-// data-chat-composer-transition-actions, and the model chip lives in there,
-// so a descendant selector paints that chip too.
-const SEND_STOP_SELECTORS = [
-  "button[data-chat-composer-transition-actions]",
-  "[data-chat-composer-compact-send] > :last-child button",
-  "[data-chat-composer-collapsed-controls] button",
-  'button[aria-label="Send message"]',
-  'button[aria-label="Sending when ready"]',
-  'button[aria-label="Resume thread"]',
-  'button[aria-label="Open composer to compact and send"]',
-  'button[aria-label="Update queued message"]',
-  'button[aria-label="Compact and send"]',
-  'button[aria-label="Queue message"]',
-  'button[aria-label="Steer message"]',
-  'button[aria-label="Submit message"]',
-  'button[aria-label="Stop generation"]',
-  'button[aria-label="Stopping"]',
-];
-
-function scopeSelectors(scope, extra = "") {
-  return SEND_STOP_SELECTORS.map((selector) => `${scope} ${selector}${extra}`).join(",\n");
 }
 
 // Same path as favicon.svg. fill is none so the theme CSS can paint it.
@@ -200,21 +154,6 @@ ${paint(".dark", darkAccent)}
 `.trim();
 }
 
-function sendStopCss(lightAccent, darkAccent) {
-  const lightInk = foreground(lightAccent);
-  const darkInk = foreground(darkAccent);
-  const lightHover = mixHex(lightAccent, STOCK.light.canvas, 0.1);
-  const darkHover = mixHex(darkAccent, STOCK.dark.canvas, 0.1);
-  const paint = (accent, ink) =>
-    `background-color: ${accent} !important; color: ${ink} !important; --tw-shadow-color: color-mix(in oklab, ${accent} 24%, transparent) !important;`;
-  return `
-${scopeSelectors(":root:not(.dark)")} { ${paint(lightAccent, lightInk)} }
-${scopeSelectors(":root:not(.dark)", ":hover:not(:disabled)")} { background-color: ${lightHover} !important; }
-${scopeSelectors(".dark")} { ${paint(darkAccent, darkInk)} }
-${scopeSelectors(".dark", ":hover:not(:disabled)")} { background-color: ${darkHover} !important; }
-`.trim();
-}
-
 export function t3AgentTheme(source = palette) {
   const lightAccent = source.agent?.accent?.light;
   const darkAccent = source.agent?.accent?.dark;
@@ -236,7 +175,7 @@ export function t3AgentTheme(source = palette) {
     accent: light.accent,
     colors: light,
     variants: { dark },
-    css: `${sendStopCss(lightAccent, darkAccent)}\n${workingStatusCss(lightAccent, darkAccent)}\n${projectIconCss(lightAccent, darkAccent)}`,
+    css: `${workingStatusCss(lightAccent, darkAccent)}\n${projectIconCss(lightAccent, darkAccent)}`,
   };
 }
 

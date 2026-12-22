@@ -946,7 +946,7 @@ export async function prefetchInstagram(state = {}, opts = {}) {
  * @param {{ timezone?: string, days?: number, now?: Date, outPath?: string }} [opts]
  */
 export async function prefetchScreenTime(_state = {}, opts = {}) {
-  const timezone = String(opts.timezone || "America/Chicago");
+  const timezone = String(opts.timezone || "America/Los_Angeles");
   const days = Number(opts.days) || SCREENTIME_LOOKBACK_DAYS;
   const outPath = opts.outPath || SCREENTIME_PREFETCH_PATH;
   try {
