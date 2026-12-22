@@ -210,3 +210,15 @@ describe("tiktok-mention", () => {
     );
   });
 });
+
+describe("a scheduled TikTok run", () => {
+  it("leaves the final text to the server", () => {
+    const origin = { chatId: "7001", key: "src1", chat: "Alex", text: "@agent hi" };
+    const scheduled = formatTikTokOriginBlock(origin, { serverSends: true });
+    assert.match(scheduled, /The server sends your final text to TikTok/);
+    assert.doesNotMatch(scheduled, /before the turn ends/);
+    const live = formatTikTokOriginBlock(origin);
+    assert.match(live, /Send it with the command above before the turn ends/);
+    assert.doesNotMatch(live, /The server sends/);
+  });
+});

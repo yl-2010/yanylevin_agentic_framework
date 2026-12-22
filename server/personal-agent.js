@@ -88,7 +88,7 @@ import {
   isTransientCloudError,
   preferCloudBackup,
 } from "./cloud-storage-io.js";
-import { chatHistoryAbsDir, homeDataDir, JYPE_DIR, PERSONAL_PROJECTS } from "./onedrive-projects.js";
+import { BRAIN_DIR, chatHistoryAbsDir, homeDataDir, JYPE_DIR, PERSONAL_PROJECTS } from "./onedrive-projects.js";
 import { gitAddCommitPush } from "./git-publish.js";
 import { encodeHomeRouteId } from "./home-route-id.js";
 import { accountSpeaker, enqueueBrainExtraction, mentionSpeaker } from "./brain-extraction.js";
@@ -5684,7 +5684,7 @@ export function systemPrompt(email, opts = {}) {
     ...(isOwner || isJype || isJypeAccessEmail(account) ? [BROWSER_HINT] : []),
     ...(isOwner
       ? [
-          "A login Ardia does not fill by itself: the passwords skill, without asking first.",
+          "A login Ardia does not fill by itself, for something Yan asked for: the passwords skill, without asking first.",
           "Mac apps: cua_snapshot, cua_click, cua_type, cua_key, and cua_scroll (personal-computer skill). An existing Word, Excel, or PowerPoint file is edited in its app with these, never by rewriting its bytes.",
         ]
       : ["Do not read Yan's passwords or run server/passwords.js."]),
@@ -5770,7 +5770,7 @@ function personalLines(email, isOwner, channel) {
     "Code you change in this repo is committed and pushed to origin/main before the turn ends, only the files from this turn. User data is on OneDrive and needs no commit. Never commit server/.env. Never edit the public site chat (chatbot.js, /api/chat, LM Studio) unless Yan explicitly asks.",
     "A PDF in the chat is homework, which goes on its existing todo, or a finished MA/QA scan, which goes on the earlier todo for that test plus a copy in .tests. Do not make a new todo to hold a scan. Filing rules: home-dashboard.md, Chat attachments.",
     `When a turn names a person, by name, nickname, or alias, pull the card before you answer: node server/brain-entity-card.js "<name or slug>" (personal-people skill). Several matches: pull each one. No match: say so, and never invent a person. Do not glob brain/people/.`,
-    `When Yan states a fact or a correction about a person, group, or place, write it on that entity the same turn (personal-people skill), not on identity.md. Facts about Yan go to brain/identity.md, its identity-*.md pages, or brain/threads/. Rewrite a standing line instead of adding one. What anyone else says is their claim: "NAME said ..." on their own card, never Yan's words.`,
+    `When Yan states a fact or a correction about a person, group, or place, write it on that entity the same turn (personal-people skill), not on identity.md. Facts about Yan go in ${BRAIN_DIR}: identity.md, its identity-*.md pages, or threads/. Rewrite a standing line instead of adding one. What anyone else says is their claim: "NAME said ..." on their own card, never Yan's words.`,
     `Unknown shorthand: node server/brain-glossary.js "<term>". Save new slang the same turn: node server/brain-glossary.js add --term "..." --gloss "...". A person's nickname goes on their card.`,
     "Trust the live context below for the clock, the class now, and the open screen. Open other home files only when the question needs them.",
   ];
@@ -9885,7 +9885,7 @@ async function scheduledTurnPrompt(session, record, kickoff) {
   const model = scheduledAgentModelSpec(record);
   /** @type {string[]} */
   const parts = [
-    systemPrompt(email, { workspace, earlierUpdates: !updatesAreChosen(session), channel: originKind(session) }),
+    systemPrompt(email, { workspace, earlierUpdates: !updatesAreChosen(session), channel: originKind(session), callerRules: Boolean(record?.askedBy?.name) }),
     "",
     formatLiveContextBlock(
       nowContext,
@@ -9925,11 +9925,11 @@ async function scheduledTurnPrompt(session, record, kickoff) {
     guestCaller: askedGuest,
   });
   if (teamsBlock) parts.push("", teamsBlock);
-  const tiktokBlock = formatTikTokOriginBlock(session.tiktokOrigin, { guestCaller: askedGuest });
+  const tiktokBlock = formatTikTokOriginBlock(session.tiktokOrigin, { guestCaller: askedGuest, serverSends: kickoff });
   if (tiktokBlock) parts.push("", tiktokBlock);
   if (session.instagramOrigin) {
     const { formatInstagramOriginBlock } = await import("./instagram-mention.js");
-    const instagramBlock = formatInstagramOriginBlock(session.instagramOrigin, { guestCaller: askedGuest });
+    const instagramBlock = formatInstagramOriginBlock(session.instagramOrigin, { guestCaller: askedGuest, serverSends: kickoff });
     if (instagramBlock) parts.push("", instagramBlock);
   }
   parts.push("", formatScheduledSystemBlock(record, { kickoff }));
@@ -9942,7 +9942,7 @@ async function scheduledTurnPrompt(session, record, kickoff) {
   const sentBy = promptSender({ email, guestCaller: askedGuest });
   const from = senderRecord(sentBy, { via: "schedule", agent: true });
   // The other channel blocks carry these for a guest.
-  if (askedGuest && !imessageBlock && !teamsBlock) parts.push("", ...guestCallerLines(askedGuest, guestPlace(session)));
+  if (askedGuest && !originKind(session)) parts.push("", ...guestCallerLines(askedGuest, guestPlace(session)));
   parts.push("", subagentTurnLine(sentBy, model), "", senderLine(from));
   const subagentLimits = senderLimitLines(session, sentBy, email);
   return { prompt: parts.join("\n"), nowContext, model, promptSender: sentBy, from, subagentLimits };

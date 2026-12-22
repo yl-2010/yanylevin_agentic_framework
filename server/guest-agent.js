@@ -19,6 +19,7 @@ import {
   isGradeWideThread,
   isJypeThread,
   isMutedChatThread,
+  isAgentOffChat,
   messageMentionCommand,
   normalizeIMessageOrigin,
   replyTargetForMessage,
@@ -1440,7 +1441,7 @@ export async function evaluateGuestMention(opts) {
   ) {
     return { action: "ignore" };
   }
-  if (platform === "imessage" && isMutedChatThread(message)) {
+  if (isAgentOffChat(message) || (platform === "imessage" && isMutedChatThread(message))) {
     return { action: "ignore" };
   }
   const personKey = quotaKeyFor(handle, slug);

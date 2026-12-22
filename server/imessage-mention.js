@@ -140,11 +140,20 @@ export const MUTED_CHAT_ID =
   "";
 
 /**
- * A chat where the agent stays off. A string is the display name. A message
+ * A chat on any app where the agent is off for everyone, the owner included.
+ * @param {object|string|null|undefined} messageOrLabel
+ */
+export function isAgentOffChat(messageOrLabel) {
+  return false;
+}
+
+/**
+ * An iMessage chat where the agent stays off. A string is the display name. A message
  * matches the name or the stable chat id.
  * @param {object|string|null|undefined} messageOrLabel
  */
 export function isMutedChatThread(messageOrLabel) {
+  if (isAgentOffChat(messageOrLabel)) return true;
   return false;
 }
 

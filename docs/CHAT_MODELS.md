@@ -70,7 +70,7 @@ To bring Fast back:
 - The person charged is the verified sender, not whoever started the chat. That includes app messages in a chat a mention started.
 - The use is taken before the message is accepted, one at a time, so two sends cannot both take the last one.
 - It comes back when the chosen model did not answer: an error, a refused setting, a drop from the queue, a stop before any text, no capacity, or an answer from the fallback model.
-- Past the limit, a usage credit for that command pays instead (`server/usage-credits.js`). It leaves the hour and day counts alone, and it comes back in the same cases. A model is `limited` only when the limit and the credits are both used up. How credits are given is in the personal-agent skill, Usage credits.
+- Past the limit, a usage credit for that command pays instead (`server/usage-credits.js`). It leaves the hour and day counts alone, and it comes back in the same cases. A model is `limited` only when the limit and the credits are both used up. How credits are given is in the personal-agent skill, `mentions.md`, Usage credits.
 - A message in flight is listed under `pending` in the limits file. When the worker starts, it resumes or refunds what a dead worker left there.
 
 ## A mention that gets no answer

@@ -128,6 +128,7 @@ export function formatTikTokOriginBlock(origin, opts = {}) {
             reader: replyReaderLine(opts.guestCaller, "TikTok", group ? "that group" : "that DM"),
             length: PHONE_REPLY_LINE,
             format: "Plain words, no markdown. Do not write the footer. The command adds it.",
+            serverSends: opts.serverSends === true,
           }),
         ]),
   ].join("\n");

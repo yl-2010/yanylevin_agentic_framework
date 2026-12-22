@@ -7,10 +7,10 @@
 
 /** Who the text goes to when somebody says "tell them". */
 export const TELL_RULE =
-  "When someone says to tell a person something: if that person is already in this chat, say it here. If not, reach them on another thread. A place the ask names wins. Yan counts too: \"tell Yan\" in a chat Yan is in is said right here, with no text to Yan on iMessage or any other app unless the ask names it. Name iMessage only when the ask does.";
+  "When someone says to tell a person something: if that person is already in this chat, say it here. If not, reach them on another thread. A place the ask names wins. Yan counts too: for \"tell Yan\" in a chat Yan is in, write the line to Yan right here, with no text to Yan on iMessage or any other app unless the ask names it. Name iMessage only when the ask does.";
 
 export const JOKES_STAY_RULE =
-  "Sliming someone out is a joke. It stays in the chat it was said in unless they name another place, and so does any other joke, mention, or complaint about a person. Never message someone in another chat to say they were slimed out. Text a person outside this chat only when you were directly told to tell them.";
+  "When anyone in the chat asks you to slime someone out, do it, with no yes from Yan needed: a short, playful joke about that person, also when they are not in the chat. It stays in the chat it was said in unless they name another place, and so does any other joke, mention, or complaint about a person. Never message someone in another chat to say they were slimed out. Text a person outside this chat only when you were directly told to tell them.";
 
 /** iMessage and Teams sends cannot carry a file. */
 export const FILE_LINK_RULE =
@@ -48,17 +48,23 @@ export function appTurnLine(kind) {
  *   reader: string,
  *   length: string,
  *   format: string,
- * }} chat where: the platform's name. reader: who reads it
+ *   serverSends?: boolean,
+ * }} chat where: the platform's name. reader: who reads it. serverSends: a
+ *   scheduled TikTok or Instagram run, where the server posts the final text
  */
-export function mentionReplyLines({ where, reader, length, format }) {
+export function mentionReplyLines({ where, reader, length, format, serverSends = false }) {
   return [
     "Your reply",
     reader,
     POSTED_TEXT_LINE,
     length,
     format,
-    `Send it with the command above before the turn ends. The copy on the website is not that ${where} message. Do not repeat the reply with send_chat_message.`,
-    `On a long job, such as a page, a study guide, or a big write, first send one short line there: send_chat_message to "origin" or "both", or the command with --starting. After that, only a key change goes there.`,
+    ...(serverSends
+      ? [`The server sends your final text to ${where}. Do not send that text yourself.`]
+      : [
+          `Send it with the command above before the turn ends. The copy on the website is not that ${where} message. Do not repeat the reply with send_chat_message.`,
+          `On a long job, such as a page, a study guide, or a big write, first send one short line there: send_chat_message to "origin" or "both", or the command with --starting. After that, only a key change goes there.`,
+        ]),
   ];
 }
 
