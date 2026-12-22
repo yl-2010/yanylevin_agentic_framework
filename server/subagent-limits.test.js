@@ -65,6 +65,16 @@ describe("limits a subagent inherits", () => {
     for (const row of many.hookSpecificOutput.updatedInput.threads) assert.match(row.prompt, /LIMITS/);
   });
 
+  it("says which thread scheduled a task, because T3 Code does not", () => {
+    saveSubagentLimits("t-plan", "LIMITS");
+    const out = hook("t-plan", {
+      hook_event_name: "PreToolUse",
+      tool_name: "mcp__t3-code__schedule_task",
+      tool_input: { prompt: "Check later" },
+    });
+    assert.match(out.updatedInput.prompt, /^\[For T3 thread "t-plan" at \d{4}-[^\]]+Z\]\n\nCheck later\n\nLIMITS\n/);
+  });
+
   it("never touches an Agent call, so any model can be picked", () => {
     const input = { hook_event_name: "PreToolUse", tool_name: "Agent", tool_input: { prompt: "x", model: "fable" } };
     assert.equal(subagentHookOutput(input, "LIMITS"), null);

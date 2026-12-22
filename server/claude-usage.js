@@ -95,9 +95,11 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     if (row?.t === "session") titles.set(row.id, row.title);
     else if (row?.t === "thread") people.addThread(row);
     else if (row?.t === "turn") people.addTurn(row.thread, row.at, row.person);
+    else if (row?.t === "start") people.addStart(row);
     else if (row?.t === "prompt") {
       prompts.set(row.id, prompts.get(row.id) || row);
       sent(row.id, row.at);
+      people.addPrompt(row);
     } else if (row?.t === "call") {
       // A resumed chat copies old messages into a new log. They belong to the first one.
       const first = calls.get(row.id);
@@ -138,10 +140,12 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     });
   }
 
+  const whose = (row) => people.whose(row, sentAt.get(row.prompt) ?? Date.parse(row.at));
+
   /** @returns {{ lane: number, project: string, person: string }} lane is a place in LANES */
   function runBy(row) {
     const project = row.project || "Other";
-    const person = people.personOf(row, sentAt.get(row.prompt) ?? Date.parse(row.at));
+    const { person } = whose(row);
     if (row.sub) return { lane: 1, project, person };
     const text = prompts.get(row.prompt)?.text || "";
     const at = JOBS.findIndex((job) => job.model.test(row.model) && text.includes(job.text));
@@ -161,6 +165,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     if (row.t === "prompt") return prompts.has(row.id);
     if (row.t === "thread") return people.hasThread(row);
     if (row.t === "turn") return people.hasTurn(row);
+    if (row.t === "start") return people.hasStart(row);
     const have = calls.get(row.id);
     return !!have && signature({ ...row, session: have.session, prompt: have.prompt, at: have.at }) === signature(have);
   }
@@ -170,7 +175,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     await load();
     const now = new Date();
     const fresh = (Array.isArray(body.rows) ? body.rows : []).filter(
-      (row) => row && row.id && ["call", "prompt", "session", "thread", "turn"].includes(row.t) && !known(row)
+      (row) => row && row.id && ["call", "prompt", "session", "thread", "turn", "start"].includes(row.t) && !known(row)
     );
     if (fresh.length) {
       await mkdir(join(dir, "rows"), { recursive: true });
@@ -325,7 +330,26 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     return { ok: true, total: list.length, prompts: list.slice(0, PROMPTS_MAX) };
   }
 
-  return { ingest, index, sessionPrompts };
+  /** Chats with use that counts as the owner's only because nothing says whose it was. For usage-defaulted.js, never the page. */
+  async function defaulted() {
+    await load();
+    const chats = new Map();
+    for (const row of calls.values()) {
+      const { why } = whose(row);
+      if (!why) continue;
+      const chat = chats.get(row.session) || {
+        session: row.session, thread: people.threadOf(row.session), why, at: row.at, calls: 0, tokens: 0,
+        app: appName(row.app), project: row.project || "", title: titles.get(row.session) || "", prompt: prompts.get(row.prompt)?.text || "",
+      };
+      if (row.at < chat.at) chat.at = row.at;
+      chat.calls += 1;
+      chat.tokens += row.in + row.out + row.read + row.w5 + row.w1;
+      chats.set(row.session, chat);
+    }
+    return [...chats.values()].sort((a, b) => a.at.localeCompare(b.at));
+  }
+
+  return { ingest, index, sessionPrompts, defaulted };
 }
 
 /**

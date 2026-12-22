@@ -1,7 +1,7 @@
 /**
  * Reads Claude Code's own session logs (~/.claude/projects/**.jsonl) and hands
  * back what ran on the Claude plan: one row per API message, one per prompt,
- * and one per chat title.
+ * one per chat title, and one for a session that another one's shell started.
  *
  * Claude Code writes which credential each request used. "login" is the
  * claude.ai plan. A request on an API key or a cloud provider is not plan use
@@ -133,7 +133,7 @@ export function callRow(row, mark, session, projectName) {
 }
 
 /** Skip lines that cannot matter before parsing them. Some hold a whole request. */
-const WANTED = /"type":"(?:assistant|user|session-owner|api-request-route|custom-title|ai-title)"/;
+const WANTED = /"type":"(?:assistant|user|session-owner|derived-from|api-request-route|custom-title|ai-title)"/;
 
 /**
  * @param {string} line
@@ -153,6 +153,11 @@ export function readLogLine(line, mark, to) {
     case "session-owner":
       mark.owner = row.accountUuid || "";
       return;
+    case "derived-from": {
+      const by = row.sessions?.find((from) => from?.via === "subprocess" && from.id && from.id !== session)?.id;
+      if (by) rows.push({ t: "start", id: session, by });
+      return;
+    }
     case "api-request-route":
       mark.route = `${row.provider || ""}:${row.credential || ""}`;
       return;

@@ -104,8 +104,9 @@ function withLimits(text, limits) {
  * @param {string} tool
  * @param {Record<string, any>} input
  * @param {string} limits
+ * @param {string} threadId
  */
-function threadInput(tool, input, limits) {
+function threadInput(tool, input, limits, threadId) {
   if (tool === "create_threads" && Array.isArray(input.threads)) {
     return {
       ...input,
@@ -113,22 +114,27 @@ function threadInput(tool, input, limits) {
     };
   }
   const field = PROMPT_FIELD[tool];
-  return field && input[field] ? { ...input, [field]: withLimits(input[field], limits) } : null;
+  if (!field || !input[field]) return null;
+  const text = withLimits(input[field], limits);
+  // T3 Code names the thread behind the other tools, but not who scheduled a task. usage-people.js reads this line.
+  const from = tool === "schedule_task" && threadId ? `[For T3 thread "${threadId}" at ${new Date().toISOString()}]\n\n` : "";
+  return { ...input, [field]: from + text };
 }
 
 /**
  * @param {{ hook_event_name?: string, tool_name?: string, tool_input?: Record<string, unknown> }} input
  * @param {string} limits
+ * @param {string} [threadId] the thread the tool was called in
  * @returns {object|null}
  */
-export function subagentHookOutput(input, limits) {
+export function subagentHookOutput(input, limits, threadId = "") {
   if (!limits) return null;
   if (input?.hook_event_name === "SubagentStart") {
     return { hookSpecificOutput: { hookEventName: "SubagentStart", additionalContext: limits } };
   }
   if (input?.hook_event_name !== "PreToolUse") return null;
   const tool = String(input.tool_name || "").split("__").pop() || "";
-  const updatedInput = threadInput(tool, input.tool_input || {}, limits);
+  const updatedInput = threadInput(tool, input.tool_input || {}, limits, threadId);
   if (!updatedInput) return null;
   return {
     hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput },
@@ -136,9 +142,10 @@ export function subagentHookOutput(input, limits) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const limits = readSubagentLimits(process.env.T3CODE_THREAD_ID || "");
+  const threadId = process.env.T3CODE_THREAD_ID || "";
+  const limits = readSubagentLimits(threadId);
   if (limits) {
-    const output = subagentHookOutput(JSON.parse(readFileSync(0, "utf8")), limits);
+    const output = subagentHookOutput(JSON.parse(readFileSync(0, "utf8")), limits, threadId);
     if (output) process.stdout.write(JSON.stringify(output));
   }
 }

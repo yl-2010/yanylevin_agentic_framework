@@ -1,11 +1,14 @@
 /**
  * Whose use of the Claude plan each call was, for /usage.
  *
- * Claude Code's logs say which session a call is in, not who asked for it. Two
+ * Claude Code's logs say which session a call is in, not who asked for it. Three
  * more kinds of row, kept with the usage rows, answer that:
  *   thread  the T3 thread a session belongs to, and the thread that started it
  *   turn    who a thread was working for, and which job it ran, from a moment on
+ *   start   the session whose shell started this one, as claude -p does
  * One chat can serve several people, so a call goes to the turn it was made in.
+ * Use that none of these put a name to counts as the owner's. To see it and why,
+ * run: node server/usage-defaulted.js
  */
 
 import { appendFile, mkdir } from "node:fs/promises";
@@ -15,15 +18,16 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { personFromEmail, USAGE_LIVE_DIR } from "./usage-log.js";
 
-/** Use nothing on file can put a name to. It is never guessed. */
-export const UNATTRIBUTED = "Unattributed";
 /** Someone who signed in or wrote in, but has no name of their own here. */
 const OTHER = "Other";
 /** The agents for other people run only here. Any other Mac is its owner's. */
 const AGENT_MACHINE = "studio";
 /** Apps someone has to sit at the Mac to use. A script can be anyone's. */
 const OWN_APPS = new Set(["cli", "claude-vscode", "claude-desktop"]);
-const MAX_DEPTH = 12;
+/** T3 Code opens a prompt with where it came from. Nobody can write above that line. */
+const SENT_BY = /^\[T3 Code: the agent in T3 thread "([^"]+)" sent/;
+/** T3 Code does not say who scheduled a task. subagent-limits.js adds the second line. */
+const SCHEDULED_BY = /^\[T3 Code: scheduled task [^\]]*\]\s*\[For T3 thread "([^"]+)" at ([^\]\s]+)\]/;
 
 export const claudeUsageDir = () => process.env.CLAUDE_USAGE_DIR || join(USAGE_LIVE_DIR, "claude");
 const owner = () => personFromEmail("");
@@ -35,7 +39,11 @@ const owner = () => personFromEmail("");
  */
 export async function noteTurn({ thread, person, job, at = Date.now() }) {
   const name = String(person || "").trim().slice(0, 80);
-  if (!thread || !name) return;
+  if (!thread) return;
+  if (!name) {
+    console.warn(`[usage] a turn has no person, so it counts as the owner's: ${thread}`);
+    return;
+  }
   const time = new Date(at).toISOString();
   const row = { t: "turn", id: `${thread}|${time}`, at: time, thread, person: name, ...(job ? { job: String(job).slice(0, 80) } : {}) };
   const dir = join(claudeUsageDir(), "rows");
@@ -89,7 +97,17 @@ export function readT3Threads(homes = HOMES) {
   return rows;
 }
 
-/** Holds the thread and turn rows, and names the person behind a call. */
+/** Put `item` in a list kept oldest first. A later one at the same time wins. */
+function insert(map, key, item) {
+  const list = map.get(key) || [];
+  let i = list.length;
+  while (i && list[i - 1].at > item.at) i -= 1;
+  if (list[i - 1]?.at === item.at) list[i - 1] = item;
+  else list.splice(i, 0, item);
+  map.set(key, list);
+}
+
+/** Holds the thread, turn and start rows, and names the person behind a call. */
 export function createPeople() {
   /** @type {Map<string, object>} by session */
   const sessions = new Map();
@@ -97,6 +115,10 @@ export function createPeople() {
   const threads = new Map();
   /** @type {Map<string, { at: number, person: string }[]>} by thread, oldest first */
   const turns = new Map();
+  /** Which thread sent a session its prompts, "" for one that says nothing. @type {Map<string, { at: number, thread: string, when: number }[]>} */
+  const senders = new Map();
+  /** @type {Map<string, string>} by session, the session that started it */
+  const starts = new Map();
 
   function addThread(row) {
     sessions.set(row.id, row);
@@ -105,53 +127,80 @@ export function createPeople() {
 
   function addTurn(thread, at, person) {
     const time = Date.parse(at || "");
-    if (!thread || !person || !Number.isFinite(time)) return;
-    const list = turns.get(thread) || [];
-    let i = list.length;
-    while (i && list[i - 1].at > time) i -= 1;
-    if (list[i - 1]?.at === time) list[i - 1].person = person;
-    else list.splice(i, 0, { at: time, person });
-    turns.set(thread, list);
+    if (thread && person && Number.isFinite(time)) insert(turns, thread, { at: time, person });
   }
 
-  const turnAt = (thread, time) => turns.get(thread)?.findLast((turn) => turn.at <= time)?.person || "";
+  function addPrompt(row) {
+    const time = Date.parse(row.at || "");
+    if (!Number.isFinite(time)) return;
+    const text = String(row.text || "");
+    const found = text.match(SENT_BY) || text.match(SCHEDULED_BY);
+    if (found || senders.has(row.session)) {
+      insert(senders, row.session, { at: time, thread: found?.[1] || "", when: Date.parse(found?.[2] || "") || time });
+    }
+  }
+
+  const latest = (map, key, time) => map.get(key)?.findLast((item) => item.at <= time);
+
+  /** `seen` stops two threads that point at each other. */
+  function ofThread(id, time, seen, row = threads.get(id)) {
+    if (!id || seen.has(id)) return "";
+    seen.add(id);
+    if (row?.home === "own") return owner();
+    const turn = latest(turns, id, time);
+    if (turn) return turn.person;
+    if (!row) return "";
+    // A thread another one started is for whoever that one was working for then.
+    const started = Date.parse(row.at) || time;
+    const above = ofThread(row.parent, started, seen) || ofThread(row.root, started, seen);
+    if (above) return above;
+    const sent = latest(senders, row.id, time);
+    return sent ? ofThread(sent.thread, sent.when, seen) : "";
+  }
+
+  function ofSession(id, time, seen = new Set()) {
+    const row = sessions.get(id);
+    if (row) return ofThread(row.thread, time, seen, row);
+    if (!starts.has(id) || seen.has(id)) return "";
+    seen.add(id);
+    return ofSession(starts.get(id), time, seen);
+  }
 
   /**
+   * Whose call it was. `why` is set when nothing on file says, and the call
+   * counts as the owner's.
    * @param {{ session: string, machine?: string, app?: string }} row
    * @param {number} time when the prompt behind the call was sent
+   * @returns {{ person: string, why: string }}
    */
-  function personOf(row, time) {
-    let at = sessions.get(row.session);
-    if (!at) return (row.machine && row.machine !== AGENT_MACHINE) || OWN_APPS.has(row.app) ? owner() : UNATTRIBUTED;
-    if (at.home === "own") return owner();
-    // A thread another one started is for whoever that one was working for then.
-    let when = time;
-    for (let depth = 0; at && depth < MAX_DEPTH; depth++) {
-      const person = turnAt(at.thread, when);
-      if (person) return person;
-      if (!at.parent) break;
-      when = Date.parse(at.at) || when;
-      at = threads.get(at.parent) || { thread: at.parent, at: at.at, parent: at.root === at.parent ? "" : at.root };
-    }
-    return UNATTRIBUTED;
+  function whose(row, time) {
+    const person = ofSession(row.session, time);
+    if (person) return { person, why: "" };
+    if (sessions.has(row.session)) return { person: owner(), why: "no turn is noted for its T3 thread or for what started it" };
+    const own = (row.machine && row.machine !== AGENT_MACHINE) || OWN_APPS.has(row.app);
+    return { person: owner(), why: own ? "" : "it has no T3 thread, and no session on file started it" };
   }
 
   return {
     addThread,
     addTurn,
-    personOf,
+    addPrompt,
+    addStart: (row) => void starts.set(row.id, row.by),
+    whose,
     owner,
+    threadOf: (session) => sessions.get(session)?.thread || "",
     hasThread: (row) => JSON.stringify({ ...sessions.get(row.id), machine: undefined }) === JSON.stringify({ ...row, machine: undefined }),
     hasTurn: (row) => !!turns.get(row.thread)?.some((turn) => turn.at === Date.parse(row.at) && turn.person === row.person),
+    hasStart: (row) => starts.get(row.id) === row.by,
   };
 }
 
 /**
  * The order the page lists and colors people in, the same for every range: the
- * owner, then by first use, with the two that are not one person last.
+ * owner, then by first use, with the one that is not one person last.
  * @param {Map<string, number>} firstUse
  */
 export function peopleInOrder(firstUse) {
-  const rank = (name) => (name === owner() ? 0 : name === OTHER ? 2 : name === UNATTRIBUTED ? 3 : 1);
+  const rank = (name) => (name === owner() ? 0 : name === OTHER ? 2 : 1);
   return [...firstUse.keys()].sort((a, b) => rank(a) - rank(b) || firstUse.get(a) - firstUse.get(b) || a.localeCompare(b));
 }
