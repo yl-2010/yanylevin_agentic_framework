@@ -125,3 +125,11 @@ test("names the repo from a path written with dashes", () => {
   assert.equal(projectRepo(name, home, (path) => known.has(path)), "my-site");
   assert.equal(projectRepo("var-folders-tmp", home, () => false), "temp");
 });
+
+test("a session that another one's shell started names it, and a compacted one does not", async () => {
+  const from = (id, via) => ({ type: "derived-from", v: 1, sessions: [{ type: "claude_code_session", id, via }] });
+  await writeFile(join(root, "proj/s1.jsonl"), text([from("s0", "subprocess"), route(), call("m1", 1)]));
+  await writeFile(join(root, "proj/s2.jsonl"), text([route(), from("s2", "compact"), call("m2", 1)]));
+  const { rows } = await read();
+  assert.deepEqual(rows.filter((row) => row.t === "start"), [{ t: "start", id: "s1", by: "s0" }]);
+});

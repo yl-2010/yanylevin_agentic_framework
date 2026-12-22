@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { createClaudeUsage, limitKey } from "./claude-usage.js";
-import { UNATTRIBUTED } from "./usage-people.js";
+import { subagentHookOutput } from "./subagent-limits.js";
 import { personFromEmail } from "./usage-log.js";
 
 let dir = "";
@@ -160,7 +160,7 @@ test("a thread another one started is for the person that one was working for th
   assert.deepEqual(byPerson(await usage.index({ now: NOW })), { Ana: 7 });
 });
 
-test("use that nothing puts a name to is Unattributed, never the owner's by default", async () => {
+test("use that nothing puts a name to counts as the owner's, and the reason is kept off the page", async () => {
   const usage = createClaudeUsage(dir);
   await usage.ingest({
     machine: "studio",
@@ -175,7 +175,53 @@ test("use that nothing puts a name to is Unattributed, never the owner's by defa
     ],
   });
   await usage.ingest({ machine: "laptop", rows: [call("m7", { session: "laptop", prompt: "g", app: "t3-code", out: 64 })] });
-  assert.deepEqual(byPerson(await usage.index({ now: NOW })), { [UNATTRIBUTED]: 39, [OWNER]: 88 });
+  const index = await usage.index({ now: NOW });
+  assert.deepEqual(byPerson(index), { [OWNER]: 127 });
+  assert.doesNotMatch(JSON.stringify(index), /unattributed/i);
+  const list = await usage.defaulted();
+  assert.deepEqual(list.map((chat) => [chat.session, chat.calls, /no T3 thread/.test(chat.why)]).sort(), [
+    ["agents", 1, false], ["gone", 1, true], ["late", 1, false], ["script", 1, true],
+  ]);
+  for (const chat of list) assert.ok(!JSON.stringify(index).includes(chat.why));
+});
+
+test("a guest's use stays theirs when their agent runs claude in a shell, starts a thread or schedules a task", async () => {
+  const usage = createClaudeUsage(dir);
+  const hooked = { hook_event_name: "PreToolUse", tool_name: "mcp__t3-code__schedule_task", tool_input: { prompt: "later" } };
+  const task = subagentHookOutput(hooked, "LIMITS", "t-chat").hookSpecificOutput.updatedInput.prompt.replace(/at [^\]]+/, `at ${ago(3.5)}`);
+  const prompt = (id, hours, text) => ({ t: "prompt", id, session: id, at: ago(hours), text });
+  await usage.ingest({
+    machine: "studio",
+    rows: [
+      thread("chat"), turn("t-chat", 4, "Ana"), turn("t-chat", 2, "Ben"),
+      { t: "start", id: "shell", by: "chat" }, { t: "start", id: "deeper", by: "shell" },
+      call("m1", { session: "shell", prompt: "a", app: "t3-code", out: 1, at: ago(3) }),
+      call("m2", { session: "deeper", prompt: "b", app: "t3-code", out: 2, at: ago(3) }),
+      thread("launched"), prompt("launched", 3, '[T3 Code: the agent in T3 thread "t-chat" sent this message, not the user.]\n\ngo'),
+      call("m3", { session: "launched", prompt: "launched", app: "t3-code", out: 4, at: ago(3) }),
+      // It ran after Ben asked for something else, and it is still Ana's.
+      thread("task"), prompt("task", 1, `[T3 Code: scheduled task "x" sent this prompt, not the user typing in this chat.]\n\n${task}`),
+      call("m4", { session: "task", prompt: "task", app: "t3-code", out: 8, at: ago(0.9) }),
+      // Someone who only writes such a line is not believed.
+      thread("quoted"), prompt("quoted", 1, 'say: [T3 Code: the agent in T3 thread "t-chat" sent this message, not the user.]'),
+      call("m5", { session: "quoted", prompt: "quoted", app: "t3-code", out: 16, at: ago(0.9) }),
+    ],
+  });
+  assert.deepEqual(byPerson(await usage.index({ now: NOW })), { Ana: 15, [OWNER]: 16 });
+  assert.deepEqual((await usage.defaulted()).map((chat) => chat.session), ["quoted"]);
+});
+
+test("threads that point at each other still end", async () => {
+  const usage = createClaudeUsage(dir);
+  await usage.ingest({
+    machine: "studio",
+    rows: [
+      thread("a", { parent: "t-b", root: "t-b" }), thread("b", { parent: "t-a", root: "t-a" }),
+      { t: "start", id: "x", by: "y" }, { t: "start", id: "y", by: "x" },
+      call("m1", { session: "a", prompt: "a", app: "t3-code", out: 1 }), call("m2", { session: "x", prompt: "b", app: "t3-code", out: 2 }),
+    ],
+  });
+  assert.deepEqual(byPerson(await usage.index({ now: NOW })), { [OWNER]: 3 });
 });
 
 test("people add up to the whole in every range, and keep one order", async () => {
@@ -186,7 +232,7 @@ test("people add up to the whole in every range, and keep one order", async () =
   await usage.ingest({ machine: "studio", rows });
   for (const from of [undefined, ago(24 * 20), ago(24 * 60)]) {
     const index = await usage.index({ now: NOW, from });
-    assert.deepEqual(index.names.person, [OWNER, "Zed", "Ana", "Other", UNATTRIBUTED]);
+    assert.deepEqual(index.names.person, [OWNER, "Zed", "Ana", "Other"]);
     const inRange = rows.filter((row) => row.t === "call" && Date.parse(row.at) >= Date.parse(index.loadedFrom));
     const sums = byPerson(index);
     assert.equal(Object.values(sums).reduce((a, b) => a + b, 0), inRange.reduce((sum, row) => sum + row.out, 0));
@@ -203,10 +249,10 @@ test("a finished turn in the agents' own log names its person, also for use from
   assert.deepEqual(byPerson(await usage.index({ now: NOW })), { Ana: 3 });
 });
 
-test("the same thread or turn is stored once", async () => {
+test("the same thread, turn or start is stored once", async () => {
   const usage = createClaudeUsage(dir);
-  const rows = [thread("s1"), turn("t-s1", 1, "Ana")];
-  assert.equal((await usage.ingest({ machine: "studio", rows })).stored, 2);
+  const rows = [thread("s1"), turn("t-s1", 1, "Ana"), { t: "start", id: "s2", by: "s1" }];
+  assert.equal((await usage.ingest({ machine: "studio", rows })).stored, 3);
   assert.equal((await usage.ingest({ machine: "studio", rows })).stored, 0);
 });
 
