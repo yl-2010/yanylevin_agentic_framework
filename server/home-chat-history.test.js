@@ -1366,12 +1366,8 @@ describe("persist/list", () => {
         "Voice: Calc homework"
       );
 
-      const withOrch = await listChatHistory({
-        root,
-        email: EMAIL,
-        includeOrchestrators: true,
-      });
-      assert.equal(withOrch.some((row) => row.sessionId === SID), true);
+      const anyList = await listChatHistory({ root, email: EMAIL, anyList: true });
+      assert.equal(anyList.some((row) => row.sessionId === SID), false);
       assert.equal(historyHidesOrchestratorThread({ role: "orchestrator" }), true);
       assert.equal(historyHidesOrchestratorThread({ voice: "transcript" }), true);
       assert.equal(

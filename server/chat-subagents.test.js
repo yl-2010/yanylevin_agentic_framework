@@ -33,6 +33,7 @@ const {
   getRunningAgents,
   installAgentSessionForTests,
   messageAgent,
+  persistSessionHistoryForTests,
   sessionHasBackgroundWork,
   startDelegatedWatch,
   stopAgent,
@@ -562,30 +563,32 @@ describe("a chat with subagents", { skip: MEMBER ? false : "needs a second accou
   });
 
   it("keeps a chat running while a chat it started is, nested ones too", async () => {
-    const top = openChat("sub-top", { role: "orchestrator", childSessionIds: ["sub-mid"] });
-    openChat("sub-mid", { parentSessionId: "sub-top", childSessionIds: ["sub-leaf"] });
-    const leaf = openChat("sub-leaf", { parentSessionId: "sub-mid" });
+    const top = openChat("nested-top", { role: "orchestrator", childSessionIds: ["nested-mid"] });
+    openChat("nested-mid", { parentSessionId: "nested-top", childSessionIds: ["nested-leaf"] });
+    const leaf = openChat("nested-leaf", { parentSessionId: "nested-mid" });
+    for (const sid of ["nested-top", "nested-mid"]) await persistSessionHistoryForTests(sid);
     startsAndReplies(["a"]);
-    await send("sub-leaf", "go");
+    await send("nested-leaf", "go");
     await held(leaf);
     assert.equal(top.status, "idle");
-    for (const sid of ["sub-top", "sub-mid", "sub-leaf"]) assert.equal(await status(sid), "running");
-    const { status: synced } = await getAgentState("sub-top", MEMBER, { ...WHERE, sync: { rev: "" } });
+    for (const sid of ["nested-top", "nested-mid", "nested-leaf"]) assert.equal(await status(sid), "running");
+    const { status: synced } = await getAgentState("nested-top", MEMBER, { ...WHERE, sync: { rev: "" } });
     assert.equal(synced, "running");
-    assert.equal(events.some(([sid, s]) => sid === "sub-top" && s === "running"), true);
-    assert.deepEqual((await runningIds()).sort(), ["sub-leaf", "sub-mid", "sub-top"]);
+    assert.equal(events.some(([sid, s]) => sid === "nested-top" && s === "running"), true);
+    // The router on top is in no chat list, so it is not named here either.
+    assert.deepEqual((await runningIds()).sort(), ["nested-leaf", "nested-mid"]);
     events.length = 0;
     t3.report("a", "All done");
     await idle(leaf);
-    for (const sid of ["sub-top", "sub-mid", "sub-leaf"]) assert.equal(await status(sid), "idle");
-    assert.deepEqual(events.filter(([sid]) => sid === "sub-top"), [["sub-top", "idle"]]);
+    for (const sid of ["nested-top", "nested-mid", "nested-leaf"]) assert.equal(await status(sid), "idle");
+    assert.deepEqual(events.filter(([sid]) => sid === "nested-top"), [["nested-top", "idle"]]);
 
     startsAndReplies(["b"]);
-    await send("sub-leaf", "again");
+    await send("nested-leaf", "again");
     await held(leaf);
-    await stopAgent("sub-top", MEMBER, WHERE);
+    await stopAgent("nested-top", MEMBER, WHERE);
     assert.deepEqual(t3.killed, ["b"]);
     assert.deepEqual(await runningIds(), []);
-    for (const sid of ["sub-top", "sub-mid", "sub-leaf"]) discardAgentSessionForTests(sid);
+    for (const sid of ["nested-top", "nested-mid", "nested-leaf"]) discardAgentSessionForTests(sid);
   });
 });

@@ -9017,7 +9017,9 @@ export function getActiveAgent(email, opts = {}) {
 }
 
 /**
- * Personal Agent threads that still have work (running or queued).
+ * Threads that still have work (running or queued) and that the chat UI lists.
+ * The iOS Live Activity shows exactly these. A thread no list shows, such as a
+ * mention's router, is left out however long it runs. See chatIsListed.
  * @param {string} email
  */
 export async function getRunningAgents(email, opts = {}) {
@@ -9055,18 +9057,16 @@ export async function getRunningAgents(email, opts = {}) {
         email: normalized,
         workingIds,
         workspace,
-        includeOrchestrators: true,
+        anyList: true,
+        root: opts.root,
       })
     : [];
   const titleById = new Map(
-    (chats || []).map((row) => [
-      String(row.sessionId || ""),
-      row.title || row.preview || "",
-    ])
+    chats.map((row) => [String(row.sessionId || ""), row.title || row.preview || ""])
   );
   return {
     ok: true,
-    agents: live.map((row) => {
+    agents: live.filter((row) => titleById.has(row.sessionId)).map((row) => {
       const raw = String(titleById.get(row.sessionId) || "").trim();
       return {
         sessionId: row.sessionId,
