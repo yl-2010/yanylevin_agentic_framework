@@ -40,7 +40,7 @@ describe("voice recording desk", () => {
   });
 
   it("keeps the old voice note string for leftover hooks", () => {
-    assert.match(VOICE_TURN_NOTE, /start the hard subagent/);
+    assert.match(VOICE_TURN_NOTE, /start a subagent on Opus, effort high/);
   });
 
   it("reads the audio file and ignores a device field", () => {

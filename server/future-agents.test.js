@@ -179,7 +179,7 @@ describe("future agent schedule", () => {
       const block = formatScheduledSystemBlock(jype.record, { kickoff: true });
       assert.match(block, /19:abc@thread\.v2/);
       assert.match(block, /https:\/\/yanylevin\.com\/biology-ma\//);
-      assert.match(block, /Do not start a subagent/);
+      assert.match(block, /You can start subagents with the Agent tool/);
 
       const repeated = await scheduleFutureAgent({
         root,

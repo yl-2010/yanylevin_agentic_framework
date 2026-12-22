@@ -26,6 +26,7 @@ import {
   startAgentToolsServer,
   toolNamesForTicket,
 } from "./t3-agent-tools.js";
+import { saveSubagentLimits } from "./subagent-limits.js";
 import { HAIKU_MEDIUM_SPEC, normalizeClaudeModelSpec } from "./claude-models.js";
 import { isModelRejection, isModelUnavailable, isProviderErrorLine } from "./model-rejection.js";
 
@@ -1178,6 +1179,7 @@ function createHandle(opts) {
      *   role?: string,
      *   strictModel?: boolean,
      *   local?: { customTools?: Record<string, object>, allowCua?: boolean },
+     *   subagentLimits?: string,
      * }} [sendOpts] strictModel: a person picked this model. A turn that cannot
      *   be put on it fails and is not tried again.
      */
@@ -1235,6 +1237,9 @@ function createHandle(opts) {
       if (payload && typeof payload === "object" && Array.isArray(payload.images) && payload.images.length) {
         text += `\n\n${payload.images.length} image attachment(s) are on disk at the paths above.`;
       }
+
+      // The run before this one has stopped, so its subagents keep what they had.
+      saveSubagentLimits(threadId, sendOpts.subagentLimits);
 
       const role = String(sendOpts.role || "");
       const sentAt = Date.now();

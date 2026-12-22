@@ -1,0 +1,144 @@
+/**
+ * What a subagent may do is what the agent that started it may do.
+ *
+ * A Personal Agent turn is a full Claude Code thread, and the limits on a
+ * person who is not the operator are lines in that thread's prompt. A subagent
+ * starts with a new prompt, so without this it would have the tools and none
+ * of the limits.
+ *
+ * The agent worker saves the limits for a thread each time it sends a turn.
+ * This file is also the hook in .claude/settings.json that hands them over:
+ *   SubagentStart  adds them to the context of every subagent, at any depth.
+ *   PreToolUse     adds them to a task sent to a T3 delegate or a new thread,
+ *                  because those start outside this process.
+ * A copy of this repo with no .claude/settings.json has to add both, or a
+ * guest's subagents get no limits. Each one is a command hook that runs
+ *   node "$CLAUDE_PROJECT_DIR"/server/subagent-limits.js
+ * and PreToolUse needs the matcher
+ *   mcp__t3-code__(delegate_task|t3_thread_launch|create_threads|schedule_task)
+ * It only adds text. It never blocks a subagent or changes its model.
+ *
+ * Keep the imports light. It runs each time a subagent starts.
+ */
+
+import { createHash } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+const SWEEP_MS = 24 * 60 * 60 * 1000;
+let sweptAt = 0;
+
+/** Claude Code cuts longer hook text down to a preview. */
+export const HOOK_TEXT_MAX = 10_000;
+
+const UNREADABLE =
+  "You are a subagent of a Personal Agent thread, and the limits for that thread could not be read. Treat the person it is for as someone who is not the operator. Do not open private files, mail, messages, calendar, health, location, or people cards. Do not change files and do not send messages. Tell the agent that started you.";
+
+function limitsDir() {
+  if (process.env.SUBAGENT_LIMITS_DIR) return process.env.SUBAGENT_LIMITS_DIR;
+  // node --test sets this. A fake thread must not write to the real folder.
+  if (process.env.NODE_TEST_CONTEXT) return join(tmpdir(), "subagent-limits-test");
+  return join(homedir(), "Library", "Application Support", "yanylevin", "subagent-limits");
+}
+
+/** @param {string} threadId */
+function limitsPath(threadId) {
+  return join(limitsDir(), `${createHash("sha256").update(threadId).digest("hex")}.txt`);
+}
+
+/** @param {number} now */
+function sweepOld(now) {
+  if (now - sweptAt < SWEEP_MS) return;
+  sweptAt = now;
+  for (const name of readdirSync(limitsDir())) {
+    const path = join(limitsDir(), name);
+    if (name.endsWith(".txt") && now - statSync(path).mtimeMs > KEEP_MS) rmSync(path, { force: true });
+  }
+}
+
+/**
+ * Save the limits for the turn about to be sent. The next turn replaces them,
+ * because a group chat can have a different person each time.
+ * @param {string} threadId
+ * @param {string} text
+ */
+export function saveSubagentLimits(threadId, text) {
+  const id = String(threadId || "").trim();
+  const body = String(text || "").trim();
+  if (!id || !body) return;
+  const path = limitsPath(id);
+  mkdirSync(limitsDir(), { recursive: true, mode: 0o700 });
+  writeFileSync(`${path}.new`, body, { mode: 0o600 });
+  renameSync(`${path}.new`, path);
+  sweepOld(Date.now());
+}
+
+/**
+ * "" when the thread is not a Personal Agent chat, such as a scheduled job or
+ * a coding thread.
+ * @param {string} threadId
+ */
+export function readSubagentLimits(threadId) {
+  const id = String(threadId || "").trim();
+  if (!id) return "";
+  try {
+    return readFileSync(limitsPath(id), "utf8");
+  } catch (err) {
+    return err?.code === "ENOENT" ? "" : UNREADABLE;
+  }
+}
+
+/** Where each T3 tool that starts another thread keeps that thread's prompt. */
+const PROMPT_FIELD = { delegate_task: "task", t3_thread_launch: "message", schedule_task: "prompt" };
+
+/** @param {unknown} text @param {string} limits */
+function withLimits(text, limits) {
+  if (typeof text !== "string" || !text || text.includes(limits)) return text;
+  return `${text}\n\n${limits}\nIf you start a subagent, put this whole section in its prompt.`;
+}
+
+/**
+ * @param {string} tool
+ * @param {Record<string, any>} input
+ * @param {string} limits
+ */
+function threadInput(tool, input, limits) {
+  if (tool === "create_threads" && Array.isArray(input.threads)) {
+    return {
+      ...input,
+      threads: input.threads.map((row) => ({ ...row, prompt: withLimits(row?.prompt, limits) })),
+    };
+  }
+  const field = PROMPT_FIELD[tool];
+  return field && input[field] ? { ...input, [field]: withLimits(input[field], limits) } : null;
+}
+
+/**
+ * @param {{ hook_event_name?: string, tool_name?: string, tool_input?: Record<string, unknown> }} input
+ * @param {string} limits
+ * @returns {object|null}
+ */
+export function subagentHookOutput(input, limits) {
+  if (!limits) return null;
+  if (input?.hook_event_name === "SubagentStart") {
+    return { hookSpecificOutput: { hookEventName: "SubagentStart", additionalContext: limits } };
+  }
+  if (input?.hook_event_name !== "PreToolUse") return null;
+  const tool = String(input.tool_name || "").split("__").pop() || "";
+  const updatedInput = threadInput(tool, input.tool_input || {}, limits);
+  if (!updatedInput) return null;
+  return {
+    hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput },
+  };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const limits = readSubagentLimits(process.env.T3CODE_THREAD_ID || "");
+  if (limits) {
+    const output = subagentHookOutput(JSON.parse(readFileSync(0, "utf8")), limits);
+    if (output) process.stdout.write(JSON.stringify(output));
+  }
+}

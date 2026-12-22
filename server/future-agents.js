@@ -195,7 +195,7 @@ export function formatScheduledSystemBlock(record, opts = {}) {
   if (kickoff) {
     lines.push(
       `You are a scheduled agent. Another agent created this thread to run at ${when}.`,
-      "That time has arrived. You are a normal agent for this chat. Do the task. Do not start a subagent.",
+      "That time has arrived. You are a normal agent for this chat. Do the task. You can start subagents with the Agent tool.",
       "The first user message is the task. Do that task now. Do not copy the task into a new user bubble."
     );
   } else {
@@ -400,6 +400,7 @@ export function cleanAskedBy(raw) {
     name,
     kind: kind === "dm" || kind === "group" ? kind : "",
     chat: String(src.chat || "").trim().slice(0, 120),
+    ...(src.slug ? { slug: String(src.slug).trim().slice(0, 80) } : {}),
   };
 }
 

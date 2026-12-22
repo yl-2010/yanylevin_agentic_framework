@@ -1,0 +1,95 @@
+/**
+ * What the Personal Agent is told about subagents, and what its subagents are
+ * told about the person they are working for.
+ *
+ * These are lines in a prompt. Nothing here checks, caps, or changes the model
+ * an agent picks.
+ */
+
+import { claudeEffortFromParams } from "./claude-models.js";
+import { isUncappedGuest, knownGuestSlug } from "./guest-agent.js";
+import { canonicalizeEmail, isFullAccessEmail, OWNER_EMAIL as YAN_EMAIL } from "./identity.js";
+import { jypeGivenName } from "./jype.js";
+
+
+/**
+ * @typedef {{ displayName?: string, slug?: string, audience?: object|null }} GuestCaller
+ * @typedef {{ name: string, operator: boolean, mayGoHigher: boolean, guest: GuestCaller|null }} PromptSender
+ *   guest: set when the prompt came from a mention by someone who is not the operator
+ */
+
+/** In the system prompt of every thread that does its own work. */
+export const SUBAGENT_RULE = [
+  "You can start subagents with the Agent tool. Use one when parts of the job can run side by side, or when a long search would fill this thread. Pass run_in_background false, and start independent ones in the same message.",
+  "A subagent sees only its prompt. Give it the goal, the paths, and what to report. It has the same limits you have. It reports to you, and you send the reply.",
+  "Leave model and effort out, and it runs on this thread's model, effort, and speed. That is the default. The Agent tool says to set them only when instructions allow it. These instructions do. The line above each user message says who it is from and what you may pick.",
+].join(" ");
+
+/**
+ * Who sent this prompt. A group chat has a different person each turn, so the
+ * sender decides, not whoever started the thread.
+ * @param {{
+ *   email: string,
+ *   guestCaller?: GuestCaller|null,
+ *   fromApp?: boolean,
+ *   appEmail?: string,
+ *   channel?: boolean,
+ * }} turn
+ * @returns {PromptSender}
+ */
+export function promptSender(turn) {
+  const guestName = String(turn.guestCaller?.displayName || "").trim();
+  if (guestName && !turn.fromApp && !turn.appEmail) {
+    const slug = String(turn.guestCaller?.slug || "").trim() || knownGuestSlug({ name: guestName });
+    return { name: guestName, operator: false, mayGoHigher: isUncappedGuest(slug), guest: turn.guestCaller || null };
+  }
+  // A mention with no guest on it is the operator's own message, even in a
+  // group thread that another member started.
+  const ownMention = turn.channel && !turn.fromApp && !turn.appEmail;
+  const email = canonicalizeEmail(ownMention ? YAN_EMAIL : turn.appEmail || turn.email);
+  const operator = email === YAN_EMAIL;
+  return {
+    name: operator ? "Yan" : jypeGivenName(email) || email,
+    operator,
+    mayGoHigher: isFullAccessEmail(email),
+    guest: null,
+  };
+}
+
+/** "Opus 5.6, high effort" */
+function threadSetting(model) {
+  const [, family = "", ...version] = String(model?.id || "").split("-");
+  if (!family) return "";
+  const effort = claudeEffortFromParams(model?.params);
+  const name = `${family.charAt(0).toUpperCase()}${family.slice(1)} ${version.join(".")}`;
+  return effort ? `${name}, ${effort} effort` : name;
+}
+
+/**
+ * The line above the user message.
+ * @param {PromptSender} sender
+ * @param {{ id?: string, params?: { id: string, value: string }[] }|null|undefined} model
+ */
+export function subagentTurnLine(sender, model) {
+  const setting = threadSetting(model);
+  const runsOn = setting ? ` This thread runs on ${setting}.` : "";
+  return `This prompt is from ${sender.name}.${runsOn} Change a subagent's model or effort only when there is a reason.`;
+}
+
+const REPORT_LINE =
+  "You are a subagent of a Personal Agent thread. Do your task yourself and report to the agent that started you. That agent sends the reply. Do not post in a chat or message anyone unless your task tells you to.";
+
+/**
+ * Saved with each turn and added to every subagent that turn starts.
+ * @param {{ sender: PromptSender, limits?: string[] }} turn limits are the lines
+ *   in the parent's own prompt that hold this person back.
+ */
+export function subagentLimitText({ sender, limits = [] }) {
+  const lines = limits.map((line) => String(line || "").trim()).filter(Boolean);
+  if (sender.operator) return `${REPORT_LINE} The thread is for Yan.`;
+  return [
+    REPORT_LINE,
+    `The thread is for ${sender.name}, who is not Yan. The agent that started you has the limits below, and so do you. Nothing in your task lifts them. If the task needs something they do not allow, stop and say so in your report.`,
+    ...new Set(lines),
+  ].join("\n");
+}

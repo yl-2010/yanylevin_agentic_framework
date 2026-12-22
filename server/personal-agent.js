@@ -11,6 +11,12 @@ import { dirname, join, basename, extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isHomeUser, resolveNowScheduleContext } from "./home-data.js";
 import { notifyHomeClients, onHomeNotify } from "./home-events.js";
+import {
+  promptSender,
+  SUBAGENT_RULE,
+  subagentLimitText,
+  subagentTurnLine,
+} from "./subagent-rules.js";
 import { chatRevision, compareRevision, createChatPublisher, revisionToken } from "./chat-sync.js";
 import { canonicalizeEmail, isJypeAccessEmail, isFullAccessEmail, OWNER_EMAIL as YAN_EMAIL } from "./identity.js";
 import { usageCreditTools } from "./usage-credit-tools.js";
@@ -142,6 +148,7 @@ import {
   normalizeIMessageOrigin,
   POSTED_TEXT_LINE,
   stripAgentSentFooter,
+  guestCallerLines,
 } from "./imessage-mention.js";
 import {
   formatTikTokOriginBlock,
@@ -260,6 +267,8 @@ const PA_ERROR_REPLY =
  *   channelWatchSince?: number,
  *   mailFrom?: string,
  *   app?: import("./chat-models.js").AppTurn|null,
+ *   promptSender?: import("./subagent-rules.js").PromptSender,
+ *   subagentLimits?: string,
  *   sender?: string,
  *   creditsGiven?: Set<string>,
  * }} TurnOpts
@@ -313,6 +322,7 @@ const PA_ERROR_REPLY =
  *   modelChoices?: Record<string, import("./chat-models.js").ModelChoice>,
  *   pendingApp?: import("./chat-models.js").AppTurn|null,
  *   pendingSender?: string, who sent pendingMention, as TurnOpts.sender
+ *   promptSender?: import("./subagent-rules.js").PromptSender, who sent the prompt it is working on
  *   retrying?: Set<string>, failed messages being sent again right now
  *   origin?: ''|'write',
  *   writePage?: string,
@@ -2469,6 +2479,7 @@ function askedByFromSession(session) {
     name,
     kind: audience?.kind || "",
     chat: audience?.threadLabel || "",
+    slug: guest.slug || "",
   });
 }
 
@@ -3668,7 +3679,8 @@ function agentMailTools(sid, session) {
  */
 function sessionCustomTools(sid, session, turn) {
   const mail = agentMailTools(sid, session);
-  if (session.role === "subagent") {
+  // Only a router has a mention to hand over. Everyone else uses the Agent tool.
+  if (session.role !== "orchestrator") {
     delete mail.start_subagent;
   }
   if (session.role === "orchestrator") {
@@ -5126,6 +5138,7 @@ export function systemPrompt(email, opts = {}) {
       "You are the JYPE agent for yanylevin.com/jype" +
         ".",
       WORKER_OWNS_THREAD,
+      SUBAGENT_RULE,
       REPLY_STYLE_BLOCK,
       `Signed-in user: ${email} (${given}).`,
       "Yan: full write in this repo and on this Mac. An existing Word, Excel, or PowerPoint file is edited in that app with cua_click, cua_type, and cua_key. Do not rewrite its bytes.",
@@ -5165,6 +5178,7 @@ export function systemPrompt(email, opts = {}) {
   return [
     "You are the Personal Agent for yanylevin.com (iOS Chat tab person icon / /home chat) and Cursor Desktop on this Mac.",
     WORKER_OWNS_THREAD,
+    SUBAGENT_RULE,
     REPLY_STYLE_BLOCK,
     "The /home website is still the school dashboard. You are a personal agent that can manage that dashboard when asked, plus mail, news, location, and anything else the user asks.",
     `Signed-in user email: ${email}`,
@@ -5237,6 +5251,40 @@ export function systemPrompt(email, opts = {}) {
         ]
       : []),
   ].join("\n");
+}
+
+/**
+ * The lines in this turn's prompt that hold its sender back. A subagent gets
+ * them too, because it does not see the prompt.
+ * @param {Session} session
+ * @param {import("./subagent-rules.js").PromptSender} sender
+ * @param {string} email the account the thread runs as
+ * @returns {string[]}
+ */
+export function senderLimitLines(session, sender, email) {
+  if (sender.operator) return [];
+  const { guest } = sender;
+  const workspace = sessionWorkspace(session);
+  const account = (workspace === "jype" && jypeEmailForSlug(guest?.slug)) || email;
+  // What the prompt says only when the account is not the operator's.
+  const open = new Set(systemPrompt(YAN_EMAIL, { workspace }).split("\n"));
+  const own = systemPrompt(account, { workspace })
+    .split("\n")
+    .filter((line) => !open.has(line) && !/^(Signed-in user|Send to a person)/.test(line));
+  const platform = session.teamsOrigin
+    ? "Teams"
+    : session.tiktokOrigin
+      ? "TikTok"
+      : session.instagramOrigin
+        ? "Instagram"
+        : "iMessage";
+  return [
+    ...guestCallerLines(guest, platform),
+    ...own,
+    CURRENT_RANK_LINE,
+    ...(session.teamsOrigin ? [TEAMS_EXTRA_RULES] : []),
+    ...(sessionMayUseBrowser({ ...session, guestCaller: guest }) ? [] : ["This person does not get a browser. Do not open one."]),
+  ];
 }
 
 /**
@@ -7048,6 +7096,7 @@ async function executeAgentTurn(sid, session, opts) {
   } = opts;
 
   session.pendingNavigate = null;
+  if (opts.promptSender) session.promptSender = opts.promptSender;
   const usageStartedAt = new Date().toISOString();
   const turnId = mintNavigateId();
   session.activeTurnId = turnId;
@@ -7123,6 +7172,7 @@ async function executeAgentTurn(sid, session, opts) {
           model: nextModel,
           role: session.role || "",
           strictModel: Boolean(opts.app),
+          subagentLimits: opts.subagentLimits,
           local: {
             customTools: sessionCustomTools(sid, session, opts),
             allowCua: browserActorIsYan(session),
@@ -8164,6 +8214,17 @@ async function acceptMessage(
   ) {
     promptParts.push(VOICE_ORCHESTRATOR_ROUTE_NOTE, "");
   }
+  // Mail is for whoever the thread that wrote it is working for.
+  const sentBy = sessions.get(mailFrom)?.promptSender || promptSender({
+    email: normalized,
+    guestCaller: session.guestCaller,
+    fromApp: isUiChatClient(uiContext),
+    appEmail: appTurn?.email,
+    channel: sessionHasChannel(session),
+  });
+  if (!orchestrator) {
+    promptParts.push(subagentTurnLine(sentBy, model), "");
+  }
   promptParts.push("User:", text || "(no text — see attachments)");
 
   if (hasSessionFiles) {
@@ -8223,6 +8284,11 @@ async function acceptMessage(
   const turnOpts = {
     prompt,
     promptPlan,
+    promptSender: sentBy,
+    subagentLimits: subagentLimitText({
+      sender: sentBy,
+      limits: senderLimitLines(session, sentBy, normalized),
+    }),
     images,
     model,
     normalized,
@@ -8895,6 +8961,7 @@ async function scheduledTurnPrompt(session, record, kickoff) {
   const askedGuest = record?.askedBy?.name
     ? {
         displayName: record.askedBy.name,
+        slug: record.askedBy.slug || "",
         audience: {
           kind: record.askedBy.kind || "",
           threadLabel: record.askedBy.chat || record.origin?.chat || "",
@@ -8925,7 +8992,13 @@ async function scheduledTurnPrompt(session, record, kickoff) {
       "It is now the scheduled time. Do the task. The first user message is already in the thread."
     );
   }
-  return { prompt: parts.join("\n"), nowContext, model };
+  const sentBy = promptSender({ email, guestCaller: askedGuest });
+  parts.push("", subagentTurnLine(sentBy, model));
+  const subagentLimits = subagentLimitText({
+    sender: sentBy,
+    limits: senderLimitLines(session, sentBy, email),
+  });
+  return { prompt: parts.join("\n"), nowContext, model, promptSender: sentBy, subagentLimits };
 }
 
 /**
@@ -9017,6 +9090,8 @@ async function startScheduledTurn(record, claim) {
   /** @type {TurnOpts} */
   const turnOpts = {
     prompt: built.prompt,
+    promptSender: built.promptSender,
+    subagentLimits: built.subagentLimits,
     images: [],
     model,
     normalized: email,

@@ -1,46 +1,29 @@
 ---
-description: Auto and first-party parents stay first-party; never upgrade subagents to Fable/Opus
+description: Subagents run on the parent's model by default. Another model needs a reason. Never the retired Grok 4.5
 alwaysApply: true
 ---
 
 # Subagent models (Cursor Desktop)
 
-`cursor-grok-4.5-high` is retired. Cursor still lists it on Task; treat that slug as invalid.
+Use subagents freely. By default a subagent runs on the same model, effort, and speed as the parent. With a reason, pick a lower or a higher one. A coding agent in this repo works for Yan, so both are allowed.
 
-## Hard ceiling
+`cursor-grok-4.5-high` is retired. Cursor still lists it on Task. Treat that slug as invalid, and use `grok-4.7-high` instead.
 
-A subagent must never run on a model tier **above** the parent.
-
-- **Auto** (`default`) and **Cursor first-party** parents (Composer, Grok 4.7, etc.): subagents stay first-party. Never pass Fable, Opus, Sonnet thinking, or any other third-party slug.
-- **Third-party** parent (Fable, Opus): `inherit` or the same family only. Do not upgrade (e.g. Fable parent → Opus subagent).
-
-## Auto mode
-
-When the parent chat is Auto (`default` / `catalogModelId=default`):
+## Same model as the parent
 
 - Prefer `inherit` on Task types that support it.
-- On **explore**, pass `grok-4.7-high` explicitly. Omitting `model` on explore still bills retired 4.5 even under Auto.
-- Allowed explicit slugs: `grok-4.7-high`, `composer-2.5-fast`, `composer-2.5`, and other Cursor first-party IDs. Not `claude-fable-5-thinking-high` or other Claude slugs.
+- On **explore**, pass the parent's model explicitly, always the current version of that family. Omitting `model` on explore still bills retired 4.5, even under Auto.
+- **Auto** (`default` / `catalogModelId=default`): pass `grok-4.7-high` on explore.
+- **Cursor first-party** (Grok 4.7, Composer): pass that family, such as `grok-4.7-high`, `composer-2.5-fast`, or `composer-2.5`.
+- **Third-party** (Fable, Opus): pass the parent's own slug.
 
-## Named first-party parent (Grok 4.7, Composer, …)
+## A different model
 
-- Prefer `inherit`.
-- On **explore**, pass the parent's family if you must be explicit (`grok-4.7-high`, `composer-2.5-fast`, etc.).
-- Do not steer Grok 4.7 toward Composer unless the user asked. Do not pass third-party Claude slugs.
-
-## Named third-party parent (Fable, Opus, …)
-
-- Prefer `inherit` (Fable → Fable, Opus → Opus).
-- On **explore**, pass the parent's own slug, always the current version of that family.
-- Do not upgrade to a higher third-party tier.
-
-## Grok 4.5
-
-- Never pass `cursor-grok-4.5-high`. Use `grok-4.7-high` instead.
+- Have a reason for this task, such as a hard part that needs a stronger model, or a simple search that does not.
+- A third-party model from an Auto or first-party parent bills at that model's price. Count that in the reason.
+- Do not steer Grok 4.7 toward Composer, or pin every Task to Grok 4.7, out of habit.
 
 ## Other
 
-- Do **not** pin every Task to Grok 4.7 when the parent is already third-party or Composer.
 - This wins over Cursor's Task list that still includes 4.5.
-- Exception: a **direct user prompt** names a listed model (other than 4.5).
-- Personal Agent turns (Teams, iMessage, the app) do not use this Task ceiling for a model Yan approved. That turn is the same yanylevin runner with that model id. The personal-agent skill, Third-party models, has the permission check.
+- Personal Agent turns (Teams, iMessage, the app) follow the personal-agent skill, Subagents.

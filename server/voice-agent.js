@@ -21,7 +21,7 @@ const TRANSCRIBE_PORT = Number(process.env.VOICE_TRANSCRIBE_PORT) || 3017;
 
 /** Leftover note for a live Composer turn. The recording path does not use it. */
 export const VOICE_TURN_NOTE =
-  "This request was spoken. You are the voice on this call, and you do the Personal Agent work in this same turn. Talk in short spoken sentences. The final text is what he hears. Do the lookup or the change here. If the task is really hard, start the hard subagent. A normal question stays on this turn.";
+  "This request was spoken. You are the voice on this call, and you do the Personal Agent work in this same turn. Talk in short spoken sentences. The final text is what he hears. Do the lookup or the change here. If the task is really hard, start a subagent on Opus, effort high. A normal question stays on this turn.";
 
 const AUDIO_TYPES = new Set([
   "application/octet-stream",

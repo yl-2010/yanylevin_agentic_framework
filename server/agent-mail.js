@@ -8,7 +8,7 @@ export const AGENT_MAIL_RULE =
 
 /** Web, app, and @agent workers do the job in the thread they were given. */
 export const WORKER_OWNS_THREAD =
-  "Do the work in this thread. Do not follow the t3-coordinator rule. Do not spawn a T3 delegate. Web, the app, @agent, @agent+, @agent!, @agent$, and @agentg stay in this thread.";
+  "Do the work in this thread. Do not follow the t3-coordinator rule. Do not spawn a T3 delegate. A subagent from the Agent tool is part of this thread and is allowed. Web, the app, @agent, @agent+, @agent!, @agent$, and @agentg stay in this thread.";
 
 /** Routers keep their three tools. They do not add a T3 delegate layer. */
 export const ORCHESTRATOR_SKIPS_T3 =
