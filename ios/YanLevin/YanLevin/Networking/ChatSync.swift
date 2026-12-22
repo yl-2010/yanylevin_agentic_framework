@@ -227,7 +227,7 @@ extension AgentChatWireMessage {
             widgets: widgets ?? [],
             files: files ?? [],
             mailFrom: mailFrom,
-            retry: retry
+            resume: resume
         )
     }
 }

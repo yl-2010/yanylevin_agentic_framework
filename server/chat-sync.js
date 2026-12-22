@@ -54,7 +54,7 @@ function sessionInputs(session, status = session.status) {
     session.writeSection,
   ];
   for (const m of session.messages || []) {
-    out.push(m?.role, m?.content, m?.at, m?.widgets, m?.files, m?.mailFrom, m?.scratch, m?.queued, m?.queueId, m?.retry);
+    out.push(m?.role, m?.content, m?.at, m?.widgets, m?.files, m?.mailFrom, m?.scratch, m?.queued, m?.queueId, m?.resume);
   }
   out.push("queue");
   for (const turn of session.turnQueue || []) {

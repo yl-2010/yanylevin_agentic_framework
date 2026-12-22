@@ -229,27 +229,36 @@ struct WritePanelSlot: View {
     }
 
     private func bubbleRow(msg: ChatMessage, flying: Bool) -> some View {
-        ChatBubbleView(
-            msg: msg,
-            usesEducation: true,
-            isWide: Self.isWide,
-            chatPagePadding: Self.pagePadding,
-            colorScheme: colorScheme,
-            palette: Self.palette,
-            reportsBubbleFrame: flying,
-            onInterruptQueued: {
-                let id = msg.id
-                guard let token = auth.session?.token else { return }
-                Task { await thread.interruptQueued(messageID: id, token: token) }
-            },
-            onOpenFile: { file in
-                Task { await openSentFile(file) }
-            },
-            onBubbleFrame: { frame in
-                updateSendFlightDest(frame)
+        VStack(alignment: .leading, spacing: 8) {
+            ChatBubbleView(
+                msg: msg,
+                usesEducation: true,
+                isWide: Self.isWide,
+                chatPagePadding: Self.pagePadding,
+                colorScheme: colorScheme,
+                palette: Self.palette,
+                reportsBubbleFrame: flying,
+                onInterruptQueued: {
+                    let id = msg.id
+                    guard let token = auth.session?.token else { return }
+                    Task { await thread.interruptQueued(messageID: id, token: token) }
+                },
+                onOpenFile: { file in
+                    Task { await openSentFile(file) }
+                },
+                onBubbleFrame: { frame in
+                    updateSendFlightDest(frame)
+                }
+            )
+            .equatable()
+            if let resume = msg.resume {
+                ChatResumeButton(store: thread.modelStore, resume: resume, palette: Self.palette) {
+                    guard let token = auth.session?.token else { return }
+                    await thread.resumeReply(resume.id, uiContext: writeUiContext(), token: token)
+                }
+                .id(resume.id)
             }
-        )
-        .equatable()
+        }
         .opacity(flying ? 0 : 1)
         .animation(nil, value: flying)
     }
@@ -343,9 +352,7 @@ struct WritePanelSlot: View {
             }
         }
         let generation = sendFlightGeneration
-        var ui = AgentUiContext(client: "ios", view: "write", title: context.page?.title ?? "Write")
-        let pageId = context.page?.id.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !pageId.isEmpty { ui.writePage = pageId }
+        let ui = writeUiContext()
         Task {
             let ok = await thread.deliverAgentSend(ticket, uiContext: ui, token: token)
             pendingSendFlights.removeAll { $0.generation == generation }
@@ -356,6 +363,13 @@ struct WritePanelSlot: View {
             }
             await thread.loadChatList(token: token)
         }
+    }
+
+    private func writeUiContext() -> AgentUiContext {
+        var ui = AgentUiContext(client: "ios", view: "write", title: context.page?.title ?? "Write")
+        let pageId = context.page?.id.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !pageId.isEmpty { ui.writePage = pageId }
+        return ui
     }
 
     // MARK: Send flight (same motion as the Chat tab)

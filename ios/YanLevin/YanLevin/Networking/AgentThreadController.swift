@@ -108,8 +108,8 @@ final class AgentThreadController: ObservableObject {
     private var startingNewChat = false
     /// Queued bubble held before the server assigned a queueId.
     private var pendingQueueInterruptID: UUID?
-    /// Errors whose message is on its way again.
-    private var retrying: Set<String> = []
+    /// Errors whose reply is being resumed.
+    private var resuming: Set<String> = []
     private var lastIngestedNavigateKey = ""
 
     var isStartingNewChat: Bool { startingNewChat }
@@ -1074,13 +1074,13 @@ final class AgentThreadController: ObservableObject {
         }
     }
 
-    /// Send a message again that its model could not take, on the model picked
-    /// now. The server holds its text and files, and moves it to the end of the
-    /// chat. Asking twice is safe: the error is gone once the first is accepted.
-    func retryMessage(_ id: String, uiContext: AgentUiContext? = nil, token: String) async {
+    /// Go on with a reply that was cut off. The server has the message, its files
+    /// and what was done so far. What the chat shows of the reply stays. Asking
+    /// twice is safe: the error is gone once the first is accepted.
+    func resumeReply(_ id: String, uiContext: AgentUiContext? = nil, token: String) async {
         guard noteLiveToken(token) else { return }
-        guard let sid = sessionId, !sid.isEmpty, retrying.insert(id).inserted else { return }
-        defer { retrying.remove(id) }
+        guard let sid = sessionId, !sid.isEmpty, resuming.insert(id).inserted else { return }
+        defer { resuming.remove(id) }
         let gen = agentViewGen
         let choice = choosesModel ? modelStore.choiceToSend : nil
         messages.removeAll(where: \.notice)
@@ -1096,8 +1096,8 @@ final class AgentThreadController: ObservableObject {
                         attachments: nil,
                         uiContext: uiContext ?? AgentUiContext(client: "ios", view: "chat", title: "Personal Agent"),
                         modelChoice: choice,
-                        retry: id,
-                        clientId: "retry-\(id)"
+                        resume: id,
+                        clientId: "resume-\(id)"
                     ),
                     rev: asked?.rev ?? ""
                 ),
@@ -1121,7 +1121,7 @@ final class AgentThreadController: ObservableObject {
             // got there first. The error is gone then, and there is nothing to say.
             await refreshAgentState(token: token, sessionId: sid)
             guard gen == agentViewGen, sessionId == sid,
-                  messages.contains(where: { $0.retry?.id == id }) else { return }
+                  messages.contains(where: { $0.resume?.id == id }) else { return }
             var said = Self.failure(for: error)
             said.notice = true
             messages.append(said)

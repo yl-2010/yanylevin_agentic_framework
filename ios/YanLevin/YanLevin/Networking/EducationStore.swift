@@ -25,20 +25,20 @@ struct AgentMessageBody: Encodable {
     var draftId: String? = nil
     /// The chat's model, level and Fast. Nil lets the server use its own.
     var modelChoice: AgentModelChoice? = nil
-    /// Sends the message under this error id again. The server has its text and files.
-    var retry: String? = nil
+    /// Goes on with the reply above this error id. The server has the message.
+    var resume: String? = nil
     /// Names one send, so asking twice runs it once.
     var clientId: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case sessionId, message, attachments, uiContext, interrupt, draftId, modelChoice, retry, clientId
+        case sessionId, message, attachments, uiContext, interrupt, draftId, modelChoice, resume, clientId
     }
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(sessionId, forKey: .sessionId)
-        if retry == nil { try c.encode(message, forKey: .message) }
-        try c.encodeIfPresent(retry, forKey: .retry)
+        if resume == nil { try c.encode(message, forKey: .message) }
+        try c.encodeIfPresent(resume, forKey: .resume)
         try c.encodeIfPresent(clientId, forKey: .clientId)
         try c.encodeIfPresent(attachments, forKey: .attachments)
         try c.encodeIfPresent(uiContext, forKey: .uiContext)
@@ -555,7 +555,7 @@ struct AgentChatWireMessage: Codable {
     let widgets: [ChatWidget]?
     let files: [ChatMessageFile]?
     let mailFrom: String?
-    var retry: ChatRetry? = nil
+    var resume: ChatResume? = nil
     /// When it was sent. A queued row has none until its turn starts.
     var at: String? = nil
 }
@@ -1521,9 +1521,9 @@ final class EducationStore: ObservableObject {
         await thread.deliverAgentSend(ticket, uiContext: uiContext, token: token)
     }
 
-    /// Send a message again that its model could not take, on the model picked now.
-    func retryAgentMessage(_ id: String, uiContext: AgentUiContext? = nil, token: String) async {
-        await thread.retryMessage(id, uiContext: uiContext, token: token)
+    /// Go on with a reply that was cut off.
+    func resumeAgentReply(_ id: String, uiContext: AgentUiContext? = nil, token: String) async {
+        await thread.resumeReply(id, uiContext: uiContext, token: token)
     }
 
     /// Tear down the live Cursor agent for this thread. Prefer `startNewChat`

@@ -538,21 +538,21 @@ struct ChatView: View {
                 }
             )
             .equatable()
-            if let retry = msg.retry {
-                ChatRetryButton(store: modelStore, retry: retry, palette: palette) {
-                    await retryMessage(retry.id)
+            if let resume = msg.resume {
+                ChatResumeButton(store: modelStore, resume: resume, palette: palette) {
+                    await resumeReply(resume.id)
                 }
-                .id(retry.id)
+                .id(resume.id)
             }
         }
         .opacity(flying ? 0 : 1)
         .animation(nil, value: flying)
     }
 
-    private func retryMessage(_ id: String) async {
+    private func resumeReply(_ id: String) async {
         guard let token = auth.session?.token else { return }
         closeModelTray()
-        await educationStore.retryAgentMessage(id, uiContext: agentUiContext(), token: token)
+        await educationStore.resumeAgentReply(id, uiContext: agentUiContext(), token: token)
     }
 
     /// The screen this person has open, and where the phone is.

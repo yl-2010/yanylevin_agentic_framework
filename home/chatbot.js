@@ -838,9 +838,9 @@
   const modelOptions = new Map();
   /** This person's sender id, from the same answer. "" until then. */
   let myKey = "";
-  /** Failed messages being sent again right now, by the id on their error. */
+  /** Cut-off replies being resumed right now, by the id on their error. */
   /** @type {Set<string>} */
-  const retrying = new Set();
+  const resuming = new Set();
   /** What the server uses for each chat it has told us about, "" included. */
   /** @type {Map<string, ModelChoice|null>} */
   const sessionChoices = new Map();
@@ -1084,7 +1084,7 @@
         modelOptions.set(id, { models, fallback: cleanChoice(data.default) });
         if (data.me && data.me !== myKey) {
           myKey = String(data.me);
-          if (messages.some((m) => m?.retry)) renderMessagesDom();
+          if (messages.some((m) => m?.resume)) renderMessagesDom();
         }
         // Limits belong to the person, so every other chat's list has them too.
         for (const other of allModels()) {
@@ -3718,14 +3718,14 @@
       files: shown.files.map((f) => f.name),
       widgets: msg.widgets || null,
       mailFrom: agentMailId(msg),
-      retry: retryId(msg),
+      resume: resumeId(msg),
     });
   }
 
-  /** The id to retry an unanswered message with, or "" when it is not this person's. */
-  function retryId(msg) {
-    const retry = msg?.retry;
-    return retry && (!myKey || retry.by === myKey) ? retry.id : "";
+  /** The id to resume a cut-off reply with, or "" when it is not this person's. */
+  function resumeId(msg) {
+    const mark = msg?.resume;
+    return mark && (!myKey || mark.by === myKey) ? mark.id : "";
   }
 
   function messagesFingerprint(list) {
@@ -3741,7 +3741,7 @@
           queueId: m.queued && m.queueId ? String(m.queueId) : "",
           widgets: m.widgets || null,
           mailFrom: agentMailId(m),
-          retry: retryId(m),
+          resume: resumeId(m),
         };
       })
     );
@@ -3837,23 +3837,24 @@
     else delete turn.dataset.queueId;
   }
 
-  /** The button under "Opus 5.6 isn't available right now." */
-  function buildRetry(id) {
+  /** The button under "The reply was cut off." */
+  function buildResume(id) {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "yan-chat-retry";
+    button.className = "yan-chat-resume";
     button.dataset.liquidGlass = "rounded";
     button.dataset.lgRadius = "17";
-    button.dataset.filterId = `lg-home-chat-retry-${++bubbleSeq}`;
+    button.dataset.filterId = `lg-home-chat-resume-${++bubbleSeq}`;
+    button.setAttribute("aria-label", "Resume the reply");
     button.innerHTML =
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4v7h-7"/></svg><span>Retry</span>';
-    button.addEventListener("click", () => retryMessage(id));
+      '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg><span>Resume</span>';
+    button.addEventListener("click", () => resumeReply(id));
     return button;
   }
 
-  function syncRetry(turn, msg) {
-    const button = turn.querySelector(":scope > .yan-chat-retry");
-    if (button) button.disabled = retrying.has(retryId(msg));
+  function syncResume(turn, msg) {
+    const button = turn.querySelector(":scope > .yan-chat-resume");
+    if (button) button.disabled = resuming.has(resumeId(msg));
   }
 
   function buildTurn(msg, msgIndex) {
@@ -3885,9 +3886,9 @@
     if (msg.role === "assistant") {
       const row = renderWidgetsRow(msg, msgIndex);
       if (row) turn.appendChild(row);
-      const failed = retryId(msg);
-      if (failed) turn.appendChild(buildRetry(failed));
-      syncRetry(turn, msg);
+      const cut = resumeId(msg);
+      if (cut) turn.appendChild(buildResume(cut));
+      syncResume(turn, msg);
     }
     return turn;
   }
@@ -3933,7 +3934,7 @@
       if (turn) {
         pool.delete(key);
         syncQueuedTurn(turn, msg);
-        syncRetry(turn, msg);
+        syncResume(turn, msg);
       } else {
         turn = buildTurn(msg, i);
         pinObserver?.observe(turn);
@@ -4104,7 +4105,7 @@
         if (files.length) out.files = files;
         const mailFrom = agentMailId(m);
         if (mailFrom) out.mailFrom = mailFrom;
-        if (m.retry?.id) out.retry = { id: String(m.retry.id), by: String(m.retry.by || "") };
+        if (m.resume?.id) out.resume = { id: String(m.resume.id), by: String(m.resume.by || "") };
         return out;
       });
   }
@@ -4867,21 +4868,21 @@
   }
 
   /**
-   * Send a message again that its model could not take, on the model picked now.
-   * The server holds its text and files, and moves it to the end of the chat.
+   * Go on with a reply that was cut off. The server has the message, its files
+   * and what was done so far. What the chat shows of the reply stays.
    * Asking twice is safe: the error is gone once the first one is accepted.
    * @param {string} id from the error row
    */
-  async function retryMessage(id) {
+  async function resumeReply(id) {
     const sid = sessionId;
-    if (!sid || !window.YanMacApi || retrying.has(id)) return;
+    if (!sid || !window.YanMacApi || resuming.has(id)) return;
     const choice = choiceToSend("thread");
     closeModelBoards();
-    retrying.add(id);
+    resuming.add(id);
     messages = messages.filter((m) => m && !m.notice);
     renderMessagesDom();
     /** @type {Record<string, unknown>} */
-    const body = { sessionId: sid, retry: id, clientId: `retry-${id}` };
+    const body = { sessionId: sid, resume: id, clientId: `resume-${id}` };
     if (choice) body.modelChoice = choice;
     try {
       const ui = window.__homeUiContext?.();
@@ -4916,8 +4917,8 @@
           }
           break;
         }
-        // Another tab or device sent it already, or this tab did and lost the answer.
-        if (data?.code === "retry_gone") {
+        // Another tab or device resumed it already, or this tab did and lost the answer.
+        if (data?.code === "resume_gone") {
           if (sid === sessionId) await pollState().catch(() => {});
           break;
         }
@@ -4930,10 +4931,10 @@
         await new Promise((r) => window.setTimeout(r, RESEND_MS[attempt]));
       }
     } catch (err) {
-      console.error("[home-chat] retry", err);
+      console.error("[home-chat] resume", err);
       words = "Could not reach the personal agent. Is the Mac API running?";
     } finally {
-      retrying.delete(id);
+      resuming.delete(id);
     }
     if (sid !== sessionId) return;
     if (words) appendBubble("assistant", words, { notice: true });

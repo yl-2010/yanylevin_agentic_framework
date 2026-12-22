@@ -68,7 +68,7 @@ struct AgentModelOptions: Codable {
     let models: [AgentModelOption]
     let `default`: AgentModelChoice?
     let current: AgentModelChoice?
-    /// This person's sender id. Matches `ChatRetry.by` on their own messages.
+    /// This person's sender id. Matches `ChatResume.by` on their own messages.
     var me: String? = nil
 }
 
@@ -124,9 +124,9 @@ final class AgentModelStore: ObservableObject {
     var choiceToSend: AgentModelChoice? { loading ? nil : choice }
     /// For a chat opened with no message yet. Naming a used-up model would refuse it.
     var choiceToStart: AgentModelChoice? { option?.isLimited() == true ? nil : choiceToSend }
-    /// Only the sender may retry. The server refuses anyone else, so an unknown
+    /// Only the sender may resume. The server refuses anyone else, so an unknown
     /// id still offers it.
-    func mayRetry(_ retry: ChatRetry) -> Bool { me == nil || retry.by == me }
+    func mayResume(_ resume: ChatResume) -> Bool { me == nil || resume.by == me }
     /// The open chat's models were asked for and did not arrive.
     var lacksOptions: Bool { failed }
     var offersFast: Bool { models.contains(where: \.fast) }

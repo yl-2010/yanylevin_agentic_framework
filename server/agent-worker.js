@@ -27,6 +27,8 @@ import { markAgentWorkerProcess } from "./calling-thread.js";
 markAgentWorkerProcess();
 
 const STARTED_AT = new Date().toISOString();
+/** How long the port may wait for the turns a dead worker left. */
+const RECOVER_FIRST_MS = 3000;
 
 /**
  * @param {import("node:http").ServerResponse} res
@@ -207,6 +209,12 @@ async function main() {
         return [];
       })
     : [];
+  // First of all, so a chat whose reply goes on shows it from the first read.
+  // OneDrive can be slow, and the port does not wait for that.
+  const recovered = agent.recoverOpenTurns().catch((err) => {
+    console.error("[agent-worker] recover", err);
+  });
+  await Promise.race([recovered, new Promise((resolve) => setTimeout(resolve, RECOVER_FIRST_MS))]);
   server.on("error", (err) => {
     console.error("[agent-worker] listen failed", err);
     process.exit(1);
@@ -216,6 +224,8 @@ async function main() {
       `[agent-worker] listening on http://${AGENT_WORKER_HOST}:${AGENT_WORKER_PORT} pid=${process.pid}`
     );
     if (!schedulers) return;
+    // These start turns too, and leave a chat alone that has one.
+    await recovered;
     // First, so a chat whose subagents are still at work shows it right away.
     const watches = agent.resumeDelegatedWatches({ charges }).catch((err) => {
       console.error("[agent-worker] delegate watch", err);

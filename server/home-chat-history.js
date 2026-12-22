@@ -998,24 +998,70 @@ function takeMailFrom(raw) {
 }
 
 /**
- * An answer that never came because the model was unavailable. `id` names the
- * failed message for a retry, and `by` is the sender (senderKey).
- * @param {unknown} raw
- * @returns {{ id: string, by: string }|null}
+ * What the Resume button under an error needs. `id` names the turn that was
+ * cut off, and `by` is the sender (senderKey). The rest stays on the server.
+ *
+ * kind: "" nothing ran, such as when the model was unavailable. "cut" the
+ *   reply stopped partway, and some of its work may be done. "background" the
+ *   reply is whole, and work it left running was lost.
+ * choice: the model it ran on. closed: the sender moved on, so no button.
+ * since: when the message first went out, in ms. threads: every agent session
+ *   that worked on it, so a second resume still knows about the first attempt.
+ * @typedef {{
+ *   id: string,
+ *   by: string,
+ *   kind?: "cut"|"background",
+ *   choice?: { model: string, effort: string, fast: boolean },
+ *   since?: number,
+ *   threads?: string[],
+ *   closed?: true,
+ * }} ResumeMark
  */
-export function sanitizeRetry(raw) {
-  const id = String(/** @type {any} */ (raw)?.id || "");
-  const by = String(/** @type {any} */ (raw)?.by || "");
-  return /^[\w-]{8,80}$/.test(id) && /^[a-f0-9]{12}$/.test(by) ? { id, by } : null;
+
+/**
+ * @param {unknown} raw
+ * @returns {ResumeMark|null}
+ */
+export function sanitizeResume(raw) {
+  const row = /** @type {any} */ (raw);
+  const id = String(row?.id || "");
+  const by = String(row?.by || "");
+  if (!/^[\w-]{8,80}$/.test(id) || !/^[a-f0-9]{12}$/.test(by)) return null;
+  /** @type {ResumeMark} */
+  const out = { id, by };
+  if (row.kind === "cut" || row.kind === "background") out.kind = row.kind;
+  const { model = "", effort = "", fast } = row.choice || {};
+  if (/^[a-z]{2,20}$/.test(model) && /^[a-z]{2,20}$/.test(effort)) {
+    out.choice = { model, effort, fast: fast === true };
+  }
+  if (Number.isFinite(row.since) && row.since > 0) out.since = row.since;
+  const threads = (Array.isArray(row.threads) ? row.threads : []).filter((t) => /^\S{1,300}$/.test(t));
+  if (threads.length) out.threads = threads;
+  if (row.closed === true) out.closed = true;
+  return out;
+}
+
+/** @param {ResumeMark} mark */
+function resumeLine({ id, by, ...rest }) {
+  return `resume: ${id} ${by}${Object.keys(rest).length ? ` ${JSON.stringify(rest)}` : ""}`;
 }
 
 /**
- * retry sits on the line under an Assistant heading.
+ * resume sits on the line under an Assistant heading. Files saved before
+ * 2026-12-22 call it retry.
  * @param {string} body
+ * @returns {{ resume: ResumeMark|null, body: string }}
  */
-function takeRetry(body) {
-  const m = body.match(/^retry: ([\w-]{8,80}) ([a-f0-9]{12})[ \t]*(?:\r?\n)+/);
-  return m ? { retry: { id: m[1], by: m[2] }, body: body.slice(m[0].length) } : { retry: null, body };
+function takeResume(body) {
+  const none = { resume: null, body };
+  const m = body.match(/^(?:resume|retry): ([\w-]{8,80}) ([a-f0-9]{12})(?: (\{.*\}))?[ \t]*(?:\r?\n)+/);
+  if (!m) return none;
+  try {
+    const resume = sanitizeResume({ ...JSON.parse(m[3] || "{}"), id: m[1], by: m[2] });
+    return resume ? { resume, body: body.slice(m[0].length) } : none;
+  } catch {
+    return none;
+  }
 }
 
 /**
@@ -1210,10 +1256,10 @@ export function formatChatHistoryMarkdown(opts) {
       lines.push(`mail-from: ${mailFrom}`);
       lines.push("");
     }
-    const retry = who === "Assistant" ? sanitizeRetry(m.retry) : null;
-    if (retry) lines.push(`retry: ${retry.id} ${retry.by}`, "");
+    const resume = who === "Assistant" ? sanitizeResume(m.resume) : null;
+    if (resume) lines.push(resumeLine(resume), "");
     // A reply that opens with such a line starts one row lower, where it is text.
-    else if (who === "Assistant" && takeRetry(String(m.content || "").trimStart()).retry) lines.push("");
+    else if (who === "Assistant" && takeResume(String(m.content || "").trimStart()).resume) lines.push("");
     lines.push(messageBody(m.content));
     const fileFence = m.role === "user" ? formatChatFilesFence(m.files) : "";
     if (fileFence) {
@@ -1351,11 +1397,11 @@ export function parseChatHistoryMessages(markdown) {
     const rawBody = text.slice(start, end).replace(/^\r?\n/, "");
     const role = who === "Assistant" ? "assistant" : "user";
     const mailed = role === "user" ? takeMailFrom(rawBody) : { mailFrom: "", body: rawBody };
-    const failed = role === "assistant" ? takeRetry(mailed.body) : { retry: null, body: mailed.body };
+    const failed = role === "assistant" ? takeResume(mailed.body) : { resume: null, body: mailed.body };
     const body = failed.body.trim();
     if (role === "assistant") {
       const parsed = parseAgentReply(body);
-      /** @type {{ role: 'user'|'assistant', content: string, at: string, widgets?: object[], retry?: { id: string, by: string } }} */
+      /** @type {{ role: 'user'|'assistant', content: string, at: string, widgets?: object[], resume?: ResumeMark }} */
       const row = {
         role,
         content: stripVoiceRecordingNote(
@@ -1366,7 +1412,7 @@ export function parseChatHistoryMessages(markdown) {
         at,
       };
       if (parsed.widgets.length) row.widgets = parsed.widgets;
-      if (failed.retry) row.retry = failed.retry;
+      if (failed.resume) row.resume = failed.resume;
       messages.push(row);
     } else {
       const shown = splitChatMessageFiles(body);

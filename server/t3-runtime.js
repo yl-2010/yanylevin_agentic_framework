@@ -596,6 +596,38 @@ function subagentsRunning(read) {
   return tasks.some((task) => task?.kind === "subagent");
 }
 
+/** @param {any} run @param {number} since */
+function runSentSince(run, since) {
+  return Date.parse(run?.requestedAt || run?.startedAt || "") >= since;
+}
+
+/**
+ * The first message this thread got since then, as T3's item id. A message for
+ * an agent that is at work starts no run of its own.
+ * @param {string} threadId
+ * @param {number} since
+ */
+function steeredMessage(threadId, since) {
+  /** @type {DatabaseSync|null} */
+  let db = null;
+  try {
+    db = new DatabaseSync(join(T3_AGENT_HOME, "userdata", "statev2.sqlite"), { readOnly: true });
+    const rows = db
+      .prepare(
+        `SELECT payload_json FROM orchestration_v2_projection_turn_items
+         WHERE thread_id = ? AND type = 'user_message' ORDER BY ordinal ASC`
+      )
+      .all(threadId)
+      .map((row) => JSON.parse(String(row.payload_json)));
+    return String(rows.find((item) => Date.parse(item.startedAt || "") >= since)?.id || "");
+  } catch (err) {
+    console.warn("[t3] steered message", err instanceof Error ? err.message : err);
+    return "";
+  } finally {
+    db?.close();
+  }
+}
+
 /**
  * Subagents at work while the main agent is too. T3 leaves
  * pendingBackgroundTasks empty then, and a read is a window that an early
@@ -852,6 +884,114 @@ function latestAssistantText(items) {
     }
   }
   return best;
+}
+
+/** Tools that change nothing. A record of finished steps leaves them out. */
+const LOOK_ONLY_TOOLS = /^(Read|Glob|Grep|LS|ToolSearch|WebSearch|WebFetch|webSearch|tool|getMcpTools|.*orchestrator_capabilities)$/;
+
+/** @param {unknown} value @param {number} max */
+function clip(value, max) {
+  const text = (typeof value === "string" ? value : value == null ? "" : JSON.stringify(value)).trim();
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+/**
+ * What T3 saved about the work done for a message. Read from its file, so it
+ * is there when T3 is down and when the agent's session cannot be opened.
+ *
+ * steps: tool calls that can have changed something, oldest first. done is
+ *   false for one that was cut off, so it may or may not have happened.
+ * notes: every line the agent wrote, also the ones the chat does not show.
+ * subagents: lost is one that stopped after the main agent last ran, and that
+ *   nobody stopped. The main agent never heard from it.
+ * stopped: somebody stopped the last run on purpose.
+ * @param {string} threadId
+ * @param {number} [since] ms. Earlier work belongs to earlier messages
+ * @returns {{
+ *   steps: { what: string, said: string, done: boolean }[],
+ *   notes: string[],
+ *   subagents: { title: string, status: string, result: string, progress: string, thread: string, lost: boolean, steps: { what: string, said: string, done: boolean }[] }[],
+ *   stopped: boolean,
+ * }}
+ */
+export function readT3Work(threadId, since = 0) {
+  const none = { steps: [], notes: [], subagents: [], stopped: false };
+  /** @type {DatabaseSync|null} */
+  let db = null;
+  try {
+    db = new DatabaseSync(join(T3_AGENT_HOME, "userdata", "statev2.sqlite"), { readOnly: true });
+    const itemsOf = db.prepare(
+      `SELECT run_id, type, status, payload_json
+       FROM orchestration_v2_projection_turn_items
+       WHERE thread_id = ? AND type IN
+         ('command_execution', 'file_change', 'dynamic_tool', 'subagent', 'run_interrupt_request')
+       ORDER BY ordinal ASC`
+    );
+    /** @param {string} id */
+    const items = (id) =>
+      itemsOf
+        .all(id)
+        .map((row) => ({ ...JSON.parse(String(row.payload_json)), type: row.type, status: row.status, runId: row.run_id }));
+    const runs = db
+      .prepare(
+        `SELECT run_id, completed_at FROM orchestration_v2_projection_runs
+         WHERE thread_id = ? ORDER BY ordinal ASC`
+      )
+      .all(threadId)
+      // A message can go into a run that was at work already.
+      .filter((run) => !(Date.parse(String(run.completed_at || "")) < since));
+    const all = items(threadId);
+    const own = all.filter((item) => !(Date.parse(item.startedAt || "") < since));
+    const lastRun = runs.at(-1);
+    const lastEnd = Date.parse(String(lastRun?.completed_at || ""));
+    return {
+      steps: workSteps(own),
+      notes: loadT3ChatSendEvents(threadId)
+        .filter((row) => !(Date.parse(row.at) < since) && !isProviderErrorLine(row.text))
+        .map((row) => row.text),
+      // One from an earlier message can still be at work in this one.
+      subagents: all
+        .filter((item) => item.type === "subagent" && !(Date.parse(item.updatedAt || item.startedAt || "") < since))
+        .map((item) => {
+          const inside = item.childThreadId ? items(item.childThreadId) : [];
+          const ended = item.status === "interrupted" || item.status === "failed";
+          const unheard = ended ? Date.parse(item.updatedAt || "") > lastEnd : item.status === "running";
+          return {
+            title: clip(item.title, 200) || clip(item.prompt, 120) || "untitled",
+            status: String(item.status),
+            result: String(item.result || "").trim(),
+            progress: clip(item.progress, 300),
+            thread: String(item.childThreadId || ""),
+            lost: unheard && !inside.some((row) => row.type === "run_interrupt_request"),
+            steps: workSteps(inside),
+          };
+        }),
+      stopped: own.some((item) => item.type === "run_interrupt_request" && item.runId === lastRun?.run_id),
+    };
+  } catch (err) {
+    if (/** @type {any} */ (err)?.code !== "ERR_SQLITE_ERROR") console.warn("[t3] work record", err);
+    return none;
+  } finally {
+    db?.close();
+  }
+}
+
+/** @param {any[]} items */
+function workSteps(items) {
+  const out = [];
+  for (const item of items) {
+    const done = item.status === "completed" || item.status === "failed";
+    const failed = item.status === "failed" ? "failed. " : "";
+    if (item.type === "file_change") {
+      out.push({ what: `Changed ${item.fileName}`, said: failed.trim(), done });
+    } else if (item.type === "command_execution" && item.title !== "Workspace ready") {
+      out.push({ what: `Ran ${clip(item.input, 400)}`, said: failed + clip(item.output, 200), done });
+    } else if (item.type === "dynamic_tool" && !LOOK_ONLY_TOOLS.test(item.toolName || "")) {
+      const name = String(item.toolName || "a tool").replace(/^mcp__.+?__/, "");
+      out.push({ what: `Used ${name} ${clip(item.input, 400)}`, said: failed + clip(item.output, 200), done });
+    }
+  }
+  return out;
 }
 
 /**
@@ -1383,7 +1523,9 @@ function createHandle(opts) {
      *   person?: string,
      *   job?: string,
      *   releaseWhen?: () => boolean,
-     * }} [sendOpts] releaseWhen: see createRun. strictModel: a person picked this model. A turn that cannot
+     *   keepWaiting?: boolean,
+     * }} [sendOpts] releaseWhen: see createRun. keepWaiting: T3 going away for
+     *   a while does not end the turn. It is over when T3 says so. strictModel: a person picked this model. A turn that cannot
      *   be put on it fails and is not tried again. person: whose turn it is, and
      *   job: what kind of run, both for the usage page.
      */
@@ -1489,6 +1631,7 @@ function createHandle(opts) {
         priorIds,
         sentAt,
         strictModel: sendOpts.strictModel === true,
+        keepWaiting: sendOpts.keepWaiting === true,
         releaseWhen: sendOpts.releaseWhen,
         heldTickets,
         aside,
@@ -1497,9 +1640,12 @@ function createHandle(opts) {
     /**
      * Attach to a thread that already has subagents. Does not send first,
      * and does not interrupt a run that is already going.
-     * @param {{ releaseWhen?: () => boolean }} [watchOpts]
+     * @param {{ releaseWhen?: () => boolean, since?: number, strictModel?: boolean }} [watchOpts]
+     *   since: follow the message sent then, whose worker died. Its lines come
+     *   again, and it ends the way it really did. null when T3 never got it.
      */
     async watch(watchOpts = {}) {
+      const since = watchOpts.since || 0;
       // Lines from the runs before the latest one were shown already.
       const lines = (read) =>
         (read?.items || []).filter((item) => item?.type === "assistant_message").map(activityItemId);
@@ -1508,7 +1654,20 @@ function createHandle(opts) {
           threadRead(t3, { threadId, view: "activity", limit: 200, runLimit })
         )
       );
-      const own = new Set(lines(latest));
+      const items = all?.items || [];
+      let mine = latest?.items || [];
+      if (since) {
+        const sent = new Set((all?.recentRuns || []).filter((run) => runSentSince(run, since)).map((run) => run.runId));
+        mine = items.filter((item) => sent.has(item?.runId));
+        if (!sent.size) {
+          // It can have gone into a run that was at work already.
+          const steered = steeredMessage(threadId, since);
+          if (!steered) return null;
+          const at = items.findIndex((item) => activityItemId(item) === steered);
+          mine = at < 0 ? [] : items.slice(at);
+        }
+      }
+      const own = new Set(lines({ items: mine }));
       return createRun({
         threadId,
         client: t3,
@@ -1516,6 +1675,8 @@ function createHandle(opts) {
         ticket: "",
         watchOnly: true,
         priorIds: lines(all).filter((id) => id && !own.has(id)),
+        sentAt: since,
+        strictModel: watchOpts.strictModel === true,
         releaseWhen: watchOpts.releaseWhen,
         heldTickets,
         aside,
@@ -1567,6 +1728,8 @@ function createRun(opts) {
   let finalWait = null;
   /** @type {any[]} */
   let lastItems = [];
+  /** T3 stayed out of reach, so how this ended is not known. */
+  let gaveUp = false;
   /** An error line in the chat's own voice. Shown only if the run goes on. @type {any} */
   let heldLine = null;
   const seen = new Set(priorIds);
@@ -1576,6 +1739,8 @@ function createRun(opts) {
   let everHeld = false;
   /** Nothing was running on the last read either. */
   let quiet = false;
+  /** The run was cut off, and T3 had a moment to go on with it by itself. */
+  let cutSeen = false;
   let released = false;
   let endPause = () => {};
 
@@ -1677,14 +1842,19 @@ function createRun(opts) {
       threadId,
       view: "activity",
       limit: 200,
-      runLimit: everHeld ? FOLLOW_RUNS : 1,
+      runLimit: everHeld || cutSeen || (watchOnly && opts.sentAt) ? FOLLOW_RUNS : 1,
     });
   }
 
-  /** The run that has the thread's last word, when T3 started it by itself. */
+  /**
+   * The run that has the thread's last word, when T3 started it by itself.
+   * @returns {Promise<boolean>} false when a run is still going
+   */
   async function takeLatestResult() {
     const waited = await t3.call("t3_thread_wait", { threadId, timeoutMs: 1000 });
-    if (turnFinished(waited)) finalWait = waited;
+    if (!turnFinished(waited)) return false;
+    finalWait = waited;
+    return true;
   }
 
   /**
@@ -1720,9 +1890,21 @@ function createRun(opts) {
       quiet = true;
       return "children";
     }
-    if (everHeld || !finalWait) await takeLatestResult();
+    const cut = () => Boolean(opts.sentAt) && t3Kind(finalWait?.status) === "cancelled";
+    const latest = !(everHeld || !finalWait || cut()) || (await takeLatestResult());
     // Stopped, or a new message took over, since the read.
     if (closed) return "done";
+    // Archiving ends a run that began since the read above.
+    if (!latest) {
+      held = false;
+      return "live";
+    }
+    // T3 goes on with a run that its own restart cut off, a moment after it is
+    // back. One that somebody stopped stays stopped.
+    if (cut() && !cutSeen && !readT3Work(threadId, opts.sentAt).stopped) {
+      cutSeen = true;
+      return "children";
+    }
     const kind = await archive(threadId, t3);
     if (kind === "children") return hold();
     return "done";
@@ -1747,11 +1929,12 @@ function createRun(opts) {
       lostSince = 0;
       return next;
     } catch (err) {
-      if (!everHeld && !watchOnly) throw err;
+      if (!everHeld && !watchOnly && !opts.keepWaiting) throw err;
       if (closed) return "done";
       lostSince ||= Date.now();
       console.warn("[t3] waiting on subagents", err instanceof Error ? err.message : err);
-      return Date.now() - lostSince >= t3LostMs ? "done" : "children";
+      gaveUp = Date.now() - lostSince >= t3LostMs;
+      return gaveUp ? "done" : "children";
     }
   }
 
@@ -1781,9 +1964,20 @@ function createRun(opts) {
           follow = false;
           continue;
         }
-        const read = await readActivity();
-        if (await takeActivity(read)) return;
-        const waited = await t3.call("t3_thread_wait", { threadId, timeoutMs: 2000 });
+        let waited;
+        try {
+          const read = await readActivity();
+          if (await takeActivity(read)) return;
+          waited = await t3.call("t3_thread_wait", { threadId, timeoutMs: 2000 });
+          lostSince = 0;
+        } catch (err) {
+          if (!opts.keepWaiting || err?.t3Status) throw err;
+          lostSince ||= Date.now();
+          if (Date.now() - lostSince >= t3LostMs) throw err;
+          console.warn("[t3] waiting for T3", err instanceof Error ? err.message : err);
+          await pause();
+          continue;
+        }
         if (turnFinished(waited)) {
           finalWait = waited;
           if (pendingInput(waited) || String(waited.status || "") === "needs_input") {
@@ -1832,9 +2026,20 @@ function createRun(opts) {
       } else {
         closeTickets();
       }
-      if (!finalWait && !cancelled && (everHeld || watchOnly)) finalWait = { status: "completed" };
+      if (!finalWait && !cancelled && (everHeld || watchOnly)) {
+        // A message followed across a crash is only over when T3 says so.
+        finalWait = { status: gaveUp && opts.sentAt && !everHeld ? "failed" : "completed" };
+      }
       if (cancelled || finalWait?.status === "failed") await archiveOrWarn(threadId, t3);
-      return settleTurnResult(finalWait, lastItems, cancelled, threadId, opts.strictModel, opts.sentAt);
+      const result = settleTurnResult(finalWait, lastItems, cancelled, threadId, opts.strictModel, opts.sentAt);
+      if (released || cancelled || !opts.sentAt) return result;
+      const work = readT3Work(threadId, opts.sentAt);
+      // Somebody stopped it, in T3 or through an agent. That is not a crash.
+      if (result.t3Status === "cancelled" && work.stopped) return { ...result, stopped: true };
+      if (result.status === "finished" && ((gaveUp && everHeld) || work.subagents.some((row) => row.lost))) {
+        return { ...result, subagentsLost: true };
+      }
+      return result;
     },
     /**
      * End this turn for a new message, without stopping subagents. The next
@@ -1942,6 +2147,38 @@ export async function resumeT3LocalAgent({ agentId, model, cwd }) {
   const projectId = await ensureProject(t3, cwd);
   await ensureToolsRegistered(t3, projectId);
   return createHandle({ threadId: id, client: t3, model, cwd });
+}
+
+/**
+ * Follow a message whose worker died while T3 had it. T3 can start after the
+ * worker does, so this asks for a while before it gives up.
+ * @param {{
+ *   threadId: string,
+ *   since: number,
+ *   model: { id: string, params?: { id: string, value: string }[] },
+ *   cwd: string,
+ *   releaseWhen?: () => boolean,
+ *   stopped?: () => boolean,
+ * }} opts
+ * @returns {Promise<{ agent: any, run: any }|null>} null when T3 never got it
+ */
+export async function followT3Message({ threadId, since, model, cwd, releaseWhen, stopped }) {
+  const until = Date.now() + t3LostMs;
+  while (!stopped?.()) {
+    try {
+      const agent = await resumeT3LocalAgent({ agentId: threadId, model, cwd });
+      const run = await agent.watch({ since, strictModel: true, releaseWhen });
+      return run && { agent, run };
+    } catch (err) {
+      // An answer from T3 is final. No answer is not.
+      const cause = err?.cause || err;
+      const refused = cause?.t3Status || /^resume failed/.test(String(cause?.message || ""));
+      if (refused || Date.now() >= until) throw err;
+      console.warn("[t3] waiting for T3 to follow a message", cause instanceof Error ? cause.message : cause);
+      await new Promise((resolve) => setTimeout(resolve, delegatePollMs));
+    }
+  }
+  return null;
 }
 
 /**
