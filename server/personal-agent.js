@@ -101,10 +101,6 @@ import {
   voiceSummaryLine,
 } from "./voice-agent.js";
 import {
-  armFutureAgentTimer,
-  armStoredFutureAgents,
-  cancelFutureAgent,
-  clearFutureAgentTimer,
   cleanAskedBy,
   cleanModelLock,
   cleanRepeatMinutes,
@@ -115,12 +111,12 @@ import {
   markFutureAgentEphemeral,
   deliverScheduledInstagram,
   deliverScheduledTikTok,
-  markFutureAgentStatus,
   readFutureAgent,
   resolveScheduleHistory,
   scheduledThreadShouldInheritHide,
   scheduleFutureAgent,
 } from "./future-agents.js";
+import { createFutureAgentScheduler } from "./future-agent-scheduler.js";
 import {
   formatWidgetsAsFences,
   parseAgentReply,
@@ -6832,7 +6828,13 @@ export async function resumeAgent(sessionId, email, opts = {}) {
     await releaseFocusFrom(priorId);
   }
 
-  const record = loaded.scheduled ? await readFutureAgent(sid) : null;
+  // The chat still opens when its record cannot be read.
+  const record = loaded.scheduled
+    ? await readFutureAgent(sid).catch((err) => {
+        console.error("[future-agents] open chat", err.message);
+        return null;
+      })
+    : null;
   // A message or a state poll can load this chat while the reads above run.
   // That session may already have a turn, so it wins.
   if (sessions.has(sid)) return resumeAgent(sessionId, email, opts);
@@ -7268,20 +7270,15 @@ async function executeAgentTurn(sid, session, opts) {
     }
 
     if (opts.scheduledKickoff) {
-      const existing = await readFutureAgent(sid).catch(() => null);
       session.scheduledKickoff = false;
-      if (existing?.status === "canceled") {
-        session.scheduledStatus = "canceled";
-      } else {
-        session.scheduledStatus = result?.status === "error" ? "failed" : "done";
-        await markFutureAgentStatus(sid, session.scheduledStatus).catch((err) => {
-          console.error("[future-agents] status", err);
+      session.scheduledStatus = await futureAgents.finish(
+        sid,
+        result?.status === "error" ? "failed" : "done"
+      );
+      if (session.scheduledStatus === "done") {
+        await continueRepeatedFutureAgent(session.futureAgentRecord).catch((err) => {
+          console.error("[future-agents] repeat", err);
         });
-        if (session.scheduledStatus === "done") {
-          await continueRepeatedFutureAgent(session.futureAgentRecord).catch((err) => {
-            console.error("[future-agents] repeat", err);
-          });
-        }
       }
       if (session.futureAgentRecord) {
         session.futureAgentRecord = {
@@ -7472,9 +7469,7 @@ async function executeAgentTurn(sid, session, opts) {
           status: "failed",
         };
       }
-      await markFutureAgentStatus(sid, "failed").catch((statusErr) => {
-        console.error("[future-agents] status", statusErr);
-      });
+      await futureAgents.finish(sid, "failed");
     }
     const unavailable = pickedOnly && !started && isCursorCapacityFailure(err);
     if (unavailable) {
@@ -8757,8 +8752,13 @@ export async function stopAgent(sessionId, email, opts = {}) {
   return { ok: true, stopped: true };
 }
 
-/** @type {Set<string>} */
-const scheduledInflight = new Set();
+const futureAgents = createFutureAgentScheduler({
+  start: startScheduledTurn,
+  busy: (sid) => {
+    const live = sessions.get(sid);
+    return live?.status === "running" ? live.runPromise : null;
+  },
+});
 
 /**
  * Schedule from a live session or the local socket. Arms the timer and
@@ -8775,7 +8775,8 @@ async function continueRepeatedFutureAgent(record) {
   const modelLock = cleanModelLock(disk?.modelLock || record.modelLock);
   if (!prompt) return null;
   const runAt = new Date(Date.now() + repeatMinutes * 60 * 1000).toISOString();
-  return scheduleFutureAgentLive({
+  const next = {
+    sessionId: randomUUID(),
     runAt,
     prompt,
     context,
@@ -8788,12 +8789,13 @@ async function continueRepeatedFutureAgent(record) {
     listHidden: inheritListHidden(record, disk),
     repeatMinutes,
     askedBy: record.askedBy || disk?.askedBy || null,
-  });
+  };
+  return futureAgents.scheduleNext(next, scheduleFutureAgentLive);
 }
 
 export async function scheduleFutureAgentLive(input) {
   const result = await scheduleFutureAgent(input);
-  armFutureAgentTimer(result.record, (record) => runScheduledAgent(record));
+  futureAgents.arm(result.record);
   notifyScheduledThread(
     result.record.email,
     result.record.workspace,
@@ -8823,8 +8825,7 @@ export async function cancelFutureAgentLive(sessionId, session = null) {
     err.status = 403;
     throw err;
   }
-  const result = await cancelFutureAgent(sid);
-  clearFutureAgentTimer(sid);
+  const result = await futureAgents.cancel(sid);
   notifyScheduledThread(record.email, record.workspace, sid, "idle");
   return result;
 }
@@ -8931,43 +8932,22 @@ function scheduledModelLock(record) {
 
 /**
  * Start the scheduled run on the existing thread. Does not take UI focus.
+ * Only the scheduler calls this. It decides whether the record may run.
  * @param {object} record
+ * @param {() => Promise<object|null>} claim
  */
-export async function runScheduledAgent(record) {
-  const sid = String(record?.sessionId || "").trim();
-  if (!sid) return;
-  if (scheduledInflight.has(sid)) return;
-  const fresh = await readFutureAgent(sid);
-  if (!fresh) return;
-  if (fresh.status === "done" || fresh.status === "canceled" || fresh.status === "failed") {
-    return;
-  }
-  const live = sessions.get(sid);
-  if (live?.status === "running" && live.runPromise) {
-    live.runPromise.finally(() => {
-      runScheduledAgent(fresh).catch((err) => {
-        console.error("[future-agents] retry", err);
-      });
+async function startScheduledTurn(record, claim) {
+  const { sessionId: sid, email, workspace } = record;
+  let session = sessions.get(sid);
+  if (!session) {
+    const loaded = await loadChatHistory({
+      email,
+      sessionId: sid,
+      workspace,
     });
-    return;
-  }
-
-  scheduledInflight.add(sid);
-  try {
-    const email = fresh.email;
-    const workspace = fresh.workspace;
-    let session = sessions.get(sid);
+    if (!loaded) throw new Error("the chat file is missing");
+    session = sessions.get(sid);
     if (!session) {
-      const loaded = await loadChatHistory({
-        email,
-        sessionId: sid,
-        workspace,
-      });
-      if (!loaded) {
-        await markFutureAgentStatus(sid, "failed");
-        scheduledInflight.delete(sid);
-        return;
-      }
       const messages = (loaded.messages || []).map((m) => messageFromHistory(m));
       applySendEventTimes(messages, loadT3ChatSendEvents(loaded.cursorAgent || ""));
       const uploadRoot = chatUploadDir(email, workspace, sid);
@@ -8995,57 +8975,48 @@ export async function runScheduledAgent(record) {
         instagramOrigin: null,
         instagramDeliverFinal: false,
         guestCaller: null,
-        usagePerson: fresh.person || personFromEmail(email),
+        usagePerson: record.person || personFromEmail(email),
         ephemeralPinned: workspace === "jype" ? true : !loaded.ephemeral,
         modelChoices: loaded.modelChoices,
       };
       sessions.set(sid, session);
     }
-    session.usagePerson = fresh.person || personFromEmail(email);
-    attachScheduledToSession(session, fresh);
-    session.scheduledStatus = "running";
-    session.futureAgentRecord = { ...fresh, status: "running" };
-    session.scheduledKickoff = true;
-    session.replayUiTranscript = true;
-    await markFutureAgentStatus(sid, "running");
-    const built = await scheduledTurnPrompt(session, session.futureAgentRecord, true);
-    const apiKey = requireKey();
-    const model = await resolveModelSelection(apiKey, built.model);
-    /** @type {TurnOpts} */
-    const turnOpts = {
-      prompt: built.prompt,
-      images: [],
-      model,
-      normalized: email,
-      nowContext: built.nowContext,
-      attachmentCount: 0,
-      sessionAttachmentCount: 0,
-      bubble: "",
-      scheduledKickoff: true,
-    };
-    claimChannelDelivery(session, turnOpts);
-    session.lastUsedAt = Date.now();
-    session.workingLabel = WORKING_LABEL_DEFAULT;
-    notifyScheduledThread(email, workspace, sid, "running");
-    kickoffTurn(sid, session, turnOpts);
-    const pending = session.runPromise;
-    if (pending) {
-      pending.finally(() => {
-        scheduledInflight.delete(sid);
-        notifyScheduledThread(email, workspace, sid, session.status || "idle");
-      });
-    } else {
-      scheduledInflight.delete(sid);
-    }
-  } catch (err) {
-    scheduledInflight.delete(sid);
-    console.error("[future-agents] run", err);
-    await markFutureAgentStatus(sid, "failed").catch(() => {});
   }
+  const claimed = await claim();
+  if (!claimed) return null;
+  session.usagePerson = claimed.person || personFromEmail(email);
+  attachScheduledToSession(session, claimed);
+  session.scheduledKickoff = true;
+  session.replayUiTranscript = true;
+  const built = await scheduledTurnPrompt(session, claimed, true);
+  const apiKey = requireKey();
+  const model = await resolveModelSelection(apiKey, built.model);
+  /** @type {TurnOpts} */
+  const turnOpts = {
+    prompt: built.prompt,
+    images: [],
+    model,
+    normalized: email,
+    nowContext: built.nowContext,
+    attachmentCount: 0,
+    sessionAttachmentCount: 0,
+    bubble: "",
+    scheduledKickoff: true,
+  };
+  claimChannelDelivery(session, turnOpts);
+  session.lastUsedAt = Date.now();
+  session.workingLabel = WORKING_LABEL_DEFAULT;
+  notifyScheduledThread(email, workspace, sid, "running");
+  kickoffTurn(sid, session, turnOpts);
+  const done = Promise.resolve(session.runPromise).finally(() => {
+    notifyScheduledThread(email, workspace, sid, session.status || "idle");
+  });
+  return { done };
 }
 
 export function startFutureAgentScheduler() {
-  armStoredFutureAgents((record) => runScheduledAgent(record))
+  futureAgents
+    .startChecks()
     .then(() => backfillInheritedScheduledHides())
     .then((rows) => rearmInheritedEphemeralHides(rows))
     .catch((err) => {
