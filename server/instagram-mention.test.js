@@ -8,6 +8,7 @@ import {
   shouldTriggerInstagramAgent,
   instagramMessageKey,
 } from "./instagram-mention.js";
+import { guestCallerLines, POSTED_TEXT_LINE } from "./imessage-mention.js";
 
 describe("instagram-mention", () => {
   it("triggers on @agent and @agentg for fromMe and groups, and skips the footer", () => {
@@ -136,6 +137,28 @@ describe("instagram-mention", () => {
       /node server\/instagram-send\.js --thread "th-g" --text "<reply>"/
     );
     assert.equal(formatInstagramOriginBlock(null), "");
+  });
+
+  it("puts the shared guest rules above the same block, and none for the owner", () => {
+    const origin = normalizeInstagramOrigin({
+      threadId: "g-1",
+      chatId: "g-1",
+      sourceId: "src-g",
+      group: true,
+      text: "@agent hi",
+    });
+    const owner = formatInstagramOriginBlock(origin);
+    assert.equal(formatInstagramOriginBlock(origin, { guestCaller: null }), owner);
+    assert.doesNotMatch(owner, /Called by/);
+    for (const audience of [{ kind: "group", threadLabel: "Robotics" }, { kind: "dm" }]) {
+      const guestCaller = { displayName: "Casey", slug: "", audience };
+      const rules = guestCallerLines(guestCaller, "Instagram");
+      assert.match(rules[0], /Called by Casey.*on Instagram/);
+      assert.equal(
+        formatInstagramOriginBlock(origin, { guestCaller }),
+        [...rules, POSTED_TEXT_LINE, owner].join("\n")
+      );
+    }
   });
 
   it("formats a thread oldest first, Yan for fromMe, and caps at 40 lines", () => {

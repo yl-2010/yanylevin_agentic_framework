@@ -5,7 +5,9 @@
  */
 
 import {
+  guestCallerLines,
   messageMentionsAgent,
+  POSTED_TEXT_LINE,
   textHasAgentSentFooter,
 } from "./imessage-mention.js";
 
@@ -77,9 +79,11 @@ function quoteArg(value) {
 
 /**
  * Prompt for a reply that has to land in this Instagram chat.
+ * A guest gets the same caller rules as on iMessage and Teams.
  * @param {object|null|undefined} origin
+ * @param {{ guestCaller?: object|null }} [opts]
  */
-export function formatInstagramOriginBlock(origin) {
+export function formatInstagramOriginBlock(origin, opts = {}) {
   if (!origin || typeof origin !== "object") return "";
   const chatId = String(origin.chatId || "").trim();
   const threadId = String(origin.to || origin.key || "").trim();
@@ -92,7 +96,10 @@ export function formatInstagramOriginBlock(origin) {
     "--text",
     quoteArg("<reply>"),
   ].join(" ");
+  const guestLines = guestCallerLines(opts.guestCaller, "Instagram");
   return [
+    ...guestLines,
+    ...(guestLines.length ? [POSTED_TEXT_LINE] : []),
     `Your reply is one Instagram message in ${room}.`,
     `Chat id: ${chatId}`,
     `Thread id: ${threadId}`,

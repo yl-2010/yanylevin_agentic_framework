@@ -7,8 +7,10 @@
 import {
   AGENT_GROK_MENTION_RE,
   AGENT_MENTION_RE,
+  guestCallerLines,
   messageForcesGrok,
   messageMentionsAgent,
+  POSTED_TEXT_LINE,
   textHasAgentSentFooter,
 } from "./imessage-mention.js";
 
@@ -80,9 +82,11 @@ function quoteArg(value) {
 
 /**
  * Prompt for a reply that has to land in this TikTok chat.
+ * A guest gets the same caller rules as on iMessage and Teams.
  * @param {object|null|undefined} origin
+ * @param {{ guestCaller?: object|null }} [opts]
  */
-export function formatTikTokOriginBlock(origin) {
+export function formatTikTokOriginBlock(origin, opts = {}) {
   if (!origin || typeof origin !== "object") return "";
   const chatId = String(origin.chatId || origin.to || "").trim();
   const sourceId = String(origin.key || "").trim();
@@ -100,7 +104,10 @@ export function formatTikTokOriginBlock(origin) {
   ]
     .filter(Boolean)
     .join(" ");
+  const guestLines = guestCallerLines(opts.guestCaller, "TikTok");
   return [
+    ...guestLines,
+    ...(guestLines.length ? [POSTED_TEXT_LINE] : []),
     `Your reply is one TikTok message in ${room}.`,
     `Chat id: ${chatId}`,
     `Source id: ${sourceId}`,
