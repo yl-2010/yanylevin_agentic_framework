@@ -13,7 +13,7 @@
 
 import { randomUUID } from "node:crypto";
 import http from "node:http";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { SWEEP_THREAD_MIN, sweepStats } from "./dir-stat-sweep.js";
@@ -23,6 +23,7 @@ import {
   patchChatHistoryScheduled,
   patchChatHistoryVisibility,
   persistChatHistory,
+  replaceFile,
   withScheduledTitlePrefix,
 } from "./home-chat-history.js";
 import { canonicalizeEmail, isJypeAccessEmail } from "./identity.js";
@@ -542,7 +543,49 @@ export function normalizeFutureAgentRecord(raw) {
 async function writeRecord(record, root) {
   const dir = futureAgentsDir(root);
   await mkdir(dir, { recursive: true });
-  await writeFile(recordPath(record.sessionId, root), `${JSON.stringify(record, null, 2)}\n`, "utf8");
+  // Swapped in whole. A plain write on a full disk leaves an empty record.
+  await replaceFile(recordPath(record.sessionId, root), `${JSON.stringify(record, null, 2)}\n`);
+}
+
+/** Last queued change per record file. */
+/** @type {Map<string, Promise<void>>} */
+const recordQueues = new Map();
+
+/**
+ * Run `fn` after earlier changes to the same record in this process. Each one
+ * reads the file and writes it back, so two at once could undo a cancel.
+ * @template T
+ * @param {string} sessionId
+ * @param {string|undefined} root
+ * @param {() => Promise<T>} fn
+ * @returns {Promise<T>}
+ */
+function withRecord(sessionId, root, fn) {
+  const path = recordPath(String(sessionId || "").trim(), root);
+  const run = (recordQueues.get(path) || Promise.resolve()).then(fn);
+  const settled = run.then(
+    () => {},
+    () => {}
+  );
+  recordQueues.set(path, settled);
+  settled.then(() => {
+    if (recordQueues.get(path) === settled) recordQueues.delete(path);
+  });
+  return run;
+}
+
+/** Saves the status in the record, then in the chat header. */
+async function writeStatus(record, status, root) {
+  record.status = status;
+  await writeRecord(record, root);
+  await patchChatHistoryScheduled({
+    email: record.email,
+    sessionId: record.sessionId,
+    workspace: record.workspace,
+    status,
+    root,
+  });
+  return record;
 }
 
 /**
@@ -574,27 +617,49 @@ export function scheduledThreadShouldInheritHide(record, loaded) {
  * @param {{ root?: string }} [opts]
  */
 export async function markFutureAgentEphemeral(sessionId, opts = {}) {
-  const record = await readFutureAgent(sessionId, opts);
-  if (!record || record.ephemeral) return record;
-  record.ephemeral = true;
-  await writeRecord(record, opts.root);
-  return record;
+  return withRecord(sessionId, opts.root, async () => {
+    const record = await readFutureAgent(sessionId, opts);
+    if (!record || record.ephemeral) return record;
+    record.ephemeral = true;
+    await writeRecord(record, opts.root);
+    return record;
+  });
 }
 
 /**
+ * The record is there, but its text did not come back whole. `retry` tells
+ * the scheduler to ask again.
+ */
+function unreadableRecord(sessionId, reason, cause) {
+  const err = new Error(`scheduled agent ${sessionId} could not be read (${reason})`, { cause });
+  return Object.assign(err, { status: 503, code: reason, retry: true });
+}
+
+/**
+ * Null means the file is gone. A read that fails, or a file that does not hold
+ * a whole record, throws. A caller must not take that for a deleted agent.
  * @param {string} sessionId
  * @param {{ root?: string }} [opts]
  */
 export async function readFutureAgent(sessionId, opts = {}) {
   const sid = String(sessionId || "").trim();
   if (!sid) return null;
+  let text = "";
   try {
-    const text = await readFile(recordPath(sid, opts.root), "utf8");
-    return normalizeFutureAgentRecord(JSON.parse(text));
+    text = await readFile(recordPath(sid, opts.root), "utf8");
   } catch (err) {
-    if (err && /** @type {{ code?: string }} */ (err).code === "ENOENT") return null;
-    return null;
+    const code = String(/** @type {{ code?: string }} */ (err)?.code || "read failed");
+    if (code === "ENOENT") return null;
+    throw unreadableRecord(sid, code, err);
   }
+  let record = null;
+  try {
+    record = normalizeFutureAgentRecord(JSON.parse(text));
+  } catch {
+    // Half written or half synced. The parser's message quotes the file.
+  }
+  if (!record) throw unreadableRecord(sid, "not a whole record");
+  return record;
 }
 
 /** Parsed records by file path. A changed file has a new stamp and is read again. */
@@ -602,9 +667,20 @@ export async function readFutureAgent(sessionId, opts = {}) {
 const listedRecords = new Map();
 
 /**
- * @param {{ root?: string }} [opts]
+ * One unreadable file is left out, and `onUnreadable` hears about it.
+ * @param {{ root?: string, onUnreadable?: (sessionId: string, err: unknown) => void }} [opts]
  */
 export async function listFutureAgentRecords(opts = {}) {
+  // Callers may write on what they get.
+  return (await sharedFutureAgentRecords(opts)).map((row) => structuredClone(row));
+}
+
+/**
+ * The same list without the copies, for a caller that only looks.
+ * @param {{ root?: string, onUnreadable?: (sessionId: string, err: unknown) => void }} [opts]
+ * @returns {Promise<object[]>}
+ */
+export async function sharedFutureAgentRecords(opts = {}) {
   const dir = futureAgentsDir(opts.root);
   let names = [];
   try {
@@ -628,11 +704,18 @@ export async function listFutureAgentRecords(opts = {}) {
     present.add(path);
     const hit = stamp ? listedRecords.get(path) : null;
     // The sweep came first, so a write after it shows up as a new stamp next time.
-    const row = hit && hit.stamp === stamp ? hit.row : await readFutureAgent(name.slice(0, -5), opts);
+    let row = hit && hit.stamp === stamp ? hit.row : null;
+    if (!row) {
+      const sid = name.slice(0, -5);
+      try {
+        row = await readFutureAgent(sid, opts);
+      } catch (err) {
+        opts.onUnreadable?.(sid, err);
+      }
+    }
     if (!row) continue;
     if (stamp && hit?.row !== row) listedRecords.set(path, { stamp, row });
-    // Callers may write on what they get.
-    rows.push(structuredClone(row));
+    rows.push(row);
   }
   if (stats) {
     for (const path of listedRecords.keys()) {
@@ -754,11 +837,14 @@ export async function scheduleFutureAgent(input) {
     messages: [{ role: "user", content: bubble, at: createdAt }],
   });
   await writeRecord(record, input?.root);
-  const pending = (await listUpcomingFutureAgents({
+  // The agent is saved by now. A failed list must not report it as not
+  // scheduled, or the caller schedules a second one.
+  const upcoming = await listUpcomingFutureAgents({
     root: input?.root,
     workspace,
     email,
-  })).filter((row) => row.sessionId !== sessionId);
+  }).catch(() => []);
+  const pending = upcoming.filter((row) => row.sessionId !== sessionId);
   return {
     ok: true,
     sessionId,
@@ -776,6 +862,7 @@ export async function scheduleFutureAgent(input) {
 }
 
 /**
+ * A canceled agent stays canceled. The record that comes back says so.
  * @param {string} sessionId
  * @param {string} status
  * @param {{ root?: string }} [opts]
@@ -783,99 +870,59 @@ export async function scheduleFutureAgent(input) {
 export async function markFutureAgentStatus(sessionId, status, opts = {}) {
   const next = String(status || "").trim();
   if (!STATUSES.has(next)) throw httpError("bad status", 400);
-  const record = await readFutureAgent(sessionId, opts);
-  if (!record) return null;
-  record.status = next;
-  await writeRecord(record, opts.root);
-  await patchChatHistoryScheduled({
-    email: record.email,
-    sessionId: record.sessionId,
-    workspace: record.workspace,
-    status: next,
-    root: opts.root,
+  return withRecord(sessionId, opts.root, async () => {
+    const record = await readFutureAgent(sessionId, opts);
+    if (!record || record.status === "canceled") return record;
+    return writeStatus(record, next, opts.root);
   });
-  return record;
 }
 
 /**
- * Pending only. Hides the chat thread.
+ * Pending and due, or left in `running` by a run that never finished.
+ * @param {object|null|undefined} record
+ * @param {number} [now]
+ */
+export function isFutureAgentDue(record, now = Date.now()) {
+  if (record?.status === "running") return true;
+  return record?.status === "pending" && Date.parse(record.runAt) <= now;
+}
+
+/**
+ * Save `running` just before the turn starts. Null means it was canceled,
+ * moved to a later time, or deleted since the caller looked.
+ * @param {string} sessionId
+ * @param {{ root?: string }} [opts]
+ */
+export async function claimFutureAgent(sessionId, opts = {}) {
+  return withRecord(sessionId, opts.root, async () => {
+    const record = await readFutureAgent(sessionId, opts);
+    if (!isFutureAgentDue(record)) return null;
+    return writeStatus(record, "running", opts.root);
+  });
+}
+
+/**
+ * Pending or running. Hides the chat thread.
  * @param {string} sessionId
  * @param {{ root?: string }} [opts]
  */
 export async function cancelFutureAgent(sessionId, opts = {}) {
-  const record = await readFutureAgent(sessionId, opts);
-  if (!record) throw httpError("scheduled agent not found", 404);
-  if (record.status !== "pending" && record.status !== "running") {
-    throw httpError(`cannot cancel a ${record.status} agent`, 400);
-  }
-  record.status = "canceled";
-  await writeRecord(record, opts.root);
-  await patchChatHistoryScheduled({
-    email: record.email,
-    sessionId: record.sessionId,
-    workspace: record.workspace,
-    status: "canceled",
-    root: opts.root,
-  });
-  await patchChatHistoryVisibility({
-    email: record.email,
-    sessionId: record.sessionId,
-    workspace: record.workspace,
-    visibility: "hidden",
-    root: opts.root,
-  });
-  return { ok: true, sessionId: record.sessionId, status: "canceled" };
-}
-
-/** @type {Map<string, ReturnType<typeof setTimeout>>} */
-const timers = new Map();
-
-export function clearFutureAgentTimer(sessionId) {
-  const sid = String(sessionId || "").trim();
-  const handle = timers.get(sid);
-  if (handle) clearTimeout(handle);
-  timers.delete(sid);
-}
-
-/**
- * @param {object} record
- * @param {(record: object) => Promise<void>|void} kick
- * @param {number} [now]
- */
-export function armFutureAgentTimer(record, kick, now = Date.now()) {
-  const sid = String(record?.sessionId || "").trim();
-  if (!sid) return;
-  clearFutureAgentTimer(sid);
-  const plan = futureAgentWait(record, now);
-  const handle = setTimeout(() => {
-    timers.delete(sid);
-    if (plan.rearm) {
-      armFutureAgentTimer(record, kick);
-      return;
+  return withRecord(sessionId, opts.root, async () => {
+    const record = await readFutureAgent(sessionId, opts);
+    if (!record) throw httpError("scheduled agent not found", 404);
+    if (record.status !== "pending" && record.status !== "running") {
+      throw httpError(`cannot cancel a ${record.status} agent`, 400);
     }
-    Promise.resolve(kick(record)).catch((err) => {
-      console.error(
-        "[future-agents] kick failed",
-        sid,
-        err instanceof Error ? err.message : err
-      );
+    await writeStatus(record, "canceled", opts.root);
+    await patchChatHistoryVisibility({
+      email: record.email,
+      sessionId: record.sessionId,
+      workspace: record.workspace,
+      visibility: "hidden",
+      root: opts.root,
     });
-  }, plan.wait);
-  if (typeof handle.unref === "function") handle.unref();
-  timers.set(sid, handle);
-}
-
-/**
- * @param {(record: object) => Promise<void>|void} kick
- * @param {{ root?: string }} [opts]
- */
-export async function armStoredFutureAgents(kick, opts = {}) {
-  const rows = await listFutureAgentRecords(opts);
-  for (const record of rows) {
-    if (record.status !== "pending" && record.status !== "running") continue;
-    armFutureAgentTimer(record, kick);
-  }
-  return rows.filter((row) => row.status === "pending" || row.status === "running");
+    return { ok: true, sessionId: record.sessionId, status: "canceled" };
+  });
 }
 
 function ipcJson(method, path, body) {

@@ -1399,7 +1399,7 @@ function customRoot(root) {
  * @param {string} abs
  * @param {string} text
  */
-async function replaceFile(abs, text) {
+export async function replaceFile(abs, text) {
   const tmp = `${abs}.${randomBytes(4).toString("hex")}.tmp`;
   try {
     await writeFile(tmp, text, "utf8");
