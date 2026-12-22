@@ -12,7 +12,7 @@ import { promisify } from "node:util";
 import { applyAgentSentFooter, stripAgentSentFooter } from "./imessage-mention.js";
 import { textFromAttributedBody } from "./imessage-read.js";
 import { refuseWorkerShellSend } from "./calling-thread.js";
-import { recordChannelSend } from "./channel-send-log.js";
+import { recordChannelSend, sendMarks } from "./channel-send-log.js";
 
 const execFileAsync = promisify(execFile);
 const ROOT = join(dirname(fileURLToPath(import.meta.url)));
@@ -569,14 +569,16 @@ export async function outboundTextInThread(opts = {}, deps = {}) {
  *   channelLogPath?: string,
  *   sentAt?: string,
  * }} [deps]
+ * @param {{ starting?: boolean, serverPost?: boolean }} [opts]
  */
-async function recordIMessageSend(ids, deps = {}) {
+async function recordIMessageSend(ids, deps = {}, opts = {}) {
   const record = deps.recordChannelSend || recordChannelSend;
   await record({
     kind: "imessage",
     ids,
     path: deps.channelLogPath,
     at: deps.sentAt,
+    ...sendMarks(opts),
   }).catch((err) => console.error("[channel-send] imessage", err));
 }
 
@@ -612,7 +614,9 @@ export async function logIMessageIfAlreadyInThread(opts = {}, deps = {}) {
  *   chatGuid?: string,
  *   files?: unknown,
  *   attachments?: unknown,
- * }} opts
+ *   starting?: boolean,
+ *   serverPost?: boolean,
+ * }} opts starting: the line only says that work is starting
  * @param {{
  *   execFile?: typeof execFileAsync,
  *   resolveHandle?: typeof resolveHandle,
@@ -667,7 +671,7 @@ export async function sendIMessage(opts = {}, deps = {}) {
     const how = String(stdout || "")
       .trim()
       .split(/\s+/)[0];
-    await recordIMessageSend(ids, deps);
+    await recordIMessageSend(ids, deps, opts);
     return {
       ok: true,
       to: handle,
@@ -684,7 +688,7 @@ export async function sendIMessage(opts = {}, deps = {}) {
         ? true
         : await outboundTextInThread({ text, to: handle, chatGuid }, deps);
       if (via || inThread) {
-        await recordIMessageSend(ids, deps);
+        await recordIMessageSend(ids, deps, opts);
         return {
           ok: true,
           to: handle,
@@ -707,8 +711,8 @@ export async function sendIMessage(opts = {}, deps = {}) {
 }
 
 function parseCliArgs(argv) {
-  /** @type {{ to: string, text: string, textFile: string, files: string[], actionAgent: string }} */
-  const out = { to: "", text: "", textFile: "", files: [], actionAgent: "" };
+  /** @type {{ to: string, text: string, textFile: string, files: string[], actionAgent: string, starting: boolean }} */
+  const out = { to: "", text: "", textFile: "", files: [], actionAgent: "", starting: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = argv[i + 1];
@@ -727,6 +731,8 @@ function parseCliArgs(argv) {
     } else if (a === "--via" && next != null && !String(next).startsWith("--")) {
       out.actionAgent = next;
       i += 1;
+    } else if (a === "--starting") {
+      out.starting = true;
     }
   }
   return out;
@@ -746,6 +752,7 @@ if (isCli) {
       to: parsed.to,
       text: applyAgentSentFooter(text, { chat: parsed.to, handle: parsed.to }),
       files: parsed.files,
+      starting: parsed.starting,
     });
     return sent;
   };

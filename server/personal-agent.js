@@ -35,6 +35,7 @@ import {
   resumeT3LocalAgent,
   setT3DelegateHoldHook,
   t3ThreadHasLiveRun,
+  t3ThreadIsWorking,
   transcriptAlreadyHasLine,
 } from "./t3-runtime.js";
 import {
@@ -171,8 +172,12 @@ import {
   mentionModelSpec,
   getCachedPeople,
   guestRunModels,
+  lostMentionCharges,
+  mentionWasAnswered,
+  noteMentionCharges,
   personLabelForHandle,
   platformLabel,
+  settleCharge,
   withoutFast,
 } from "./guest-agent.js";
 import {
@@ -267,6 +272,7 @@ const PA_ERROR_REPLY =
  *   channelWatchSince?: number,
  *   mailFrom?: string,
  *   app?: import("./chat-models.js").AppTurn|null,
+ *   charges?: MentionCharge[],
  *   promptSender?: import("./subagent-rules.js").PromptSender,
  *   subagentLimits?: string,
  *   sender?: string,
@@ -276,6 +282,9 @@ const PA_ERROR_REPLY =
  * sender: verified email of the person whose message this turn answers. Empty
  * when the server did not see one, such as mail, a wake or a restart.
  * app: a person typed this in the web or app chat, with their model choice.
+ * charges: what the mentions this turn answers were charged. Emptied when they
+ * are settled or passed on. See closeTurnCharges.
+ * @typedef {import("./guest-agent.js").MentionCharge} MentionCharge
  */
 
 /**
@@ -322,6 +331,8 @@ const PA_ERROR_REPLY =
  *   modelChoices?: Record<string, import("./chat-models.js").ModelChoice>,
  *   pendingApp?: import("./chat-models.js").AppTurn|null,
  *   pendingSender?: string, who sent pendingMention, as TurnOpts.sender
+ *   pendingCharge?: MentionCharge|null, what pendingMention was charged
+ *   owedCharges?: MentionCharge[], mentions whose turn ended before their answer. The next turn takes them
  *   promptSender?: import("./subagent-rules.js").PromptSender, who sent the prompt it is working on
  *   retrying?: Set<string>, failed messages being sent again right now
  *   origin?: ''|'write',
@@ -3099,8 +3110,11 @@ export async function findUnansweredChannelWorkers(opts = {}) {
  * A live run is left alone. An unanswered delegate result prompts that thread.
  * @param {string} sessionId
  * @param {string} email
+ * @param {string} [prompt]
+ * @param {() => MentionCharge[]} [takeCharges] mentions the thread still has to
+ *   answer. Asked for only when the watch starts.
  */
-export async function startDelegatedWatch(sessionId, email, prompt = "") {
+export async function startDelegatedWatch(sessionId, email, prompt = "", takeCharges = () => []) {
   const sid = String(sessionId || "").trim();
   const normalized = canonicalizeEmail(email);
   if (!sid || !normalized) return false;
@@ -3159,6 +3173,7 @@ export async function startDelegatedWatch(sessionId, email, prompt = "") {
     attachmentCount: 0,
     sessionAttachmentCount: 0,
     bubble: "",
+    charges: takeCharges(),
     delegateWatch: watchOnly,
     teamsDeliverFinal: false,
     imessageDeliverFinal: false,
@@ -3172,14 +3187,18 @@ export async function startDelegatedWatch(sessionId, email, prompt = "") {
 
 /**
  * Restart path. The file is written while a turn is still holding for a delegate.
+ * @param {{ charges?: MentionCharge[] }} [opts] charges: from lostMentionCharges.
+ *   A watch takes the ones its chat was at work on.
  * @returns {Promise<string[]>}
  */
-export async function resumeDelegatedWatches() {
+export async function resumeDelegatedWatches(opts = {}) {
   /** @type {string[]} */
   const started = [];
   for (const row of listDelegateWatches()) {
     try {
-      const ok = await startDelegatedWatch(row.sessionId, row.email, row.prompt || "");
+      const ok = await startDelegatedWatch(row.sessionId, row.email, row.prompt || "", () =>
+        takeLostCharges(opts.charges, row.sessionId, (charge) => charge.since > 0)
+      );
       if (ok) started.push(row.sessionId);
     } catch (err) {
       console.error("[personal-agent] delegate watch", row.sessionId, err);
@@ -3189,8 +3208,47 @@ export async function resumeDelegatedWatches() {
 }
 
 /**
+ * @param {MentionCharge[]|undefined} charges
+ * @param {string} sessionId
+ * @param {(charge: MentionCharge) => boolean} want
+ */
+function takeLostCharges(charges, sessionId, want) {
+  /** @type {MentionCharge[]} */
+  const taken = [];
+  for (let i = (charges?.length || 0) - 1; i >= 0; i--) {
+    if (charges[i].sessionId !== sessionId || !want(charges[i])) continue;
+    taken.unshift(...charges.splice(i, 1));
+  }
+  return taken;
+}
+
+/** How often to look at a model thread that outlived the worker. */
+const LOST_THREAD_POLL_MS = 15_000;
+
+/**
+ * Mentions a dead worker left that no chat took back. A model thread runs
+ * inside T3 and can outlive the worker, so its answer may still land. Wait for
+ * that, then settle by what the chat got. The rows stay on disk until then.
+ * @param {MentionCharge[]} charges
+ * @param {{ isWorking?: typeof t3ThreadIsWorking, pollMs?: number }} [deps]
+ */
+export async function settleLostMentions(charges, deps = {}) {
+  const isWorking = deps.isWorking || t3ThreadIsWorking;
+  await Promise.all(
+    charges.splice(0).map(async (charge) => {
+      while (!(await mentionWasAnswered(charge))) {
+        const working = await Promise.all(charge.threads.map((id) => isWorking(id)));
+        if (!working.includes(true)) break;
+        await new Promise((resolve) => setTimeout(resolve, deps.pollMs || LOST_THREAD_POLL_MS));
+      }
+      await settleMentions([charge]);
+    })
+  );
+}
+
+/**
  * Start channel workers that died before they posted. One pass per process.
- * @param {{ nowMs?: number, maxAgeMs?: number, dirs?: { dir: string, email: string, workspace: string }[] }} [opts]
+ * @param {{ nowMs?: number, maxAgeMs?: number, dirs?: { dir: string, email: string, workspace: string }[], lost?: Map<string, import("./chat-models.js").AppTurn>, charges?: MentionCharge[] }} [opts]
  */
 export async function resumeUnansweredChannelWorkers(opts = {}) {
   /** @type {Map<string, import("./chat-models.js").AppTurn>} */
@@ -3224,6 +3282,13 @@ async function resumeUnansweredNow(opts, lost) {
       // Typed in the app: same model, same charge, and no post in the channel.
       const appTurn = lost.get(hit.sessionId);
       if (!appTurn) armWorkerDelivery(session);
+      // The last line is the newest mention. If its turn had begun, any other
+      // one in that turn is answered with it. One still in the queue is alone.
+      const mine = (opts.charges || []).filter((charge) => charge.sessionId === hit.sessionId);
+      const newest = mine[mine.length - 1];
+      const charges = appTurn
+        ? []
+        : mine.filter((charge) => charge === newest || (newest.since > 0 && charge.since > 0));
       console.log(
         `[personal-agent] resume unanswered ${hit.kind} session=${hit.sessionId} at=${hit.updated}`
       );
@@ -3234,8 +3299,9 @@ async function resumeUnansweredNow(opts, lost) {
         [],
         { client: hit.kind, workspace: hit.workspace },
         false,
-        { reuseLastUser: true, ...(appTurn ? { appTurn } : {}) }
+        { reuseLastUser: true, charges, ...(appTurn ? { appTurn } : {}) }
       );
+      takeLostCharges(opts.charges, hit.sessionId, (charge) => charges.includes(charge));
       lost.delete(hit.sessionId);
       started.push(hit.sessionId);
     } catch (err) {
@@ -3457,6 +3523,8 @@ async function createSubagentSession(parentSid, parent, text) {
 async function deliverMentionForward(fromSid, targetSid, bubble, from) {
   /** @type {import("./chat-models.js").AppTurn|null} */
   let app = null;
+  /** @type {MentionCharge|null} */
+  let charge = null;
   try {
     const sender = sessions.get(fromSid);
     if (!sender) return { ok: false, error: "sender session not found" };
@@ -3501,6 +3569,8 @@ async function deliverMentionForward(fromSid, targetSid, bubble, from) {
     // An app message keeps its sender, model and charge in the worker thread.
     app = sender.pendingApp || null;
     if (app) app.handedOff = true;
+    charge = sender.pendingCharge || null;
+    if (charge) charge.handedOff = true;
     const sent = await messageAgent(
       targetId,
       sender.email,
@@ -3517,14 +3587,21 @@ async function deliverMentionForward(fromSid, targetSid, bubble, from) {
         workspace,
       },
       interrupt,
-      { mentionForward: true, sender: from, ...(app ? { appTurn: app } : {}) }
+      {
+        mentionForward: true,
+        sender: from,
+        ...(app ? { appTurn: app } : {}),
+        ...(charge ? { charges: [charge] } : {}),
+      }
     );
     if (sender.pendingApp === app) sender.pendingApp = null;
+    if (sender.pendingCharge === charge) sender.pendingCharge = null;
     return sent;
   } catch (err) {
-    if (app) {
-      app.handedOff = false;
-      if (app.routerDone) await settleAppTurn(app, { answered: false });
+    for (const paid of [app, charge]) {
+      if (!paid) continue;
+      paid.handedOff = false;
+      if (paid.routerDone) await settleCharge(paid, { answered: false });
     }
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
@@ -4874,7 +4951,9 @@ async function disposeSession(id, beforeClose) {
   sessions.delete(id);
   for (const turn of s?.turnQueue || []) {
     await settleAppTurn(turn?.app, { answered: false });
+    await settleMentions(turn?.charges);
   }
+  await settleMentions(s?.owedCharges);
   if (s?.email && activeByEmail.get(focusKey(s.email, s.workspace)) === id) {
     activeByEmail.delete(focusKey(s.email, s.workspace));
   }
@@ -6499,6 +6578,7 @@ async function routeChannelMention(platform, message) {
       message: { ...message, ...origin, text: raw },
       text: AGENTG_OFF_REPLY,
     });
+    await settleCharge(message.guestCharge, { answered: false });
     return { ok: true, fixed: true, text: AGENTG_OFF_REPLY };
   }
   const command = effectiveMentionCommand(raw) || "agent";
@@ -6599,6 +6679,7 @@ async function routeChannelMention(platform, message) {
     interrupt,
     {
       sender: !guest && message?.fromMe === true ? YAN_EMAIL : "",
+      ...(message?.guestCharge ? { charges: [message.guestCharge] } : {}),
       mentionForwardText: formatGuestUserBubble({
         name: speaker,
         platform: platformLabel(platform),
@@ -7165,6 +7246,57 @@ function keepsPickedModel(session, opts) {
 }
 
 /**
+ * Settle mentions by what their chat got, whatever else went wrong.
+ * @param {MentionCharge[]|null|undefined} charges
+ */
+async function settleMentions(charges) {
+  for (const charge of (charges || []).splice(0)) {
+    await settleCharge(charge, { answered: await mentionWasAnswered(charge) });
+  }
+}
+
+/**
+ * On disk before the message goes out, so a crash from here on can still tell
+ * whether the chat got an answer.
+ * @param {string} sid
+ * @param {Session} session
+ * @param {TurnOpts} opts
+ */
+async function noteTurnCharges(sid, session, opts) {
+  if (session.role === "orchestrator" || !opts.charges?.length) return;
+  await noteMentionCharges(opts.charges, {
+    sessionId: sid,
+    since: opts.channelWatchSince,
+    thread: String(session.agent?.agentId || ""),
+    chat: callingThreadKeys(
+      session.teamsOrigin || session.imessageOrigin || session.tiktokOrigin || session.instagramOrigin
+    ),
+  });
+}
+
+/**
+ * The turn is over. Each mention it carried is settled, unless its answer is
+ * still to come: a new message cut the turn off and takes over the reply, the
+ * subagents it waited for are still at work, or a send reminder is next. Then
+ * the next turn has the charge, and it is moved before the first await, because
+ * that turn can start as soon as this one lets go of the chat.
+ * @param {string} sid
+ * @param {Session} session
+ * @param {TurnOpts} opts
+ */
+async function closeTurnCharges(sid, session, opts) {
+  if (session.role === "orchestrator" || !opts.charges?.length) return;
+  const charges = opts.charges.splice(0);
+  const goesOn =
+    sessions.get(sid) === session &&
+    (session.interrupting ||
+      (session.activeRun?.released?.() && queuedTurnCount(session) > 0) ||
+      session.turnQueue?.[0]?.channelNudge);
+  if (goesOn) (session.owedCharges ||= []).push(...charges);
+  else await settleMentions(charges);
+}
+
+/**
  * Run Cursor send/wait in the background; mutate session when done.
  * @param {string} sid
  * @param {Session} session
@@ -7196,6 +7328,10 @@ async function executeAgentTurn(sid, session, opts) {
   session.projectedTailSynced = false;
   session.channelProgress = "";
   if (!opts.channelWatchSince) opts.channelWatchSince = Date.now();
+  if (session.role !== "orchestrator") {
+    opts.charges = [...(session.owedCharges || []), ...(opts.charges || [])];
+    session.owedCharges = [];
+  }
   session.lastChannelProgressText = "";
 
   /** @type {ReturnType<typeof composeTurnPrompt>["sent"]|null} */
@@ -7297,6 +7433,7 @@ async function executeAgentTurn(sid, session, opts) {
         } else {
           session.lastSentContext = null;
         }
+        await noteTurnCharges(sid, session, opts);
         const text = history ? `${history}\n\n${turnPrompt}` : turnPrompt;
         const sendPayload = images.length > 0 ? { text, images } : text;
         chunks.length = 0;
@@ -7325,6 +7462,7 @@ async function executeAgentTurn(sid, session, opts) {
           );
           await replaceSessionAgent(session, nextModel);
           persistSessionHistory(sid, session);
+          await noteTurnCharges(sid, session, opts);
           const replay = formatVisibleTranscript(session, opts.bubble);
           const retryText = replay ? `${replay}\n\n${turnPrompt}` : turnPrompt;
           const retryPayload = images.length > 0 ? { text: retryText, images } : retryText;
@@ -7332,7 +7470,9 @@ async function executeAgentTurn(sid, session, opts) {
           run = await session.agent.send(retryPayload, sendOpts);
         }
         session.activeRun = run;
-        if (session.interrupting && typeof run.cancel === "function") {
+        // Interrupted or stopped while the run was starting, so nothing cancelled it.
+        const stopped = session.interrupting || sessions.get(sid) !== session;
+        if (stopped && typeof run.cancel === "function") {
           await run.cancel().catch(() => {});
         }
         try {
@@ -7387,6 +7527,7 @@ async function executeAgentTurn(sid, session, opts) {
         await disposeCursorAgent(orphan);
       }
       session.pendingNavigate = null;
+      await closeTurnCharges(sid, session, opts);
       if (session.interrupting) releaseTurnRun(session);
       if (opts.voiceUtteranceId) onVoiceUtteranceDropped(sid, opts.voiceUtteranceId);
       return;
@@ -7464,6 +7605,7 @@ async function executeAgentTurn(sid, session, opts) {
     }
     if (!content && opts.delegateWatch) {
       await usageLogged;
+      await closeTurnCharges(sid, session, opts);
       forgetDelegateWatch(sid);
       releaseTurnRun(session);
       session.lastResult = {
@@ -7536,11 +7678,13 @@ async function executeAgentTurn(sid, session, opts) {
       );
     }
     if (session.interrupting) {
+      await closeTurnCharges(sid, session, opts);
       releaseTurnRun(session);
       if (opts.voiceUtteranceId) onVoiceUtteranceDropped(sid, opts.voiceUtteranceId);
       return;
     }
     await ensureOrchestratorRouted(sid, session);
+    await closeTurnCharges(sid, session, opts);
     if (applyVoiceOrchestratorHistoryReply(session)) {
       await persistSessionHistory(sid, session);
     }
@@ -7614,6 +7758,7 @@ async function executeAgentTurn(sid, session, opts) {
       (err instanceof Error && err.message === "interrupted")
     ) {
       session.pendingNavigate = null;
+      await closeTurnCharges(sid, session, opts);
       releaseTurnRun(session);
       if (opts.voiceUtteranceId) onVoiceUtteranceDropped(sid, opts.voiceUtteranceId);
       return;
@@ -7622,6 +7767,7 @@ async function executeAgentTurn(sid, session, opts) {
     if (session.role !== "orchestrator") await settleAppTurn(opts.app, { answered: false });
     if (!sessions.has(sid) || sessions.get(sid) !== session) return;
     await ensureOrchestratorRouted(sid, session);
+    await closeTurnCharges(sid, session, opts);
     session.lastSentContext = null;
     if (opts.scheduledKickoff) {
       session.scheduledStatus = "failed";
@@ -7696,18 +7842,21 @@ async function executeAgentTurn(sid, session, opts) {
     }
     if (voiceCard) void publishClaimedVoiceReply(session, voiceCard);
   } finally {
-    if (opts.app) {
-      if (session.role === "orchestrator") {
-        opts.app.routerDone = true;
-        if (session.pendingApp === opts.app) session.pendingApp = null;
+    if (session.role === "orchestrator") {
+      for (const paid of [opts.app, ...(opts.charges || [])]) {
+        if (!paid) continue;
+        paid.routerDone = true;
+        if (session.pendingApp === paid) session.pendingApp = null;
+        if (session.pendingCharge === paid) session.pendingCharge = null;
         // The worker that took the message settles it.
-        if (!opts.app.handedOff) await settleAppTurn(opts.app, { answered: false });
-      } else {
-        // Stopped or interrupted. It counts once the person saw some of it.
-        await settleAppTurn(opts.app, {
-          answered: opts.app.heard === true && !opts.app.onFallback,
-        });
+        if (!paid.handedOff) await settleCharge(paid, { answered: false });
       }
+    } else {
+      // Stopped or interrupted. It counts once the person saw some of it.
+      await settleAppTurn(opts.app, {
+        answered: opts.app?.heard === true && !opts.app.onFallback,
+      });
+      await closeTurnCharges(sid, session, opts);
     }
     if (session.activeTurnId === turnId) session.channelProgress = "";
     if (session.status !== "running") forgetDelegateWatch(sid);
@@ -7739,12 +7888,14 @@ async function executeAgentTurn(sid, session, opts) {
  *   appTurn?: import("./chat-models.js").AppTurn|null,
  *   retry?: unknown,
  *   sender?: string,
+ *   charges?: MentionCharge[],
  * }} [opts] files: pre-uploaded draft files on disk. mail skips focus, pin, and channel delivery.
  *   app: the API sets this for a signed-in web or app send, and only those use
  *   the selector and its limits. appTurn: an app send already charged.
  *   retry: send a failed message again, by the id on its error. Only with app.
  *   sender: the verified email of whoever sent this, from a caller that checked
  *   it. An app send uses email. Mail, wakes and restarts leave it out.
+ *   charges: what a mention was charged. If this throws, the caller settles it.
  */
 export async function messageAgent(
   sessionId,
@@ -7779,6 +7930,9 @@ export async function messageAgent(
       });
     } catch (err) {
       if (opts.app) await settleAppTurn(appTurn, { answered: false });
+      // It interrupted a mention and then did not start, so nobody answers that one.
+      const session = sessions.get(sid);
+      if (!session?.runPromise) await settleMentions(session?.owedCharges);
       throw err;
     }
   };
@@ -8038,6 +8192,7 @@ async function acceptMessage(
   const mail = opts?.mail && typeof opts.mail === "object" ? opts.mail : null;
   const mentionForward = opts?.mentionForward === true;
   const appTurn = opts?.appTurn || null;
+  const charges = opts?.charges || [];
   const sender = opts?.app ? normalized : String(opts?.sender || "");
   // Only a real pick is kept. A chat nobody picked for stays on its own model.
   if (appTurn?.spec) {
@@ -8060,6 +8215,7 @@ async function acceptMessage(
     }
     session.pendingMention = text;
     session.pendingApp = appTurn;
+    session.pendingCharge = charges[0] || null;
     session.pendingSender = sender;
     const forwarded = String(opts?.mentionForwardText || "").trim();
     session.pendingForward = forwarded || text;
@@ -8401,8 +8557,11 @@ async function acceptMessage(
       : "",
     ...(mailFrom ? { mailFrom } : {}),
     ...(appTurn ? { app: appTurn } : {}),
+    ...(charges.length ? { charges: [...charges] } : {}),
     ...(sender ? { sender } : {}),
   };
+  // Before the transcript is saved. A restart matches the two by chat.
+  if (charges.length) await noteMentionCharges(charges, { sessionId: sid });
   if (mailEffects.channel && session.role !== "orchestrator") {
     claimChannelDelivery(session, turnOpts);
   }
@@ -9702,7 +9861,7 @@ setT3DelegateHoldHook((threadId) => {
   }
 });
 
-export { lostAppTurns };
+export { lostAppTurns, lostMentionCharges };
 
 export {
   postVoiceRecording,

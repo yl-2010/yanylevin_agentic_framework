@@ -200,6 +200,13 @@ async function main() {
         return new Map();
       })
     : new Map();
+  /** Mentions it was charged for and did not finish. Each resume below takes its own. */
+  const charges = schedulers
+    ? await agent.lostMentionCharges().catch((err) => {
+        console.error("[agent-worker] lost mentions", err);
+        return [];
+      })
+    : [];
   server.on("error", (err) => {
     console.error("[agent-worker] listen failed", err);
     process.exit(1);
@@ -210,7 +217,7 @@ async function main() {
     );
     if (!schedulers) return;
     // First, so a chat whose subagents are still at work shows it right away.
-    agent.resumeDelegatedWatches().catch((err) => {
+    const watches = agent.resumeDelegatedWatches({ charges }).catch((err) => {
       console.error("[agent-worker] delegate watch", err);
     });
     const [
@@ -231,9 +238,15 @@ async function main() {
     agent.startFutureAgentScheduler();
     // A kill mid-turn leaves the user line on disk and the mention already
     // marked seen. The poller will not ask again.
-    agent.resumeUnansweredChannelWorkers({ lost }).catch((err) => {
+    const resumed = agent.resumeUnansweredChannelWorkers({ lost, charges }).catch((err) => {
       console.error("[agent-worker] resume unanswered", err);
     });
+    // Nobody took the rest, so they come back unless their chat got an answer.
+    Promise.all([watches, resumed])
+      .then(() => agent.settleLostMentions(charges))
+      .catch((err) => {
+        console.error("[agent-worker] settle lost mentions", err);
+      });
     import("./t3-runtime.js")
       .then((t3) => t3.hostAgentTools())
       .then((hosted) => {

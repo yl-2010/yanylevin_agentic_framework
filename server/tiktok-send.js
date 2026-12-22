@@ -5,7 +5,7 @@
 
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { recordChannelSend } from "./channel-send-log.js";
+import { recordChannelSend, sendMarks } from "./channel-send-log.js";
 import { applyAgentSentFooter, textHasAgentSentFooter } from "./imessage-mention.js";
 import { loadTikTokSession, requireTikTokSession } from "./tiktok-session.js";
 import { buildSendRequest, parseSendResponse, tiktokPost } from "./tiktok-wire.js";
@@ -33,6 +33,7 @@ async function recordTikTokSend(chatId, opts = {}) {
     kind: "tiktok",
     ids,
     path: opts.channelLogPath,
+    ...sendMarks(opts),
   }).catch((err) => console.error("[channel-send] tiktok", err));
 }
 
@@ -119,7 +120,7 @@ export async function sendTikTok(opts = {}) {
 }
 
 function parseCliArgs(argv) {
-  const out = { chat: "", source: "", text: "", group: false };
+  const out = { chat: "", source: "", text: "", group: false, starting: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     const next = argv[i + 1];
@@ -134,6 +135,8 @@ function parseCliArgs(argv) {
       i += 1;
     } else if (arg === "--group") {
       out.group = true;
+    } else if (arg === "--starting") {
+      out.starting = true;
     }
   }
   return out;
@@ -160,7 +163,7 @@ if (runningAsCli()) {
   }
   if (!parsed.chat || !parsed.source || !parsed.text) {
     console.error(
-      "Usage: node server/tiktok-send.js --chat <id> --source <id> --text <text> [--group]"
+      "Usage: node server/tiktok-send.js --chat <id> --source <id> --text <text> [--group] [--starting]"
     );
     process.exit(1);
   }
@@ -169,6 +172,7 @@ if (runningAsCli()) {
     sourceId: parsed.source,
     text: parsed.text,
     group: parsed.group,
+    starting: parsed.starting,
     session,
   }).then(
     (result) => {
