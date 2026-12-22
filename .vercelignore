@@ -10,6 +10,7 @@ fitness/*/
 /.tmp-*
 /t3-watch-*
 /skills-lock.json
+/t3.json
 /voice-models/
 .env*
 *.log
