@@ -24,6 +24,7 @@ import {
   agentRuntime,
   createT3LocalAgent,
   interruptT3Thread,
+  isLegacyCursorAgentId,
   resumeT3LocalAgent,
   selectAgentRuntime,
   t3OneShotPrompt,
@@ -1167,6 +1168,9 @@ export async function resumeLocalCursorAgent({ agentId, model, cwd, agents, role
     shellGate: t3OrchestratorShellGate(),
   });
   if (choice === "t3") {
+    if (isLegacyCursorAgentId(agentId)) {
+      throw new Error(`resume failed for ${agentId}`);
+    }
     const agent = await resumeT3LocalAgent({ agentId, model, cwd });
     liveLocalAgents.add(agent);
     return agent;

@@ -495,6 +495,50 @@ function threadIsMissing(read) {
 }
 
 /**
+ * Cursor SDK ids saved before T3. T3 thread ids look like mcp:launch:…
+ * @param {string} agentId
+ */
+export function isLegacyCursorAgentId(agentId) {
+  const id = String(agentId || "").trim();
+  return id.startsWith("agent-") || id.startsWith("bc-");
+}
+
+/**
+ * @param {any} read
+ */
+export function t3ThreadProviderId(read) {
+  return String(
+    read?.thread?.providerInstanceId ||
+      read?.providerInstanceId ||
+      read?.thread?.defaultProvider ||
+      read?.defaultProvider ||
+      ""
+  ).trim();
+}
+
+/**
+ * A saved T3 thread still bound to Cursor cannot take another turn.
+ * Cursor is disabled in the agent-home project.
+ * @param {any} read
+ */
+export function t3ThreadNeedsClaudeMigration(read) {
+  const provider = t3ThreadProviderId(read);
+  return Boolean(provider) && provider !== T3_PROVIDER_ID;
+}
+
+/**
+ * @param {unknown} err
+ */
+export function isDisabledCursorProviderError(err) {
+  const text = [
+    err instanceof Error ? err.message : "",
+    err && typeof err === "object" ? String(/** @type {{ result?: unknown }} */ (err).result || "") : "",
+    typeof err === "string" ? err : "",
+  ].join("\n");
+  return /provider instance ["']?cursor["']? is disabled/i.test(text);
+}
+
+/**
  * @param {any} read
  */
 function pendingInput(read) {
@@ -1144,6 +1188,11 @@ function createHandle(opts) {
         throw new Error(`resume failed for ${threadId}`);
       }
       if (pendingInput(read)) throw new ThreadNeedsInputError(threadId);
+      if (t3ThreadNeedsClaudeMigration(read)) {
+        throw new Error(
+          `resume failed for ${threadId}: provider ${t3ThreadProviderId(read)}`
+        );
+      }
       if (runIsLive(read)) await interruptAndWait(threadId, t3);
       await unarchive(threadId, t3);
       if (sendOpts.model?.id) {
@@ -1465,6 +1514,9 @@ export async function resumeT3LocalAgent({ agentId, model, cwd }) {
   if (threadIsMissing(read)) {
     throw new Error(`resume failed for ${id}`);
   }
+  if (t3ThreadNeedsClaudeMigration(read)) {
+    throw new Error(`resume failed for ${id}: provider ${t3ThreadProviderId(read)}`);
+  }
   const projectId = await ensureProject(t3, cwd);
   await ensureToolsRegistered(t3, projectId);
   return createHandle({ threadId: id, client: t3, model, cwd });
@@ -1600,6 +1652,7 @@ export function createMemoryT3Client(opts = {}) {
           items: [],
           status: "completed",
           result: "hello",
+          providerInstanceId: String(args?.modelSelection?.instanceId || "claudeAgent"),
         });
         return { threadId: id };
       }
@@ -1607,13 +1660,24 @@ export function createMemoryT3Client(opts = {}) {
         const thread = threads.get(String(args.threadId || ""));
         if (!thread) return { missing: true };
         return {
-          thread: { id: args.threadId, pendingRequestCount: thread.pending },
+          thread: {
+            id: args.threadId,
+            pendingRequestCount: thread.pending,
+            providerInstanceId: thread.providerInstanceId || "claudeAgent",
+          },
           recentRuns: thread.running ? [{ status: "running", runId: "run-1" }] : [],
           items: thread.items,
         };
       }
       if (name === "t3_thread_send") {
         const thread = threads.get(String(args.threadId || ""));
+        if (thread?.providerInstanceId === "cursor") {
+          const err = new Error(
+            'Provider instance "cursor" is disabled for project test.'
+          );
+          err.t3Status = "failed";
+          throw err;
+        }
         if (thread) thread.lastMessage = args.message;
         return { ok: true };
       }

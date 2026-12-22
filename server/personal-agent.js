@@ -21,6 +21,8 @@ import {
   sessionMayUseBrowser,
 } from "./agent-browser.js";
 import {
+  isDisabledCursorProviderError,
+  isLegacyCursorAgentId,
   loadT3ChatSendEvents,
   resumeT3LocalAgent,
   setT3DelegateHoldHook,
@@ -3019,16 +3021,34 @@ export async function startDelegatedWatch(sessionId, email, prompt = "") {
   } catch {
     model = copyModelSpec(GUEST_GROK_SPEC);
   }
-  const agent = await resumeT3LocalAgent({
-    agentId: threadId,
-    model,
-    cwd: REPO_ROOT,
-  });
+  let agent;
+  try {
+    agent = await resumeT3LocalAgent({
+      agentId: threadId,
+      model,
+      cwd: REPO_ROOT,
+    });
+  } catch (err) {
+    console.warn(
+      `[personal-agent] delegate watch resume failed for ${threadId}: ${err instanceof Error ? err.message : err}`
+    );
+    session.cursorAgentId = "";
+    session.replayUiTranscript = true;
+    agent = await createLocalCursorAgent({
+      model,
+      cwd: REPO_ROOT,
+      role: session.role,
+      runtime: cursorRuntimeFor(session),
+      ...cursorVoiceExtras(session),
+    });
+  }
   session.agent = agent;
   session.cursorAgentId = String(agent?.agentId || threadId);
   if (typeof agent?.watch !== "function") return false;
   const text = String(prompt || "").trim();
-  const live = text ? await t3ThreadHasLiveRun(threadId).catch(() => false) : false;
+  const live = text
+    ? await t3ThreadHasLiveRun(session.cursorAgentId).catch(() => false)
+    : false;
   session.workingLabel = "Working";
   const watchOnly = !text || live;
   kickoffTurn(sid, session, {
@@ -4787,23 +4807,32 @@ async function ensureCursorAgent(session, model) {
   }
   const extras = cursorVoiceExtras(session);
   if (session.cursorAgentId && !session.freshAgent) {
-    try {
-      const resumed = await resumeLocalCursorAgent({
-        agentId: session.cursorAgentId,
-        model,
-        cwd: REPO_ROOT,
-        role: session.role,
-        runtime,
-        ...extras,
-      });
-      session.agent = resumed;
-      session.replayUiTranscript = false;
-      return resumed;
-    } catch (err) {
+    if (isLegacyCursorAgentId(session.cursorAgentId)) {
       console.warn(
-        `[personal-agent] resume failed for ${session.cursorAgentId}: ${err instanceof Error ? err.message : err}`
+        `[personal-agent] moving Cursor agent ${session.cursorAgentId} onto a Claude thread`
       );
       session.cursorAgentId = "";
+      session.replayUiTranscript = true;
+    } else {
+      try {
+        const resumed = await resumeLocalCursorAgent({
+          agentId: session.cursorAgentId,
+          model,
+          cwd: REPO_ROOT,
+          role: session.role,
+          runtime,
+          ...extras,
+        });
+        session.agent = resumed;
+        session.replayUiTranscript = false;
+        return resumed;
+      } catch (err) {
+        console.warn(
+          `[personal-agent] resume failed for ${session.cursorAgentId}: ${err instanceof Error ? err.message : err}`
+        );
+        session.cursorAgentId = "";
+        session.replayUiTranscript = true;
+      }
     }
   }
   // Take the one that started while the person typed. The turn names its model.
@@ -7101,9 +7130,16 @@ async function executeAgentTurn(sid, session, opts) {
             cwd: REPO_ROOT,
           });
         } catch (err) {
-          if (!isAgentBusyError(err)) throw err;
+          const cursorBound =
+            isDisabledCursorProviderError(err) ||
+            /resume failed for .+: provider cursor/i.test(
+              err instanceof Error ? err.message : String(err)
+            );
+          if (!isAgentBusyError(err) && !cursorBound) throw err;
           console.warn(
-            `[personal-agent] stale run still blocking ${session.cursorAgentId}; starting a new agent`
+            cursorBound
+              ? `[personal-agent] Cursor thread ${session.cursorAgentId} cannot continue; starting a Claude thread`
+              : `[personal-agent] stale run still blocking ${session.cursorAgentId}; starting a new agent`
           );
           await replaceSessionAgent(session, nextModel);
           persistSessionHistory(sid, session);
