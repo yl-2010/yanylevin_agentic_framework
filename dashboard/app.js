@@ -293,61 +293,6 @@
       ],
     },
     {
-      time: "you @agent",
-      items: [
-        {
-          id: "you-mention",
-          name: "iMessage or Teams",
-          model: "Haiku 5.5 medium",
-          kind: "clock",
-        },
-      ],
-    },
-    {
-      time: "someone @agent",
-      items: [
-        {
-          id: "guest-agent",
-          name: "Guest",
-          model: "Haiku 5.5 medium",
-          kind: "clock",
-        },
-      ],
-    },
-    {
-      time: "@agentg",
-      items: [
-        {
-          id: "agentg",
-          name: "Guest",
-          model: "off, use @agent+",
-          kind: "clock",
-        },
-      ],
-    },
-    {
-      time: "your chat",
-      items: [
-        {
-          id: "personal",
-          name: "Personal agent",
-          model: "Opus 5.6 high",
-          kind: "clock",
-        },
-      ],
-    },
-    {
-      time: "JYPE site",
-      items: [
-        {
-          id: "jype",
-          name: "JYPE agent",
-          model: "Opus 5.6 high",
-          kind: "clock",
-        },
-      ],
-    },
-    {
       time: "fitness",
       items: [
         {
