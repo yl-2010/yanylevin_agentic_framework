@@ -94,34 +94,30 @@ describe("instagram-mention", () => {
         group: false,
       })
     );
-    assert.match(dm, /Your reply is one Instagram message in that DM/);
-    assert.match(dm, /Chat id: dm-1/);
-    assert.match(dm, /Thread id: th-dm/);
+    assert.match(dm, /Instagram DM/);
     assert.match(
       dm,
       /node server\/instagram-send\.js --thread "th-dm" --text "<reply>"/
     );
     assert.doesNotMatch(dm, /--group/);
-    assert.match(dm, /Footer is added by send/);
-    assert.match(dm, /Plain text/);
+    assert.match(dm, /The command adds it/);
+    assert.match(dm, /Plain words, no markdown/);
     assert.match(dm, /Do not open instagram\.com\/direct/);
-    assert.match(dm, /Do not mark the chat seen/);
-    assert.match(dm, /Do not open a view-once photo/);
-    assert.match(dm, /node server\/instagram-watch\.js --item <id>/);
-    assert.match(dm, /node server\/instagram-watch\.js --message <message id>/);
-    assert.match(dm, /not a substitute for watching/);
-    assert.match(dm, /View once stays a note/);
-    assert.match(dm, /A short question is one message/);
+    assert.match(dm, /mark the chat seen/);
+    assert.match(dm, /view-once photo/i);
+    assert.match(dm, /node server\/instagram-watch\.js --item <id/);
+    assert.match(dm, /--message <message id>/);
     assert.match(dm, /fits on a phone screen without scrolling/);
+    assert.match(dm, /A short question is one message/);
     assert.match(dm, /Send another only when it says something new/);
-    assert.match(dm, /tell the person, and that person is already in this chat/);
-    assert.match(dm, /Yan is a person in the chat too/);
-    assert.match(dm, /Do not text Yan on iMessage/);
-    assert.match(dm, /slime a person out for something/);
-    assert.match(dm, /directly told to tell that person/);
-    assert.match(dm, /one short line in that chat before the work/);
-    assert.match(dm, /send_chat_message, to "origin" or "both"/);
-    assert.match(dm, /answer goes out with the send command, not as an update/);
+    assert.match(dm, /first send one short line there/);
+    assert.match(dm, /send_chat_message to "origin" or "both"/);
+    assert.match(dm, /Send it with the command above before the turn ends/);
+
+    const later = formatInstagramOriginBlock({ chatId: "dm-1", sourceId: "src-dm", threadId: "th-dm", text: "@agent hi" }, { deliverFinal: false });
+    assert.match(later, /the reply stays there/);
+    assert.match(later, /run instagram-send\.js/);
+    assert.doesNotMatch(later, /before the turn ends/);
 
     const group = formatInstagramOriginBlock(
       normalizeInstagramOrigin({
@@ -131,7 +127,7 @@ describe("instagram-mention", () => {
         text: "@agent",
       })
     );
-    assert.match(group, /one Instagram message in that group/);
+    assert.match(group, /Instagram group/);
     assert.match(
       group,
       /node server\/instagram-send\.js --thread "th-g" --text "<reply>"/
@@ -150,14 +146,15 @@ describe("instagram-mention", () => {
     const owner = formatInstagramOriginBlock(origin);
     assert.equal(formatInstagramOriginBlock(origin, { guestCaller: null }), owner);
     assert.doesNotMatch(owner, /Called by/);
+    const shared = (text) => text.slice(text.indexOf("- Send there with"), text.lastIndexOf("\nYour reply\n"));
     for (const audience of [{ kind: "group", threadLabel: "Robotics" }, { kind: "dm" }]) {
       const guestCaller = { displayName: "Casey", slug: "", audience };
       const rules = guestCallerLines(guestCaller, "Instagram");
       assert.match(rules[0], /Called by Casey.*on Instagram/);
-      assert.equal(
-        formatInstagramOriginBlock(origin, { guestCaller }),
-        [...rules, POSTED_TEXT_LINE, owner].join("\n")
-      );
+      const block = formatInstagramOriginBlock(origin, { guestCaller });
+      assert.ok(block.startsWith(rules.join("\n")));
+      assert.ok(block.includes(POSTED_TEXT_LINE));
+      assert.equal(shared(block), shared(owner));
     }
   });
 

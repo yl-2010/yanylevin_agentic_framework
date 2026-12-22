@@ -33,9 +33,9 @@ const STOP_RULE =
 
 /** In the system prompt of every thread that does its own work, so not of a router. */
 export const SUBAGENT_RULE = [
-  "You can start subagents with the Agent tool. Use one when parts of the job can run side by side, or when a long search would fill this thread. Pass run_in_background false, and start independent ones in the same message.",
-  "A subagent sees only its prompt. Give it the goal, the paths, and what to report. It has the same limits you have. It reports to you, and you send the reply.",
-  "Leave model and effort out, and it runs on this thread's model, effort, and speed. That is the default. The Agent tool says to set them only when instructions allow it. These instructions do. The line above each user message says who it is from and what you may pick.",
+  "Subagents come from the Agent tool. Use one when parts of the job can run side by side, or when a long search would fill this thread. Pass run_in_background false, and start independent ones in the same message.",
+  "A subagent sees only its prompt. Give it the goal, the paths, who asked for what, and what to report. It has the same limits you have. It reports to you, and you send the reply.",
+  "Leave model and effort out, and it runs like this thread. With a reason you may set them, and this is the instruction the Agent tool asks for. The line above each user message says what you may pick.",
   STOP_RULE,
 ].join(" ");
 

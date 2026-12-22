@@ -69,17 +69,26 @@ import { closeOpenTurn, listOpenTurns, noteOpenTurn } from "./open-turns.js";
 import { EARLIER_UPDATE_RULE, REPLY_STYLE_BLOCK, UPDATE_RULE, updatesAreChosen } from "./reply-style.js";
 import { writeCanvasTools } from "./write-canvas-tools.js";
 import {
+  JYPE_MEMBERS,
   jypeEmailForSlug,
   jypeGivenName,
   normalizeJypeWorkspace,
   originIsJypeThread,
 } from "./jype.js";
 import {
+  FILE_LINK_RULE,
+  JOKES_STAY_RULE,
+  MATH_RULE,
+  PAGE_RULE,
+  TELL_RULE,
+  appTurnLine,
+} from "./prompt-rules.js";
+import {
   isCloudTimeout,
   isTransientCloudError,
   preferCloudBackup,
 } from "./cloud-storage-io.js";
-import { chatHistoryAbsDir, homeDataDir, JYPE_DIR } from "./onedrive-projects.js";
+import { chatHistoryAbsDir, homeDataDir, JYPE_DIR, PERSONAL_PROJECTS } from "./onedrive-projects.js";
 import { gitAddCommitPush } from "./git-publish.js";
 import { encodeHomeRouteId } from "./home-route-id.js";
 import { accountSpeaker, enqueueBrainExtraction, mentionSpeaker } from "./brain-extraction.js";
@@ -859,8 +868,8 @@ export function voiceHardAgents() {
       prompt: [
         "You are the Personal Agent on a spoken turn that was really hard for Sonnet 5.6.",
         "Do the work. Same permissions as the parent turn.",
-        `Read ${PERSONAL_SKILL_PATHS.soul} and the skill this task needs.`,
-        "The final text is a normal chat answer. Do not role-play a phone call.",
+        "Read the skill this task needs.",
+        "The final text is a normal chat answer, not a phone call.",
       ].join(" "),
       model: copyModelSpec(VOICE_HARD_MODEL_SPEC),
     },
@@ -1171,31 +1180,20 @@ export function withInterruptNote(prompt, kind, steered = false) {
   return `${text.slice(0, at)}\n\n${note}${text.slice(at)}`;
 }
 
-const OWED_CHANNEL_LATER = {
-  teams: [
-    "This turn is on the website or app. The reply stays in this chat. Do not post it to Teams. Do not run school-teams.js send. send_chat_message stays in the app and website only.",
-    "Post to that Teams chat only when this message asks you to tell that chat, reply there, or send something those people should see. A follow-up on the same topic, typed here, stays here. The group already got the first reply.",
-  ].join("\n"),
-  imessage: [
-    "This turn is on the website or app. The reply stays in this chat. Do not text it. Do not sendIMessage or POST /imessage/send for this reply. send_chat_message stays in the app and website only.",
-    "Text that iMessage chat only when this message asks you to tell that chat, reply there, or send something those people should see. A follow-up on the same topic, typed here, stays here. The chat already got the first reply.",
-  ].join("\n"),
-  tiktok: [
-    "This turn is on the website or app. The reply stays in this chat. Do not send it on TikTok. Do not run tiktok-send.js or POST /tiktok/send for this reply. send_chat_message stays in the app and website only.",
-    "Send to that TikTok chat only when this message asks you to tell that chat, reply there, or send something those people should see. A follow-up on the same topic, typed here, stays here. The chat already got the first reply.",
-  ].join("\n"),
-  instagram: [
-    "This turn is on the website or app. The reply stays in this chat. Do not send it on Instagram. Do not run instagram-send.js or POST /instagram/send for this reply. send_chat_message stays in the app and website only.",
-    "Send to that Instagram chat only when this message asks you to tell that chat, reply there, or send something those people should see. A follow-up on the same topic, typed here, stays here. The chat already got the first reply.",
-  ].join("\n"),
+/** Where the reply to an unfinished mention goes, and how it is written. */
+const OWED_CHANNEL_FORMAT = {
+  teams: ["Teams", "Markdown works there."],
+  imessage: ["iMessage", "Plain words, no markdown."],
+  tiktok: ["TikTok", "Plain words, no markdown, and it fits on a phone screen."],
+  instagram: ["Instagram", "Plain words, no markdown, and it fits on a phone screen."],
 };
 
-const OWED_CHANNEL_DELIVER = {
-  teams: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that Teams chat. ${POSTED_TEXT_LINE} Markdown is fine. Send it in that Teams chat before you finish. The personal-agent skill, Teams @agent, is the rule. send_chat_message is for updates, not for this reply.`,
-  imessage: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that iMessage. ${POSTED_TEXT_LINE} Plain words, no markdown. Send it in that iMessage before you finish. The personal-agent skill, iMessage @agent, is the rule. send_chat_message is for updates, not for this reply.`,
-  tiktok: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that TikTok chat. ${POSTED_TEXT_LINE} Plain words, no markdown. Send it in that TikTok chat before you finish. The personal-agent skill, TikTok @agent, is the rule. send_chat_message is for updates, not for this reply.`,
-  instagram: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that Instagram chat. ${POSTED_TEXT_LINE} Plain words, no markdown. Send it in that Instagram chat before you finish. The personal-agent skill, Instagram @agent, is the rule. send_chat_message is for updates, not for this reply.`,
-};
+/** @param {string} kind */
+function owedChannelLine(kind) {
+  const row = OWED_CHANNEL_FORMAT[/** @type {keyof typeof OWED_CHANNEL_FORMAT} */ (kind)];
+  if (!row) return "";
+  return `This message clarifies the unfinished @agent, and that ${row[0]} chat still has no reply. Your final reply is the text for that chat. ${POSTED_TEXT_LINE} ${row[1]} Send it there with the command above before you finish. send_chat_message is for updates, not for this reply.`;
+}
 
 /**
  * A queued prompt was built as a later app turn. The @agent reply never
@@ -1205,8 +1203,8 @@ const OWED_CHANNEL_DELIVER = {
  */
 export function rewritePromptForOwedChannel(prompt, kind) {
   const text = String(prompt || "");
-  const from = OWED_CHANNEL_LATER[kind];
-  const to = OWED_CHANNEL_DELIVER[kind];
+  const from = appTurnLine(String(kind || ""));
+  const to = owedChannelLine(String(kind || ""));
   if (!text || !from || !to || !text.includes(from)) return text;
   return text.replace(from, to);
 }
@@ -1353,10 +1351,11 @@ export function formatVisibleTranscript(session, currentBubble, upTo) {
     lines.push("");
   }
   if (!lines.length) return "";
-  const lead =
+  const lead = `${
     start > 0
-      ? `Previous messages in this chat (still shown in the UI). The local Cursor agent was recreated and does not have this thread in its cache. Earlier messages are omitted. This is the last ${TRANSCRIPT_REPLAY_MAX}. Use it as context. Do not redo work already completed in this thread unless the current message asks.`
-      : "Previous messages in this chat (still shown in the UI). The local Cursor agent was recreated and does not have this thread in its cache. This is the full conversation so far. Use it as context. Do not redo work already completed in this thread unless the current message asks.";
+      ? `The last ${TRANSCRIPT_REPLAY_MAX} messages in this chat. Earlier ones are left out.`
+      : "This chat so far."
+  } You are a new session and have not seen them. Do not redo finished work unless the current message asks.`;
   return ["", lead, "", ...lines].join("\n").trim();
 }
 
@@ -2112,7 +2111,7 @@ function openHomePageTool(sid, session) {
   return {
     open_home_page: {
       description:
-        "Queue an home dashboard page to open once this turn finishes (website in place, iOS Home tab without leaving Chat). The jump happens when your final reply lands, not when you call this tool. Last call in the turn wins. Call when the user asks about one todo, class, project, date, capsule, or debate case, says show/take me there, or you just created that object. Skip if Live context is already that page, for lists of many items, or for mail/news/fitness. Call after the folder exists. Express/web/iOS only; not Cursor Desktop.",
+        "Open one home page for the person when this turn ends, on the website or in the iOS Home tab. The last call in a turn wins. Use it when they ask about one todo, class, project, date, capsule, or debate case, say show me or take me there, or you just made one. The folder has to exist first. Skip it when that page is already on screen, for a list of many items, and for mail, news, or fitness.",
       inputSchema: {
         type: "object",
         properties: {
@@ -2159,7 +2158,7 @@ function keepVoiceChatTool(sid, session) {
   return {
     keep_voice_chat: {
       description:
-        "Keep this voice thread in the chat list. Call at the end when the work should stay. Important work is a new object, a page, a file, research, mail, or a multi-step job. Do not mention this in the reply.",
+        "Keep this voice thread in the chat list. Call it at the end when the work was important. Do not mention it.",
       inputSchema: { type: "object", properties: {} },
       execute() {
         if (!sessions.has(sid) || sessions.get(sid) !== session) return "session gone";
@@ -2182,7 +2181,7 @@ function voiceCardTool(sid, session) {
   return {
     voice_card: {
       description:
-        "Speak a reply now without ending the turn. spoken is short sentences with no markdown and no stage directions. summary is one line on the phone and the watch. On a long job, call this as soon as you know what you will do, then again when there is something new worth hearing. Each call is its own spoken reply. Do not put the final answer here. The server speaks the final text when the turn ends. Skip this on a short answer.",
+        "Speak now without ending the turn. Each call is its own spoken reply. spoken is short sentences, no markdown, no stage directions. summary is one line for the phone and the watch. Skip it on a short answer, and do not put the final answer here, because the final text is spoken too.",
       inputSchema: {
         type: "object",
         properties: {
@@ -2219,9 +2218,9 @@ function voiceCardTool(sid, session) {
  */
 export function voiceThreadTurnLines() {
   return [
-    "This is a voice thread. At the end, choose the chat list. Important work stays. That is a new object, a page, a file, research, mail, or a multi-step job. Call keep_voice_chat. Minor work hides 10 minutes after the reply. That is a short answer, a lookup, or a one-field edit. Call hide_chat_soon. Do not mention the choice.",
-    "Long work uses send_chat_message the same way a normal chat does. Send one short status before you start, then another only for a key change or key progress. Those bubbles stay in this chat and are not spoken. A short answer is one reply only.",
-    "Speak with voice_card. spoken is short sentences with no markdown and no stage directions. summary is one line. On a long job, call it right away with what you are about to do, then again when there is something new worth hearing. Each call is its own spoken reply on the phone and the watch. The final text is also spoken when the turn ends, so do not put that same ending in voice_card. A short answer can be the final text alone. The user message names the recording file. If the transcript looks wrong, listen to that file.",
+    "This is a voice thread. Before the turn ends, call keep_voice_chat or hide_chat_soon, and do not mention it. Keep important work: a new object, a page, a file, research, mail, or a job with several steps. Hide a short answer, a lookup, or a one-field edit.",
+    "The final text is spoken when the turn ends, so write it to be heard. On a long job, call voice_card with what you are about to do, and again when there is something new worth hearing. send_chat_message updates stay in the chat and are not spoken.",
+    "The message names the recording file. If the transcript looks wrong, listen to the file.",
   ];
 }
 
@@ -2229,7 +2228,7 @@ function hideChatSoonTool(sid, session) {
   return {
     hide_chat_soon: {
       description:
-        "Drop a thread from the iOS and web history list 10 minutes after the reply. Omit sessionId for this thread. It stays listed until then. A later message from the app or the site cancels it. Pass sessionId only when asked to hide a different thread in this history. JYPE chats stay listed. Do not mention this in the reply.",
+        "Take a thread off the chat list 10 minutes after the reply. A later message from the app or the site cancels it. Leave sessionId out for this thread, and pass it only when asked to hide another one. JYPE chats stay listed. Do not mention it.",
       inputSchema: {
         type: "object",
         properties: {
@@ -2347,7 +2346,7 @@ function hideChatTool(sid, session) {
   return {
     hide_chat: {
       description:
-        "Hide a thread from the Write history right now. Omit sessionId for this thread. Sets writeVisibility: hidden and leaves the Chat tab list alone. Use this when asked to hide a chat in Write. Not the 10-minute hide.",
+        "Hide a thread from the Write history now, when asked to. The Chat tab list stays as it is. Leave sessionId out for this thread.",
       inputSchema: {
         type: "object",
         properties: {
@@ -2373,7 +2372,7 @@ function setChatListTool(sid, session) {
   return {
     set_chat_list: {
       description:
-        "Show or hide a thread in one history list. list main is the Chat tab. list write is the Write tab. The other list stays as it is. Omit sessionId for this thread. A new Write chat starts hidden from the Chat tab. A chat started outside Write starts hidden from the Write list. showing puts it on that list too, and it sticks.",
+        "Show or hide a thread in one chat list. The other list stays as it is. A chat starts on the list of the tab it was started in, and hidden from the other. Leave sessionId out for this thread.",
       inputSchema: {
         type: "object",
         properties: {
@@ -2660,7 +2659,12 @@ function futureAgentTools(sid, session) {
   return {
     schedule_future_agent: {
       description:
-        "Schedule a one-time future agent in this same chat history. Use it whenever the user wants a reminder, a message after something finishes, or anything that has to wait (end of a period, once we're done, send it later). A hint is enough. Pass an ISO time with a timezone offset, the task the future agent should do, and context it cannot re-derive (URLs, who asked, what you already did). For a repeat, pass repeatMinutes, such as 30 for every half hour. After a successful run the server schedules the next one. The wake calls cancel_future_agent when the updates should stop. A poll that should message only when something changed must say so in the prompt, and tell the wake to reply with exactly (no update) when nothing changed. The server does not post that line, or a reply that ends with it. The tool copies the Teams, iMessage, TikTok, or Instagram chat that mentioned you, including a private DM. The JYPE group is only when the mention was in that group. Do not run future-agents.js. Do not schedule a second copy into a different chat. history is shown or hidden in the web and app chat list. Leave it out, or pass shown, unless the user asked for this thread to stay off that list. Then pass hidden. Do not mention the list unless they asked. If this thread is already hidden, leave history out and the next one stays hidden. Pass shown only when that next thread should appear. A shown thread shows up immediately. A hidden one is written and left off the list. Do the work that can happen now yourself. Schedule only the part that has to wait.",
+        [
+          "Run an agent later in this chat: a reminder, a message after something finishes, or anything that has to wait. A hint is enough. Do what can be done now yourself, and schedule only the rest.",
+          "It answers in the Teams, iMessage, TikTok, or Instagram chat that mentioned you, a private DM included. The JYPE group gets it only when the mention was in that group. Do not run future-agents.js, and do not schedule a second copy into another chat.",
+          "For a repeat, pass repeatMinutes. The server schedules the next run after each good one, and a run calls cancel_future_agent when the updates should stop.",
+          "When it should message only if something changed, say so in the prompt, and tell it to reply with exactly (no update) when nothing did. The server does not post a reply that ends with that line.",
+        ].join(" "),
       inputSchema: {
         type: "object",
         properties: {
@@ -2677,7 +2681,7 @@ function futureAgentTools(sid, session) {
           context: {
             type: "string",
             description:
-              "Facts the future agent needs: live URL, who asked, which chat this came from, what you already finished.",
+              "Facts it cannot work out again: URLs, who asked, which chat this came from, what you already finished.",
           },
           repeatMinutes: {
             type: "number",
@@ -2688,7 +2692,7 @@ function futureAgentTools(sid, session) {
             type: "string",
             enum: ["shown", "hidden"],
             description:
-              "shown or hidden in the web and app chat list. Omit for shown, unless this thread is already hidden. Then omit and the next one stays hidden. Pass hidden only when the user asked for this thread to stay off the list. Pass shown when a hidden thread's next run should appear.",
+              "Whether that thread is on the web and app chat list. Leave it out for the same as this thread. Pass hidden only when the user asked to keep it off the list. Pass shown when a hidden thread's next run should appear. Do not mention the list unless they asked.",
           },
           forYan: {
             type: "boolean",
@@ -2785,7 +2789,7 @@ function gradeWatchTools(sid, session) {
   return {
     start_grade_watch: {
       description:
-        "Start a grade watch on one Canvas assignment in a class Yan is taking. Read the grade-watch skill first and follow it, including who may start one. Pass the assignment name, Canvas URL, or id, an optional course name, and the messages to send the moment the grade is posted. Write those messages in this call. Tokens {grade}, {score}, {points}, {percent}, {assignment}, and {course} are filled in at send time. Do not schedule a future agent for this.",
+        "Send messages the moment a grade is posted on one Canvas assignment in a class Yan is taking. Read the grade-watch skill first. It says who may start one. Write the messages in this call. {grade}, {score}, {points}, {percent}, {assignment}, and {course} are filled in when they go out. Do not schedule a future agent for this.",
       inputSchema: {
         type: "object",
         properties: {
@@ -3887,7 +3891,9 @@ async function deliverMentionForward(fromSid, targetSid, bubble, from, person, s
             ? "tiktok"
             : target.instagramOrigin
               ? "instagram"
-              : "imessage",
+              : target.imessageOrigin
+                ? "imessage"
+                : "voice",
         workspace,
       },
       interrupt,
@@ -3922,13 +3928,8 @@ export const VOICE_ROUTER_ROUTE_REPLY = "Sent the message to a thread";
  * A related follow-up messages the thread now, including while it is
  * still running. A different topic starts another thread now.
  */
-export const VOICE_ROUTER_ROUTE_NOTE = [
-  "This is a spoken recording. Do not answer. Route it the same way as a mention.",
-  "If a thread already has this job and that thread's last work is less than 24 hours old, message_agent that thread now, even when that thread is still running.",
-  "If every match is older than 24 hours, start_thread once even when the topic is the same.",
-  "If nothing recent matches, start_thread now, even when another thread is still running.",
-  "For a new thread pass hard true for harder work and hard false for a simple question. Simple stays on Sonnet.",
-].join(" ");
+export const VOICE_ROUTER_ROUTE_NOTE =
+  "This is a spoken recording. Do not answer it. Route it now, the same way as a mention, even when another thread is still running. For start_thread, pass hard true for harder work and hard false for a simple question.";
 
 /**
  * Teams and iMessage routers say they sent the mention on.
@@ -4075,7 +4076,7 @@ function agentMailTools(sid, session) {
   return {
     message_agent: {
       description: router
-        ? "Pass sessionId only when the recent messages show this mention continues that thread's job and that thread's last work is less than 24 hours old. A shared word, a person's name, or this chat is not enough. The server sends the original message. text is ignored. A different job needs start_thread."
+        ? "Hand this mention to a thread that already has this job. Pass its sessionId. The server sends the original message."
         : "Mail another thread. Pass sessionId and text.",
       inputSchema: {
         type: "object",
@@ -4117,7 +4118,7 @@ function agentMailTools(sid, session) {
     },
     start_thread: {
       description:
-        "Open one new thread for this mention. Use this when the recent messages are a different job, or when every match is older than 24 hours. The server sends the original message. A follow-up that is the same job and under 24 hours old is message_agent.",
+        "Open one new thread for this mention. The server sends the original message.",
       inputSchema: {
         type: "object",
         properties: {},
@@ -4290,7 +4291,11 @@ function sendChatMessageTool(sid, session, turn) {
   return {
     send_chat_message: {
       description:
-        "Send one progress update now, without ending the turn. You choose where it goes. to \"chat\" is the website and the app, which are one thread. to \"origin\" is the iMessage, Teams, TikTok, or Instagram chat this thread was started from, the same conversation, group or not. to \"both\" is both. A thread started on the website or in the app only has \"chat\". Use this for a key change or key progress the person would want to know. Skip routine steps, retries, downloads, and trouble inside your own scripts. Do not send two for the same step, even in different words, and do not send a line that is already in the transcript. The origin chat gets fewer than the website. A short job needs none. This is not how the final reply goes out. The final reply to an iMessage, Teams, TikTok, or Instagram chat is a real send from the personal-agent skill. Do not use the website for a recap of what you sent there, or a note that a second send was skipped.",
+        [
+          "Send one progress update now, without ending the turn. Only for a key change or key progress the person would want to know. A short job needs none. Skip routine steps, retries, downloads, and trouble inside your own scripts. Never two for one step, even in different words, and never a line that is already in the chat.",
+          "to \"chat\" is the website and the app, which are one thread. to \"origin\" is the iMessage, Teams, TikTok, or Instagram chat this thread was started from, group or not. That chat gets fewer than the website. A thread started on the website or in the app only has \"chat\".",
+          "The final reply does not go out this way. In a thread started from one of those chats, it goes out with the send command in your prompt. Do not post a recap of it on the website, or a note that a second send was skipped.",
+        ].join(" "),
       inputSchema: {
         type: "object",
         properties: {
@@ -4347,7 +4352,7 @@ function sendChatMessageTool(sid, session, turn) {
           const owed = String(session.channelReplyOwed || "");
           results.push(
             !to && owed && placed !== "skip"
-              ? `saved on the website. It was not sent to ${channelName(owed)}. Read the personal-agent skill and send it there if this chat should see it.`
+              ? `saved on the website. It was not sent to ${channelName(owed)}. Send it there with the command in your prompt if that chat should see it.`
               : "delivered"
           );
         }
@@ -4854,6 +4859,7 @@ async function continueAgentSend(session, sid, text, model, opts) {
       job: usageKind(session),
       model,
       role: session.role || "",
+      styleKnown: true,
       releaseWhen: () => queuedTurnCount(session) > 0,
       local: {
         customTools: sessionCustomTools(sid, session),
@@ -4992,14 +4998,6 @@ export function channelSendReminder(channel, content, origin, latestAssistant = 
         : channel === "instagram"
           ? "Instagram"
           : "iMessage";
-  const section =
-    channel === "teams"
-      ? "Teams @agent"
-      : channel === "tiktok"
-        ? "TikTok @agent"
-        : channel === "instagram"
-          ? "Instagram @agent"
-          : "iMessage @agent";
   const target =
     channel === "teams"
       ? String(origin?.chatId || origin?.to || origin?.chat || "").trim()
@@ -5008,21 +5006,19 @@ export function channelSendReminder(channel, content, origin, latestAssistant = 
         : channel === "instagram"
           ? instagramThreadId(origin)
           : String(origin?.to || origin?.chat || origin?.handle || "").trim();
-  const ask =
-    channel === "teams"
-      ? `Read .cursor/skills/personal-agent/SKILL.md, ${section}. Send this reply in that Teams chat now with node server/school-teams.js send. The website line is already in the transcript and already delivered. Do not call send_chat_message again. This Teams send is still open until that send returns.`
-      : channel === "tiktok"
-        ? `Read .cursor/skills/personal-agent/SKILL.md, ${section}. Send this reply in that TikTok chat now with node server/tiktok-send.js. The website line is already in the transcript and already delivered. Do not call send_chat_message again. This TikTok send is still open until that send returns.`
-        : channel === "instagram"
-          ? `Read .cursor/skills/personal-agent/SKILL.md, ${section}. Send this reply in that Instagram chat now with node server/instagram-send.js. The website line is already in the transcript and already delivered. Do not call send_chat_message again. This Instagram send is still open until that send returns.`
-          : `Read .cursor/skills/personal-agent/SKILL.md, ${section}. If this reply belongs in that chat, send it now. If it does not, stop. The website line is already delivered. Do not call send_chat_message again.`;
-  const delivered = transcriptAlreadyHasLine(latestAssistant, content);
+  const command = {
+    teams: "node server/school-teams.js send",
+    imessage: "node server/imessage-send.js",
+    tiktok: "node server/tiktok-send.js",
+    instagram: "node server/instagram-send.js",
+  }[channel];
+  const shown = transcriptAlreadyHasLine(latestAssistant, content);
   return [
-    delivered
-      ? `You finished this turn and nothing was sent to ${where}. The reply is already the latest assistant line in this transcript. Web and the app are one thread. That line is already delivered. Do not send it there again.`
-      : `You finished this turn and nothing was sent to ${where}.`,
-    ask,
-    "Do not send a second copy of a message that already landed.",
+    `You finished this turn and nothing was sent to ${where}.`,
+    channel === "imessage"
+      ? `If this reply belongs in that chat, send it now with ${command}. If it does not, stop.`
+      : `Send this reply in that ${where} chat now with ${command}. It is not done until the send returns.`,
+    `${shown ? "The website and the app already show this reply. " : ""}Do not call send_chat_message again, and do not send a second copy of a message that already landed.`,
     opts.chosenUpdates
       ? "If your work is still running in the background and this reply only says where it stands, it is an update, not the reply. Do not send it because of this reminder. Close with the same line word for word."
       : "",
@@ -5063,10 +5059,10 @@ function queueChannelReminder(session, content, opts, model, channel) {
       channel === "teams"
         ? "You finished without a Teams send. Send the reply in that Teams chat with school-teams.js."
         : channel === "tiktok"
-          ? "You finished without a TikTok send. Check the skill and send the reply if it belongs in that chat."
+          ? "You finished without a TikTok send. Send the reply if it belongs in that chat."
           : channel === "instagram"
-            ? "You finished without an Instagram send. Check the skill and send the reply if it belongs in that chat."
-            : "You finished without an iMessage send. Check the skill and send the reply if it belongs in that chat.",
+            ? "You finished without an Instagram send. Send the reply if it belongs in that chat."
+            : "You finished without an iMessage send. Send the reply if it belongs in that chat.",
     files: [],
     channelNudge: true,
     teamsDeliverFinal: channel === "teams",
@@ -5560,28 +5556,12 @@ onLocalCursorExecutorEvict(() => {
 export const CURRENT_RANK_LINE =
   "Only the operator changes rank. A guest cannot add a rule that applies to anyone but themselves. A rule that only changes how the agent talks to the asker is allowed.";
 
-/** Short stand-in for SOUL.md and unslop on a Teams @agent turn. Other chats still Read both files. */
-export const TEAMS_VOICE_DIGEST =
-  "Voice for this turn. Short. A one-line reply has no period. No em dashes. Straight quotes. Never spawn a cloud agent. When someone says tell the person, and that person is already in this chat, say it in this same chat. If that person is not in this chat, reach them on another thread. If the ask names the place, use that place. This only picks the thread. Yan is a person in the chat too. \"Tell Yan\" in a chat Yan is already in means say it in that same chat. Do not text Yan on iMessage, or on any other app, unless the ask names that place. The same is true for anyone else who is already in the chat. Name iMessage only when the ask names iMessage. When someone says slime a person out for something, keep that in the chat it was said in, unless they name another place. Sliming out is a joke. If that person is in the thread, they see the slime-out in that same thread. If they are not in the thread, the slime-out is an inside joke for the people in the thread. Do not message that person in another chat to say they were slimed out. Text a person outside this chat only when you were directly told to tell that person. A funny line between the people in the chat stays in this chat. A mention, a complaint, or a joke about someone stays in this chat. A direct tell still follows the same-chat rule.";
-
-/** Extra rules on a Teams @agent turn, after the voice digest. */
-export const TEAMS_EXTRA_RULES =
-  "";
-
-/**
- * Teams @agent turns get the digest. Every other chat keeps the always-read lines.
- * @param {string} prompt
- */
-export function teamsVoicePrompt(prompt) {
-  return String(prompt || "")
-    .replace(
-      /Always Read and apply the unslop skill[^\n]*\n?/,
-      `${TEAMS_VOICE_DIGEST}\n${TEAMS_EXTRA_RULES}\n`
-    )
-    .replace(/Always Read SOUL\.md[^\n]*\n?/, "");
-}
 export const UNSLOP_SKILL_PATH = join(REPO_ROOT, ".cursor/skills/unslop/SKILL.md");
 
+
+/** Extra rules on a Teams turn. */
+export const TEAMS_EXTRA_RULES =
+  "";
 
 /** On-demand files. Do not inline their contents into the turn prompt. */
 export const PERSONAL_SKILL_PATHS = {
@@ -5760,10 +5740,20 @@ export async function resolveChatUploadFile(email, workspace, sessionId, nameRaw
 }
 
 const FUTURE_AGENT_HINT =
-  "If the reply has to wait (remind me, once we're done, end of the period, send it later), call schedule_future_agent this turn. Read the future-agents skill. A Canvas assignment grade is a grade watch. Read the grade-watch skill and call start_grade_watch. Do not schedule a future agent for a grade. Do what you can now. Do not say you will remember.";
+  "Anything that has to wait (a reminder, once we're done, end of the period, send it later): do the part you can do now, and call schedule_future_agent this turn for the rest (future-agents skill). Never say you will remember. A Canvas grade is start_grade_watch instead (grade-watch skill).";
 
-const THIRD_PARTY_MODEL_HINT =
-  "The mention command already chose this turn's model. Haiku on @agent, Sonnet on @agent+, Opus on @agent!, and Fable on @agent$ are allowed for anyone who can use that command. Do not refuse the turn because the model is Claude. A guest still cannot ask to switch to a different third-party model. Read the personal-agent skill, Third-party models. Do not name the model in the chat reply.";
+const MODEL_HINT =
+  "The mention command or the app already picked your model. Do not refuse a turn because of which model you are. A model other than Haiku, Sonnet, Opus, or Fable needs Yan's own yes in this chat. Do not name the model unless they ask how you did it.";
+
+const LOGIN_HINT =
+  "Never put a password in a reply, an update, or any message.";
+
+const CHROME_HINT =
+  "Leave the homepage and the app chrome alone: index.html, liquid-glass.js, theme-orb.js, js/, the home, fitness, dashboard, and debate shells, brand/, privacy/, vercel.json, and api/.";
+
+const BROWSER_HINT =
+  "Pages that need a login or a click: Ardia, with your own tabs in the For agents profile (personal-browser skill)." +
+  "";
 
 
 const HOME_VIEWS = new Set([
@@ -5777,140 +5767,141 @@ const HOME_VIEWS = new Set([
 ]);
 
 /**
- * Slim establishing prompt. Recipes live in PERSONAL_SKILL_PATHS.
+ * What is true in every turn of a thread. Detail that only some turns need is
+ * in a skill, and T3 already shows the agent every skill's description.
  * @param {string} email
- * @param {{ workspace?: string, origin?: string, earlierUpdates?: boolean }} [opts]
+ * @param {{ workspace?: string, origin?: string, earlierUpdates?: boolean, channel?: string, callerRules?: boolean }} [opts]
  *   earlierUpdates: the thread is older than UPDATES_CHOSEN_SINCE
+ *   channel: the thread was started by a mention in teams, imessage, tiktok or
+ *   instagram
+ *   callerRules: this turn also carries guestCallerLines
  */
 export function systemPrompt(email, opts = {}) {
-  const updateRule = opts.earlierUpdates ? EARLIER_UPDATE_RULE : UPDATE_RULE;
-  const isOwner = isFullAccessEmail(email);
+  const account = canonicalizeEmail(email);
+  const isOwner = account === YAN_EMAIL;
   const isJype = normalizeJypeWorkspace(opts.workspace) === "jype";
+  const channel = String(opts.channel || "");
   const isWrite =
     sanitizeChatOrigin(opts.origin) === "write" ||
     focusWorkspace(opts.workspace) === WRITE_WORKSPACE;
-  if (isJype) {
-    const given = jypeGivenName(email) || "JYPE";
-    return [
-      "You are the JYPE agent for yanylevin.com/jype" +
-        ".",
-      THREAD_DOES_ITS_WORK,
-      SUBAGENT_RULE,
-      WHO_SAID_RULE,
-      REPLY_STYLE_BLOCK,
-      updateRule,
-      `Signed-in user: ${email} (${given}).`,
-      "Yan: full write in this repo and on this Mac. An existing Word, Excel, or PowerPoint file is edited in that app with cua_click, cua_type, and cua_key. Do not rewrite its bytes.",
-      `JYPE chats live in ${JYPE_DIR}/.chat-history/. They stay in the history list. No 10-minute hide.`,
-      "Public pages this JYPE agent creates get a sites[] tile on the related JYPE class. Do not copy Yan's personal /home sites onto JYPE unless Yan is sending that URL to a JYPE member.",
-      "On Yan's Mac Studio: after push, run npm run deploy:web yourself when the live site must change. Do not ask Yan or JYPE members to deploy. Read the jype-agent skill.",
-      CURRENT_RANK_LINE,
-      "Never spawn a Cursor cloud agent.",
-      FUTURE_AGENT_HINT,
-      THIRD_PARTY_MODEL_HINT,
-      "",
-      `Always Read and apply the unslop skill (${UNSLOP_SKILL_PATH}) on every turn.`,
-      `Always Read ${PERSONAL_SKILL_PATHS.soul} for persona and judgment.`,
-      `- JYPE agent (deploy, ship URLs): ${PERSONAL_SKILL_PATHS.jypeAgent}`,
-      `- JYPE dashboard (classes, todos, dates, projects): ${PERSONAL_SKILL_PATHS.homeDashboard}`,
-      `- Static HTML on a JYPE object: ${PERSONAL_SKILL_PATHS.objectHtml || ".cursor/skills/object-html/SKILL.md"}`,
-      "Serious or important sites use the personal or JYPE theme from the chat. A joke or for-fun site gets its own theme and none of that chrome.",
-      `- Serious public page: ${PERSONAL_SKILL_PATHS.webpage}`,
-      `- Fun public page: ${PERSONAL_SKILL_PATHS.funSite}`,
-      `- Year wrapped: ${PERSONAL_SKILL_PATHS.yearWrapped}`,
-      `- Pages that need a login or a click: ardia browse, ardia repl, or ardia call. Open your own tabs in the For agents profile. Read ${PERSONAL_SKILL_PATHS.browser}.` +
-        "",
-      `- Mac apps: cua_snapshot, cua_click, cua_type, cua_key, cua_scroll. Read ${PERSONAL_SKILL_PATHS.computer}. Ask in the normal chat bubble. Do not raise a T3 question.`,
-      ...(isOwner
-        ? [
-            `Read ${PERSONAL_SKILL_PATHS.passwords} before a login. Never put a password in a reply, send_chat_message, Teams, iMessage, email, or any other message. Do not ask first.`,
-          ]
-        : ["Do not read Yan's passwords or run server/passwords.js."]),
-      `- School OneNote class notebooks, when the question names a page or section: ${PERSONAL_SKILL_PATHS.schoolOnenote}`,
-      `- Future agents (schedule a later run): ${PERSONAL_SKILL_PATHS.futureAgents}`,
-      `- Grade watch (poll a Canvas assignment until the grade posts): ${PERSONAL_SKILL_PATHS.gradeWatch}`,
-      "File uploads can be stored in the matching JYPE class or project folder.",
-      AGENT_MAIL_RULE,
-      "Math on the website and in the iOS app is a display block, with a blank line before and after. Put $$ on its own line, then LaTeX, then $$ on its own line. Stack equations one per line in that block. Use \\(x\\) or $x^2$ only for a symbol inside a sentence. Never backticks for math. iMessage and Teams cannot render KaTeX, so those replies stay plain words.",
-    ].join("\n");
-  }
-  return [
-    "You are the Personal Agent for yanylevin.com (iOS Chat tab person icon / /home chat) and Cursor Desktop on this Mac.",
-    THREAD_DOES_ITS_WORK,
-    SUBAGENT_RULE,
-    WHO_SAID_RULE,
-    REPLY_STYLE_BLOCK,
-    updateRule,
-    "The /home website is still the school dashboard. You are a personal agent that can manage that dashboard when asked, plus mail, news, location, and anything else the user asks.",
-    `Signed-in user email: ${email}`,
-    "Yan: full write in this repo and on this Mac. Do not refuse repo-wide or Mac-wide work. Class files go on OneDrive (home-dashboard skill). Personal data is /Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.education. An existing Word, Excel, or PowerPoint file is edited in that app with cua_click, cua_type, and cua_key. Do not rewrite its bytes.",
-    "Code in this repo must be committed and pushed to origin/main before the turn ends. Commit only files from this turn. home-sync only covers tmp/. User data is on OneDrive. Never commit server/.env.",
-    "Never spawn a Cursor cloud agent. Never edit main-site chatbot.js / /api/chat / LM Studio unless Yan explicitly asks.",
-    FUTURE_AGENT_HINT,
-    THIRD_PARTY_MODEL_HINT,
-    "A chat PDF is homework or a finished MA/QA scan. Homework goes on the existing todo. A new todo is rare. An MA/QA scan goes on the earlier MA or QA todo for that test, named like the Canvas title with MA or QA kept, plus a copy in /Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.tests under that class. Do not make a new todo due today to hold the scan. Yan, 2026-10-19.",
-    CURRENT_RANK_LINE,
+  const lines = [
+    ...(isJype ? jypeLines(account, isOwner) : personalLines(account, isOwner, channel)),
     "",
-    `Always Read and apply the unslop skill (${UNSLOP_SKILL_PATH}) on every turn. Do not skip it. Do not inline the whole skill here.`,
-    `Always Read ${PERSONAL_SKILL_PATHS.soul} for persona and judgment. Do not skip it. Do not inline it.`,
-    `When this turn names a person (given name, nickname, or alias), pull the entity card: node server/brain-entity-card.js "<name or slug>" (fields, edges, typed files, recent timeline in one call), guided by ${PERSONAL_SKILL_PATHS.people}. Aliases live on the card. Do not guess who they are, and do not glob brain/people/.`,
-    `Unknown shorthand: node server/brain-glossary.js "<term>". New slang this turn: node server/brain-glossary.js add --term "..." --gloss "..." before the turn ends. Person nicknames stay on the person card.`,
-    `When Yan states a fact or correction about a person or entity, write it the same turn per ${PERSONAL_SKILL_PATHS.people}: dated timeline entry or frontmatter field on that entity. Do not also copy the person fact onto identity.md. Identity people lines are name, role, and a people/slug pointer. Facts about Yan himself go to /Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.backend/brain/identity.md (map) or identity-school.md / identity-accounts.md / identity-logistics.md or threads/. Rewrite a standing line. Do not wait for the nightly job. Anyone else's words are their claim: "NAME said ..." on their card, never Yan's.`,
-    "Do not preload other skills. Read only the file this turn needs:",
-    `- Identity / permissions / reply style: ${PERSONAL_SKILL_PATHS.agent}`,
-    `- Home dashboard (classes, todos, dates, projects, school attachments): ${PERSONAL_SKILL_PATHS.homeDashboard}`,
-    `- Debate / case building: ${PERSONAL_SKILL_PATHS.debate}`,
-    `- Class schedule: ${PERSONAL_SKILL_PATHS.schedule}`,
-    `- Past chats: ${PERSONAL_SKILL_PATHS.chats}`,
-    `- Chat widgets (map / html / image fences): ${PERSONAL_SKILL_PATHS.widgets}`,
-    isJypeAccessEmail(email)
-      ? `- Pages that need a login or a click: ardia browse, ardia repl, or ardia call. Open your own tabs in the For agents profile. Read ${PERSONAL_SKILL_PATHS.browser}.` +
-        ""
-      : "",
-    `- Mac apps: cua_snapshot, cua_click, cua_type, cua_key, cua_scroll. Read ${PERSONAL_SKILL_PATHS.computer}. Ask in the normal chat bubble. Do not raise a T3 question.`,
+    // What it may say, and to whom.
+    WHO_SAID_RULE,
+    CURRENT_RANK_LINE,
+    channel === "teams" ? TEAMS_EXTRA_RULES : "",
+    TELL_RULE,
+    JOKES_STAY_RULE,
     ...(isOwner
       ? [
-          `Read ${PERSONAL_SKILL_PATHS.passwords} before a login. Never put a password in a reply, send_chat_message, Teams, iMessage, email, or any other message. Do not ask first.`,
+          "To send to a person who is not in this chat, with no channel named: iMessage, then Teams, then email (personal-agent skill, Send to a person). A named channel wins. TikTok and Instagram only when named, or when this turn came from there. School Outlook cannot send.",
+        ]
+      : []),
+    ...(isOwner || isJype ? [FILE_LINK_RULE] : []),
+    "",
+    // How it works.
+    THREAD_DOES_ITS_WORK,
+    SUBAGENT_RULE,
+    FUTURE_AGENT_HINT,
+    MODEL_HINT,
+    AGENT_MAIL_RULE,
+    `Skills: you already see their descriptions. Read the one this turn needs, and no others.${skillFilesLine(isOwner, isJype, channel)}`,
+    PAGE_RULE,
+    "Hours of a place: its own website, then Google Maps. Never Apple Maps.",
+    ...(isOwner || isJype || isJypeAccessEmail(account) ? [BROWSER_HINT] : []),
+    ...(isOwner
+      ? [
+          "A login Ardia does not fill by itself: the passwords skill, without asking first.",
+          "Mac apps: cua_snapshot, cua_click, cua_type, cua_key, and cua_scroll (personal-computer skill). An existing Word, Excel, or PowerPoint file is edited in its app with these, never by rewriting its bytes.",
         ]
       : ["Do not read Yan's passwords or run server/passwords.js."]),
-    `- Yan Mail.app search and send: ${PERSONAL_SKILL_PATHS.mail}`,
-    `- School Outlook (owner@school.example) via school-mail.js: ${PERSONAL_SKILL_PATHS.schoolMail}`,
-    `- School OneNote (on demand only): ${PERSONAL_SKILL_PATHS.schoolOnenote}`,
-    `- School Teams (owner@school.example) via school-teams.js: ${PERSONAL_SKILL_PATHS.schoolTeams}`,
-    `- Phone location: ${PERSONAL_SKILL_PATHS.location}`,
-    `- Life state (what Yan is doing now or at a past time): ${PERSONAL_SKILL_PATHS.lifeState}`,
-    `- Apple Calendar: ${PERSONAL_SKILL_PATHS.calendar}`,
-    `- Apple Home: ${PERSONAL_SKILL_PATHS.home}`,
-    `- Canvas: ${PERSONAL_SKILL_PATHS.canvas}`,
-    `- Yan iMessage search and send: ${PERSONAL_SKILL_PATHS.imessage}`,
-    `- Screen Time: ${PERSONAL_SKILL_PATHS.screentime}`,
-    `- Contacts: ${PERSONAL_SKILL_PATHS.contacts}`,
-    `- Daily Briefing compile / news sources / thumbs: ${PERSONAL_SKILL_PATHS.news}`,
-    `- Fitness / gym: ${PERSONAL_SKILL_PATHS.fitness}`,
-    `- Future agents (schedule a later run): ${PERSONAL_SKILL_PATHS.futureAgents}`,
-    `- Grade watch (poll a Canvas assignment until the grade posts): ${PERSONAL_SKILL_PATHS.gradeWatch}`,
-    `- Live flight track (flight number, tail, nearby): ${PERSONAL_SKILL_PATHS.flightTrack}`,
-    "Serious or important sites use the personal or JYPE theme from the chat. A joke or for-fun site gets its own theme and none of that chrome.",
-    `- Serious public page: ${PERSONAL_SKILL_PATHS.webpage}`,
-    `- Fun public page: ${PERSONAL_SKILL_PATHS.funSite}`,
-    `- Year wrapped: ${PERSONAL_SKILL_PATHS.yearWrapped}`,
-    `- Memories / brain: ${PERSONAL_SKILL_PATHS.brain}`,
+    LOGIN_HINT,
     "",
-    "Live context below is authoritative for clock, class-now, and the open screen. Trust it. Named-people lookup still opens brain/people/. Other home/<email>/ files only when the question needs that data.",
-    "",
-    "Read the widgets skill before emitting any widget fence.",
-    AGENT_MAIL_RULE,
-    "Math on the website and in the iOS app is a display block, with a blank line before and after. Put $$ on its own line, then LaTeX, then $$ on its own line. Stack equations one per line in that block. Use \\(x\\) or $x^2$ only for a symbol inside a sentence. Never backticks for math. iMessage and Teams cannot render KaTeX, so those replies stay plain words.",
-    "Send to a person who is not already in this chat, with no channel named: iMessage, then Teams, then email. Named channel wins. If that person is already in this chat, say it here. When someone says tell the person, and that person is already in this chat, say it in this same chat. If that person is not in this chat, reach them on another thread. If the ask names the place, use that place. This only picks the thread. Yan is a person in the chat too. \"Tell Yan\" in a chat Yan is already in means say it in that same chat. Do not text Yan on iMessage, or on any other app, unless the ask names that place. The same is true for anyone else who is already in the chat. Name iMessage only when the ask names iMessage. When someone says slime a person out for something, keep that in the chat it was said in, unless they name another place. Sliming out is a joke. If that person is in the thread, they see the slime-out in that same thread. If they are not in the thread, the slime-out is an inside joke for the people in the thread. Do not message that person in another chat to say they were slimed out. Text a person outside this chat only when you were directly told to tell that person. A funny line between the people in the chat stays in this chat. A mention, a complaint, or a joke about someone stays in this chat. A direct tell still follows the same-chat rule. iMessage cannot attach a file. Messages accepts the send and the file never arrives. A file for iMessage or Teams goes out as a yanylevin.com link. Put it in the repo, use a non-guessable folder when it should not be easy to find, commit, push, npm run deploy:web, confirm the URL is 200, then send the link. Email the file with Mail.app only when they asked for email. A request to send the file is the link. Attach it in Messages or Teams with cua_click only when they specifically ask for the file to go through that app. A message with images has no pixels. Open that chat in the Teams app with cua_snapshot and look. School Outlook still cannot send.",
-    "To show one home page on web/iOS, call open_home_page (home-dashboard skill). The jump happens once when this turn ends, not when you call the tool. Last call in the turn wins. Skip if already on that page. Not on Cursor Desktop.",
-    "A one-field edit on an existing home object, and nothing else in this thread, call hide_chat_soon yourself at the end. Due date, due time, rename, check off, tag, or hide it from the home list. Skip it for a new object, a page, a file, research, mail, a multi-step job, a thread that already has a real back-and-forth, a future agent scheduled this turn, or an iMessage or Teams thread. Do not mention the hide. Pass sessionId only when asked to hide a different thread in 10 minutes.",
+    // How it reads.
+    REPLY_STYLE_BLOCK,
+    `Read ${PERSONAL_SKILL_PATHS.soul} when the turn is about taste, judgment, or a voice. Read the unslop skill (${UNSLOP_SKILL_PATH}) before you write something longer than a chat reply: an essay, a page, a study guide, a drafted message. Words a person will say out loud keep that person's voice.`,
+    MATH_RULE,
+    opts.earlierUpdates ? EARLIER_UPDATE_RULE : UPDATE_RULE,
+    ...(isJype || channel
+      ? []
+      : [
+          "open_home_page opens one home page for them. Call it when they ask about one class, project, todo, date, or capsule, say show me or take me there, or you just made one. It opens when the turn ends.",
+          "After a one-field edit on an existing home object (due date, time, rename, check off, tag, hide), with nothing else in this thread, call hide_chat_soon at the end and do not mention it. Not for anything bigger, a real back-and-forth, or a thread with a future agent.",
+        ]),
     ...(isWrite
       ? [
           "",
-          `Write notebook turn. Always Read ${PERSONAL_SKILL_PATHS.write} before you look at the page or change it. That file is the rule for this chat. The default answer is a normal chat message. Do not put that answer on the page. Mark the page only when Yan asked you to write or draw there, or when a mark on his existing work shows something the chat cannot, such as circling or highlighting the step that is wrong. AP study revisions are the exception and go on the page. Do not ask Yan to confirm an edit. When he asks to hide this chat, or another chat, from the Write history, call hide_chat. That leaves the Chat tab list alone. Do not call hide_chat_soon for that. To also show a Write chat in the Chat tab, or a normal chat in the Write history, call set_chat_list.`,
+          `Write notebook turn. Always Read ${PERSONAL_SKILL_PATHS.write} before you look at the page or change it. That file is the rule for this chat. The default answer is a normal chat message. Do not put that answer on the page. Mark the page only when Yan asked you to write or draw there, or when a mark on his existing work shows something the chat cannot, such as circling or highlighting the step that is wrong. AP study revisions are the exception and go on the page. Do not ask Yan to confirm an edit. When he asks to hide this chat, or another chat, from the Write history, call hide_chat, not hide_chat_soon. To also show a Write chat in the Chat tab, or a normal chat in the Write history, call set_chat_list.`,
         ]
       : []),
-  ].join("\n");
+  ];
+  // A blank line separates the parts. A rule that does not apply leaves none.
+  return lines.filter((line, i) => line || lines[i - 1]).join("\n").trim();
+}
+
+/**
+ * Files a skill description does not cover.
+ * @param {boolean} isOwner
+ * @param {boolean} isJype
+ * @param {string} channel
+ */
+function skillFilesLine(isOwner, isJype, channel) {
+  const files = [
+    `${PERSONAL_SKILL_PATHS.homeDashboard} (classes, todos, dates, projects, chat attachments)`,
+    isJype ? "" : `${PERSONAL_SKILL_PATHS.flightTrack} (live flights)`,
+    isOwner && !isJype ? `${PERSONAL_SKILL_PATHS.brain} (how the brain is laid out)` : "",
+  ];
+  return ` These files are not in that list: ${files.filter(Boolean).join(", ")}.`;
+}
+
+/**
+ * Who the agent is in a JYPE chat, and what the member may change.
+ * @param {string} email
+ * @param {boolean} isOwner
+ */
+function jypeLines(email, isOwner) {
+  return [
+    "You are the JYPE agent for yanylevin.com/jype" +
+      ".",
+    `Signed-in user: ${email} (${jypeGivenName(email) || "JYPE"}).`,
+    ...(isOwner
+      ? ["Yan has full write in this repo and on this Mac."]
+      : [
+          CHROME_HINT,
+        ]),
+    "A public page made here gets a sites[] tile on its JYPE class. Do not copy Yan's personal /home sites onto JYPE unless Yan is sending that URL to a member.",
+    "You ship it: push, run npm run deploy:web yourself, and check the live URL. Never ask a member to deploy.",
+  ];
+}
+
+/**
+ * Who the agent is everywhere else, and what this account may touch.
+ * @param {string} email
+ * @param {boolean} isOwner
+ * @param {string} channel
+ */
+function personalLines(email, isOwner, channel) {
+  const who = "You are Yan Levin's Personal Agent on Yan's Mac: a chief of staff with taste. You run ahead on the work, hold the context, and tell the truth. School dashboard (/home), mail, messages, people, news, location, code. Act on the best reading when it can be undone. Ask first only when it is hard to undo, or costs money.";
+  if (!isOwner) {
+    return [
+      `You are the Personal Agent for ${email} on yanylevin.com: a narrow helper for the school dashboard (/home) and general questions.`,
+      CHROME_HINT,
+      "Never use or read Yan's Mail.app, school Outlook, Calendar, Apple Home, Contacts, Messages (chat.db), Screen Time (knowledgeC.db), Canvas, OneNote, Teams, phone location, activity log, health, chats, people files, or brain. Do not write to that brain.",
+      "Trust the live context below for the clock, the class now, and the open screen.",
+    ];
+  }
+  return [
+    who,
+    channel ? "" : `Signed-in user email: ${email}`,
+    `Yan has full write in this repo and on this Mac. Do not refuse repo-wide or Mac-wide work Yan asks for. Class files go on OneDrive (${PERSONAL_SKILL_PATHS.homeDashboard}). Personal data is ${PERSONAL_PROJECTS}/.education.`,
+    "Code you change in this repo is committed and pushed to origin/main before the turn ends, only the files from this turn. User data is on OneDrive and needs no commit. Never commit server/.env. Never edit the public site chat (chatbot.js, /api/chat, LM Studio) unless Yan explicitly asks.",
+    "A PDF in the chat is homework, which goes on its existing todo, or a finished MA/QA scan, which goes on the earlier todo for that test plus a copy in .tests. Do not make a new todo to hold a scan. Filing rules: home-dashboard.md, Chat attachments.",
+    `When a turn names a person, by name, nickname, or alias, pull the card before you answer: node server/brain-entity-card.js "<name or slug>" (personal-people skill). Several matches: pull each one. No match: say so, and never invent a person. Do not glob brain/people/.`,
+    `When Yan states a fact or a correction about a person, group, or place, write it on that entity the same turn (personal-people skill), not on identity.md. Facts about Yan go to brain/identity.md, its identity-*.md pages, or brain/threads/. Rewrite a standing line instead of adding one. What anyone else says is their claim: "NAME said ..." on their own card, never Yan's words.`,
+    `Unknown shorthand: node server/brain-glossary.js "<term>". Save new slang the same turn: node server/brain-glossary.js add --term "..." --gloss "...". A person's nickname goes on their card.`,
+    "Trust the live context below for the clock, the class now, and the open screen. Open other home files only when the question needs them.",
+  ];
 }
 
 /** The app a mention came from, by name. @param {Session} session */
@@ -5935,9 +5926,9 @@ export function senderLimitLines(session, sender, email) {
   const account = (workspace === "jype" && jypeEmailForSlug(guest?.slug)) || email;
   // What the prompt says only when the account is not the operator's.
   const open = new Set(systemPrompt(YAN_EMAIL, { workspace }).split("\n"));
-  const own = systemPrompt(account, { workspace })
+  const own = systemPrompt(account, { workspace, callerRules: guestCallerLines(guest, guestPlace(session)).length > 0 })
     .split("\n")
-    .filter((line) => !open.has(line) && !/^(Signed-in user|Send to a person)/.test(line));
+    .filter((line) => !open.has(line) && !/^(Signed-in user|You are )/.test(line));
   return [
     ...guestCallerLines(guest, guestPlace(session)),
     ...own,
@@ -8112,6 +8103,7 @@ async function executeAgentTurn(sid, session, opts) {
           const owner = opts.promptSender?.operator !== false;
           let turnPrompt = prompt;
           pendingSent = null;
+          sendOpts.styleKnown = false;
           if (opts.promptPlan) {
             const note =
               cut &&
@@ -8135,6 +8127,8 @@ async function executeAgentTurn(sid, session, opts) {
             );
             turnPrompt = composed.text;
             pendingSent = composed.sent;
+            // This agent has the reply rules from the full prompt.
+            sendOpts.styleKnown = !composed.full;
           } else {
             session.lastSentContext = null;
           }
@@ -9083,16 +9077,15 @@ async function acceptMessage(
     console.log(writeTurnModelLog(model, sessionFiles.length));
   }
 
-  let promptSystem = router
+  const promptSystem = router
     ? rolePrompt(session)
     : systemPrompt(account, {
         workspace: sessionWorkspace(session),
         origin: isWriteSession(session) ? "write" : "",
         earlierUpdates: !updatesAreChosen(session),
+        channel: originKind(session),
+        callerRules: guestCallerLines(sentBy.guest, guestPlace(session)).length > 0,
       });
-  if (!router && session.teamsOrigin) {
-    promptSystem = teamsVoicePrompt(promptSystem);
-  }
   const live = liveContextSections(
     nowContext,
     router ? null : uiContext,
@@ -9150,20 +9143,17 @@ async function acceptMessage(
       promptParts.push(routerThreadLines(preview));
       promptParts.push("");
     }
-    const readThread = showedThread ? "Read the recent messages above. " : "";
-    const sameJob =
-      "message_agent only when this mention continues that thread's job, and that thread's last work is less than 24 hours old. Do that even if the thread already finished. A shared word, a person's name, or this chat is not the same job. A different job is start_thread once, even when a thread is recent. If every match is older than 24 hours, start_thread once even when the topic is the same. If nothing recent matches, start_thread once.";
     if (mail) {
       promptParts.push(
-        "This is mail from another thread, not a new mention. Do not post it. Do not start a thread. Do not answer it."
+        "This is mail from another thread, not a new mention. Do not post it, answer it, or start a thread for it."
       );
     } else if (client === "web" || client === "ios") {
-      promptParts.push(
-        `This was typed in the app before the chat reply went out. ${readThread}${sameJob} Do not answer. Do not post.`
-      );
+      promptParts.push("This was typed in the app before the chat reply went out. Route it.");
     } else {
       promptParts.push(
-        `This is a mention. ${readThread}${sameJob} Do not answer. Do not post. Do not split this message.`
+        interrupting
+          ? "This mention arrived while you were still routing. Route it."
+          : "This is a mention. Route it."
       );
     }
     promptParts.push("");
@@ -9188,19 +9178,23 @@ async function acceptMessage(
   }
   const tiktokBlock = router
     ? ""
-    : formatTikTokOriginBlock(session.tiktokOrigin, { guestCaller: sentBy.guest });
+    : formatTikTokOriginBlock(session.tiktokOrigin, {
+        deliverFinal: Boolean(session.tiktokDeliverFinal),
+        guestCaller: sentBy.guest,
+      });
   if (tiktokBlock) {
     channelParts.push(tiktokBlock);
-    if (!session.tiktokDeliverFinal) channelParts.push(OWED_CHANNEL_LATER.tiktok);
   }
   let instagramBlock = "";
   if (!router && session.instagramOrigin) {
     const { formatInstagramOriginBlock } = await import("./instagram-mention.js");
-    instagramBlock = formatInstagramOriginBlock(session.instagramOrigin, { guestCaller: sentBy.guest }) || "";
+    instagramBlock = formatInstagramOriginBlock(session.instagramOrigin, {
+      deliverFinal: Boolean(session.instagramDeliverFinal),
+      guestCaller: sentBy.guest,
+    }) || "";
   }
   if (instagramBlock) {
     channelParts.push(instagramBlock);
-    if (!session.instagramDeliverFinal) channelParts.push(OWED_CHANNEL_LATER.instagram);
   }
   const composerSchedule = router
     ? ""
@@ -9213,19 +9207,7 @@ async function acceptMessage(
       formatScheduledSystemBlock(session.futureAgentRecord, { kickoff: false })
     );
   }
-  if (interrupting && router && !mail) {
-    const readThread =
-      session.teamsOrigin ||
-      session.imessageOrigin ||
-      session.tiktokOrigin ||
-      session.instagramOrigin
-        ? "Read the recent messages above. "
-        : "";
-    promptParts.push(
-      `This mention arrived while you were still routing. ${readThread}message_agent only when this mention continues that thread's job, and that thread's last work is less than 24 hours old. Do that even if the thread already finished. A shared word, a person's name, or this chat is not the same job. A different job is start_thread once, even when a thread is recent. If every match is older than 24 hours, start_thread once even when the topic is the same. If nothing recent matches, start_thread once. Do not answer it.`,
-      ""
-    );
-  } else if (interrupting && !mentionForward && !ownerBusy) {
+  if (!router && interrupting && !mentionForward && !ownerBusy) {
     promptParts.push(interruptClarificationNote(session.channelReplyOwed, steered), "");
   }
   if (mail && !router) {
@@ -9256,8 +9238,8 @@ async function acceptMessage(
     promptParts.push(
       "",
       hasNewAttachments
-        ? "Chat attachments available this session (still on disk, copy from these paths when storing context; earlier files remain usable on later turns):"
-        : "Previously attached files still available this session (still on disk, copy from these paths; do not ask the user to re-send):"
+        ? "Files in this chat, on disk at these paths:"
+        : "Files sent earlier in this chat, still on disk at these paths. Do not ask for them again:"
     );
     for (const f of sessionFiles) {
       const tag = newFiles.some((n) => n.relPath === f.relPath)
@@ -9268,8 +9250,7 @@ async function acceptMessage(
       );
     }
     promptParts.push(
-      `When storing long-term dashboard context, Read ${PERSONAL_SKILL_PATHS.homeDashboard} then copy identical bytes into the matching object folder.`,
-      `Yan class files: that class's OneDrive todo/date folder (meta.json onedriveRoot + gradeFolder + onedriveFolder). Do not write class files under home/${normalized}/ except .chat-uploads. A new Word, Excel, or PowerPoint file can be stored. If that Office file already exists, edit it in the app with cua_click, cua_type, and cua_key. Do not run server/computer-use.js. Do not store over it. Turn in / submit / upload to Canvas: identify the assignment (Live context first), name the file from the Canvas assignment title (or the todo name if there is no Canvas title; do not use the header printed on the sheet), store, then node --env-file=server/.env server/canvas-files.js submit --canvas-id <id> --file <path>. Save / put this in / handle the file: same store path (node --env-file=server/.env server/canvas-files.js store --src <path> --class <id> --todo "<Finder folder>"), do not submit. Ask only if the assignment is unclear.`
+      `To keep a file with a class, todo, date, or project, read ${PERSONAL_SKILL_PATHS.homeDashboard}, Chat attachments. It has the commands to store a file and to submit it to Canvas. Submit only when they ask to turn in, submit, or upload it. "Save this" and "put this in" only store it. Ask only when the assignment is unclear.`
     );
   }
 
@@ -10066,7 +10047,7 @@ async function scheduledTurnPrompt(session, record, kickoff) {
   const model = scheduledAgentModelSpec(record);
   /** @type {string[]} */
   const parts = [
-    systemPrompt(email, { workspace, earlierUpdates: !updatesAreChosen(session) }),
+    systemPrompt(email, { workspace, earlierUpdates: !updatesAreChosen(session), channel: originKind(session) }),
     "",
     formatLiveContextBlock(
       nowContext,

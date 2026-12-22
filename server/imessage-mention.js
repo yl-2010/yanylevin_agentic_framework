@@ -4,6 +4,10 @@
  * Who may start a session is the poller's job.
  */
 
+import { appTurnLine, mentionReplyLines } from "./prompt-rules.js";
+
+export { POSTED_TEXT_LINE } from "./prompt-rules.js";
+
 export const AGENT_SENT_FOOTER = "Sent by Yan's Personal Agent";
 export const TEAMS_AGENT_SENT_FOOTER = `// ${AGENT_SENT_FOOTER}`;
 const FOOTER_PHRASE = AGENT_SENT_FOOTER.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -13,10 +17,6 @@ const FOOTER_RE = new RegExp(`(?:${FOOTER_PHRASE})`, "i");
 export function textHasAgentSentFooter(raw) {
   return FOOTER_RE.test(String(raw || ""));
 }
-
-/** What the people in the chat receive. Same on every channel. */
-export const POSTED_TEXT_LINE =
-  "The message you send is what that chat reads, word for word. It is not a note to Yan, and not a report of what you checked or decided. Who they are to Yan, and what you chose to share, stay out of it. Start with the answer.";
 
 /**
  * Who reads the reply. Goes in the last section before the user message.
@@ -29,17 +29,17 @@ export function replyReaderLine(guestCaller, platform, chat) {
   const kind = String(guestCaller?.audience?.kind || "").trim();
   const room = String(chat || "").trim() || "this chat";
   if (name && kind === "dm") {
-    return `Write to ${name}. Your reply is one ${platform} message in this 1:1 with ${name}. Yan is in this chat too, and both of them read it.`;
+    return `Write to ${name}. This ${platform} chat is a 1:1 with ${name}, and Yan reads it too.`;
   }
   if (name) {
-    return `Write to the people in ${room}. ${name} asked, and everyone in that ${platform} chat reads all of it.`;
+    return `Write to the people in ${room}. ${name} asked, and everyone in that ${platform} chat reads it.`;
   }
-  return `Your reply is one ${platform} message in ${room}. Everyone in that chat reads all of it.`;
+  return `Everyone in ${room} reads your ${platform} message.`;
 }
 
-/** Live-context line. speaker=Yan is Yan. The footer is the agent. */
+/** Who wrote each line of a thread. */
 export const AGENT_VS_YAN_LINE =
-  "speaker=Agent is you. So is who=agent, fromAgent=true, or any row whose text contains Sent by Yan's Personal Agent. fromMe=true on those rows only means the text left Yan's account. Do not say Yan said that, or given what Yan said earlier. speaker=Yan with no that footer is Yan himself.";
+  "In a thread, speaker is who wrote that line, and nobody else said it. Check it before you say who said something. speaker=Agent is you, and so is who=agent, fromAgent=true, or text with Sent by Yan's Personal Agent, even when fromMe=true. speaker=Yan without that footer is Yan himself.";
 const FOOTER_ONLY_RE = new RegExp(
   `^(?://[ \\t]*)?(?:${FOOTER_PHRASE})[ \\t]*$`,
   "i"
@@ -131,9 +131,9 @@ export function mentionPageThemeLine(origin, opts = {}) {
     isJypeThread(origin?.name) ||
     (jypeId !== "" && (chatId === jypeId || to === jypeId));
   if (jype) {
-    return "This is the JYPE group. A page you make for this chat loads /jype/styles.css after /home/styles.css, and the sites[] tile goes on the JYPE class.";
+    return "This is the JYPE group. A page made for this chat loads /jype/styles.css after /home/styles.css, and its sites[] tile goes on the JYPE class.";
   }
-  return "This is not the JYPE group. A page you make loads /home/styles.css only, unless they asked for their own colors. Do not load /jype/styles.css. Do not put the tile on a JYPE class.";
+  return "This is not the JYPE group. A page made here loads /home/styles.css only, unless they asked for their own colors, and gets no tile on a JYPE class.";
 }
 
 export const MUTED_CHAT_ID =
@@ -300,6 +300,14 @@ export function applyAgentSentFooter(text, origin) {
   return `${body}\n\n${agentSentFooterFor(origin)}`;
 }
 
+
+/**
+ * What holds back the person who called, in the prompt of their mention and
+ * of its subagents. Empty for Yan.
+ * @param {object|null|undefined} guestCaller
+ * @param {string} platform
+ * @returns {string[]}
+ */
 export function guestCallerLines(guestCaller, platform) {
   const caller = guestCaller && typeof guestCaller === "object" ? guestCaller : null;
   const callerName = String(caller?.displayName || "").trim();
@@ -319,6 +327,14 @@ export function guestCallerLines(guestCaller, platform) {
     "The operator can lift a line in this section for one request, by approving it in this thread.",
   ];
 }
+
+/** The mention has no words of its own. */
+export const BARE_MENTION_LINE =
+  "The message is only @agent, so the thread is the task. Work out from the recent messages why they called you: a question, a plan, something they want handled. Ask what they want only when the thread is empty or you truly cannot tell.";
+
+/** For iMessage and Teams. TikTok and Instagram are shorter. */
+export const SHORT_REPLY_LINE =
+  "Keep it to a few sentences or a short list, then stop. Write at length only when they asked for a lot of text, such as an essay, a full explanation, or a drafted message. A study guide or a plan is a page, and this chat gets the URL and one line.";
 
 const THREAD_PREVIEW_MAX = 16;
 const THREAD_PREVIEW_CHARS = 320;
@@ -378,65 +394,41 @@ export function formatIMessageOriginBlock(origin, opts = {}) {
   const to = String(origin.to || chatId || handle || chat).trim();
   const threadQ = encodeURIComponent(chatId || handle || chat || to);
   const bare = isBareAgentMention(origin.text);
-  const threadLimit = bare ? 80 : 40;
-  const guestLines = guestCallerLines(opts.guestCaller, "iMessage");
   const deliver = opts.deliverFinal !== false;
-  const footerPhrase = `// ${AGENT_SENT_FOOTER}`;
-  const lines = [
-    guestLines.length
-      ? guestLines[0]
-      : deliver
-        ? "Called from iMessage by Yan's own @agent. Your reply goes to that iMessage chat."
-        : "Called from iMessage. This Personal Agent chat is otherwise normal (app and website bubbles, send_chat_message, tools).",
-    ...guestLines.slice(1),
-    `- iMessage chat: ${chat || "?"}`,
-  ];
+  const guestLines = guestCallerLines(opts.guestCaller, "iMessage");
+  const preview = String(origin.threadPreview || "").trim();
+  const threadCmd = `curl -sS --unix-socket /tmp/personal-agent-local.sock "http://localhost/imessage/thread?person=${threadQ}&limit=${bare ? 80 : 40}"`;
   const opaqueThreadId =
     chatId && chatId !== chat && !chatId.startsWith("+") && !chatId.includes("@");
-  if (opaqueThreadId) {
-    lines.push(`- thread id for reads only, never pass as chatGuid: ${chatId}`);
-  }
-  if (deliver && opaqueThreadId) {
-    lines.push(
-      "Send with to set to the name on send replies to. Leave chatGuid off. That thread id is not a Messages guid. Passing it opens a new chat with the group name."
-    );
-  }
-  if (handle) lines.push(`- handle: ${handle}`);
-  const threadCmd = `curl -sS --unix-socket /tmp/personal-agent-local.sock "http://localhost/imessage/thread?person=${threadQ}&limit=${threadLimit}"`;
-  if (deliver) {
-    if (to) lines.push(`- send replies to: ${to}`);
-    if (bare) {
-      lines.push(
-        "The user message is only @agent. That is not the task. Read the surrounding iMessage thread first, then infer why they called you and what to do from the recent messages (a question someone asked, a plan, a thing they want handled). Do not reply asking what they want unless the thread is empty or you truly cannot tell."
-      );
-    }
-    lines.push(
-      `Read the surrounding thread before answering: ${threadCmd} (iMessage skill).`,
-      AGENT_VS_YAN_LINE,
-      "This is a full Personal Agent turn. iMessage cannot attach files. Do not POST files or attachments. Messages accepts that send and the file never arrives. Put the file on yanylevin.com (non-guessable folder when it should not be easy to find, commit, push, npm run deploy:web, confirm 200) and send the link in the text. Email the file with Mail.app only when they asked for email. Attach it in Messages with cua_click only when they specifically ask for the file to go through Messages.",
-      "",
-      "Your reply",
-      mentionPageThemeLine(origin),
-      replyReaderLine(opts.guestCaller, "iMessage", chat),
-      POSTED_TEXT_LINE,
-      "Keep the reply that lands in this chat short. A few sentences, or a short list. Answer and stop. Write at length only when they asked for a lot of text, such as an essay, a full explanation, or a drafted message. A study guide or plan still goes on a page. This chat gets the URL and one line.",
-      "When someone says tell the person, and that person is already in this chat, say it in this same chat. If that person is not in this chat, reach them on another thread. If the ask names the place, use that place. This only picks the thread. Yan is a person in the chat too. \"Tell Yan\" in a chat Yan is already in means say it in that same chat. Do not text Yan on iMessage, or on any other app, unless the ask names that place. The same is true for anyone else who is already in the chat. Name iMessage only when the ask names iMessage.",
-      "When someone says slime a person out for something, keep that in the chat it was said in, unless they name another place. Sliming out is a joke. If that person is in the thread, they see the slime-out in that same thread. If they are not in the thread, the slime-out is an inside joke for the people in the thread. Do not message that person in another chat to say they were slimed out. Text a person outside this chat only when you were directly told to tell that person. A funny line between the people in the chat stays in this chat. A mention, a complaint, or a joke about someone stays in this chat. A direct tell still follows the same-chat rule.",
-      `Newlines work. When there is more than one point, put each on its own line with • or a dash. iMessage does not render markdown, so no bold or italic, and it does not render KaTeX. Write equations in plain words, not $$. No HTML tags, no @agent. Do not add ${footerPhrase}. The send command appends that footer on the iMessage only.`,
-      "Read .cursor/skills/personal-agent/SKILL.md, iMessage @agent, and send the reply that belongs in this chat before you finish. The website line is not that iMessage. If that line is already in the transcript, it is already delivered on the website and in the app. Do not call send_chat_message again for it.",
-      "On a long job, send one short plain line in that iMessage before you start the work. A new page, a study guide, or a big write counts. @agent and @agentg both do this. Send it with send_chat_message, to \"origin\" or \"both\", or with the send command and --starting, because it is not the answer yet. After that, this chat hears another update only for a key change or key progress, and fewer of them than the website. The final reply still goes out with the send command, not as an update."
-    );
-  } else {
-    if (to) lines.push(`- iMessage target if they ask you to text there: ${to}`);
-    lines.push(
-      "This turn is on the website or app. The reply stays in this chat. Do not text it. Do not sendIMessage or POST /imessage/send for this reply. send_chat_message stays in the app and website only.",
-      "Text that iMessage chat only when this message asks you to tell that chat, reply there, or send something those people should see. A follow-up on the same topic, typed here, stays here. The chat already got the first reply.",
-      opaqueThreadId
-        ? "If they do ask you to text that chat, set to to the chat name and leave chatGuid off. That thread id is not a Messages guid. Passing it opens a new chat with the group name."
-        : "",
-      `If this message is about what was said in that iMessage, read it first: ${threadCmd} (iMessage skill).`,
-      AGENT_VS_YAN_LINE
-    );
-  }
-  return lines.filter(Boolean).join("\n");
+  return [
+    ...(guestLines.length ? guestLines : ["Called from iMessage by Yan's own @agent."]),
+    `- iMessage chat: ${chat || "?"}`,
+    handle ? `- handle: ${handle}` : "",
+    to
+      ? `- Send there with: node server/imessage-send.js --to ${JSON.stringify(to)} --text "<reply>" (add --starting when it is not the answer yet)`
+      : "",
+    opaqueThreadId
+      ? `- Thread id, for reads only: ${chatId}. It is not a Messages guid. Never pass it as chatGuid, because that opens a new chat.`
+      : "",
+    deliver && bare ? BARE_MENTION_LINE : "",
+    preview
+      ? `Recent messages, oldest first. The last line is the newest.\n${preview}\n${bare ? "Read further back" : "If you need more"}: ${threadCmd}`
+      : `Read the thread ${deliver ? "before you answer" : "if this message is about what was said there"}: ${threadCmd}`,
+    AGENT_VS_YAN_LINE,
+    ...(deliver
+      ? [
+          "",
+          ...mentionReplyLines({
+            where: "iMessage",
+            reader: replyReaderLine(opts.guestCaller, "iMessage", chat),
+            length: SHORT_REPLY_LINE,
+            format:
+              "iMessage shows plain text: no markdown, no HTML, and equations in plain words. When there is more than one point, put each on its own line with • or a dash. Do not write @agent or the footer. The command adds the footer.",
+          }),
+          mentionPageThemeLine(origin),
+        ]
+      : [appTurnLine("imessage")]),
+  ]
+    .filter((line, i, all) => line || (line === "" && all[i + 1] === "Your reply"))
+    .join("\n");
 }

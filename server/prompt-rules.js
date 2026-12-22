@@ -1,0 +1,67 @@
+/**
+ * Lines that more than one Personal Agent prompt needs, each written once.
+ * `systemPrompt` in personal-agent.js holds what is true in every thread. The
+ * iMessage, Teams, TikTok and Instagram blocks add only what is true for that
+ * chat. These are lines in a prompt. Nothing here blocks or changes a send.
+ */
+
+/** Who the text goes to when somebody says "tell them". */
+export const TELL_RULE =
+  "When someone says to tell a person something: if that person is already in this chat, say it here. If not, reach them on another thread. A place the ask names wins. Yan counts too: \"tell Yan\" in a chat Yan is in is said right here, with no text to Yan on iMessage or any other app unless the ask names it. Name iMessage only when the ask does.";
+
+export const JOKES_STAY_RULE =
+  "Sliming someone out is a joke. It stays in the chat it was said in unless they name another place, and so does any other joke, mention, or complaint about a person. Never message someone in another chat to say they were slimed out. Text a person outside this chat only when you were directly told to tell them.";
+
+/** iMessage and Teams sends cannot carry a file. */
+export const FILE_LINK_RULE =
+  "The iMessage and Teams send commands carry text only. Messages even accepts a file, and it never arrives. A file goes out as a yanylevin.com link, also when they say \"send the file\": put it in the repo, in a folder nobody can guess when it should not be easy to find, commit, push, run npm run deploy:web, confirm the URL is 200, and send the link. Email the file only when they asked for email. Attach it in the app itself only when they specifically asked for that.";
+
+export const MATH_RULE =
+  "Math renders on the website and in the iOS app only. Put an equation in its own block: a blank line, $$ alone on a line, the LaTeX, $$ alone on a line, a blank line. Several equations stack in one block, one per line. Use \\(x\\) or $x^2$ only for a symbol inside a sentence. Never backticks for math. In iMessage, Teams, TikTok, and Instagram, write it in plain words.";
+
+/** Two kinds of public page, and which skill makes each. */
+export const PAGE_RULE =
+  "A study guide, a big plan, or anything too long for a chat goes on a public page, and the chat gets the link and one line. A serious page uses the yanylevin-webpage-create skill, with the theme of the chat that asked. A joke or for-fun page uses create-fun-site, with its own theme and none of the house look. A song file or its page that was already sent is never replaced. Each new take gets its own URL.";
+
+const APP_TURN = {
+  teams: ["Do not post it to Teams or run school-teams.js send.", "Teams"],
+  imessage: ["Do not text it or run imessage-send.js.", "iMessage"],
+  tiktok: ["Do not send it on TikTok or run tiktok-send.js.", "TikTok"],
+  instagram: ["Do not send it on Instagram or run instagram-send.js.", "Instagram"],
+};
+
+/**
+ * For a mention thread that gets a message from the website or the app after
+ * the chat already has its reply.
+ * @param {string} kind teams, imessage, tiktok or instagram
+ */
+export function appTurnLine(kind) {
+  const row = APP_TURN[/** @type {keyof typeof APP_TURN} */ (kind)];
+  if (!row) return "";
+  return `This message came from the website or the app, so the reply stays there. ${row[0]} That ${row[1]} chat already got its reply. Send there only when this message asks you to tell that chat, reply there, or send something those people should see.`;
+}
+
+/**
+ * How a reply to a mention goes out. Every platform's block ends with these.
+ * @param {{
+ *   where: string,
+ *   reader: string,
+ *   length: string,
+ *   format: string,
+ * }} chat where: the platform's name. reader: who reads it
+ */
+export function mentionReplyLines({ where, reader, length, format }) {
+  return [
+    "Your reply",
+    reader,
+    POSTED_TEXT_LINE,
+    length,
+    format,
+    `Send it with the command above before the turn ends. The copy on the website is not that ${where} message. Do not repeat the reply with send_chat_message.`,
+    `On a long job, such as a page, a study guide, or a big write, first send one short line there: send_chat_message to "origin" or "both", or the command with --starting. After that, only a key change goes there.`,
+  ];
+}
+
+/** What the people in the chat receive. Same on every channel. */
+export const POSTED_TEXT_LINE =
+  "What you send is what they read, word for word. Start with the answer. Leave out who they are to Yan, how close they are, what you checked, and what you chose to share. It is not a note to Yan.";

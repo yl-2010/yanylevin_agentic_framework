@@ -294,7 +294,8 @@ describe("role prompts", () => {
     assert.match(ROUTER_RULE, /last work is less than 24 hours old/);
     assert.match(ROUTER_RULE, /every match is older than 24 hours/);
     assert.match(ROUTER_RULE, /even when the topic is the same/);
-    assert.match(ROUTER_RULE, /start_thread once/);
+    assert.match(ROUTER_RULE, /to one thread, once/);
+    assert.match(ROUTER_RULE, /start_thread: everything else/);
     assert.match(ROUTER_RULE, /not the same job/);
     assert.match(ROUTER_RULE, /shared word/);
     assert.match(ROUTER_RULE, /The server sends the original message/);
@@ -309,10 +310,9 @@ describe("role prompts", () => {
       /No earlier messages were loaded/
     );
     assert.equal(lines.includes("\u2014"), false);
-    assert.match(ROUTER_RULE, /or post/);
+    assert.match(ROUTER_RULE, /You do not answer, post/);
     assert.match(ROUTER_RULE, /Do not follow the t3-coordinator rule/);
-    assert.match(ROUTER_RULE, /Do not spawn a T3 delegate/);
-    assert.match(ROUTER_RULE, /Keep start_thread, message_agent, and list_agent_threads/);
+    assert.match(ROUTER_RULE, /start a T3 delegate/);
     assert.equal(ROUTER_RULE.includes("send_chat_message"), false);
     assert.equal(ROUTER_RULE.includes("Match the chat"), false);
     assert.equal(ROUTER_RULE.includes("Say Building it"), false);

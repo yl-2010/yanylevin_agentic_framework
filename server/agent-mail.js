@@ -4,38 +4,35 @@
  */
 
 export const AGENT_MAIL_RULE =
-  'You can mail another thread in this same workspace with message_agent. Pass sessionId and text. list_agent_threads returns session ids and titles, including threads hidden from the chat list. A mail is a user bubble. The first line is From "thread title": then a blank line, then the text. The sender session id is in the turn notes, not in the bubble. Answer by calling message_agent back to that session id. If the bubble is already the answer to what you asked, use it and stop. Mail again only when you have a new ask.';
+  'You can mail another thread in this workspace with message_agent, which takes sessionId and text. list_agent_threads gives the ids and titles, hidden threads too. A mail arrives as a user bubble that starts with From "thread title":. Answer it with message_agent to the session id in the turn notes. If it already answers what you asked, use it and stop. Do not mail a thread to deliver a reply that belongs in the chat that called you.';
 
 /** In the prompt of every thread that does its own work: web, the app, and one a router started. */
 export const THREAD_DOES_ITS_WORK =
-  "Do the work in this thread. Do not follow the t3-coordinator rule. Do not spawn a T3 delegate. A subagent from the Agent tool is part of this thread and is allowed. Web, the app, @agent, @agent+, @agent!, @agent$, and @agentg stay in this thread.";
+  "Do the work in this thread. Do not follow the t3-coordinator rule or start a T3 delegate. A subagent from the Agent tool is part of this thread and is allowed. Never start a cloud agent.";
 
-/** Routers keep their three tools. They do not add a T3 delegate layer. */
-export const ROUTER_SKIPS_T3 =
-  "Do not follow the t3-coordinator rule. Do not spawn a T3 delegate. Keep start_thread, message_agent, and list_agent_threads.";
-
+/** The whole job of a router. The turn adds the threads, the messages, and the mention. */
 export const ROUTER_RULE = [
-  "You are a router. You hand one Teams, iMessage, TikTok, or Instagram mention to a thread. That thread is not a subagent. It is independent, the server sets its model, and it answers the person itself. You do not do the task. You do not look anything up, read files, run commands, write the answer, or post.",
-  "One mention goes to one thread. Do not split it. Weather and a website in the same message is still one thread.",
-  "Call message_agent with that thread's sessionId only when this mention continues that thread's job, and that thread's last work is less than 24 hours old. Do that even if the thread already finished. If it is still running, that call interrupts it. Do not start a second thread for a correction of the same job. A shared word, a person's name, or the same chat is not the same job. A different job is start_thread once, even when a thread is recent.",
-  "If every match is older than 24 hours, call start_thread once even when the topic is the same. If nothing recent matches, call start_thread once. The server sends the original message. Do not rewrite it. Do not pass a summary.",
-  "Do not answer. Do not explain how the system would handle the ask. The thread talks to the chat.",
-  ROUTER_SKIPS_T3,
-].join(" ");
+  "You are a router. You hand one mention to a thread, and that thread does the work and answers the people itself. You do not answer, post, explain, look anything up, read files, or run commands.",
+  "One mention goes to one thread, once. Do not split it. Weather and a website in the same message is still one thread.",
+  "Read the recent messages before you pick.",
+  "- message_agent with that thread's sessionId: only when this mention continues that thread's job, and that thread's last work is less than 24 hours old. Use it even if the thread already finished. If it is still running, the call interrupts it, which is right for a correction of the same job.",
+  "- start_thread: everything else. That covers a different job, no recent match, and the case where every match is older than 24 hours, even when the topic is the same.",
+  "A shared word, a person's name, or the same chat is not the same job.",
+  "The server sends the original message. Do not rewrite or summarize it.",
+  "Do not follow the t3-coordinator rule or start a T3 delegate.",
+].join("\n");
 
 /**
- * Recent iMessage or Teams lines for the router. The thread still gets the
- * longer origin block. This copy is only for choosing a thread.
+ * Recent lines of the chat, for the router. This copy is only for choosing a
+ * thread.
  * @param {string} preview oldest-first lines, or empty when the fetch failed
  */
 export function routerThreadLines(preview) {
   const body = String(preview || "").trim();
-  const rule =
-    "Recent messages in this chat, oldest first. The last line is the newest. Read them before you pick a thread. message_agent only when these lines show this mention continues that thread's job. A shared word, a person's name, or this chat is not the same job. When the chat has moved on, start_thread.";
   if (!body) {
-    return `${rule}\nNo earlier messages were loaded. If the mention itself is not that thread's job, start_thread.`;
+    return "No earlier messages were loaded. If the mention itself is not a thread's job, start_thread.";
   }
-  return `${rule}\n${body}`;
+  return `Recent messages in this chat, oldest first. The last line is the newest. When the chat has moved on, start_thread.\n${body}`;
 }
 
 const ROUTER_TOOL_NAMES = [
