@@ -760,6 +760,7 @@ export async function promptWithAuthRetry({
   usage,
 }) {
   const startedAt = new Date().toISOString();
+  const kind = (usage && usage.kind) || kindFromPrefix(prefix);
   const preferred = withoutComposerModel(model || AUTO_MODEL_SELECTION);
   const preferredDelays = delaysMs ?? scheduledPreferredDelaysMs(preferred);
   const fbModel =
@@ -775,7 +776,7 @@ export async function promptWithAuthRetry({
   let runPrompt = promptFn;
   if (useT3) {
     runPrompt = (_apiKey, currentModel) =>
-      t3OneShotPrompt(prompt, { model: currentModel, cwd, person: (usage && usage.person) || "Yan" });
+      t3OneShotPrompt(prompt, { model: currentModel, cwd, person: (usage && usage.person) || "Yan", job: kind });
   } else if (!runPrompt) {
     let Agent;
     try {
@@ -817,7 +818,7 @@ export async function promptWithAuthRetry({
         const note = usage && typeof usage === "object" ? usage : {};
         await logSdkResult({
           person: note.person || "Yan",
-          kind: note.kind || kindFromPrefix(prefix),
+          kind,
           threadId: note.threadId || "",
           prompt: note.prompt != null ? note.prompt : prompt,
           model: outcome.model,
@@ -1036,8 +1037,10 @@ async function disposeAgentHandle(agent) {
 }
 
 async function evictLocalCursorExecutorUnlocked() {
-  const agents = [...liveLocalAgents];
-  liveLocalAgents.clear();
+  // A T3 chat is not on this executor. Closing it would archive its thread and
+  // kill the subagents that are still at work there.
+  const agents = [...liveLocalAgents].filter((agent) => agent?.runtime !== "t3");
+  for (const agent of agents) liveLocalAgents.delete(agent);
   await Promise.all(agents.map((agent) => disposeAgentHandle(agent)));
   for (const fn of [...executorEvictListeners]) {
     try {

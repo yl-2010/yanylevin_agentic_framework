@@ -326,7 +326,7 @@ async function generateTitleWithAgent(firstPrompt, person) {
   const seed = String(firstPrompt || "").trim();
   if (!seed) return "";
   const text = await Promise.race([
-    t3ClaudeText(`${TITLE_PROMPT}${seed.slice(0, 800)}`, { person }),
+    t3ClaudeText(`${TITLE_PROMPT}${seed.slice(0, 800)}`, { person, job: "chat-title" }),
     new Promise((_, reject) => {
       setTimeout(() => reject(new Error("title timed out")), TITLE_TIMEOUT_MS);
     }),

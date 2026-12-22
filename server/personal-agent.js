@@ -332,6 +332,7 @@ const PA_ERROR_REPLY =
  *   historyRoot?: string,
  *   orchestratorKey?: string,
  *   childSessionIds?: string[],
+ *   waitingOnChats?: boolean, a chat it started was working when its clients were last told
  *   lastMailFromSessionId?: string,
  *   listTitle?: string,
  *   forceListTitle?: boolean,
@@ -484,13 +485,48 @@ function notifyAgentClients(session, email, data) {
   });
 }
 
+/**
+ * True while a chat this one started, or one of theirs, still has work.
+ * Looked up each time, so nothing can be left on by a lost event.
+ * @param {Session|undefined|null} session
+ * @param {Set<string>} [seen]
+ * @returns {boolean}
+ */
+function childChatsWorking(session, seen = new Set()) {
+  for (const id of Array.isArray(session?.childSessionIds) ? session.childSessionIds : []) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const child = sessions.get(id);
+    if (!child) continue;
+    if (child.status === "running" || queuedTurnCount(child) > 0) return true;
+    if (childChatsWorking(child, seen)) return true;
+  }
+  return false;
+}
+
+/**
+ * The status every client is shown. A chat is running until its main agent and
+ * every subagent under it are done. session.status stays "running" while T3 has
+ * subagents on the chat's own thread. This adds the chats it started.
+ * @param {Session} session
+ */
+function shownStatus(session) {
+  const status = session.status || "idle";
+  return status !== "running" && childChatsWorking(session) ? "running" : status;
+}
+
+/** @param {Session} session */
+function shownWorkingLabel(session) {
+  if (session.status === "running") return session.workingLabel || null;
+  return childChatsWorking(session) ? WORKING_LABEL_DEFAULT : null;
+}
+
 /** The parts of a chat's state that are not messages. */
 function syncMeta(session) {
-  const running = session.status === "running";
   /** @type {Record<string, unknown>} */
   const meta = {
-    status: session.status || "idle",
-    workingLabel: running ? session.workingLabel || null : null,
+    status: shownStatus(session),
+    workingLabel: shownWorkingLabel(session),
     queueLength: queuedTurnCount(session),
   };
   const navigate = sessionNavigatePayload(session);
@@ -509,7 +545,7 @@ function syncMeta(session) {
 
 /** @param {Session} session */
 function sessionRevision(session) {
-  return chatRevision(session, { messages: snapshotMessages, meta: syncMeta });
+  return chatRevision(session, { messages: snapshotMessages, meta: syncMeta, status: shownStatus });
 }
 
 /** Sends `chat` to streams that asked for it. See docs/AGENT_SYNC.md. */
@@ -527,6 +563,33 @@ const chatEvents = createChatPublisher({
   },
 });
 
+/**
+ * Look at a chat again, and at the chats that wait for it.
+ * @param {string} sid
+ */
+function touchChat(sid) {
+  chatEvents.touch(sid);
+  touchParentChat(sessions.get(sid));
+}
+
+/**
+ * A chat waits for the ones it started. Tell its clients when that starts and
+ * when the last one is done.
+ * @param {Session|undefined|null} session
+ */
+function touchParentChat(session) {
+  const id = String(session?.parentSessionId || "");
+  const parent = id ? sessions.get(id) : null;
+  if (!parent || parent === session) return;
+  const waiting = childChatsWorking(parent);
+  if (Boolean(parent.waitingOnChats) === waiting) return;
+  parent.waitingOnChats = waiting;
+  // The parent's own turn sends its own events.
+  if (parent.status === "running") return;
+  // This comes back through onHomeNotify, which goes on to the parent's parent.
+  notifyTurnFinished(parent, id, { status: shownStatus(parent) });
+}
+
 // Every place that tells the older clients about a chat also gets it looked at
 // here. A stop has no chat left to look at, so it is passed on as it is.
 onHomeNotify((email, event, rawData) => {
@@ -540,7 +603,7 @@ onHomeNotify((email, event, rawData) => {
     });
     return;
   }
-  chatEvents.touch(data.sessionId);
+  touchChat(data.sessionId);
 });
 
 /**
@@ -811,8 +874,7 @@ const IMAGE_MIME = new Set([
 function pruneSessions() {
   const now = Date.now();
   for (const [id, s] of sessions) {
-    if (s.status === "running") continue;
-    if ((s.turnQueue || []).length > 0) continue;
+    if (sessionHasBackgroundWork(s)) continue;
     if (now - s.lastUsedAt > SESSION_TTL_MS) {
       disposeSession(id).catch(() => {});
     }
@@ -1813,9 +1875,11 @@ function notifyTurnFinished(session, sid, extra) {
     sessionId: sid,
     ...extra,
   };
+  // Its own turn is over, but a chat it started is still going.
+  if (payload.status === "idle" || payload.status === "error") payload.status = shownStatus(session);
   if (navigate) payload.navigate = navigate;
   notifyHomeClients(session.email, "change", payload);
-  scheduleEphemeralHideNotify(sid, session, extra?.status);
+  scheduleEphemeralHideNotify(sid, session, payload.status);
 }
 
 function clearEphemeralHideTimer(sid) {
@@ -1843,7 +1907,7 @@ function armEphemeralListRefresh(email, sid, delayMs = EPHEMERAL_HIDE_MS) {
     notifyHomeClients(email, "change", {
       source: "agent",
       sessionId: sid,
-      status: live?.status || "idle",
+      status: live ? shownStatus(live) : "idle",
       ...(sessionWorkspace(live) === "jype" ? { workspace: "jype" } : {}),
     });
   }, wait);
@@ -3080,6 +3144,10 @@ export async function startDelegatedWatch(sessionId, email, prompt = "") {
   const live = text
     ? await t3ThreadHasLiveRun(session.cursorAgentId).catch(() => false)
     : false;
+  // The chat that started this one waits for it too.
+  if (session.parentSessionId) {
+    await hydrateAgentSession(session.parentSessionId, normalized, { workspace: session.workspace });
+  }
   session.workingLabel = "Working";
   const watchOnly = !text || live;
   kickoffTurn(sid, session, {
@@ -4233,8 +4301,10 @@ async function continueAgentSend(session, sid, text, model, opts) {
   try {
     const run = await session.agent.send(text, {
       person: usagePerson(session, opts),
+      job: usageKind(session),
       model,
       role: session.role || "",
+      releaseWhen: () => queuedTurnCount(session) > 0,
       local: {
         customTools: sessionCustomTools(sid, session),
         allowCua: browserActorIsYan(session),
@@ -4611,13 +4681,31 @@ async function settleOutboundSend(session, sid, content, opts, model) {
 }
 
 /**
- * True when this session still has work to finish after the user leaves it.
+ * True when this session still has work to finish after the user leaves it,
+ * its subagents' work included.
  * @param {Session|undefined|null} session
  */
 export function sessionHasBackgroundWork(session) {
   if (!session) return false;
   if (session.status === "running") return true;
-  return queuedTurnCount(session) > 0;
+  return queuedTurnCount(session) > 0 || childChatsWorking(session);
+}
+
+/**
+ * The main agent has replied, and only subagents on its thread are left.
+ * @param {Session} session
+ */
+function onlySubagentsLeft(session) {
+  return session.status === "running" && session.activeRun?.held?.() === true;
+}
+
+/**
+ * Let the next message go now. Without this it would wait for the subagents.
+ * They go on, and the next turn waits for them.
+ * @param {Session} session
+ */
+function releaseHeldTurn(session) {
+  if (onlySubagentsLeft(session)) session.activeRun.release();
 }
 
 /**
@@ -4779,8 +4867,9 @@ function kickoffTurn(sid, session, opts) {
 
 /**
  * @param {string} id
+ * @param {() => Promise<void>} [beforeClose]
  */
-async function disposeSession(id) {
+async function disposeSession(id, beforeClose) {
   const s = sessions.get(id);
   sessions.delete(id);
   for (const turn of s?.turnQueue || []) {
@@ -4789,6 +4878,7 @@ async function disposeSession(id) {
   if (s?.email && activeByEmail.get(focusKey(s.email, s.workspace)) === id) {
     activeByEmail.delete(focusKey(s.email, s.workspace));
   }
+  await beforeClose?.();
   await disposeCursorAgent(s?.agent);
   if (s?.warming) await disposeCursorAgent(await s.warming);
   await closeAgentBrowser().catch(() => {});
@@ -4897,7 +4987,7 @@ async function ensureCursorAgent(session, model) {
 /** Only a full executor evict (scheduled-job retry in this process) lands here. */
 onLocalCursorExecutorEvict(() => {
   for (const session of sessions.values()) {
-    if (!session.agent) continue;
+    if (!session.agent || session.agent.runtime === "t3") continue;
     session.agent = null;
     session.replayUiTranscript = true;
     session.lastSentContext = null;
@@ -6847,7 +6937,7 @@ export async function resumeAgent(sessionId, email, opts = {}) {
     notifyHomeClients(normalized, "change", {
       source: "agent",
       sessionId: sid,
-      status: live.status || "idle",
+      status: shownStatus(live),
       ...(liveWorkspace ? { workspace: liveWorkspace } : {}),
     });
     if (opts.sync) {
@@ -6857,7 +6947,7 @@ export async function resumeAgent(sessionId, email, opts = {}) {
     return {
       ok: true,
       sessionId: sid,
-      status: live.status || "idle",
+      status: shownStatus(live),
       messages: snapshotMessages(live),
       queueLength: queuedTurnCount(live),
       ...(isWriteSession(live)
@@ -6976,7 +7066,9 @@ export async function resumeAgent(sessionId, email, opts = {}) {
       resumed.modelLock = resumed.modelLock || "sonnet";
     }
   }
-  chatEvents.baseline(sessions.get(sid));
+  const loadedNow = sessions.get(sid);
+  loadedNow.waitingOnChats = childChatsWorking(loadedNow);
+  chatEvents.baseline(loadedNow);
   activeByEmail.set(focusKey(normalized, focus), sid);
   const historyWorkspace = chatFileWorkspace(sessionWs);
   await markChatHistoryRead({
@@ -7000,7 +7092,7 @@ export async function resumeAgent(sessionId, email, opts = {}) {
   notifyHomeClients(normalized, "change", {
     source: "agent",
     sessionId: sid,
-    status: "idle",
+    status: shownStatus(loadedNow),
     ...(sessionWs ? { workspace: sessionWs } : {}),
   });
   // A message may have come in while the read mark was saved.
@@ -7013,7 +7105,7 @@ export async function resumeAgent(sessionId, email, opts = {}) {
   return {
     ok: true,
     sessionId: sid,
-    status: opened.status || "idle",
+    status: shownStatus(opened),
     messages: snapshotMessages(opened),
     queueLength: queuedTurnCount(opened),
     ...(loadedIsWrite
@@ -7174,7 +7266,9 @@ async function executeAgentTurn(sid, session, opts) {
           role: session.role || "",
           strictModel: Boolean(opts.app),
           person: usagePerson(session, opts),
+          job: usageKind(session, opts),
           subagentLimits: opts.subagentLimits,
+          releaseWhen: () => queuedTurnCount(session) > 0,
           local: {
             customTools: sessionCustomTools(sid, session, opts),
             allowCua: browserActorIsYan(session),
@@ -7208,7 +7302,7 @@ async function executeAgentTurn(sid, session, opts) {
         chunks.length = 0;
         let run;
         if (opts.delegateWatch && typeof session.agent?.watch === "function") {
-          run = await session.agent.watch();
+          run = await session.agent.watch({ releaseWhen: () => queuedTurnCount(session) > 0 });
         } else try {
           run = await sendLocalAgentTurn({
             agent: session.agent,
@@ -7693,7 +7787,7 @@ export async function messageAgent(
     try {
       return await send();
     } finally {
-      chatEvents.touch(sid);
+      touchChat(sid);
     }
   }
   const key = `${canonicalizeEmail(email)}\n${sid}\n${clientId}`;
@@ -7718,7 +7812,7 @@ export async function messageAgent(
     acceptedSends.delete(key);
     throw err;
   } finally {
-    chatEvents.touch(sid);
+    touchChat(sid);
   }
 }
 
@@ -7990,9 +8084,11 @@ async function acceptMessage(
   let willQueue = false;
   let claimedIdleSlot = false;
   let interrupting = false;
+  // With only subagents left there is no reply to interrupt, and a cancel
+  // would stop them. The message goes in the queue and that turn is let go.
   const mode = resolveIncomingTurnMode(
     session.status,
-    wantInterrupt,
+    wantInterrupt && !onlySubagentsLeft(session),
     queuedTurnCount(session)
   );
   willQueue = mode.willQueue;
@@ -8340,6 +8436,7 @@ async function acceptMessage(
       queued: true,
       queueLength: queuedTurnCount(session),
     });
+    releaseHeldTurn(session);
   } else {
     /** @type {{ files: { name: string, mimeType: string }[], scratch?: boolean, mailFrom?: string }} */
     const stamped = { files };
@@ -8434,6 +8531,24 @@ export async function promoteQueuedTurn(sessionId, email, queueIdRaw, opts = {})
     const err = new Error("queued message not found");
     err.status = 404;
     throw err;
+  }
+
+  if (onlySubagentsLeft(session)) {
+    // Nothing to interrupt. It goes to the front, and the held turn lets go.
+    const next = detachQueuedTurn(session, queueId);
+    if (next) session.turnQueue.unshift(next);
+    releaseHeldTurn(session);
+    if (opts?.sync) return { ...syncedState(sid, session, opts.sync, { always: true }), queued: true };
+    return {
+      ok: true,
+      sessionId: sid,
+      status: "running",
+      queued: true,
+      queueLength: queuedTurnCount(session),
+      messages: snapshotMessages(session),
+      workingLabel: session.workingLabel || null,
+      content: null,
+    };
   }
 
   const wasRunning = session.status === "running";
@@ -8620,6 +8735,7 @@ async function hydrateAgentSession(sid, email, opts = {}) {
   }
   const raced = sessions.get(sid);
   if (raced) return raced;
+  session.waitingOnChats = childChatsWorking(session);
   sessions.set(sid, session);
   chatEvents.baseline(session);
   return session;
@@ -8674,13 +8790,12 @@ export async function getAgentState(sessionId, email, opts = {}) {
   const out = {
     ok: true,
     sessionId: sid,
-    status: session.status || "idle",
-    workingLabel:
-      session.status === "running" ? session.workingLabel || null : null,
+    status: shownStatus(session),
+    workingLabel: shownWorkingLabel(session),
     messages: snapshotMessages(session),
     queueLength: queuedTurnCount(session),
   };
-  if (session.status !== "running" && session.lastResult?.content) {
+  if (out.status !== "running" && session.lastResult?.content) {
     out.content = session.lastResult.content;
   }
   const navigate = sessionNavigatePayload(session);
@@ -8728,13 +8843,12 @@ export function getActiveAgent(email, opts = {}) {
   const out = {
     ok: true,
     sessionId: sid,
-    status: session.status || "idle",
-    workingLabel:
-      session.status === "running" ? session.workingLabel || null : null,
+    status: shownStatus(session),
+    workingLabel: shownWorkingLabel(session),
     messages: snapshotMessages(session),
     queueLength: queuedTurnCount(session),
     content:
-      session.status !== "running" && session.lastResult?.content
+      shownStatus(session) !== "running" && session.lastResult?.content
         ? session.lastResult.content
         : null,
   };
@@ -8766,10 +8880,10 @@ export async function getRunningAgents(email, opts = {}) {
     if (!sessionHasBackgroundWork(session)) continue;
     live.push({
       sessionId: sid,
-      status: session.status || "idle",
+      status: shownStatus(session),
       workingLabel:
-        session.status === "running"
-          ? session.workingLabel || WORKING_LABEL_DEFAULT
+        shownStatus(session) === "running"
+          ? shownWorkingLabel(session) || WORKING_LABEL_DEFAULT
           : "Queued",
       queueLength: queuedTurnCount(session),
       lastUsedAt: session.lastUsedAt || session.createdAt || 0,
@@ -8833,14 +8947,39 @@ export async function stopAgent(sessionId, email, opts = {}) {
     err.status = 403;
     throw err;
   }
-  await disposeSession(sid);
-  notifyHomeClients(normalized, "change", {
+  await stopSession(sid, session, normalized);
+  return { ok: true, stopped: true };
+}
+
+/**
+ * Stop a chat, the subagents on its thread, and the chats it started.
+ * @param {string} sid
+ * @param {Session} session
+ * @param {string} email
+ */
+async function stopSession(sid, session, email) {
+  const run = session.activeRun;
+  const children = (session.childSessionIds || [])
+    .map((id) => /** @type {const} */ ([id, sessions.get(id)]))
+    .filter(([id, child]) => id !== sid && child && sessionHasBackgroundWork(child));
+  // Off the list first, so nothing restarts it and its turn ends without a reply.
+  const gone = disposeSession(sid, async () => {
+    // Closing the thread is not enough. T3 will not archive one whose
+    // delegates are running, so they would go on.
+    if (run && typeof run.cancel === "function") await run.cancel().catch(() => {});
+  });
+  forgetDelegateWatch(sid);
+  notifyHomeClients(email, "change", {
     source: "agent",
     sessionId: sid,
     status: "stopped",
     ...(sessionWorkspace(session) ? { workspace: sessionWorkspace(session) } : {}),
   });
-  return { ok: true, stopped: true };
+  touchParentChat(session);
+  await Promise.all([
+    gone,
+    ...children.map(([id, child]) => stopSession(id, /** @type {Session} */ (child), child.email || email)),
+  ]);
 }
 
 const futureAgents = createFutureAgentScheduler({
@@ -9309,6 +9448,7 @@ export async function cancelVoiceAgentTurn(sid, email) {
     session.turnQueue = [];
     session.status = "idle";
     releaseTurnRun(session);
+    forgetDelegateWatch(String(sid || ""));
   } finally {
     session.interrupting = false;
   }

@@ -1,0 +1,591 @@
+import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+// Before any import: everything this file writes stays in a folder of its own.
+const ROOT = await mkdtemp(join(tmpdir(), "chat-subagents-"));
+process.env.USAGE_DIR = join(ROOT, "usage");
+process.env.USAGE_LIVE_DIR = join(ROOT, "usage-live");
+process.env.GUEST_LIMITS_PATH = join(ROOT, "limits.json");
+process.env.DELEGATE_WATCH_FILE = join(ROOT, "watches.json");
+process.env.SUBAGENT_LIMITS_DIR = join(ROOT, "subagent-limits");
+process.env.AGENT_RUNTIME = "t3";
+process.env.CURSOR_API_KEY ||= "test-key";
+
+const {
+  createT3LocalAgent,
+  resumeT3LocalAgent,
+  setT3ChatSendEventsForTests,
+  setT3ClientForTests,
+  setT3DelegatePollForTests,
+  setT3LostForTests,
+  t3OneShotPrompt,
+} = await import("./t3-runtime.js");
+const { listDelegateWatches } = await import("./delegate-watch.js");
+const { onHomeNotify } = await import("./home-events.js");
+const { FULL_ACCESS_EMAILS, JYPE_ACCESS_EMAILS } = await import("./identity.js");
+const {
+  busySessionCount,
+  discardAgentSessionForTests,
+  getAgentState,
+  getRunningAgents,
+  installAgentSessionForTests,
+  messageAgent,
+  sessionHasBackgroundWork,
+  startDelegatedWatch,
+  stopAgent,
+} = await import("./personal-agent.js");
+
+after(() => rm(ROOT, { recursive: true, force: true }));
+
+const MODEL = { id: "claude-opus-5-6", params: [] };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, what = "timed out") {
+  for (let i = 0; i < 400; i += 1) {
+    if (await fn()) return;
+    await wait(5);
+  }
+  throw new Error(what);
+}
+
+/**
+ * T3 as it was seen to behave: a run ends while its subagents go on, a report
+ * starts a run by itself, an archive kills Claude's own background subagents
+ * and is refused for delegates, and a stop ends all of them.
+ */
+function fakeT3() {
+  let n = 0;
+  const t3 = {
+    registerTools: false,
+    seesToolCalls: true,
+    runs: [],
+    items: [],
+    tasks: new Map(),
+    archived: 0,
+    killed: [],
+    sends: [],
+    stops: 0,
+    down: false,
+    /** What the main agent does with a message. */
+    onSend: () => {},
+    startRun(type, text) {
+      const run = { runId: `run-${t3.runs.length + 1}`, status: "running", output: "" };
+      t3.runs.push(run);
+      t3.add(run, type, text);
+      return run;
+    },
+    add(run, type, text) {
+      t3.items.push({ itemId: `item-${++n}`, runId: run.runId, type, status: "completed", text });
+    },
+    say(run, text) {
+      t3.add(run, "assistant_message", text);
+      run.output = text;
+    },
+    subagent(id, kind = "subagent", native = true) {
+      t3.tasks.set(id, { taskId: id, kind, native });
+    },
+    /** A subagent ends. T3 gives the main agent its report. */
+    report(id, reply) {
+      t3.tasks.delete(id);
+      const run = t3.startRun("notification", `Subagent "${id}" finished`);
+      if (reply) {
+        t3.say(run, reply);
+        run.status = "completed";
+      }
+      return run;
+    },
+    async call(name, args) {
+      if (t3.down) throw new Error("fetch failed");
+      if (name === "t3_project_list") return { projects: [{ projectId: "p", workspaceRoot: args.cwd || "/tmp" }] };
+      if (name === "t3_project_create") return { projectId: "p" };
+      if (name === "t3_thread_configure") return { ok: true };
+      if (name === "t3_thread_launch") {
+        if (args.message) t3.onSend(t3.startRun("user_message", args.message), args.message);
+        return { threadId: "thread" };
+      }
+      if (name === "t3_thread_send") {
+        t3.sends.push({ mode: args.mode, message: String(args.message) });
+        const run = t3.startRun("user_message", String(args.message));
+        t3.onSend(run, String(args.message));
+        return { ok: true, runId: run.runId };
+      }
+      if (name === "t3_thread_read") {
+        const recent = t3.runs.slice(-args.runLimit);
+        const ids = new Set(recent.map((run) => run.runId));
+        return {
+          thread: {
+            threadId: args.threadId,
+            pendingRequestCount: 0,
+            providerInstanceId: "claudeAgent",
+            pendingBackgroundTasks: [...t3.tasks.values()],
+          },
+          recentRuns: [...recent].reverse().map((run) => ({ ...run })),
+          items: t3.items.filter((item) => ids.has(item.runId)).map((item) => ({ ...item })),
+        };
+      }
+      if (name === "t3_thread_wait") {
+        const run = t3.runs.at(-1);
+        if (!run || run.status === "running") {
+          await wait(3);
+          return { timedOut: true, status: "running" };
+        }
+        return { timedOut: false, status: run.status, runId: run.runId, output: run.output || null };
+      }
+      if (name === "t3_thread_interrupt") {
+        t3.stops += 1;
+        for (const run of t3.runs) if (run.status === "running") run.status = "interrupted";
+        // T3 takes a moment to end them.
+        setTimeout(() => t3.kill(), 20);
+        return { ok: true };
+      }
+      if (name === "t3_thread_organize") {
+        if (args.action !== "archive") return { ok: true };
+        if ([...t3.tasks.values()].some((task) => !task.native)) {
+          throw new Error("Thread thread has running delegated tasks. Wait for them or cancel them before archiving.");
+        }
+        t3.kill();
+        t3.archived += 1;
+        return { ok: true };
+      }
+      throw new Error(`unexpected t3 call ${name}`);
+    },
+    kill() {
+      for (const [id, task] of t3.tasks) if (task.kind === "subagent") t3.killed.push(id);
+      t3.tasks.clear();
+    },
+  };
+  return t3;
+}
+
+let t3;
+beforeEach(() => {
+  t3 = fakeT3();
+  setT3ClientForTests(t3);
+  setT3DelegatePollForTests(10);
+  setT3ChatSendEventsForTests(() => []);
+});
+afterEach(() => {
+  setT3ClientForTests(null);
+  setT3DelegatePollForTests(null);
+  setT3ChatSendEventsForTests(null);
+  setT3LostForTests(null);
+});
+
+/** The main agent starts these and replies at once. */
+function startsAndReplies(ids, text = "Started") {
+  t3.onSend = (run) => {
+    for (const id of ids) t3.subagent(id);
+    t3.say(run, text);
+    run.status = "completed";
+  };
+}
+
+describe("a T3 turn with subagents", () => {
+  async function turn(opts) {
+    const agent = await createT3LocalAgent({ model: MODEL, cwd: "/tmp" });
+    const run = await agent.send("go", opts);
+    const said = [];
+    const reading = (async () => {
+      for await (const event of run.stream()) {
+        if (event.type === "assistant") said.push(event.message.content[0].text);
+      }
+    })();
+    const state = { agent, run, said, result: null };
+    state.done = Promise.all([run.wait(), reading]).then(([result]) => (state.result = result));
+    return state;
+  }
+
+  it("goes on after the main reply, and does not kill Claude's own subagent", async () => {
+    startsAndReplies(["a"]);
+    const state = await turn();
+    await until(() => state.run.held());
+    await wait(60);
+    assert.equal(state.result, null);
+    assert.deepEqual([t3.archived, t3.killed], [0, []]);
+    assert.deepEqual(state.said, ["Started"]);
+    t3.report("a", "It is done");
+    await state.done;
+    assert.equal(state.result.status, "finished");
+    assert.equal(state.result.result, "It is done");
+    assert.deepEqual(state.said, ["Started", "It is done"]);
+    assert.deepEqual([t3.archived, t3.killed], [1, []]);
+  });
+
+  it("waits for the last of several, and shows two reports that land together", async () => {
+    startsAndReplies(["a", "b", "c"]);
+    const state = await turn();
+    await until(() => state.run.held());
+    t3.report("a", "A is in");
+    await until(() => state.said.includes("A is in"));
+    await wait(40);
+    assert.equal(state.result, null);
+    t3.report("b", "B is in");
+    t3.report("c", "C is in");
+    await state.done;
+    assert.deepEqual(state.said, ["Started", "A is in", "B is in", "C is in"]);
+    assert.equal(state.result.result, "C is in");
+    assert.deepEqual(t3.killed, []);
+  });
+
+  it("waits for a subagent that a finished subagent started", async () => {
+    startsAndReplies(["middle"]);
+    const state = await turn();
+    await until(() => state.run.held());
+    t3.subagent("nested");
+    t3.report("middle", "The first one is back");
+    await until(() => state.said.length === 2);
+    await wait(40);
+    assert.equal(state.result, null);
+    t3.report("nested", "All of it is back");
+    await state.done;
+    assert.equal(state.result.result, "All of it is back");
+    assert.deepEqual(t3.killed, []);
+  });
+
+  it("does not miss a report whose run starts just after the subagent is gone", async () => {
+    startsAndReplies(["a"]);
+    const state = await turn();
+    await until(() => state.run.held());
+    t3.tasks.clear();
+    await wait(8);
+    const run = t3.startRun("notification", "finished");
+    run.status = "starting";
+    await wait(40);
+    assert.equal(t3.archived, 0);
+    t3.say(run, "Late");
+    run.status = "completed";
+    await state.done;
+    assert.equal(state.result.result, "Late");
+  });
+
+  it("ends when a subagent fails or is lost and nothing reports", async () => {
+    startsAndReplies(["a"]);
+    const state = await turn();
+    await until(() => state.run.held());
+    t3.tasks.clear();
+    await state.done;
+    assert.equal(state.result.status, "finished");
+    assert.equal(state.result.result, "Started");
+    assert.equal(t3.archived, 1);
+  });
+
+  it("ends when T3 cuts the main run off", async () => {
+    t3.onSend = (run) => (run.status = "interrupted");
+    const state = await turn();
+    await state.done;
+    assert.equal(state.result.status, "error");
+    assert.equal(state.result.t3Status, "cancelled");
+  });
+
+  it("does not wait for a background shell command", async () => {
+    t3.onSend = (run) => {
+      t3.subagent("dev-server", "command");
+      t3.say(run, "It is up");
+      run.status = "completed";
+    };
+    const state = await turn();
+    await state.done;
+    assert.equal(state.result.result, "It is up");
+  });
+
+  it("stops the subagents with the main agent, before and after its reply", async () => {
+    startsAndReplies(["a", "b"]);
+    const late = await turn();
+    await until(() => late.run.held());
+    await late.run.cancel();
+    await late.done;
+    assert.equal(late.result.t3Status, "cancelled");
+    assert.deepEqual(t3.killed, ["a", "b"]);
+    assert.equal(t3.tasks.size, 0);
+    t3.onSend = () => t3.subagent("c");
+    const early = await turn();
+    await early.run.cancel();
+    await early.done;
+    assert.deepEqual(t3.killed, ["a", "b", "c"]);
+  });
+
+  it("lets go for the next message, which waits for the same subagents", async () => {
+    startsAndReplies(["a"]);
+    const first = await turn();
+    assert.equal(first.run.release(), false);
+    await until(() => first.run.held());
+    assert.equal(first.run.release(), true);
+    await first.done;
+    assert.equal(first.result.result, "Started");
+    assert.deepEqual([t3.archived, t3.killed, t3.stops], [0, [], 0]);
+    t3.onSend = (run) => {
+      t3.say(run, "Still going");
+      run.status = "completed";
+    };
+    const run = await first.agent.send("how is it going?");
+    const ended = run.wait();
+    await until(() => run.held());
+    t3.report("a", "Now it is done");
+    assert.equal((await ended).result, "Now it is done");
+    assert.deepEqual([t3.stops, t3.killed], [0, []]);
+  });
+
+  it("puts a message behind a report the main agent is reading, and stops nothing", async () => {
+    startsAndReplies(["a", "b"]);
+    const first = await turn();
+    await until(() => first.run.held());
+    first.run.release();
+    await first.done;
+    const reading = t3.report("a");
+    t3.onSend = (run) => {
+      reading.status = "completed";
+      t3.say(run, "Hi");
+      run.status = "completed";
+      t3.tasks.clear();
+    };
+    const run = await first.agent.send("hello");
+    await run.wait();
+    assert.equal(t3.sends.at(-1).mode, "queue");
+    assert.deepEqual([t3.stops, t3.killed], [0, []]);
+  });
+
+  it("lives through T3 being out of reach, and ends when it stays away", async () => {
+    startsAndReplies(["a"]);
+    const back = await turn();
+    await until(() => back.run.held());
+    t3.down = true;
+    await wait(40);
+    t3.down = false;
+    assert.equal(back.result, null);
+    t3.report("a", "Back");
+    await back.done;
+    assert.equal(back.result.result, "Back");
+
+    setT3LostForTests(30);
+    startsAndReplies(["b"]);
+    const gone = await turn();
+    await until(() => gone.run.held());
+    t3.down = true;
+    await gone.done;
+    assert.equal(gone.result.status, "finished");
+    assert.equal(gone.result.result, "Started");
+  });
+
+  it("attaches after a worker restart, without the lines of earlier turns", async () => {
+    startsAndReplies([], "Old reply");
+    await (await turn()).done;
+    startsAndReplies(["a"]);
+    const lost = await turn();
+    await until(() => lost.run.held());
+    const again = await resumeT3LocalAgent({ agentId: "thread", model: MODEL, cwd: "/tmp" });
+    const run = await again.watch();
+    const said = [];
+    const reading = (async () => {
+      for await (const event of run.stream()) if (event.type === "assistant") said.push(event.message.content[0].text);
+    })();
+    await until(() => run.held());
+    t3.report("a", "After the restart");
+    const result = await run.wait();
+    await reading;
+    assert.equal(result.status, "finished");
+    assert.equal(result.result, "After the restart");
+    assert.deepEqual(said, ["Started", "After the restart"]);
+    await lost.done;
+  });
+
+  it("keeps a scheduled job's subagent alive too", async () => {
+    startsAndReplies(["a"]);
+    let result = null;
+    const job = t3OneShotPrompt("job", { model: MODEL, cwd: "/tmp" }).then((r) => (result = r));
+    await wait(60);
+    assert.equal(result, null);
+    assert.deepEqual(t3.killed, []);
+    t3.report("a", "Job done");
+    await job;
+    assert.equal(result.result, "Job done");
+  });
+});
+
+// Not an owner: a finished turn of theirs starts a memory pass on a real model.
+const MEMBER = [...JYPE_ACCESS_EMAILS].find((email) => !FULL_ACCESS_EMAILS.has(email));
+
+describe("a chat with subagents", { skip: MEMBER ? false : "needs a second account" }, () => {
+  const WHERE = { workspace: "jype", root: ROOT };
+  const events = [];
+  let off;
+  before(async () => {
+    const { Cursor } = await import("@cursor/sdk");
+    mock.method(Cursor.models, "list", async () => []);
+    off = onHomeNotify((_email, event, data) => {
+      if (event === "change" && data.source === "agent") events.push([data.sessionId, data.status]);
+    });
+  });
+  after(() => {
+    off?.();
+    mock.restoreAll();
+  });
+  beforeEach(() => (events.length = 0));
+
+  /** Two earlier messages from the person, so no title is written. */
+  function openChat(sid, extra = {}) {
+    const session = {
+      agent: null,
+      email: MEMBER,
+      workspace: "jype",
+      status: "idle",
+      createdAt: Date.now(),
+      lastUsedAt: Date.now(),
+      messages: ["one", "two"].map((content, i) => ({ role: "user", content, at: `2026-12-20T00:00:0${i}.000Z` })),
+      turnQueue: [],
+      uploads: [],
+      uploadDirRel: join(ROOT, "uploads", sid),
+      historyRoot: ROOT,
+      ephemeralPinned: true,
+      ...extra,
+    };
+    installAgentSessionForTests(sid, session);
+    return session;
+  }
+  const send = (sid, text, interrupt = false) =>
+    messageAgent(sid, MEMBER, text, [], { client: "web", workspace: "jype" }, interrupt);
+  const status = async (sid) => (await getAgentState(sid, MEMBER, WHERE)).status;
+  const runningIds = async () => (await getRunningAgents(MEMBER, WHERE)).agents.map((row) => row.sessionId);
+  const shown = (session) => session.messages.slice(2).map((m) => `${m.role[0]}:${m.content}`);
+  const held = (session) => until(() => session.activeRun?.held?.(), "never held");
+  const idle = (session) => until(() => session.status === "idle", "never idle");
+
+  it("is running for every client until the last subagent is done", async () => {
+    const sid = "sub-basic";
+    const session = openChat(sid);
+    startsAndReplies(["a"]);
+    const before = busySessionCount();
+    await send(sid, "go");
+    await held(session);
+    assert.deepEqual(shown(session), ["u:go", "a:Started"]);
+    // A page that loads now, or a stream that comes back, asks for these.
+    const { rev } = await getAgentState(sid, MEMBER, { ...WHERE, sync: { rev: "" } });
+    const again = await getAgentState(sid, MEMBER, { ...WHERE, sync: { rev: "" } });
+    assert.equal(again.status, "running");
+    assert.equal(await status(sid), "running");
+    assert.deepEqual(await runningIds(), [sid]);
+    assert.equal(busySessionCount(), before + 1);
+    assert.equal(sessionHasBackgroundWork(session), true);
+    assert.equal(listDelegateWatches().some((row) => row.sessionId === sid), true);
+    assert.equal(events.some(([, s]) => s === "idle"), false);
+    t3.report("a", "All done");
+    await idle(session);
+    const step = await getAgentState(sid, MEMBER, { ...WHERE, sync: { rev } });
+    assert.equal(step.status, "idle");
+    assert.deepEqual(step.messages.map((m) => m.content), ["All done"]);
+    assert.deepEqual(await runningIds(), []);
+    assert.equal(busySessionCount(), before);
+    assert.equal(listDelegateWatches().some((row) => row.sessionId === sid), false);
+    assert.deepEqual(events.at(-1), [sid, "idle"]);
+    discardAgentSessionForTests(sid);
+  });
+
+  for (const interrupt of [false, true]) {
+    it(`answers a message sent meanwhile${interrupt ? " with interrupt" : ""}, and keeps the subagent`, async () => {
+      const sid = `sub-send-${interrupt}`;
+      const session = openChat(sid);
+      startsAndReplies(["a"]);
+      await send(sid, "go");
+      await held(session);
+      t3.onSend = (run) => {
+        t3.say(run, "Hello");
+        run.status = "completed";
+      };
+      events.length = 0;
+      await send(sid, "hi", interrupt);
+      await until(() => shown(session).includes("a:Hello"));
+      await held(session);
+      assert.deepEqual(t3.killed, []);
+      assert.equal(await status(sid), "running");
+      t3.report("a", "All done");
+      await idle(session);
+      assert.deepEqual(shown(session), ["u:go", "a:Started", "u:hi", "a:Hello", "a:All done"]);
+      assert.deepEqual(events.filter(([, s]) => s !== "running"), [[sid, "idle"]]);
+      discardAgentSessionForTests(sid);
+    });
+  }
+
+  it("runs a message that was queued during the main turn as soon as that turn has replied", async () => {
+    const sid = "sub-queued";
+    const session = openChat(sid);
+    let main;
+    t3.onSend = (run) => (main = run);
+    await send(sid, "go");
+    await until(() => main);
+    await send(sid, "next");
+    assert.equal(session.turnQueue.length, 1);
+    t3.subagent("a");
+    t3.say(main, "Started");
+    t3.onSend = (run) => {
+      t3.say(run, "Second");
+      run.status = "completed";
+    };
+    main.status = "completed";
+    await until(() => shown(session).includes("a:Second"));
+    assert.deepEqual(t3.killed, []);
+    t3.report("a", "All done");
+    await idle(session);
+    assert.deepEqual(shown(session), ["u:go", "a:Started", "u:next", "a:Second", "a:All done"]);
+    discardAgentSessionForTests(sid);
+  });
+
+  it("stops the subagents and ends for every client", async () => {
+    const sid = "sub-stop";
+    const session = openChat(sid);
+    startsAndReplies(["a", "b"]);
+    await send(sid, "go");
+    await held(session);
+    await stopAgent(sid, MEMBER, WHERE);
+    assert.deepEqual(t3.killed, ["a", "b"]);
+    assert.deepEqual(events.at(-1), [sid, "stopped"]);
+    assert.deepEqual(await runningIds(), []);
+    assert.equal(listDelegateWatches().some((row) => row.sessionId === sid), false);
+  });
+
+  it("shows running again after a worker restart, then ends", async () => {
+    const sid = "sub-restart";
+    const first = openChat(sid);
+    startsAndReplies(["a"]);
+    await send(sid, "go");
+    await held(first);
+    // The worker is gone. The subagent is not, because it runs in T3.
+    discardAgentSessionForTests(sid);
+    const session = openChat(sid, { messages: first.messages, cursorAgentId: "thread" });
+    assert.equal(await startDelegatedWatch(sid, MEMBER), true);
+    assert.equal(await status(sid), "running");
+    await held(session);
+    t3.report("a", "All done");
+    await idle(session);
+    assert.deepEqual(shown(session), ["u:go", "a:Started", "a:All done"]);
+    discardAgentSessionForTests(sid);
+  });
+
+  it("keeps a chat running while a chat it started is, nested ones too", async () => {
+    const top = openChat("sub-top", { role: "orchestrator", childSessionIds: ["sub-mid"] });
+    openChat("sub-mid", { parentSessionId: "sub-top", childSessionIds: ["sub-leaf"] });
+    const leaf = openChat("sub-leaf", { parentSessionId: "sub-mid" });
+    startsAndReplies(["a"]);
+    await send("sub-leaf", "go");
+    await held(leaf);
+    assert.equal(top.status, "idle");
+    for (const sid of ["sub-top", "sub-mid", "sub-leaf"]) assert.equal(await status(sid), "running");
+    const { status: synced } = await getAgentState("sub-top", MEMBER, { ...WHERE, sync: { rev: "" } });
+    assert.equal(synced, "running");
+    assert.equal(events.some(([sid, s]) => sid === "sub-top" && s === "running"), true);
+    assert.deepEqual((await runningIds()).sort(), ["sub-leaf", "sub-mid", "sub-top"]);
+    events.length = 0;
+    t3.report("a", "All done");
+    await idle(leaf);
+    for (const sid of ["sub-top", "sub-mid", "sub-leaf"]) assert.equal(await status(sid), "idle");
+    assert.deepEqual(events.filter(([sid]) => sid === "sub-top"), [["sub-top", "idle"]]);
+
+    startsAndReplies(["b"]);
+    await send("sub-leaf", "again");
+    await held(leaf);
+    await stopAgent("sub-top", MEMBER, WHERE);
+    assert.deepEqual(t3.killed, ["b"]);
+    assert.deepEqual(await runningIds(), []);
+    for (const sid of ["sub-top", "sub-mid", "sub-leaf"]) discardAgentSessionForTests(sid);
+  });
+});

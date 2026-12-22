@@ -4,7 +4,7 @@
  * Claude Code's logs say which session a call is in, not who asked for it. Two
  * more kinds of row, kept with the usage rows, answer that:
  *   thread  the T3 thread a session belongs to, and the thread that started it
- *   turn    who a thread was working for, from a moment on
+ *   turn    who a thread was working for, and which job it ran, from a moment on
  * One chat can serve several people, so a call goes to the turn it was made in.
  */
 
@@ -30,14 +30,14 @@ const owner = () => personFromEmail("");
 
 /**
  * Say who a thread is about to work for. Call it before the prompt goes out, so
- * a turn that is still running, or dies, already has its person.
- * @param {{ thread: string, person?: string, at?: number }} turn
+ * a turn that is still running, or dies, already has its person and its job.
+ * @param {{ thread: string, person?: string, job?: string, at?: number }} turn job is a kind from usage-log.js
  */
-export async function noteTurn({ thread, person, at = Date.now() }) {
+export async function noteTurn({ thread, person, job, at = Date.now() }) {
   const name = String(person || "").trim().slice(0, 80);
   if (!thread || !name) return;
   const time = new Date(at).toISOString();
-  const row = { t: "turn", id: `${thread}|${time}`, at: time, thread, person: name };
+  const row = { t: "turn", id: `${thread}|${time}`, at: time, thread, person: name, ...(job ? { job: String(job).slice(0, 80) } : {}) };
   const dir = join(claudeUsageDir(), "rows");
   try {
     await mkdir(dir, { recursive: true });
