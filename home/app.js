@@ -3643,6 +3643,7 @@
     const email = accountEmail;
     // Signed out in another tab: do not write the copy back.
     if (!email || !treeText || treeText === savedText || lastAccount() !== email) return;
+    if (window.YanMacApi?.onlyAccount?.(email) === false) return;
     savedText = treeText;
     savedAt = Date.now();
     const entry = { at: savedAt, text: treeText, tag: treeTag };
@@ -4030,9 +4031,14 @@
     return { text, tag: res.headers.get("ETag") || "" };
   }
 
+  /** Answers so far, and the newest one on screen. */
+  let treeTurns = 0;
+  let treeTurnShown = 0;
+
   /** @param {{ live?: boolean, started?: ReturnType<typeof fetchTreeText>|null }} [opts] */
   async function fetchData({ live = false, started = null } = {}) {
     const { text, tag } = await (started || fetchTreeText({ live }));
+    const turn = (treeTurns += 1);
     const key = treeTextKey(text);
     if (tree && !treeTouched && key === treeKey) {
       // Only the clock inside it can differ, which the tag leaves out.
@@ -4042,6 +4048,9 @@
     // Rebuilding the page mid-fade would cut the entrance short.
     const fade = entranceEnds - performance.now();
     if (fade > 0) await new Promise((resolve) => window.setTimeout(resolve, fade));
+    // Two answers can wait out the same fade, and the timers do not keep their order.
+    if (turn < treeTurnShown) return;
+    treeTurnShown = turn;
     const data = JSON.parse(text);
     applyLocalDoneLocks(data);
     applyLocalVoteLocks(data);
@@ -4664,6 +4673,10 @@
         .map((e) => String(e || "").trim().toLowerCase())
         .filter(Boolean);
       if (allowedEmails.length && !allowedEmails.includes(userEmail)) {
+        if (guess && guess !== userEmail) {
+          rememberAccount("");
+          clearSavedTrees();
+        }
         show("denied");
         return;
       }

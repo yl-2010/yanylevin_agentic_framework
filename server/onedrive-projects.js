@@ -24,6 +24,7 @@ export const PERSONAL_PROJECTS =
 export const SCHOOL_PROJECTS =
   "$HOME/Documents/Projects";
 
+export { YAN_EMAIL };
 
 export const YAN_BACKEND_DIR = join(PERSONAL_PROJECTS, ".backend");
 export const YAN_HOME_DIR = join(PERSONAL_PROJECTS, ".education");

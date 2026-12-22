@@ -661,8 +661,11 @@ export function runDidWork(items) {
  * @param {any[]} items
  * @param {boolean} cancelled
  * @param {string} threadId
+ * @param {boolean} [strictModel]
+ * @param {number} [sentAt] when this run was sent. An earlier run's lines are
+ *   not its answer, even when they say the same words.
  */
-function settleTurnResult(waitResult, items, cancelled, threadId, strictModel = false) {
+function settleTurnResult(waitResult, items, cancelled, threadId, strictModel = false, sentAt = 0) {
   const result = resultFromT3(waitResult, items, cancelled);
   if (strictModel && result.status === "error") {
     if (runDidWork(items)) result.started = true;
@@ -690,7 +693,8 @@ function settleTurnResult(waitResult, items, cancelled, threadId, strictModel = 
     }
   }
   if (cancelled || result.status !== "finished") return result;
-  const text = finalTextAfterProjection(result.result, loadT3ChatSendEvents(threadId));
+  const events = loadT3ChatSendEvents(threadId).filter((row) => !(Date.parse(row.at) < sentAt));
+  const text = finalTextAfterProjection(result.result, events);
   if (text === result.result) return result;
   return { ...result, result: text };
 }
@@ -1233,6 +1237,7 @@ function createHandle(opts) {
       }
 
       const role = String(sendOpts.role || "");
+      const sentAt = Date.now();
       await t3.call("t3_thread_send", {
         threadId,
         message: text,
@@ -1250,6 +1255,7 @@ function createHandle(opts) {
         role,
         ticket,
         priorIds,
+        sentAt,
         strictModel: sendOpts.strictModel === true,
       });
     },
@@ -1271,7 +1277,7 @@ function createHandle(opts) {
 }
 
 /**
- * @param {{ threadId: string, client: T3Client, role: string, ticket: string, watchOnly?: boolean, priorIds?: string[], strictModel?: boolean }} opts
+ * @param {{ threadId: string, client: T3Client, role: string, ticket: string, watchOnly?: boolean, priorIds?: string[], sentAt?: number, strictModel?: boolean }} opts
  */
 function createRun(opts) {
   const { threadId, client: t3, role, ticket } = opts;
@@ -1436,7 +1442,7 @@ function createRun(opts) {
       await pump;
       if (ticket) closeToolTurn(ticket);
       if (cancelled || finalWait?.status === "failed") await archiveOrWarn(threadId, t3);
-      return settleTurnResult(finalWait, lastItems, cancelled, threadId, opts.strictModel);
+      return settleTurnResult(finalWait, lastItems, cancelled, threadId, opts.strictModel, opts.sentAt);
     },
     async cancel() {
       cancelled = true;

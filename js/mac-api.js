@@ -12,6 +12,30 @@
   let tokenCache = null;
   /** @type {Promise<string>|null} */
   let tokenInflight = null;
+  /** Account of this page's first token, and whether a later one was another's. */
+  let account = "";
+  let accountChanged = false;
+
+  /** @param {string} token */
+  function noteAccount(token) {
+    try {
+      const part = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+      const email = String(JSON.parse(atob(part)).email || "").trim().toLowerCase();
+      if (account && email !== account) accountChanged = true;
+      account ||= email;
+    } catch {
+      /* not a readable token */
+    }
+  }
+
+  /**
+   * False once a token was for anyone else. Someone can sign in to another
+   * account in another tab, and answers here are then about that account.
+   * @param {string} email
+   */
+  function onlyAccount(email) {
+    return !accountChanged && (!account || account === email);
+  }
 
   function isLocalHost() {
     const host = window.location.hostname;
@@ -68,6 +92,7 @@
       }
       const ttlMs = (Number(data.expiresIn) || 600) * 1000;
       tokenCache = { token: data.token, expiresAt: now + ttlMs };
+      noteAccount(data.token);
       return tokenCache.token;
     })().finally(() => {
       tokenInflight = null;
@@ -324,6 +349,7 @@
     getMacToken,
     peekMacToken,
     clearMacToken,
+    onlyAccount,
     macFetch,
     macKeepalivePost,
     subscribeEvents,

@@ -857,6 +857,27 @@ function turnAssistantStart(messages) {
 }
 
 /**
+ * The turn a line belongs to, as the rows from its user line to the next one.
+ * No time, or a time after the newest user line, is the current turn. A line
+ * T3 hands over again keeps the time it was sent, so it finds its own turn.
+ * `user` is -1 when the line is older than every user line. That happens when
+ * a saved chat lost its times. The turn is unknown, so the span is every row.
+ * @param {ChatMessage[]} messages
+ * @param {string} [at]
+ * @returns {{ user: number, start: number, end: number }}
+ */
+function turnSpanAt(messages, at) {
+  const sent = Date.parse(at || "");
+  let end = messages.length;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i]?.role !== "user") continue;
+    if (!(Date.parse(messages[i].at || "") > sent)) return { user: i, start: i + 1, end };
+    end = i;
+  }
+  return { user: -1, start: 0, end: messages.length };
+}
+
+/**
  * Put assistant lines in a run back into send order. User lines stay put.
  * Equal times keep the order they already have.
  * @param {ChatMessage[]|undefined|null} messages
@@ -895,13 +916,14 @@ export function orderAssistantRunsBySendTime(messages) {
 
 /**
  * Stamp assistant lines with the time they were sent, then sort each run.
- * `events` is oldest first. A repeated line takes the next unused time.
+ * `events` is oldest first. A repeated line takes the next unused time of its
+ * own turn, or one whose turn is unknown.
  * @param {ChatMessage[]} messages
  * @param {{ text: string, at: string }[]} events
  */
 export function applySendEventTimes(messages, events) {
   if (!Array.isArray(messages) || !events?.length) return messages;
-  /** @type {Map<string, string[]>} */
+  /** @type {Map<string, { at: string, user: number }[]>} */
   const queues = new Map();
   const sorted = events
     .filter((event) => event && String(event.text || "").trim() && event.at)
@@ -909,15 +931,21 @@ export function applySendEventTimes(messages, events) {
     .sort((a, b) => String(a.at).localeCompare(String(b.at)));
   for (const event of sorted) {
     const key = String(event.text).trim();
+    const row = { at: String(event.at), user: turnSpanAt(messages, event.at).user };
     const queue = queues.get(key);
-    if (queue) queue.push(String(event.at));
-    else queues.set(key, [String(event.at)]);
+    if (queue) queue.push(row);
+    else queues.set(key, [row]);
   }
-  for (const message of messages) {
+  let user = -1;
+  for (let i = 0; i < messages.length; i += 1) {
+    const message = messages[i];
+    if (message?.role === "user") user = i;
     if (message?.role !== "assistant") continue;
-    const queue = queues.get(String(message.content || "").trim());
-    const at = queue?.shift();
-    const sent = Date.parse(at || "");
+    const queue = queues.get(String(message.content || "").trim()) || [];
+    let next = queue.findIndex((row) => row.user === user);
+    if (next < 0) next = queue.findIndex((row) => row.user < 0);
+    if (next < 0) continue;
+    const sent = Date.parse(queue.splice(next, 1)[0].at);
     if (Number.isFinite(sent)) message.at = new Date(sent).toISOString();
   }
   return orderAssistantRunsBySendTime(messages);
@@ -1238,10 +1266,10 @@ function attachWebsiteWidgets(row, widgets) {
 }
 
 /**
- * Skip a bubble whose text is already stored anywhere in this chat.
- * An earlier turn counts. A new sentence still lands. Same prose with
- * different widgets is the same reply. This is not a cap on how many
- * bubbles the model may send.
+ * Skip a bubble whose text this turn already stored. The same words in an
+ * earlier turn were another answer, so they do not count. Same prose with
+ * different widgets is the same reply. This is not a cap on how many bubbles
+ * the model may send.
  * @param {ChatMessage[]|undefined|null} messages
  * @param {string} content
  * @param {object[]} [widgets]
@@ -1250,7 +1278,8 @@ export function shouldAppendEndOfTurn(messages, content, widgets) {
   const list = Array.isArray(messages) ? messages : [];
   const next = visibleAssistantReply(content).content;
   if (!next) return true;
-  for (let i = list.length - 1; i >= 0; i -= 1) {
+  const start = turnAssistantStart(list);
+  for (let i = list.length - 1; i >= start; i -= 1) {
     const row = list[i];
     if (!row || row.role !== "assistant") continue;
     if (visibleAssistantReply(row.content || "").content !== next) continue;
@@ -1353,8 +1382,10 @@ function websiteBubbleTimesClose(existingAt, incomingAt) {
 
 /**
  * Store one website bubble for this reply.
- * Exact text already in the chat is skipped.
- * A near-duplicate of the latest assistant bubble in this turn, a few
+ * Only the turn the line was sent in is compared. `at` names that turn, and
+ * without it the line belongs to the current one. Text already in the turn is
+ * skipped. A later turn may say the same thing again.
+ * A near-duplicate of the latest assistant bubble in that turn, a few
  * seconds apart, replaces that bubble. A shorter prefix does not replace
  * a longer copy. Latest wording wins when neither is a prefix.
  * Channel status, recap, and skipped-send notes are not stored.
@@ -1373,8 +1404,9 @@ export function placeWebsiteAssistantBubble(messages, content, opts = {}) {
   if (!text && !widgets.length) return "skip";
   if (opts.channel && isChannelWebsiteNarration(text)) return "skip";
   const at = opts.at ? String(opts.at) : "";
+  const { start, end } = turnSpanAt(list, at);
   if (text) {
-    for (let i = list.length - 1; i >= 0; i -= 1) {
+    for (let i = end - 1; i >= start; i -= 1) {
       const row = list[i];
       if (!row || row.role !== "assistant") continue;
       if (visibleAssistantReply(row.content || "").content !== text) continue;
@@ -1385,7 +1417,7 @@ export function placeWebsiteAssistantBubble(messages, content, opts = {}) {
       return JSON.stringify(row.widgets || []) === before ? "skip" : "replace";
     }
   }
-  for (let i = list.length - 1; i >= 0; i -= 1) {
+  for (let i = end - 1; i >= start; i -= 1) {
     const row = list[i];
     if (!row || row.role !== "assistant") continue;
     const have = visibleAssistantReply(row.content || "").content;
@@ -1402,8 +1434,7 @@ export function placeWebsiteAssistantBubble(messages, content, opts = {}) {
       return "replace";
     }
   }
-  const start = turnAssistantStart(list);
-  for (let i = list.length - 1; i >= start; i -= 1) {
+  for (let i = end - 1; i >= start; i -= 1) {
     const row = list[i];
     if (!row || row.role !== "assistant") continue;
     if (!websiteBubbleTimesClose(row.at, at)) break;
@@ -1431,7 +1462,8 @@ export function placeWebsiteAssistantBubble(messages, content, opts = {}) {
 
 /**
  * Projection sends that are not already in the transcript.
- * A line already stored, including one from an earlier turn, stays out.
+ * A line its own turn already stored stays out. So does one stored after that
+ * turn, which is where a line that landed late was put.
  * The last unmatched suffix is the final the turn closed without storing.
  * A new sentence after that still comes back.
  * @param {ChatMessage[]|undefined|null} messages
@@ -1439,29 +1471,29 @@ export function placeWebsiteAssistantBubble(messages, content, opts = {}) {
  * @returns {{ text: string, at: string }[]}
  */
 export function projectedTailToAppend(messages, events) {
-  /** @type {Set<string>} */
-  const have = new Set();
-  for (const row of messages || []) {
-    if (row?.role !== "assistant") continue;
-    const text = visibleAssistantReply(row.content || "").content;
-    if (text) have.add(text);
+  const list = messages || [];
+  /** Where each text is stored last. @type {Map<string, number>} */
+  const have = new Map();
+  for (let i = 0; i < list.length; i += 1) {
+    if (list[i]?.role !== "assistant") continue;
+    const text = visibleAssistantReply(list[i].content || "").content;
+    if (text) have.set(text, i);
   }
-  /** @type {{ text: string, at: string }[]} */
+  /** @type {{ text: string, at: string, stored: boolean }[]} */
   const rows = [];
   for (const event of events || []) {
     const text = visibleAssistantReply(event?.text || "").content;
     if (!text) continue;
-    rows.push({ text, at: String(event?.at || "") });
+    const at = String(event?.at || "");
+    // Without a time the turn is unknown, so any stored copy counts.
+    const from = at ? turnSpanAt(list, at).start : 0;
+    rows.push({ text, at, stored: (have.get(text) ?? -1) >= from });
   }
-  let lastMatch = -1;
-  for (let i = 0; i < rows.length; i++) {
-    if (have.has(rows[i].text)) lastMatch = i;
-  }
+  const lastMatch = rows.findLastIndex((row) => row.stored);
   /** @type {{ text: string, at: string }[]} */
   const tail = [];
   for (let i = lastMatch + 1; i < rows.length; i++) {
-    if (have.has(rows[i].text)) continue;
-    tail.push(rows[i]);
+    tail.push({ text: rows[i].text, at: rows[i].at });
   }
   return tail;
 }
@@ -1488,7 +1520,7 @@ function syncProjectedTail(session) {
       channel: sessionHasChannel(session),
     });
     if (placed === "skip") continue;
-    insertAssistantAtSendTime(session.messages, row.text, row.at);
+    if (placed === "append") moveLastToSendTime(session.messages, row.at);
     last = row.text;
   }
   orderAssistantRunsBySendTime(session.messages);
@@ -1497,34 +1529,17 @@ function syncProjectedTail(session) {
 
 /**
  * A finished line stored after a later user message still belongs where it
- * was sent. Move that assistant row back in front of the later user line.
+ * was sent. Move the row just added back in front of the later user line.
  * @param {ChatMessage[]} messages
- * @param {string} text
  * @param {string} [at]
  */
-function insertAssistantAtSendTime(messages, text, at) {
+function moveLastToSendTime(messages, at) {
   const sent = Date.parse(at || "");
-  if (!Array.isArray(messages) || !Number.isFinite(sent)) return;
-  const want = String(text || "").trim();
-  let from = -1;
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    if (messages[i]?.role !== "assistant") continue;
-    if (String(messages[i].content || "").trim() !== want) continue;
-    from = i;
-    break;
-  }
-  if (from < 0) return;
-  let to = from;
-  for (let i = 0; i < from; i += 1) {
-    const when = Date.parse(messages[i]?.at || "");
-    if (Number.isFinite(when) && when > sent) {
-      to = i;
-      break;
-    }
-  }
-  if (to === from) return;
-  const [row] = messages.splice(from, 1);
-  messages.splice(to, 0, row);
+  if (!Number.isFinite(sent)) return;
+  const from = messages.length - 1;
+  const to = messages.findIndex((row) => Date.parse(row?.at || "") > sent);
+  if (to < 0 || to >= from) return;
+  messages.splice(to, 0, ...messages.splice(from, 1));
 }
 
 /**
@@ -1555,8 +1570,8 @@ function noteStreamedAssistant(session, sid, text, at) {
   });
   if (placed === "skip") {
     if (!Number.isFinite(sent)) return;
-    const start = turnAssistantStart(session.messages);
-    for (let i = session.messages.length - 1; i >= start; i -= 1) {
+    const { start, end } = turnSpanAt(session.messages, atIso);
+    for (let i = end - 1; i >= start; i -= 1) {
       const row = session.messages[i];
       if (row?.role !== "assistant") continue;
       if (String(row.content || "").trim() !== String(content || "").trim()) continue;

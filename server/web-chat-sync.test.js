@@ -10,6 +10,11 @@ const block = source.split("// sync-core-start")[1]?.split("// sync-core-end")[0
 assert.ok(block, "home/chatbot.js lost its sync-core markers");
 const core = new Function(`//${block}\nreturn syncCore;`)();
 
+/** The part that finds a message sent from here in the server's list. */
+const landedBlock = source.split("// landed-start")[1]?.split("// landed-end")[0];
+assert.ok(landedBlock, "home/chatbot.js lost its landed markers");
+const landedAt = new Function("agentMailId", `//${landedBlock}\nreturn landedAt;`)((m) => m.agentMailId || "");
+
 /** Small repeatable random numbers, so a failure can be run again. */
 function random(seed) {
   let x = seed;
@@ -140,5 +145,43 @@ describe("the web chat's copy of the list", () => {
     assert.equal(core.mergeList(list, { chats: [{ sessionId: "s1" }], drafts: [] }), true);
     assert.deepEqual([...list.rows.keys()], ["s1"]);
     assert.equal(list.cursor, "");
+  });
+});
+
+describe("finding a sent message in the server's list", () => {
+  const now = Date.parse("2026-01-02T12:00:00Z");
+  const at = (ms) => new Date(now + ms).toISOString();
+
+  it("does not take older same words for a send made with no copy here", () => {
+    const old = [
+      { role: "user", content: "ok", at: at(-60_000) },
+      { role: "assistant", content: "done", at: at(-50_000) },
+    ];
+    const msg = { content: "ok", serverBase: null, sentAt: now };
+    assert.equal(landedAt(old, msg), -1);
+    assert.equal(landedAt([...old, { role: "user", content: "ok", at: at(300) }], msg), 2);
+    assert.equal(landedAt([...old, { role: "user", content: "ok", queued: true }], msg), 2);
+    // A row with no time cannot be shown to be this one.
+    assert.equal(landedAt([{ role: "user", content: "ok" }], msg), -1);
+  });
+
+  it("looks only past the rows this page already had", () => {
+    const rows = [
+      { role: "user", content: "ok" },
+      { role: "assistant", content: "done" },
+      { role: "user", content: " ok " },
+    ];
+    assert.equal(landedAt(rows, { content: "ok", serverBase: 2 }), 2);
+    assert.equal(landedAt(rows.slice(0, 2), { content: "ok", serverBase: 2 }), -1);
+    assert.equal(landedAt(rows, { content: "ok", serverBase: 0 }, new Set([0])), 2);
+  });
+
+  it("does not take a queued row for a message that goes ahead of the queue", () => {
+    const rows = [
+      { role: "user", content: "long job" },
+      { role: "user", content: "next", queued: true },
+    ];
+    assert.equal(landedAt(rows, { content: "next", serverBase: 1, ahead: true }), -1);
+    assert.equal(landedAt(rows, { content: "next", serverBase: 1 }), 1);
   });
 });

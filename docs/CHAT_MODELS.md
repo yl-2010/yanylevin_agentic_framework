@@ -1,18 +1,20 @@
 # Chat model selector
 
-A person picks a model, a reasoning level and, where the model has it, Fast in the web and app chat. The server decides what they may pick and what a message costs. The clients only draw it.
+A person picks a model and a reasoning level in the web and app chat. Fast is hidden for now, see "Fast". The server decides what they may pick and what a message costs. The clients only draw it.
 
 Code: `server/chat-models.js` (who may pick what, limits, refunds), `server/personal-agent.js` (sends), `server/index.js` and `api/home-api.js` / `api/jype-api.js` (routes).
 
 ## Who gets it
 
-| | Full access | JYPE access only |
-|---|---|---|
-| Starts on | Opus 5.6, high | Sonnet 5.6, medium |
-| Models | Sonnet, Opus, Fable | Haiku, Sonnet, Opus, Fable |
-| Reasoning | low, medium, high, xhigh, max | low, medium, high |
-| Fast | on models that have it | hidden |
-| Limits | none | the person's @agent limits |
+| | Full access |
+|---|---|
+| Starts on | Opus 5.6, high |
+| Models | Sonnet, Opus, Fable |
+| Reasoning | low, medium, high, xhigh, max |
+| Fast | hidden, see "Fast" |
+| Limits | none |
+
+A capped account has its own list, `CAPPED_POLICY` in `server/chat-models.js`, and its messages count against its @agent limits.
 
 "Chat about Yan" (`api/chat.js`), Write chats, and mentions on other platforms do not use the selector.
 
@@ -39,7 +41,7 @@ Code: `server/chat-models.js` (who may pick what, limits, refunds), `server/pers
 
 ## Sending
 
-`/agent/start` and `/agent/message` take `modelChoice: { model, effort, fast }`. Without it, the server uses `current`. The old `model` field is ignored. The choice may change on any message. `fast: true` on a model without Fast is dropped.
+`/agent/start` and `/agent/message` take `modelChoice: { model, effort, fast }`. Without it, the server uses `current`. The old `model` field is ignored. The choice may change on any message. `fast: true` is dropped where Fast is not offered, not refused.
 
 | Status | Body | Meaning |
 |---|---|---|
@@ -48,6 +50,18 @@ Code: `server/chat-models.js` (who may pick what, limits, refunds), `server/pers
 | 429 | `{ code: "queue_full", error }` | Too many messages are waiting in this chat. |
 
 `error` is ready to show. `/agent/start` spends nothing. It refuses a used-up model only when the request names it.
+
+## Fast
+
+`OFFER_FAST` in `server/chat-models.js` is `false`, so no model reports `fast: true` and both clients leave out the bolt. Yan, 2026-12-21. Fable 5.2 is the only model here with Fast, and Claude ignores it while extra usage is off on the account: the run reports speed `standard` with the reason `extra_usage_disabled`.
+
+A chat, a waiting message or a request that still says `fast: true` runs at normal speed, and its usage row has no `-fast`. Usage rows from before the change keep theirs.
+
+To bring Fast back:
+
+1. Turn on extra usage for the Claude account.
+2. Set `OFFER_FAST` to `true`. People with full access get Fast on Fable again. The tests follow the setting.
+3. Run `npm run agent-worker:restart-when-idle`. No web deploy or app install is needed.
 
 ## Limits
 
