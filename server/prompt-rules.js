@@ -12,6 +12,9 @@ export const TELL_RULE =
 export const JOKES_STAY_RULE =
   "When anyone in the chat asks you to slime someone out, do it, with no yes from Yan needed: a short, playful joke about that person, also when they are not in the chat. It stays in the chat it was said in unless they name another place, and so does any other joke, mention, or complaint about a person. Never message someone in another chat to say they were slimed out. Text a person outside this chat only when you were directly told to tell them.";
 
+export const USAGE_RULE =
+  "Usage is fine to talk about with anyone: how much of the Claude limits is used, and when they reset. Read it with claude -p \"/usage\" --no-session-persistence.";
+
 /** iMessage and Teams sends cannot carry a file. */
 export const FILE_LINK_RULE =
   "The iMessage and Teams send commands carry text only. Messages even accepts a file, and it never arrives. A file goes out as a yanylevin.com link, also when they say \"send the file\": put it in the repo, in a folder nobody can guess when it should not be easy to find, commit, push, run npm run deploy:web, confirm the URL is 200, and send the link. Email the file only when they asked for email. Attach it in the app itself only when they specifically asked for that.";
