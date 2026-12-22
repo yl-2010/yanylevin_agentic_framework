@@ -28,11 +28,17 @@
     const panel = column.querySelector(".yan-chat-panel");
     const form = column.querySelector(".yan-chat-form");
     const input = column.querySelector(".yan-chat-input");
+    // Holds the model selector and moves with the panel.
+    const frame = document.createElement("div");
+    frame.className = "yan-model-frame";
+    panel.after(frame);
+    window.lgRideAlong?.(panel, frame);
     return {
       role,
       column,
       pill,
       panel,
+      frame,
       form,
       input,
       sendBtn: form?.querySelector(".yan-chat-send") || null,
@@ -1174,7 +1180,7 @@
 
   /** @param {ReturnType<typeof bindComposer>} composer */
   function buildModelPicker(composer) {
-    const { role, column, panel } = composer;
+    const { role, column, panel, frame } = composer;
     const id = `home-chat-models-${role}`;
     const pill = document.createElement("button");
     pill.type = "button";
@@ -1199,9 +1205,9 @@
     grid.setAttribute("role", "radiogroup");
     grid.setAttribute("aria-label", "Model and reasoning");
     board.appendChild(grid);
-    // Beside the panel, not in it. The panel has its own backdrop blur in Safari
+    // Over the panel, not in it. The panel has its own backdrop blur in Safari
     // and on phones, and a blur nested inside that cannot see the chat text.
-    panel.after(pill, board);
+    frame.append(pill, board);
 
     let structure = "";
     let label = "";
@@ -1464,7 +1470,7 @@
       }).observe(grid);
     }
     /** False when this page has an older copy of the chat styles. */
-    const styled = () => getComputedStyle(pill).position === "fixed";
+    const styled = () => getComputedStyle(pill).position === "absolute";
     const remove = () => {
       pill.remove();
       board.remove();
@@ -3565,6 +3571,7 @@
     el._lgRot = 0;
     el._lgPress = 1;
     el.style.transform = "";
+    if (el._lgRider) el._lgRider.style.transform = "";
   }
 
   function setState(next, opts = {}) {
