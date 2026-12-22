@@ -42,7 +42,7 @@ import {
   slugsInDigest,
 } from "./brain-person-current.js";
 import { BRAIN_ROOT } from "./brain-lib.js";
-import { BRAIN_DIR, YAN_HOME_DIR } from "./onedrive-projects.js";
+import { BRAIN_DIR, listTopLevelProjects, YAN_HOME_DIR } from "./onedrive-projects.js";
 import {
   HAIKU_MEDIUM_SPEC,
   jobModelSpec,
@@ -1285,7 +1285,10 @@ async function runContextSynthesisOnce({
     let existingIndex = "";
     try {
       existingIndex = (
-        await loadHomeActionIndex(YAN_HOME_DIR, { since: addLocalDays(dateKey, -3) })
+        await loadHomeActionIndex(YAN_HOME_DIR, {
+          since: addLocalDays(dateKey, -3),
+          projects: await listTopLevelProjects(),
+        })
       ).text;
     } catch (err) {
       console.warn("[nightly-triage] home index failed", err);

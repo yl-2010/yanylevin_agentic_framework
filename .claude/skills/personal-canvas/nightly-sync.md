@@ -13,7 +13,7 @@ The prompt gives the `.canvas` folder. File names below are in it. Classes live 
 - Never delete a home todo or date because Canvas dropped it.
 - Never recreate a todo or date that looks like a row in the deleted list. Judge by likeness, not the exact time. `canvasId` is a strong hint. A similar name in the same class and year is enough.
 - Never touch fixtures (`"fixture": true`, or ids starting `_example-`).
-- Never edit `canvasFiles`, clear `finderHidden`, or change a `hiddenFromHome` that is already false.
+- Never edit `canvasFiles`, clear `finderHidden`, change a `hiddenFromHome` that is already false, or turn off `showInDates` on an MA.
 - Never put Canvas comments, pages, modules, or course files in a todo description or on the dashboard.
 
 ## 1. Map courses
@@ -40,7 +40,7 @@ Every assignment of a mapped class has one todo. Match by `canvasId`, then `canv
 
 ## 3. Dates
 
-Read each course `syllabus` and the snapshot `events`. Write the important ones as `.date.json` with `canvasLink`: exams, concerts, trips, conferences, no-school days. Skip routine class meetings and filler. Match by `canvasId`, `canvasLink`, or a similar name on that date, and update in place.
+Read each course `syllabus` and the snapshot `events`. Write the important ones as `.date.json` with `name`, `date`, `time` when there is one, `description` when there are real facts, and `canvasLink` (the event's or the syllabus's URL): exams, concerts, trips, conferences, no-school days. Skip routine class meetings and filler. Match by `canvasId`, `canvasLink`, or a similar name on that date, and update in place.
 
 An assignment that is already a todo gets no date, because an MA shows in Dates by itself. If both exist, remove the date, keep the todo, and add a row to `deleted.md`.
 
