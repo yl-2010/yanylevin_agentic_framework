@@ -15,7 +15,6 @@
     "claude:sync": "node scripts/sync-claude-agent-files.mjs",
     "daily-briefing": "npm run daily-briefing --prefix server",
     "daily-briefing:grokbot": "npm run daily-briefing-grokbot --prefix server --",
-    "grokbot-usage": "npm run grokbot-usage --prefix server --",
     "location-history": "npm run location-history --prefix server",
     "apple-mail": "npm run apple-mail --prefix server",
     "context-synthesis": "npm run context-synthesis --prefix server",

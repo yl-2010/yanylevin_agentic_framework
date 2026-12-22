@@ -65,7 +65,7 @@ import { startLifeStateCleanupScheduler } from "./life-state-cleanup-agent.js";
 import { startCanvasSyncScheduler, seedLiveCanvasTodoDone, syncCanvasTodoDone, YAN_EMAIL } from "./canvas-sync.js";
 import { canonicalizeEmail, isFullAccessEmail, isJypeAccessEmail } from "./identity.js";
 import { mountClaudeUsage } from "./claude-usage.js";
-import { ingestTokenOk, ingestUsageBatch } from "./usage-log.js";
+import { ingestTokenOk } from "./usage-log.js";
 import {
   revealOpenHomeObject,
   syncOnedriveObjectVisibility,
@@ -634,50 +634,6 @@ function requireUsageReader(req, res, next) {
     next();
   });
 }
-
-app.post("/api/usage/ingest", async (req, res) => {
-  try {
-    if (!ingestTokenOk(req.get("authorization") || "")) {
-      requireUsageReader(req, res, async () => {
-        try {
-          const result = await ingestUsageBatch(req.body || {});
-          res.json(result);
-        } catch (err) {
-          console.error("[/api/usage/ingest]", err);
-          res.status(500).json({ ok: false, error: "usage ingest failed" });
-        }
-      });
-      return;
-    }
-    const result = await ingestUsageBatch(req.body || {});
-    res.json(result);
-  } catch (err) {
-    console.error("[/api/usage/ingest]", err);
-    res.status(500).json({ ok: false, error: "usage ingest failed" });
-  }
-});
-
-app.post("/api/usage/grokbot", async (req, res) => {
-  const run = async () => {
-    try {
-      const { ingestGrokBotSnapshot } = await import("./grokbot-usage.js");
-      res.json(await ingestGrokBotSnapshot(req.body || {}));
-    } catch (err) {
-      const { isSnapshotError } = await import("./grokbot-usage.js");
-      if (isSnapshotError(err)) {
-        res.status(400).json({ ok: false, error: err.message });
-        return;
-      }
-      console.error("[/api/usage/grokbot]", err);
-      res.status(500).json({ ok: false, error: "grokbot usage ingest failed" });
-    }
-  };
-  if (ingestTokenOk(req.get("authorization") || "")) {
-    await run();
-    return;
-  }
-  requireUsageReader(req, res, run);
-});
 
 mountClaudeUsage(app, { reader: requireUsageReader, tokenOk: ingestTokenOk });
 
