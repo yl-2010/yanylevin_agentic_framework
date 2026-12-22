@@ -1,5 +1,5 @@
 ---
-description: Which chat a message goes to, and no code limits on sends
+description: Which chat a message goes to, no code limits on sends, and server tests that can send
 alwaysApply: true
 ---
 
@@ -16,3 +16,11 @@ Which chat a message goes to:
 TikTok and Instagram messages fit on a phone screen.
 
 In code, never limit what the agent decides to send. Guide it with the skill, the system prompt, and the tool description. Do not add code that blocks, reroutes, refuses, caps, or cuts a send. A check that stops the system from posting a bubble it already saved is fine.
+
+## Server tests can send real messages
+
+Some tests in `server/` call the real iMessage and Teams send code, and only the text they pass stops the send.
+
+- Before you change wording in `server/`, search the tests for the old text. Update them in the same change, before you run any test.
+- A new test of a send passes in a fake sender, such as `execFile` for `sendIMessage`. If the function cannot take one, leave the recipient out of the test.
+- If a test that touches a send fails, read the chat it names with the personal-imessage or personal-school-teams skill, because the send log skips sends from tests. If a message went out, tell Yan.
