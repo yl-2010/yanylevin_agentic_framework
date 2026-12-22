@@ -557,7 +557,7 @@ async function unreadCloudIds(known) {
 
 /**
  * Ask Cursor which repo each cloud agent ran in, and post that as a transcript
- * so the usage page stops filing them all under "Other".
+ * so they are not all filed under "Other".
  * @param {object} state
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string[]} billingIds cloud agent ids from this tick's billing pull

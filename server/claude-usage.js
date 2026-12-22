@@ -1,0 +1,305 @@
+/**
+ * Usage of the Claude plan, for /usage. claude-usage-collect.js posts what it
+ * reads and this keeps it, because Claude Code deletes its logs after a month:
+ *   rows/<day>.jsonl  one row per API message, prompt and chat title
+ *   limits.jsonl      the plan's limits, a line when a number moves
+ *   status.json       the newest reading and when each Mac last checked in
+ * The files are next to the other busy usage files, so the hourly copy to
+ * OneDrive covers them. Only Claude plan rows are ever stored here.
+ */
+
+import { appendFile, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { claudeCost, claudeModelName } from "./claude-rates.js";
+import { createJsonlTail } from "./jsonl-tail.js";
+import { USAGE_LIVE_DIR } from "./usage-log.js";
+
+export const CLAUDE_USAGE_DIR = process.env.CLAUDE_USAGE_DIR || join(USAGE_LIVE_DIR, "claude");
+
+const HOUR = 60 * 60 * 1000;
+const WEEK = 7 * 24 * HOUR;
+const MAX_BACK = 400 * 24 * HOUR;
+/** Resets land on ten-minute marks, so a slot never spans two windows. */
+const SLOT = 10 * 60 * 1000;
+/** A quiet limit still gets a line this often, so a flat stretch is not a gap. */
+const LIMIT_BEAT = 30 * 60 * 1000;
+const PROMPTS_MAX = 200;
+
+const APPS = {
+  "t3-code": "T3 Code",
+  cli: "Terminal",
+  "sdk-cli": "Claude Code scripts",
+  "sdk-ts": "Agent SDK",
+  "sdk-py": "Agent SDK",
+  "claude-vscode": "VS Code",
+  "claude-desktop": "Claude desktop app",
+};
+
+const appName = (raw) => APPS[raw] || raw || "Claude Code";
+/** The same limit in every reading. Model limits also carry the model's name. */
+export const limitKey = (limit) => (limit.scope ? `${limit.kind}:${limit.scope}` : limit.kind);
+const signature = (row) => JSON.stringify({ ...row, machine: undefined });
+
+/** @param {string} [dir] */
+export function createClaudeUsage(dir = CLAUDE_USAGE_DIR) {
+  const statusPath = join(dir, "status.json");
+  const limitsPath = join(dir, "limits.jsonl");
+  /** @type {Map<string, object>} */
+  let calls = new Map();
+  /** @type {Map<string, object>} */
+  let prompts = new Map();
+  /** @type {Map<string, string>} */
+  let titles = new Map();
+  /** @type {object[]} */
+  let readings = [];
+  /** @type {Promise<unknown>} */
+  let chain = Promise.resolve();
+
+  const rowsTail = createJsonlTail(async () => {
+    const names = await readdir(join(dir, "rows")).catch((err) => {
+      if (err?.code === "ENOENT") return [];
+      throw err;
+    });
+    return names.filter((name) => /^\d{4}-\d\d-\d\d\.jsonl$/.test(name)).sort().map((name) => join(dir, "rows", name));
+  });
+  const limitsTail = createJsonlTail(() => [limitsPath]);
+
+  function parse(line) {
+    try {
+      return JSON.parse(line);
+    } catch {
+      return null; // torn line
+    }
+  }
+
+  function keep(row) {
+    if (row?.t === "session") titles.set(row.id, row.title);
+    else if (row?.t === "prompt") prompts.set(row.id, prompts.get(row.id) || row);
+    else if (row?.t === "call") {
+      // A resumed chat copies old messages into a new log. They belong to the first one.
+      const first = calls.get(row.id);
+      calls.set(row.id, first ? { ...row, session: first.session, prompt: first.prompt, at: first.at } : row);
+    }
+  }
+
+  async function load() {
+    await rowsTail.read({
+      onReset: () => {
+        calls = new Map();
+        prompts = new Map();
+        titles = new Map();
+      },
+      onLine: (line) => keep(parse(line)),
+    });
+    await limitsTail.read({
+      onReset: () => (readings = []),
+      onLine: (line) => {
+        const row = parse(line);
+        if (row?.at && readings.at(-1)?.at !== row.at) readings.push(row);
+      },
+    });
+  }
+
+  async function readStatus() {
+    try {
+      return JSON.parse(await readFile(statusPath, "utf8"));
+    } catch {
+      return { machines: {}, reading: null, limitError: "" };
+    }
+  }
+
+  function known(row) {
+    if (row.t === "session") return titles.get(row.id) === row.title;
+    if (row.t === "prompt") return prompts.has(row.id);
+    const have = calls.get(row.id);
+    return !!have && signature({ ...row, session: have.session, prompt: have.prompt, at: have.at }) === signature(have);
+  }
+
+  /** @param {{ machine?: string, rows?: object[], reading?: object, limitError?: string }} body */
+  async function store(body) {
+    await load();
+    const now = new Date();
+    const fresh = (Array.isArray(body.rows) ? body.rows : []).filter(
+      (row) => row && row.id && ["call", "prompt", "session"].includes(row.t) && !known(row)
+    );
+    if (fresh.length) {
+      await mkdir(join(dir, "rows"), { recursive: true });
+      const machine = String(body.machine || "");
+      const text = fresh.map((row) => JSON.stringify({ ...row, machine })).join("\n");
+      await appendFile(join(dir, "rows", `${now.toISOString().slice(0, 10)}.jsonl`), `${text}\n`, "utf8");
+    }
+    const status = await readStatus();
+    if (body.machine) status.machines = { ...status.machines, [body.machine]: now.toISOString() };
+    if (typeof body.limitError === "string") status.limitError = body.limitError;
+    const reading = body.reading;
+    if (reading?.at && Array.isArray(reading.limits) && !(Date.parse(status.reading?.at || "") > Date.parse(reading.at))) {
+      const last = readings.at(-1);
+      const moved = JSON.stringify(last?.limits) !== JSON.stringify(reading.limits);
+      if (moved || Date.parse(reading.at) - Date.parse(last?.at || "") >= LIMIT_BEAT) {
+        await mkdir(dir, { recursive: true });
+        await appendFile(limitsPath, `${JSON.stringify({ at: reading.at, limits: reading.limits })}\n`, "utf8");
+      }
+      status.reading = reading;
+      status.limitError = "";
+    }
+    await mkdir(dir, { recursive: true });
+    const tmp = `${statusPath}.${process.pid}.tmp`;
+    await writeFile(tmp, JSON.stringify(status), "utf8");
+    await rename(tmp, statusPath);
+    return { ok: true, stored: fresh.length };
+  }
+
+  /** One at a time, so two posts cannot both store a row. */
+  function ingest(body) {
+    const run = chain.then(() => store(body || {}));
+    chain = run.catch(() => {});
+    return run;
+  }
+
+  /** Start of the week before the one in progress. The page can show both. */
+  function defaultFrom(reading, now) {
+    const weekly = reading?.limits?.find((limit) => limit.kind === "weekly_all");
+    let reset = Date.parse(weekly?.resetsAt || "");
+    if (!Number.isFinite(reset)) return now - 2 * WEEK;
+    while (reset <= now) reset += WEEK;
+    return reset - 2 * WEEK;
+  }
+
+  const use = (row) => ({ input: row.in, output: row.out, read: row.read, w5: row.w5, w1: row.w1, fast: row.fast });
+
+  /** Everything the page draws, with names in tables and calls summed per ten minutes. */
+  async function index({ from, now = Date.now() } = {}) {
+    await load();
+    const status = await readStatus();
+    const wanted = Date.parse(from || "");
+    const usual = defaultFrom(status.reading, now);
+    const start = Number.isFinite(wanted) ? Math.max(now - MAX_BACK, Math.min(wanted, usual)) : usual;
+    const names = { session: [], model: [], project: [], app: [] };
+    const places = { session: new Map(), model: new Map(), project: new Map(), app: new Map() };
+    const place = (key, name) => {
+      if (!places[key].has(name)) {
+        places[key].set(name, names[key].length);
+        names[key].push(name);
+      }
+      return places[key].get(name);
+    };
+    const slots = new Map();
+    let firstAt = Infinity;
+    for (const row of calls.values()) {
+      const at = Date.parse(row.at);
+      if (!Number.isFinite(at)) continue;
+      if (at < firstAt) firstAt = at;
+      if (at < start || at > now + HOUR) continue;
+      const who = [
+        place("session", row.session),
+        place("model", claudeModelName(row.model)),
+        place("project", row.project || "Other"),
+        place("app", appName(row.app)),
+        row.sub ? 1 : 0,
+      ];
+      const key = `${Math.floor(at / SLOT)}|${who.join("|")}`;
+      const slot = slots.get(key) || [at, ...who, 0, 0, 0, 0, 0, 0, 0];
+      const cost = claudeCost(row.model, use(row));
+      slot[0] = Math.max(slot[0], at);
+      slot[6] += row.in;
+      slot[7] += row.out;
+      slot[8] += row.read;
+      slot[9] += row.w5 + row.w1;
+      slot[10] += cost.dollars || 0;
+      slot[11] = slot[11] || (cost.estimated ? 1 : 0);
+      slot[12] += 1;
+      slots.set(key, slot);
+    }
+    const shown = new Set(names.session);
+    /** @type {Record<string, string>} */
+    const labels = {};
+    for (const [id, title] of titles) if (shown.has(id)) labels[id] = title;
+    for (const row of prompts.values()) {
+      if (shown.has(row.session) && !labels[row.session]) labels[row.session] = row.text.replace(/\s+/g, " ").slice(0, 80);
+    }
+    return {
+      ok: true,
+      plan: { name: status.reading?.plan || "", startedAt: status.reading?.startedAt || "" },
+      reading: status.reading ? { at: status.reading.at, limits: status.reading.limits } : null,
+      limitError: status.limitError || "",
+      history: readings
+        .filter((row) => Date.parse(row.at) >= start)
+        .flatMap((row) => row.limits.map((limit) => [Date.parse(row.at), limitKey(limit), limit.percent, Date.parse(limit.resetsAt) || 0])),
+      machines: status.machines || {},
+      loadedFrom: new Date(start).toISOString(),
+      firstAt: Number.isFinite(firstAt) ? new Date(firstAt).toISOString() : "",
+      names,
+      titles: labels,
+      events: [...slots.values()].map((slot) => ((slot[10] = Math.round(slot[10] * 1e6) / 1e6), slot)).sort((a, b) => a[0] - b[0]),
+    };
+  }
+
+  /** One chat's prompts in a window, newest first, each with what it used. */
+  async function sessionPrompts({ session, from, to }) {
+    await load();
+    const start = Number.isFinite(Date.parse(from || "")) ? Date.parse(from) : -Infinity;
+    const end = Number.isFinite(Date.parse(to || "")) ? Date.parse(to) : Infinity;
+    const groups = new Map();
+    for (const row of calls.values()) {
+      const at = Date.parse(row.at);
+      if (row.session !== session || !(at >= start && at <= end)) continue;
+      let group = groups.get(row.prompt);
+      if (!group) {
+        group = { id: row.prompt, at: prompts.get(row.prompt)?.at || row.at, text: prompts.get(row.prompt)?.text || "", parts: new Map() };
+        groups.set(row.prompt, group);
+      }
+      const model = claudeModelName(row.model);
+      const project = row.project || "Other";
+      const key = [model, row.effort, project, row.app, !!row.sub].join("|");
+      const part = group.parts.get(key) || {
+        model, effort: row.effort || "", project, app: appName(row.app), sub: !!row.sub,
+        calls: 0, cost: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      };
+      part.calls += 1;
+      part.cost += claudeCost(row.model, use(row)).dollars || 0;
+      part.tokens.input += row.in;
+      part.tokens.output += row.out;
+      part.tokens.cacheRead += row.read;
+      part.tokens.cacheWrite += row.w5 + row.w1;
+      group.parts.set(key, part);
+    }
+    const list = [...groups.values()]
+      .map((group) => ({ ...group, parts: [...group.parts.values()] }))
+      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+    return { ok: true, total: list.length, prompts: list.slice(0, PROMPTS_MAX) };
+  }
+
+  return { ingest, index, sessionPrompts };
+}
+
+/**
+ * @param {import("express").Express} app
+ * @param {{ reader: import("express").RequestHandler, tokenOk: (header: string) => boolean }} gate
+ */
+export function mountClaudeUsage(app, { reader, tokenOk }) {
+  const usage = createClaudeUsage();
+  const answer = (work) => async (req, res) => {
+    try {
+      const body = await work(req);
+      res.setHeader("Cache-Control", "no-store");
+      res.json(body);
+    } catch (err) {
+      console.error(`[${req.path}]`, err);
+      res.status(500).json({ ok: false, error: "Claude usage failed" });
+    }
+  };
+  app.post(
+    "/api/usage/claude/ingest",
+    (req, res, next) => {
+      if (tokenOk(req.get("authorization") || "")) next();
+      else res.status(401).json({ ok: false, error: "unauthorized" });
+    },
+    answer((req) => usage.ingest(req.body))
+  );
+  app.get("/api/usage/claude", reader, answer((req) => usage.index({ from: String(req.query?.from || "") })));
+  app.get(
+    "/api/usage/claude/prompts",
+    reader,
+    answer((req) => usage.sessionPrompts({ session: String(req.query?.session || ""), from: String(req.query?.from || ""), to: String(req.query?.to || "") }))
+  );
+}

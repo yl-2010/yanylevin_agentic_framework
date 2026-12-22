@@ -122,11 +122,16 @@ export function createJsonlTail(listFiles) {
     const changed = [];
     const present = new Set();
     let replaced = false;
+    let appeared = false;
     for (const path of files) {
       const info = await statOrNull(path);
       if (!info) continue;
       present.add(path);
       const mark = marks.get(path);
+      // A file that shows up ahead of one already read holds older lines. Read
+      // after the newer ones, they would win.
+      if (!mark) appeared = true;
+      else if (appeared) replaced = true;
       if (mark && mark.size === info.size && mark.mtimeMs === info.mtimeMs) continue;
       changed.push({ path, info });
       // OneDrive swaps in an equal file with a new inode after each upload, so the
@@ -150,7 +155,8 @@ export function createJsonlTail(listFiles) {
 
   return {
     /**
-     * `onReset` runs first when a file was replaced, cut, or removed. Every
+     * `onReset` runs first when a file was replaced, cut, removed, or put back
+     * ahead of files already read. Every
      * line then comes again, so drop what was built from the old ones.
      * @param {{ onLine: (line: string) => void, onReset?: () => void }} sink
      */

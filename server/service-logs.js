@@ -13,6 +13,7 @@ export const SERVICE_LOG_FILES = {
   server: "personal-agent-server.log",
   agentWorker: "personal-agent-worker.log",
   cursorUsage: "personal-agent-cursor-usage.log",
+  claudeUsage: "personal-agent-claude-usage.log",
   homeSync: "personal-agent-home-sync.log",
   lmstudioGptOss: "personal-agent-lmstudio-gpt-oss.log",
   voiceSpeech: "yanylevin-voice-speech.log",

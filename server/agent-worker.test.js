@@ -77,6 +77,43 @@ describe("agent worker rpc", () => {
     }
   });
 
+  it("carries a model refusal to the client, and no other error code", async () => {
+    const errors = {
+      s1: { status: 429, code: "model_limit", model: "opus", resetAt: "2026-12-22T08:00:00.000Z", path: "/secret" },
+      s2: { status: 500, code: "ENOENT", model: "opus" },
+    };
+    const { server } = createAgentWorkerServer({
+      handlers: {
+        messageAgent: async (sid) => {
+          throw Object.assign(new Error("no"), errors[sid]);
+        },
+      },
+      onNotify: () => () => {},
+    });
+    const baseUrl = await listen(server);
+    const send = (sid) =>
+      callAgentWorker("messageAgent", [sid], { baseUrl, fetchImpl: fetch }).then(assert.fail, (err) => ({
+        status: err.status,
+        code: err.code,
+        model: err.model,
+        resetAt: err.resetAt,
+        path: err.path,
+      }));
+    try {
+      const { path, ...shown } = errors.s1;
+      assert.deepEqual(await send("s1"), { ...shown, path: undefined });
+      assert.deepEqual(await send("s2"), {
+        status: 500,
+        code: undefined,
+        model: undefined,
+        resetAt: undefined,
+        path: undefined,
+      });
+    } finally {
+      server.close();
+    }
+  });
+
   it("answers 503, never 404, while the worker is down", async () => {
     await assert.rejects(
       callAgentWorker("getAgentState", ["s1", "a@b.c"], {

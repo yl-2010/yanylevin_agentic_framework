@@ -233,7 +233,6 @@
           sessionId,
           messages,
           preferPanel,
-          model: chatModelForRequest(),
         })
       );
     } catch {
@@ -261,63 +260,708 @@
     }
   }
 
-  /** Personal chat default. Catalog id `claude-opus-5-6`, effort high. No Fast on this model. */
-  const DEFAULT_CHAT_MODEL = {
-    id: "claude-opus-5-6",
-    params: [{ id: "reasoning_effort", value: "high" }],
-  };
+  /* ── Model selector ─────────────────────────────────────────────────────
+   * A pill at the top of each panel opens a grid of models by reasoning level.
+   * The server says which models this person gets. Nothing here names a person.
+   * Picks live under their own key, so clearing a transcript cannot lose one.
+   */
 
-  function cloneChatModel(model) {
-    return {
-      id: String(model.id),
-      params: (model.params || []).map((p) => ({
-        id: String(p.id),
-        value: String(p.value),
-      })),
-    };
-  }
+  /** @typedef {{ model: string, effort: string, fast: boolean }} ModelChoice */
+  /** @typedef {{ key: string, name: string, version: string, efforts: string[], fast: boolean, limited: boolean, resetAt: string }} ModelOption */
 
-  /** Ordinary scheduled work. Catalog id `claude-sonnet-5-6`, effort medium. No Fast on this model. */
-  const SONNET_MEDIUM_CHAT_MODEL = {
-    id: "claude-sonnet-5-6",
-    params: [{ id: "reasoning_effort", value: "medium" }],
-  };
+  /** Column order and names. A level the server adds later goes at the end. */
+  const EFFORTS = [
+    { id: "low", name: "Low", short: "Low" },
+    { id: "medium", name: "Medium", short: "Med" },
+    { id: "high", name: "High", short: "High" },
+    { id: "xhigh", name: "Extra high", short: "X-high" },
+    { id: "max", name: "Max", short: "Max" },
+  ];
+  const MODEL_BOLT =
+    '<svg class="yan-model-bolt" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.4 3.2 5.8 13.3h5.1l-.8 7.5 8.1-10.6h-5.4z" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
+  const MODEL_NO_BOLT =
+    '<svg class="yan-model-bolt" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.4 3.2 5.8 13.3h5.1l-.8 7.5 8.1-10.6h-5.4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M4 4l16 16" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
+  const MODEL_CHEVRON =
+    '<svg class="yan-model-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9.5 12 15l5.5-5.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const MAX_SAVED_PICKS = 40;
+  const MODEL_RETRY_MS = 10_000;
+  const MODEL_STALE_MS = 60_000;
 
-  /** Opus ids older than the default. */
-  const OLD_OPUS_RE = /^claude-opus-(?:[1-4](?:-\d+)?|5(?:-[0-5])?)$/i;
+  /** @typedef {{ models: ModelOption[], fallback: ModelChoice|null }} ModelOptions */
 
   /**
-   * A stored Grok id, or an Opus older than 5.6, becomes the Opus 5.6 high default.
-   * A stored Composer id becomes Sonnet 5.6 medium.
-   * Any other id is returned unchanged.
-   * @param {unknown} raw
-   * @returns {{ id: string, params: { id: string, value: string }[] } | null}
+   * What each chat offers, by session. "" is a new chat. One that began on
+   * another model keeps that model, and one with a fixed model offers none.
+   * Missing until the server answers, and the chat then has no selector.
    */
-  function normalizeStoredChatModel(raw) {
-    /** @type {string} */
-    let id = "";
-    /** @type {{ id: string, value: string }[]} */
-    let params = [];
-    if (typeof raw === "string") {
-      id = raw.trim();
-    } else if (raw && typeof raw === "object") {
-      id = String(/** @type {{ id?: unknown }} */ (raw).id || "").trim();
-      const rawParams = /** @type {{ params?: unknown }} */ (raw).params;
-      if (Array.isArray(rawParams)) {
-        params = rawParams
-          .filter((p) => p && p.id != null && p.value != null && String(p.id))
-          .map((p) => ({ id: String(p.id), value: String(p.value) }));
-      }
-    }
-    if (!id || /grok/i.test(id) || OLD_OPUS_RE.test(id)) return null;
-    if (/composer/i.test(id)) return cloneChatModel(SONNET_MEDIUM_CHAT_MODEL);
-    return { id, params };
+  /** @type {Map<string, ModelOptions>} */
+  const modelOptions = new Map();
+  /** What the server uses for each chat it has told us about, "" included. */
+  /** @type {Map<string, ModelChoice|null>} */
+  const sessionChoices = new Map();
+  /** When a send last set a chat's choice, so an older reply cannot undo it. */
+  /** @type {Map<string, number>} */
+  const sessionChoiceSentAt = new Map();
+  /** Choice for the visible thread while its first send has no session yet. */
+  /** @type {ModelChoice|null} */
+  let startingChoice = null;
+  /** Fast stays set per chat and model while someone moves between rows. */
+  /** @type {Map<string, boolean>} */
+  const fastMemory = new Map();
+  /** @type {Map<string, Promise<boolean>>} */
+  const modelFetches = new Map();
+  /** @type {Map<string, number>} */
+  const modelFetchedAt = new Map();
+  let modelResetTimer = 0;
+
+  function sameChoice(a, b) {
+    return Boolean(
+      a && b && a.model === b.model && a.effort === b.effort && a.fast === b.fast
+    );
   }
 
-  function chatModelForRequest() {
-    const stored = normalizeStoredChatModel(loadLocal()?.model);
-    return stored || cloneChatModel(DEFAULT_CHAT_MODEL);
+  /** @returns {ModelChoice|null} */
+  function cleanChoice(raw) {
+    const model = String(raw?.model || "").trim();
+    const effort = String(raw?.effort || "").trim();
+    return model && effort ? { model, effort, fast: raw.fast === true } : null;
   }
+
+  function pickStoreKey() {
+    return storageKey().replace("edu-chat-v1", `yl-chat-model-v1:${API}`);
+  }
+
+  /** Picks not sent yet. `fresh` is for new chats. In memory too, for a full store. */
+  /** @type {{ key: string, fresh: ModelChoice|null, chats: Record<string, ModelChoice & { at: number }> }|null} */
+  let pickCache = null;
+
+  function savedPicks() {
+    const key = pickStoreKey();
+    if (pickCache && pickCache.key === key) return pickCache;
+    let raw = null;
+    try {
+      raw = JSON.parse(localStorage.getItem(key) || "null");
+    } catch {
+      /* start empty */
+    }
+    /** @type {Record<string, ModelChoice & { at: number }>} */
+    const chats = {};
+    for (const [sid, value] of Object.entries(raw?.chats || {})) {
+      const choice = cleanChoice(value);
+      if (choice) chats[sid] = { ...choice, at: Number(value.at) || 0 };
+    }
+    pickCache = { key, fresh: cleanChoice(raw?.fresh), chats };
+    return pickCache;
+  }
+
+  function writePicks() {
+    const store = savedPicks();
+    const rows = Object.entries(store.chats).sort((a, b) => b[1].at - a[1].at);
+    store.chats = Object.fromEntries(rows.slice(0, MAX_SAVED_PICKS));
+    const text = JSON.stringify({ fresh: store.fresh, chats: store.chats });
+    try {
+      localStorage.setItem(store.key, text);
+    } catch {
+      // The store is full. The Mac keeps the transcript, so its copy here goes first.
+      try {
+        localStorage.removeItem(storageKey());
+        localStorage.setItem(store.key, text);
+      } catch {
+        /* kept in memory */
+      }
+    }
+  }
+
+  window.addEventListener("storage", (event) => {
+    if (event.key !== pickStoreKey()) return;
+    pickCache = null;
+    syncModelPickers();
+  });
+
+  const chatIdFor = (role) => (role === "thread" && sessionId) || "";
+  /** @returns {ModelOptions|null} */
+  const optionsFor = (role) => modelOptions.get(chatIdFor(role)) || null;
+  const findModel = (options, key) => options?.models.find((m) => m.key === key) || null;
+
+  /** The choice if this chat still offers it, else null. */
+  function offeredChoice(raw, options) {
+    const choice = cleanChoice(raw);
+    const model = choice && findModel(options, choice.model);
+    if (!model || !model.efforts.includes(choice.effort)) return null;
+    return { ...choice, fast: choice.fast && model.fast };
+  }
+
+  function defaultChoice(options) {
+    const first = options?.models[0];
+    return (
+      offeredChoice(options?.fallback, options) ||
+      (first ? { model: first.key, effort: first.efforts[0], fast: false } : null)
+    );
+  }
+
+  /**
+   * What a composer's next message uses. Null while it is not known, and the
+   * server then keeps the chat's own choice.
+   * @param {"history"|"thread"} role
+   * @returns {ModelChoice|null}
+   */
+  function choiceFor(role) {
+    const options = optionsFor(role);
+    if (!options?.models.length) return null;
+    const picks = savedPicks();
+    const id = chatIdFor(role);
+    return (
+      (role === "thread" && !id && offeredChoice(startingChoice, options)) ||
+      offeredChoice(id ? picks.chats[id] : picks.fresh, options) ||
+      offeredChoice(sessionChoices.get(id), options) ||
+      defaultChoice(options)
+    );
+  }
+
+  /** The choice to send. A saved pick still counts when the options never loaded. */
+  function choiceToSend(role) {
+    if (optionsFor(role)) return choiceFor(role);
+    const picks = savedPicks();
+    const id = chatIdFor(role);
+    if (id) return cleanChoice(picks.chats[id]);
+    return (role === "thread" && startingChoice) || picks.fresh;
+  }
+
+  /** @param {"history"|"thread"} role @param {ModelChoice} choice */
+  function setChoice(role, choice) {
+    const options = optionsFor(role);
+    const next = offeredChoice(choice, options);
+    if (!next || findModel(options, next.model)?.limited) return;
+    const picks = savedPicks();
+    if (role === "thread" && sessionId) {
+      if (sameChoice(next, sessionChoices.get(sessionId))) delete picks.chats[sessionId];
+      else picks.chats[sessionId] = { ...next, at: Date.now() };
+      writePicks();
+    } else if (role === "thread" && startingChoice) {
+      startingChoice = next;
+    } else {
+      picks.fresh = sameChoice(next, defaultChoice(options)) ? null : next;
+      writePicks();
+    }
+    syncModelPickers();
+  }
+
+  /** The server took this choice for this chat. */
+  function noteChoiceSent(sid, choice) {
+    if (!sid || !choice) return;
+    sessionChoices.set(sid, choice);
+    sessionChoiceSentAt.set(sid, Date.now());
+    const picks = savedPicks();
+    if (sameChoice(cleanChoice(picks.chats[sid]), choice)) {
+      delete picks.chats[sid];
+      writePicks();
+    }
+    syncModelPickers();
+  }
+
+  /** The pick for a new chat belongs to the chat it started. The next one begins on the default. */
+  function spendNewChatPick(sent) {
+    const picks = savedPicks();
+    if (!picks.fresh || !sameChoice(picks.fresh, sent)) return;
+    picks.fresh = null;
+    writePicks();
+  }
+
+  /** A new chat got its session. A pick made while it was starting stays with it. */
+  function adoptStartingChoice(sid, sent) {
+    const picked = startingChoice;
+    startingChoice = null;
+    if (picked && !sameChoice(picked, sent)) {
+      savedPicks().chats[sid] = { ...picked, at: Date.now() };
+      writePicks();
+    }
+    // It offers what any new chat does, so the pill does not blink out.
+    const options = modelOptions.get("");
+    if (sent && options && !modelOptions.has(sid)) modelOptions.set(sid, options);
+    noteChoiceSent(sid, sent);
+  }
+
+  /** The Mac no longer has this chat. Its unsent pick goes to the next new one. */
+  function rescuePick(sid) {
+    const picks = savedPicks();
+    const pick = sid ? cleanChoice(picks.chats[sid]) : null;
+    if (!pick) return;
+    delete picks.chats[sid];
+    if (!picks.fresh) picks.fresh = pick;
+    writePicks();
+  }
+
+  /** @returns {ModelOption[]} */
+  function readModelOptions(list) {
+    /** @type {ModelOption[]} */
+    const out = [];
+    for (const row of Array.isArray(list) ? list : []) {
+      const key = String(row?.key || "").trim();
+      const efforts = (Array.isArray(row?.efforts) ? row.efforts : [])
+        .map((e) => String(e || "").trim())
+        .filter(Boolean);
+      if (!key || !efforts.length || out.some((m) => m.key === key)) continue;
+      out.push({
+        key,
+        name: String(row.name || key),
+        version: String(row.version || ""),
+        efforts,
+        fast: row.fast === true,
+        limited: row.limited === true,
+        resetAt: Number.isFinite(Date.parse(row.resetAt)) ? String(row.resetAt) : "",
+      });
+    }
+    return out;
+  }
+
+  const allModels = () => [...modelOptions.values()].flatMap((options) => options.models);
+
+  /**
+   * @param {string|null} sid
+   * @returns {Promise<boolean>} true when the server answered with options
+   */
+  function loadModelOptions(sid) {
+    const id = String(sid || "");
+    const running = modelFetches.get(id);
+    if (running) return running;
+    if (!window.YanMacApi) return Promise.resolve(false);
+    const startedAt = Date.now();
+    modelFetchedAt.set(id, startedAt);
+    const run = (async () => {
+      try {
+        const res = await window.YanMacApi.macFetch(
+          `${API}/agent/model-options${id ? `?sessionId=${encodeURIComponent(id)}` : ""}`,
+          { method: "GET", timeoutMs: 15_000 }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !Array.isArray(data?.models)) return false;
+        const models = readModelOptions(data.models);
+        modelOptions.set(id, { models, fallback: cleanChoice(data.default) });
+        // Limits belong to the person, so every other chat's list has them too.
+        for (const other of allModels()) {
+          const news = models.find((m) => m.key === other.key);
+          if (news) Object.assign(other, { limited: news.limited, resetAt: news.resetAt });
+        }
+        if ((sessionChoiceSentAt.get(id) || 0) <= startedAt) {
+          sessionChoices.set(id, cleanChoice(data.current));
+        }
+        scheduleModelReset();
+        syncModelPickers();
+        return true;
+      } catch (err) {
+        console.warn("[home-chat] model options", err);
+        return false;
+      }
+    })().finally(() => modelFetches.delete(id));
+    modelFetches.set(id, run);
+    return run;
+  }
+
+  /** Ask for whatever the open composers still need. Failed tries wait a bit. */
+  function wantModelOptions(maxAge = Infinity) {
+    const ids = new Set();
+    if (maxAge !== Infinity || !modelOptions.has("")) ids.add("");
+    if (showThread && sessionId && (maxAge !== Infinity || !sessionChoices.has(sessionId))) {
+      ids.add(sessionId);
+    }
+    for (const id of ids) {
+      const age = Date.now() - (modelFetchedAt.get(id) || 0);
+      if (age > (maxAge === Infinity ? MODEL_RETRY_MS : maxAge)) loadModelOptions(id);
+    }
+  }
+
+  /** Ask again once the next limit ends, so the row comes back by itself. */
+  function scheduleModelReset() {
+    window.clearTimeout(modelResetTimer);
+    const next = Math.min(
+      ...allModels()
+        .filter((m) => m.limited && m.resetAt)
+        .map((m) => Date.parse(m.resetAt))
+    );
+    if (!Number.isFinite(next)) return;
+    const wait = Math.max(30_000, next - Date.now() + 2000);
+    if (wait > 24 * 60 * 60 * 1000) return;
+    modelResetTimer = window.setTimeout(() => {
+      loadModelOptions(null);
+      if (sessionId) loadModelOptions(sessionId);
+    }, wait);
+  }
+
+  /** "6:40 PM", "Tue 6:40 PM" or "Jan 4". Empty when the server gave no time. */
+  function resetClock(iso) {
+    const at = new Date(iso || NaN);
+    if (Number.isNaN(at.getTime())) return "";
+    const days = Math.round(
+      (new Date(at).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5
+    );
+    if (days > 6) return at.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+    const clock = at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+    if (days <= 0) return clock;
+    return `${at.toLocaleDateString("en-US", { weekday: "short" })} ${clock}`;
+  }
+
+  /**
+   * A refused send. Show the limit in the grid now, then let the server confirm.
+   * A model this person may not use drops out of the saved picks, or every
+   * retry would be refused the same way.
+   */
+  function noteModelRefusal(data, sid, choice) {
+    if (data?.code === "model_limit") {
+      const key = String(data.model || choice?.model || "");
+      for (const model of allModels().filter((m) => m.key === key)) {
+        model.limited = true;
+        if (Number.isFinite(Date.parse(data.resetAt))) model.resetAt = String(data.resetAt);
+      }
+    } else if (data?.code === "model_not_allowed") {
+      const picks = savedPicks();
+      if (sid) delete picks.chats[sid];
+      if (sameChoice(picks.fresh, choice)) picks.fresh = null;
+      if (sameChoice(startingChoice, choice)) startingChoice = null;
+      writePicks();
+    } else {
+      return;
+    }
+    syncModelPickers();
+    loadModelOptions(null);
+    if (sid) loadModelOptions(sid);
+  }
+
+  /** @type {ReturnType<typeof buildModelPicker>[]} */
+  const modelPickers = [];
+
+  /** @param {ReturnType<typeof bindComposer>} composer */
+  function buildModelPicker(composer) {
+    const { role, column, panel } = composer;
+    const id = `home-chat-models-${role}`;
+    const pill = document.createElement("button");
+    pill.type = "button";
+    pill.className = "yan-model-pill";
+    pill.dataset.liquidGlass = "rounded";
+    pill.dataset.lgRadius = "16";
+    pill.dataset.filterId = `lg-${id}-pill`;
+    pill.setAttribute("aria-haspopup", "dialog");
+    pill.setAttribute("aria-expanded", "false");
+    pill.setAttribute("aria-controls", id);
+    pill.hidden = true;
+    const board = document.createElement("div");
+    board.id = id;
+    board.className = "yan-model-board";
+    board.dataset.liquidGlass = "rounded";
+    board.dataset.filterId = `lg-${id}`;
+    board.setAttribute("role", "dialog");
+    board.setAttribute("aria-label", "Model settings");
+    board.hidden = true;
+    const grid = document.createElement("div");
+    grid.className = "yan-model-grid";
+    grid.setAttribute("role", "radiogroup");
+    grid.setAttribute("aria-label", "Model and reasoning");
+    board.appendChild(grid);
+    // Beside the panel, not in it. The panel has its own backdrop blur in Safari
+    // and on phones, and a blur nested inside that cannot see the chat text.
+    panel.after(pill, board);
+
+    let structure = "";
+    let label = "";
+    let lensPlaced = false;
+    /** @type {HTMLElement[]} */
+    let cells = [];
+    let columns = 0;
+    let dragging = false;
+
+    const isOpen = () => !board.hidden;
+    const usable = (cell) => Boolean(cell) && cell.getAttribute("aria-disabled") !== "true";
+
+    function pickCell(cell) {
+      if (!usable(cell)) return;
+      const now = choiceFor(role);
+      const { model, effort } = cell.dataset;
+      if (now && now.model === model && now.effort === effort) return;
+      const chat = chatIdFor(role);
+      if (now) fastMemory.set(`${chat}:${now.model}`, now.fast);
+      setChoice(role, { model, effort, fast: fastMemory.get(`${chat}:${model}`) === true });
+    }
+
+    function toggleFast(key) {
+      const now = choiceFor(role);
+      const model = findModel(optionsFor(role), key);
+      if (!now || !model) return;
+      const same = now.model === key;
+      const effort = model.efforts.includes(now.effort)
+        ? now.effort
+        : model.efforts[model.efforts.length - 1];
+      setChoice(role, { model: key, effort, fast: !(same && now.fast) });
+    }
+
+    function placeLens() {
+      const lens = grid.querySelector(".yan-model-lens");
+      const on = cells.find((c) => c.getAttribute("aria-checked") === "true");
+      if (!lens) return;
+      lens.hidden = !on;
+      if (!on?.offsetWidth) {
+        lensPlaced = false;
+        return;
+      }
+      if (!lensPlaced) lens.style.transition = "none";
+      lens.style.width = `${on.offsetWidth}px`;
+      lens.style.height = `${on.offsetHeight}px`;
+      lens.style.transform = `translate(${on.offsetLeft}px, ${on.offsetTop}px)`;
+      if (!lensPlaced) {
+        void lens.offsetWidth;
+        lens.style.transition = "";
+        lensPlaced = true;
+      }
+    }
+
+    function buildGrid() {
+      const { models } = optionsFor(role);
+      const known = EFFORTS.filter((e) => models.some((m) => m.efforts.includes(e.id)));
+      const extra = [...new Set(models.flatMap((m) => m.efforts))]
+        .filter((e) => !EFFORTS.some((k) => k.id === e))
+        .map((e) => ({ id: e, name: e, short: e }));
+      const efforts = [...known, ...extra];
+      // Nobody here can use Fast when no model has it, so there is no column.
+      const anyFast = models.some((m) => m.fast);
+      const focused = grid.contains(document.activeElement) ? document.activeElement : null;
+      const focusKey = focused?.dataset.pick || "";
+      columns = efforts.length;
+      board.style.setProperty("--model-cols", String(columns));
+      board.classList.toggle("has-fast", anyFast);
+      const esc = escapeHtml;
+      const head = efforts
+        .map((e) => `<span class="yan-model-col" data-effort="${esc(e.id)}">${esc(e.short)}</span>`)
+        .join("");
+      const rows = models.map((m) => {
+        const full = `${m.name} ${m.version}`.trim();
+        const back = m.limited ? resetClock(m.resetAt) : "";
+        const why = m.limited ? `, limit reached${back ? `, back ${back}` : ""}` : "";
+        const dots = efforts
+          .map((e, i) => {
+            const off = m.limited || !m.efforts.includes(e.id);
+            return `<button type="button" class="yan-model-cell" role="radio" aria-checked="false" tabindex="-1" data-pick="${esc(m.key)}:${esc(e.id)}" data-model="${esc(m.key)}" data-effort="${esc(e.id)}" style="--i:${i}" aria-label="${esc(`${full}, ${e.name}${why}`)}"${off ? ' aria-disabled="true"' : ""}></button>`;
+          })
+          .join("");
+        const fast = !anyFast
+          ? ""
+          : m.fast
+            ? `<button type="button" class="yan-model-fast" data-pick="${esc(m.key)}:fast" data-fast="${esc(m.key)}" aria-pressed="false" aria-label="${esc(`${full} Fast`)}"${m.limited ? " disabled" : ""}>${MODEL_BOLT}</button>`
+            : `<button type="button" class="yan-model-fast is-none" aria-label="${esc(`${full} has no Fast`)}" disabled>${MODEL_NO_BOLT}</button>`;
+        const note = m.limited
+          ? `<span class="yan-model-note">Limit reached.${back ? ` Back ${esc(back)}.` : ""}</span>`
+          : "";
+        return `<span class="yan-model-row${m.limited ? " is-limited" : ""}" data-model="${esc(m.key)}"><span>${esc(m.name)}</span> <span class="yan-model-ver">${esc(m.version)}</span></span>${dots}${fast}${note}`;
+      });
+      grid.innerHTML = `<span class="yan-model-lens" aria-hidden="true"></span><span></span>${head}${anyFast ? '<span class="yan-model-col">Fast</span>' : ""}${rows.join("")}`;
+      cells = [...grid.querySelectorAll(".yan-model-cell")];
+      lensPlaced = false;
+      if (focusKey) {
+        const again = [...grid.querySelectorAll("[data-pick]")].find(
+          (el) => el.dataset.pick === focusKey && !el.disabled
+        );
+        (again || pill).focus({ preventScroll: true });
+      }
+    }
+
+    function sync() {
+      const choice = choiceFor(role);
+      const showing = Boolean(choice) && !panel.hidden && !column.hidden;
+      pill.hidden = !showing;
+      if (!showing) {
+        close(false);
+        return;
+      }
+      const options = optionsFor(role);
+      const nextStructure = JSON.stringify(options.models);
+      const rebuilt = nextStructure !== structure;
+      if (rebuilt) {
+        structure = nextStructure;
+        buildGrid();
+      }
+      const model = findModel(options, choice.model);
+      const effort = EFFORTS.find((e) => e.id === choice.effort) || {
+        name: choice.effort,
+        short: choice.effort,
+      };
+      const back = model.limited ? resetClock(model.resetAt) : "";
+      const nextLabel = JSON.stringify([choice, model.name, model.version, model.limited, back]);
+      const relabel = nextLabel !== label;
+      if (relabel) {
+        label = nextLabel;
+        const tail = model.limited
+          ? `<span class="yan-model-level">${back ? `back ${escapeHtml(back)}` : "limit reached"}</span>`
+          : `<span class="yan-model-level"><span class="yan-model-long">${escapeHtml(effort.name)}</span><span class="yan-model-short">${escapeHtml(effort.short)}</span></span>`;
+        pill.innerHTML = `${choice.fast ? MODEL_BOLT : ""}<span class="yan-model-name">${escapeHtml(model.name)} <span class="yan-model-ver">${escapeHtml(model.version)}</span></span>${tail}${MODEL_CHEVRON}`;
+        pill.classList.toggle("is-limited", model.limited);
+        pill.setAttribute(
+          "aria-label",
+          `${role === "history" ? "Your next new chat uses" : "This chat uses"} ${model.name} ${model.version}, ${effort.name}${choice.fast ? ", Fast on" : ""}${model.limited ? `. Limit reached${back ? `, back ${back}` : ""}` : ""}. Change`
+        );
+      }
+      for (const cell of cells) {
+        const on = cell.dataset.model === choice.model && cell.dataset.effort === choice.effort;
+        cell.setAttribute("aria-checked", String(on));
+        cell.tabIndex = on ? 0 : -1;
+      }
+      for (const el of grid.querySelectorAll(".yan-model-col[data-effort]")) {
+        el.classList.toggle("is-on", el.dataset.effort === choice.effort);
+      }
+      for (const el of grid.querySelectorAll(".yan-model-row")) {
+        el.classList.toggle("is-on", el.dataset.model === choice.model);
+      }
+      for (const el of grid.querySelectorAll("[data-fast]")) {
+        el.setAttribute(
+          "aria-pressed",
+          String(choice.fast && el.dataset.fast === choice.model)
+        );
+      }
+      if (isOpen()) placeLens();
+      // The lens map is cut to the pill's size, and a new label changes that.
+      if (relabel || (rebuilt && isOpen())) refreshGlass();
+    }
+
+    function close(refocus) {
+      if (!isOpen()) return false;
+      dragging = false;
+      board.hidden = true;
+      lensPlaced = false;
+      pill.setAttribute("aria-expanded", "false");
+      if (refocus) pill.focus({ preventScroll: true });
+      return true;
+    }
+
+    /** @param {boolean} byKeyboard only then does the focused level get a ring */
+    function open(byKeyboard) {
+      closeModelBoards();
+      board.hidden = false;
+      pill.setAttribute("aria-expanded", "true");
+      sync();
+      refreshGlass();
+      const first = cells.find((c) => c.getAttribute("aria-checked") === "true") || cells[0];
+      first?.focus({ preventScroll: true, focusVisible: byKeyboard });
+      wantModelOptions(5000);
+    }
+
+    pill.addEventListener("click", (event) => {
+      if (isOpen()) close(true);
+      else open(event.detail === 0);
+    });
+    grid.addEventListener("pointerdown", (event) => {
+      const cell = event.target.closest(".yan-model-cell");
+      if (!cell || event.button) return;
+      dragging = true;
+      if (cell.hasPointerCapture?.(event.pointerId)) {
+        cell.releasePointerCapture(event.pointerId);
+      }
+      pickCell(cell);
+    });
+    window.addEventListener("pointermove", (event) => {
+      if (!dragging) return;
+      const cell = document
+        .elementFromPoint(event.clientX, event.clientY)
+        ?.closest?.(".yan-model-cell");
+      if (cell && grid.contains(cell)) pickCell(cell);
+    });
+    for (const type of ["pointerup", "pointercancel"]) {
+      window.addEventListener(type, () => {
+        dragging = false;
+      });
+    }
+    grid.addEventListener("click", (event) => {
+      const cell = event.target.closest(".yan-model-cell");
+      const fast = event.target.closest("[data-fast]");
+      // A pointer already picked on the way down. This is Space or a screen reader.
+      if (cell && event.detail === 0) pickCell(cell);
+      if (fast) toggleFast(fast.dataset.fast);
+    });
+    grid.addEventListener("keydown", (event) => {
+      const at = cells.indexOf(document.activeElement);
+      if (at < 0) return;
+      if (event.key === "Enter") {
+        event.preventDefault();
+        pickCell(cells[at]);
+        close(true);
+        return;
+      }
+      const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: columns, ArrowUp: -columns }[event.key];
+      const rowStart = at - (at % columns);
+      const row = cells.slice(rowStart, rowStart + columns);
+      let next = null;
+      if (event.key === "Home") next = row.find(usable);
+      else if (event.key === "End") next = row.reverse().find(usable);
+      else if (step) {
+        // Skip what cannot be picked. Left and right stay in the row.
+        for (let i = at + step; cells[i]; i += step) {
+          if (Math.abs(step) === 1 && (i < rowStart || i >= rowStart + columns)) break;
+          if (usable(cells[i])) {
+            next = cells[i];
+            break;
+          }
+        }
+      } else return;
+      event.preventDefault();
+      if (!next) return;
+      next.focus({ preventScroll: true });
+      pickCell(next);
+    });
+    board.addEventListener("focusout", (event) => {
+      const to = event.relatedTarget;
+      if (to && !board.contains(to) && to !== pill) close(false);
+    });
+    document.addEventListener(
+      "pointerdown",
+      (event) => {
+        if (isOpen() && !board.contains(event.target) && !pill.contains(event.target)) close(false);
+      },
+      true
+    );
+    if (typeof ResizeObserver === "function") {
+      new ResizeObserver(() => {
+        if (!isOpen()) return;
+        lensPlaced = false;
+        placeLens();
+      }).observe(grid);
+    }
+    /** False when this page has an older copy of the chat styles. */
+    const styled = () => getComputedStyle(pill).position === "fixed";
+    const remove = () => {
+      pill.remove();
+      board.remove();
+    };
+    return { sync, close, isOpen, styled, remove };
+  }
+
+  const modelBoardOpen = () => modelPickers.some((picker) => picker.isOpen());
+  let modelsUnstyled = false;
+
+  function closeModelBoards(refocus = false) {
+    let closed = false;
+    for (const picker of modelPickers) closed = picker.close(refocus) || closed;
+    return closed;
+  }
+
+  function syncModelPickers() {
+    if (!modelOptions.size || modelsUnstyled) return;
+    if (!modelPickers.length) {
+      modelPickers.push(...composers.map(buildModelPicker));
+      if (!modelPickers.every((picker) => picker.styled())) {
+        modelsUnstyled = true;
+        for (const picker of modelPickers.splice(0)) picker.remove();
+        return;
+      }
+      root.classList.add("has-models");
+    }
+    for (const picker of modelPickers) picker.sync();
+  }
+
+  // Escape shuts the grid first. Capture, because Escape also closes the chat.
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key !== "Escape" || !closeModelBoards(true)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    true
+  );
 
   function ensureChipsEl(composer) {
     if (composer.chipsEl) return composer.chipsEl;
@@ -1989,6 +2633,8 @@
     const listed = lastChats.find((c) => c && c.sessionId === id);
     if (listed) listed.unread = false;
     if (!alreadyOpen) {
+      closeModelBoards();
+      startingChoice = null;
       resetComposer(threadComposer);
       // Switch the view now. The old thread and its orb must not linger while
       // resume runs, and a stopped poll must not leave the orb spinning.
@@ -2005,6 +2651,8 @@
     }
     setState("panel", { focusComposer: threadComposer });
     if (alreadyOpen || !window.YanMacApi) return;
+    // Another device may have changed this chat's model since it was last open.
+    loadModelOptions(id);
     const gen = viewGen;
     try {
       const res = await window.YanMacApi.macFetch(`${API}/agent/resume`, {
@@ -2064,6 +2712,7 @@
     stopPolling();
     cacheTranscript();
     sessionId = null;
+    startingChoice = null;
     messages = [];
     sending = false;
     root.classList.remove("is-busy");
@@ -2218,6 +2867,8 @@
     }
     if (historyDirty && historyShowing()) renderHistoryList();
     else markCurrentHistoryRow();
+    syncModelPickers();
+    if (open) wantModelOptions();
   }
 
   /** Grow the liquid-glass pill with wrapped / multiline text. Same corner radius. */
@@ -2316,7 +2967,10 @@
     const focusEl = opts.focusComposer?.input;
     if (open && !opts.skipFocus && focusEl) {
       window.setTimeout(
-        () => focusEl.focus({ preventScroll: true }),
+        () => {
+          // Taking focus back would shut a grid someone just opened.
+          if (!modelBoardOpen()) focusEl.focus({ preventScroll: true });
+        },
         reduceMotion ? 0 : 420
       );
     }
@@ -2670,13 +3324,14 @@
   /**
    * @param {string} role
    * @param {string} text
-   * @param {{ queued?: boolean, pending?: boolean }} [opts]
+   * @param {{ queued?: boolean, pending?: boolean, notice?: boolean }} [opts]
    */
   function appendBubble(role, text, opts = {}) {
     /** @type {{ role: string, content: string, queued?: boolean, pending?: boolean, files?: { name: string, mimeType: string }[] }} */
     const msg = { role, content: text };
     const files = normalizeMessageFiles(opts.files);
     if (files.length) msg.files = files;
+    if (opts.notice) msg.notice = true;
     if (opts.queued) msg.queued = true;
     else if (opts.pending) {
       msg.pending = true;
@@ -2812,6 +3467,9 @@
       if (at >= 0) claimed.add(at);
       else next.push(p);
     }
+    // Why a send was refused. The server does not keep it, and a poll in a busy
+    // chat would take it away two seconds later.
+    for (const m of messages) if (m && m.notice) next.push(m);
     if (messagesFingerprint(next) === messagesFingerprint(messages)) {
       maybeFlushPendingQueueInterrupt();
       return;
@@ -2826,7 +3484,7 @@
   /** Remember the visible transcript for this session. Pending sends are not kept. */
   function cacheTranscript() {
     if (!sessionId) return;
-    const list = messages.filter((m) => m && !m.pending);
+    const list = messages.filter((m) => m && !m.pending && !m.notice);
     transcriptCache.delete(sessionId);
     if (!list.length) return;
     transcriptCache.set(
@@ -2874,6 +3532,7 @@
     }
     if (res.status === 404) {
       // Cleared on another device (or TTL) — wipe local transcript too.
+      rescuePick(sessionId);
       sessionId = null;
       messages = [];
       preferPanel = false;
@@ -2915,7 +3574,7 @@
   }
 
   /**
-   * @param {{ fresh?: boolean, gen?: number }} [opts]
+   * @param {{ fresh?: boolean, gen?: number, choice?: ModelChoice|null }} [opts]
    * fresh: always start a new session. A sessionId set by anything else since
    * the send began belongs to another chat.
    */
@@ -2929,18 +3588,26 @@
     try {
       const res = await window.YanMacApi.macFetch(`${API}/agent/start`, {
         method: "POST",
-        json: { model: chatModelForRequest() },
+        json: opts.choice ? { modelChoice: opts.choice } : {},
         timeoutMs: 120_000,
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.sessionId) {
-        throw new Error(data.error || `start failed (${res.status})`);
+        const err = new Error(data.error || `start failed (${res.status})`);
+        // A refusal has words for the person. A crash does not.
+        if (data.code && data.error) /** @type {any} */ (err).refusal = data;
+        throw err;
       }
       // The user may have opened another chat while this one started.
       if (opts.gen == null || opts.gen === viewGen) {
         sessionId = data.sessionId;
         persistLocal();
+        adoptStartingChoice(data.sessionId, opts.choice || null);
+      } else {
+        noteChoiceSent(data.sessionId, opts.choice || null);
       }
+      spendNewChatPick(opts.choice);
+      syncModelPickers();
       return String(data.sessionId);
     } finally {
       starting = false;
@@ -2963,6 +3630,9 @@
     const draftId = composer.draftId;
     const draftSessionId = composer.draftSessionId;
     const saveInFlight = draftId ? draftSaves.get(draftId) : null;
+    // Read before the view changes. A pick after this is for the next message.
+    const choice = choiceToSend(composer.role);
+    closeModelBoards();
     bootResumeDone = true;
     // Clear the local copy now. The server copy lives until this POST is
     // accepted, and list refreshes in between must not refill the box.
@@ -2977,6 +3647,7 @@
       clearMessagesDom();
     }
     const newChat = !sessionId;
+    if (newChat) startingChoice = choice;
     let freshHeld = newChat;
     if (freshHeld) freshSendsInFlight += 1;
     const releaseFresh = () => {
@@ -2993,6 +3664,7 @@
     const originRect = composer.pill ? composer.pill.getBoundingClientRect() : null;
     if (state() !== "panel") root.classList.add("is-send-flight");
 
+    messages = messages.filter((m) => m && !m.notice);
     const willQueue = !fresh && sending && !interrupt;
     // Idle chat: show the turn faded until the server accepts it. No orb or
     // beam yet. A busy chat keeps the queued / interrupt path.
@@ -3079,7 +3751,7 @@
         ...items.map((f) => (f.upload ? f.upload.catch(() => {}) : null)),
       ]);
       const [sid] = await Promise.all([
-        ensureSession({ fresh: newChat, gen: sendGen }),
+        ensureSession({ fresh: newChat, gen: sendGen, choice }),
         waitUploads,
       ]);
       releaseFresh();
@@ -3098,7 +3770,8 @@
       /** @type {{ name: string, mimeType: string, data: string }[]} */
       const attachments = await Promise.all(fallback.map((f) => fileToAttachment(f.file)));
       /** @type {Record<string, unknown>} */
-      const body = { sessionId: sid, message: text, model: chatModelForRequest() };
+      const body = { sessionId: sid, message: text };
+      if (choice) body.modelChoice = choice;
       // Always name the draft. It was dropped from the local list at send
       // time, so "is it on the server" would miss one whose save just landed.
       if (draftId) body.draftId = draftId;
@@ -3127,6 +3800,7 @@
       const stale = sendGen !== viewGen || Boolean(sid && sessionId && sid !== sessionId);
       if (!res.ok) {
         dropPendingRow();
+        noteModelRefusal(data, sid, choice);
         if (stale) {
           refreshChats().catch(() => {});
           return;
@@ -3136,25 +3810,19 @@
         if (!willQueue && !usePending) setBusy(false);
         else renderMessagesDom();
         restoreComposer();
-        if (res.status === 503) {
-          appendBubble(
-            "assistant",
-            data.error ||
-              "Personal agent unavailable (CURSOR_API_KEY / SDK). You can still edit via Cursor Desktop with the personal-agent skill."
-          );
-        } else if (res.status === 429) {
-          appendBubble(
-            "assistant",
-            data.error ||
-              `Queue full (max ${MAX_QUEUED}). Wait for a reply before sending more.`
-          );
-        } else {
-          appendBubble("assistant", data.error || "Something went wrong.");
+        let words = data.error || "Something went wrong.";
+        if (!data.error && res.status === 503) {
+          words =
+            "Personal agent unavailable (CURSOR_API_KEY / SDK). You can still edit via Cursor Desktop with the personal-agent skill.";
+        } else if (!data.error && res.status === 429) {
+          words = `Queue full (max ${MAX_QUEUED}). Wait for a reply before sending more.`;
         }
+        appendBubble("assistant", words, { notice: true });
         setState("panel");
         return;
       }
       accepted = true;
+      noteChoiceSent(sid, choice);
       if (draftId) finishDraftBlock(draftId);
       // A refresh during the POST can put the saved draft back in the box.
       reclaimSentComposer();
@@ -3191,18 +3859,21 @@
         return;
       }
       dropPendingRow();
+      const refusal = /** @type {any} */ (err)?.refusal;
+      if (refusal) noteModelRefusal(refusal, null, choice);
       if (sendGen !== viewGen) {
         refreshChats().catch(() => {});
         return;
       }
-      console.error("[home-chat]", err);
+      if (!refusal) console.error("[home-chat]", err);
       removeLocalMsg();
       if (!willQueue && !usePending) setBusy(false);
       else renderMessagesDom();
       restoreComposer();
       appendBubble(
         "assistant",
-        "Could not reach the personal agent. Is the Mac API running?"
+        refusal?.error || "Could not reach the personal agent. Is the Mac API running?",
+        { notice: true }
       );
       setState("panel", { skipFocus: true });
     } finally {
@@ -3210,7 +3881,7 @@
       if (draftId && !accepted) releaseDraftBlock(draftId);
       else if (accepted) reclaimSentComposer();
       const focus = !threadCol.hidden ? threadComposer : historyComposer;
-      if (focus.input && state() !== "closed") {
+      if (focus.input && state() !== "closed" && !modelBoardOpen()) {
         focus.input.focus({ preventScroll: true });
       }
     }
@@ -3788,6 +4459,7 @@
     if (sessionId) pollState().catch(() => {});
     if (sending) startPolling();
     refreshChats().catch(() => {});
+    if (state() !== "closed") wantModelOptions(MODEL_STALE_MS);
   }
 
   document.addEventListener("visibilitychange", () => {
@@ -4031,6 +4703,7 @@
     resumeAttempts += 1;
     // The closed circle needs the chat list to know if anything is running.
     if (!historyLoaded && window.YanMacApi) refreshChats().catch(() => {});
+    if (!modelOptions.has("")) loadModelOptions(null);
     if (deepChat) {
       if (!window.YanMacApi) {
         if (resumeAttempts < 8) window.setTimeout(resumeKick, 400);

@@ -117,6 +117,43 @@ describe("the kept home response", () => {
     }
   });
 
+  it("runs one build at a time during a burst of changes, and never answers with an older tree", async () => {
+    let version = 0;
+    let running = 0;
+    let most = 0;
+    let started = 0;
+    const burst = createHomeTreeCache({
+      roots: [dir],
+      overlay,
+      readTree: async () => {
+        const seen = version;
+        started += 1;
+        most = Math.max(most, ++running);
+        await sleep(30);
+        running -= 1;
+        if (started === 2) throw new Error("one failed read");
+        return { version: seen, todos: [], classes: [], projects: [] };
+      },
+    });
+    try {
+      const asked = [];
+      for (let i = 0; i < 40; i += 1) {
+        version += 1;
+        burst.invalidate();
+        const wanted = version;
+        asked.push(read(burst, "a@example.com").then((got) => assert.ok(got.version >= wanted), (err) => err));
+        await sleep(3);
+      }
+      const failed = (await Promise.all(asked)).filter(Boolean);
+      assert.ok(failed.every((err) => err.message === "one failed read"), String(failed[0]));
+      assert.ok(failed.length < 40);
+      assert.equal(most, 1);
+      assert.ok(started < 20, `${started} builds`);
+    } finally {
+      burst.close();
+    }
+  });
+
   it("copies what the Canvas overlay writes on", () => {
     const tree = { todos: [{ id: 1 }], classes: [{ id: "c", todos: [{ id: 2 }] }], projects: [] };
     const copy = copyForOverlay(tree);

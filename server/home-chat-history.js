@@ -705,6 +705,33 @@ function sanitizeMailScope(raw) {
 }
 
 /**
+ * Each person's last model choice in this chat, by email. chat-models.js
+ * checks a choice against the current models before it is used.
+ * @param {unknown} raw object, or the JSON of one
+ * @returns {Record<string, { model: string, effort: string, fast: boolean }>}
+ */
+function sanitizeModelChoices(raw) {
+  let rows = raw;
+  if (typeof raw === "string") {
+    try {
+      rows = JSON.parse(raw);
+    } catch {
+      return {};
+    }
+  }
+  /** @type {Record<string, { model: string, effort: string, fast: boolean }>} */
+  const out = {};
+  if (!rows || typeof rows !== "object") return out;
+  for (const [email, row] of Object.entries(rows)) {
+    const model = String(row?.model || "");
+    const effort = String(row?.effort || "");
+    if (!email.includes("@") || !/^[a-z]{1,20}$/.test(model) || !/^[a-z]{1,20}$/.test(effort)) continue;
+    out[canonicalizeEmail(email)] = { model, effort, fast: row.fast === true };
+  }
+  return out;
+}
+
+/**
  * A stored Composer lock becomes Sonnet. grok becomes Opus.
  * grok-fast is a Write chat. Resume keeps that lock so Write stays pinned.
  * @param {unknown} raw
@@ -1034,6 +1061,7 @@ export function chatHistoryIsEphemeralHidden(row, now = new Date(), workingIds) 
  *   parentSession?: string,
  *   mailScope?: string,
  *   modelLock?: string,
+ *   modelChoices?: Record<string, { model: string, effort: string, fast: boolean }>,
  *   orchestratorKey?: string,
  *   children?: string[]|string,
  * }} opts
@@ -1099,6 +1127,8 @@ export function formatChatHistoryMarkdown(opts) {
   if (parentSession) lines.push(`parentSession: ${parentSession}`);
   if (mailScope) lines.push(`mailScope: ${mailScope}`);
   if (modelLock) lines.push(`modelLock: ${modelLock}`);
+  const modelChoices = sanitizeModelChoices(opts?.modelChoices);
+  if (Object.keys(modelChoices).length) lines.push(`modelChoices: ${JSON.stringify(modelChoices)}`);
   if (orchestratorKey) lines.push(`orchestratorKey: ${orchestratorKey}`);
   const relayOrigin = sanitizeRelayOrigin(opts?.relayOrigin);
   if (relayOrigin) lines.push(`relay: ${JSON.stringify(relayOrigin)}`);
@@ -1209,6 +1239,10 @@ export function parseChatHistoryMeta(markdown) {
     parentSession: sanitizeSessionId(field("parentSession")),
     mailScope: sanitizeMailScope(field("mailScope")),
     modelLock: sanitizeModelLock(field("modelLock")),
+    // Header only. A message could hold a line that looks like this one.
+    modelChoices: sanitizeModelChoices(
+      text.split(/^## /m, 1)[0].match(/^modelChoices:\s+(.+)$/m)?.[1] || ""
+    ),
     origin: sanitizeChatOrigin(field("origin")),
     writePage: sanitizeWriteId(field("writePage")),
     writeBatch: sanitizeWriteId(field("writeBatch")),
@@ -1710,6 +1744,7 @@ async function persistChatHistoryNow(opts) {
   let parentSession = provided("parentSession") ? sanitizeSessionId(opts.parentSession) : null;
   let mailScope = provided("mailScope") ? sanitizeMailScope(opts.mailScope) : null;
   let modelLock = provided("modelLock") ? sanitizeModelLock(opts.modelLock) : null;
+  let modelChoices = provided("modelChoices") ? opts.modelChoices : null;
   let origin = provided("origin") ? sanitizeChatOrigin(opts.origin) : null;
   if (provided("writeVisibility")) {
     writeVisibility = sanitizeWriteVisibility(opts.writeVisibility);
@@ -1746,6 +1781,7 @@ async function persistChatHistoryNow(opts) {
     if (parentSession == null) parentSession = meta.parentSession;
     if (mailScope == null) mailScope = meta.mailScope;
     if (modelLock == null) modelLock = meta.modelLock;
+    if (modelChoices == null) modelChoices = meta.modelChoices;
     if (origin == null) origin = meta.origin;
     if (writePage == null) writePage = meta.writePage;
     if (writeBatch == null) writeBatch = meta.writeBatch;
@@ -1856,6 +1892,7 @@ async function persistChatHistoryNow(opts) {
     parentSession,
     mailScope,
     modelLock,
+    modelChoices,
     origin,
     writePage,
     writeBatch,
@@ -2243,6 +2280,7 @@ export async function loadChatHistory(opts) {
     parentSession: meta.parentSession,
     mailScope: meta.mailScope,
     modelLock: meta.modelLock,
+    modelChoices: meta.modelChoices,
     origin: meta.origin,
     writePage: meta.writePage,
     writeBatch: meta.writeBatch,
