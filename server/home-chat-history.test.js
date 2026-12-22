@@ -955,6 +955,11 @@ describe("persist/list", () => {
       });
       assert.ok(working.some((row) => row.sessionId === SID));
 
+      // A turn that ended after the stamp has its own 10 minutes.
+      const later = { sessionId: SID, ephemeral: true, ephemeralAt: oldUpdated, updated: "2026-08-15T18:05:00.000Z" };
+      assert.equal(chatHistoryIsEphemeralHidden(later, now), false);
+      assert.equal(chatHistoryIsEphemeralHidden(later, new Date("2026-08-15T18:15:00.000Z")), true);
+
       assert.equal(
         await patchChatHistoryDeferHide({
           root,

@@ -105,7 +105,6 @@ import {
   parseChatHistoryMeta,
   markChatHistoryRead,
   patchChatHistoryDeferHide,
-  patchChatHistoryEphemeral,
   patchChatHistoryVisibility,
   persistChatHistory,
   resolveChatStarter,
@@ -148,14 +147,13 @@ import {
   formatScheduledSystemBlock,
   inheritListHidden,
   isQuietScheduledReply,
-  listFutureAgentRecords,
-  markFutureAgentEphemeral,
   deliverScheduledInstagram,
   deliverScheduledTikTok,
   readFutureAgent,
   resolveScheduleHistory,
-  scheduledThreadShouldInheritHide,
   scheduleFutureAgent,
+  updateFutureAgent,
+  futureAgentChoice,
 } from "./future-agents.js";
 import { createFutureAgentScheduler } from "./future-agent-scheduler.js";
 import {
@@ -218,13 +216,18 @@ import {
 } from "./claude-models.js";
 import { deliverGuestRateLimit } from "./guest-agent.js";
 import {
+  choiceFromLock,
+  choiceToLock,
   lostAppTurns as lostChargedTurns,
   modelOptions,
+  OFFER_FAST,
   openAppTurn,
   pendingAppTurn,
   rejectedReply,
   requireModelLeft,
   resolveChoice,
+  SCHEDULE_EFFORTS,
+  SCHEDULE_MODELS,
   senderKey,
   settleAppTurn,
   specForChoice,
@@ -1945,73 +1948,6 @@ function scheduleEphemeralHideNotify(sid, session, status) {
 }
 
 /**
- * Channel schedules written before the hide was inherited. One user
- * message means nobody continued the thread in the app.
- */
-async function backfillInheritedScheduledHides() {
-  const rows = await listFutureAgentRecords();
-  /** @type {Set<string>} */
-  const touched = new Set();
-  for (const record of rows) {
-    if (!record || record.ephemeral || record.workspace === "jype") continue;
-    if (record.status === "canceled") continue;
-    const kind = record.origin?.kind;
-    if (kind !== "imessage" && kind !== "teams") continue;
-    try {
-      const loaded = await loadChatHistory({
-        email: record.email,
-        sessionId: record.sessionId,
-        workspace: record.workspace,
-      });
-      if (!scheduledThreadShouldInheritHide(record, loaded)) continue;
-      const patched = await patchChatHistoryEphemeral({
-        email: record.email,
-        sessionId: record.sessionId,
-        workspace: record.workspace,
-      });
-      if (!patched) continue;
-      await markFutureAgentEphemeral(record.sessionId);
-      record.ephemeral = true;
-      touched.add(record.email);
-    } catch (err) {
-      console.error(
-        "[future-agents] inherit hide",
-        record.sessionId,
-        err instanceof Error ? err.message : err
-      );
-    }
-  }
-  for (const email of touched) {
-    notifyHomeClients(email, "change", { source: "agent", status: "idle" });
-  }
-  return rows;
-}
-
-/**
- * Pending inherited-hide threads are not a live session yet. Refresh an
- * open history list when their 10 minutes are up. A later reply restarts it.
- * @param {object[]|undefined} rows
- */
-async function rearmInheritedEphemeralHides(rows) {
-  for (const record of rows || []) {
-    if (!record?.ephemeral) continue;
-    const loaded = await loadChatHistory({
-      email: record.email,
-      sessionId: record.sessionId,
-      workspace: record.workspace,
-    }).catch(() => null);
-    if (!loaded?.ephemeral) continue;
-    const updated = Date.parse(loaded.updated || "");
-    const elapsed = Number.isFinite(updated) ? Date.now() - updated : EPHEMERAL_HIDE_MS;
-    armEphemeralListRefresh(
-      record.email,
-      record.sessionId,
-      Math.max(0, EPHEMERAL_HIDE_MS - elapsed)
-    );
-  }
-}
-
-/**
  * @param {string} sid
  * @param {Session} session
  */
@@ -2465,8 +2401,9 @@ function canManageFutureAgent(record, session) {
 
 /**
  * A scheduled thread copies the channel of the chat that made it, and that origin
- * would hide it. Pin the thread unless that chat hides and this transcript
- * still does. A web or iOS follow-up sets ephemeralPinned first.
+ * would hide it 10 minutes after a reply. Pin the thread, because visibility
+ * alone decides whether it is listed. Records from before Dec 22, 2026 can
+ * still be ephemeral, and those stay so until a web or iOS follow-up.
  * @param {Session} session
  * @param {object|null|undefined} record
  */
@@ -2563,6 +2500,19 @@ function askedByFromSession(session) {
   });
 }
 
+/** What a scheduled agent runs on, from the chat model list. @param {string} omitted */
+function modelToolFields(omitted) {
+  return {
+    model: { type: "string", enum: SCHEDULE_MODELS, description: `The Claude model it runs on. ${omitted}` },
+    effort: {
+      type: "string",
+      enum: SCHEDULE_EFFORTS,
+      description: "Its reasoning level. Every model takes every level. Leave it out for that model's usual level, or to keep the one it has.",
+    },
+    ...(OFFER_FAST ? { fast: { type: "boolean", description: "Fast mode, on Fable only." } } : {}),
+  };
+}
+
 function futureAgentTools(sid, session) {
   return {
     schedule_future_agent: {
@@ -2576,6 +2526,7 @@ function futureAgentTools(sid, session) {
       inputSchema: {
         type: "object",
         properties: {
+          ...modelToolFields("Leave it out for Sonnet at medium."),
           runAt: {
             type: "string",
             description:
@@ -2600,7 +2551,7 @@ function futureAgentTools(sid, session) {
             type: "string",
             enum: ["shown", "hidden"],
             description:
-              "Whether that thread is on the web and app chat list. Leave it out for the same as this thread. Pass hidden only when the user asked to keep it off the list. Pass shown when a hidden thread's next run should appear. Do not mention the list unless they asked.",
+              "Whether that thread is on the web and app chat list. Leave it out. A personal one is then hidden, and a JYPE one is listed. Pass shown only when the user asked to see it on the list, and hidden only when they asked to keep a JYPE one off. Do not mention the list unless they asked.",
           },
           forYan: {
             type: "boolean",
@@ -2610,7 +2561,7 @@ function futureAgentTools(sid, session) {
         },
         required: ["runAt", "prompt"],
       },
-      async execute({ runAt, prompt, context, repeatMinutes, history, forYan }) {
+      async execute({ runAt, prompt, context, repeatMinutes, history, forYan, model, effort, fast }) {
         if (!sessions.has(sid) || sessions.get(sid) !== session) {
           return "session gone";
         }
@@ -2619,7 +2570,8 @@ function futureAgentTools(sid, session) {
           const listHidden =
             resolveScheduleHistory(
               history,
-              session.futureAgentRecord?.listHidden === true
+              sessionWorkspace(session) !== "jype" ||
+                session.futureAgentRecord?.listHidden === true
             ) === "hidden";
           const actor = turnActor(session);
           const owner = session.promptSender?.operator === true || (forYan === true && actor.operator);
@@ -2638,10 +2590,12 @@ function futureAgentTools(sid, session) {
                   : jypeEmailForSlug(askedBy?.slug) || session.promptSender.email || session.email,
             person: usagePerson(session),
             origin,
-            ephemeral: shouldPersistChatEphemeral(session) === true,
             listHidden,
             repeatMinutes,
             askedBy,
+            model,
+            effort,
+            fast,
           });
           const replyChat =
             origin.chat || origin.chatId || origin.to || "";
@@ -2651,10 +2605,38 @@ function futureAgentTools(sid, session) {
             runAtLocal: result.runAtLocal,
             history: result.history,
             title: result.title,
+            model: result.model,
             pending: result.pending,
             originKind: origin.kind || "",
             replyChat,
           });
+        } catch (err) {
+          return err instanceof Error ? err.message : String(err);
+        }
+      },
+    },
+    update_future_agent: {
+      description:
+        "Change the model, the effort, or the repeat of a scheduled agent that has not finished. Pass the sessionId and only what changes. The rest stays. Called by a repeating run on its own session, it changes the runs after this one. For a new time or prompt, cancel it and schedule it again.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          sessionId: { type: "string" },
+          ...modelToolFields("Leave it out to keep the one it has."),
+          repeatMinutes: {
+            type: "number",
+            description: "Minutes between runs, from 5 to 10080. 0 ends the repeat after the next run.",
+          },
+        },
+        required: ["sessionId"],
+      },
+      async execute({ sessionId, model, effort, fast, repeatMinutes }) {
+        if (!sessions.has(sid) || sessions.get(sid) !== session) {
+          return "session gone";
+        }
+        try {
+          const result = await updateFutureAgentLive(sessionId, { model, effort, fast, repeatMinutes }, session);
+          return JSON.stringify(result);
         } catch (err) {
           return err instanceof Error ? err.message : String(err);
         }
@@ -3287,6 +3269,22 @@ export async function resumeUnansweredChannelThreads(opts = {}) {
   }
 }
 
+/**
+ * True when a restart sends a mention's newest message again. The agent had not
+ * begun on it. The chat only shows what the agent chose to send, so T3 has to
+ * say. Otherwise its run can still be going, and recoverChat follows it.
+ * @param {Session} session
+ */
+function mentionNeedsResend(session) {
+  const last = session.messages[session.messages.length - 1];
+  if (last?.role !== "user") return false;
+  const since = Date.parse(last.at || "");
+  return !(
+    updatesAreChosen(session) &&
+    loadT3ChatSendEvents(session.cursorAgentId).some((event) => Date.parse(event.at) >= since)
+  );
+}
+
 async function resumeUnansweredNow(opts, lost) {
   const hits = await findUnansweredChannelThreads(opts);
   /** @type {string[]} */
@@ -3301,16 +3299,7 @@ async function resumeUnansweredNow(opts, lost) {
       const last = session.messages[session.messages.length - 1];
       if (!last || last.role !== "user") continue;
       const text = String(last.content || "").trim();
-      if (!text) continue;
-      // The agent was at work on it. The chat only shows what it chose to
-      // send, so T3 has to say. That run can still be going.
-      const since = Date.parse(last.at || "");
-      if (
-        updatesAreChosen(session) &&
-        loadT3ChatSendEvents(session.cursorAgentId).some((event) => Date.parse(event.at) >= since)
-      ) {
-        continue;
-      }
+      if (!text || !mentionNeedsResend(session)) continue;
       // The message says who wrote it. The thread can have had other people since it began.
       session.ownerWork = last.from?.duringOwnerWork === true;
       const from = senderFromRecord(last.from, session.guestCaller);
@@ -3434,7 +3423,12 @@ async function recoverChat(sid, rows) {
   }
   for (const row of rows) if (!row.queued && row !== running) await drop(row);
 
-  if (running) {
+  if (running?.mention) {
+    const sent = session?.messages.findLast((m) => m.role === "user");
+    // One that is sent again is resumeUnansweredChannelThreads's.
+    if (!sent || !running.thread || mentionNeedsResend(session)) await drop(running);
+    else await followOpenTurn(sid, session, running, sent);
+  } else if (running) {
     const at = session ? findSent(running) : -1;
     const sent = session?.messages[at];
     if (!sent || session.messages.some((m) => m.resume?.id === running.id)) await drop(running);
@@ -3472,7 +3466,7 @@ async function followOpenTurn(sid, session, row, sent) {
     prompt: "",
     images: [],
     model,
-    normalized: row.sender,
+    normalized: row.sender || row.email,
     nowContext: null,
     attachmentCount: 0,
     sessionAttachmentCount: 0,
@@ -5288,6 +5282,25 @@ export function pinEphemeralChatIfUiClient(session, uiContext, sessionId) {
 }
 
 /**
+ * A personal scheduled chat starts hidden. A message the person types in it
+ * puts it back in the list, and nothing else does.
+ * @param {Session} session
+ * @param {string} sid
+ */
+async function showScheduledChat(session, sid) {
+  if (!session.scheduled || sessionWorkspace(session) === "jype") return;
+  await patchChatHistoryVisibility({
+    email: session.email,
+    sessionId: sid,
+    workspace: sessionWorkspace(session),
+    root: session.historyRoot,
+    visibility: "showing",
+  }).catch((err) => {
+    console.error("[future-agents] show chat", err instanceof Error ? err.message : err);
+  });
+}
+
+/**
  * Drop an unfocused session only when it is empty and idle.
  * Running / queued threads keep working. Idle threads with a transcript
  * stay until TTL so /state still serves them.
@@ -6587,6 +6600,8 @@ async function stageAttachments(session, sessionId, attachments) {
 
 function specForModelLock(modelLock) {
   const lock = String(modelLock || "");
+  const choice = choiceFromLock(lock);
+  if (choice) return specForChoice(choice);
   if (lock === WRITE_MODEL_LOCK || lock === "opus" || lock === "grok" || lock === "grok-fast") {
     return copyModelSpec(OPUS_56_HIGH_SPEC);
   }
@@ -7784,13 +7799,36 @@ async function executeAgentTurn(sid, session, opts) {
   const threads = new Set(opts.resume?.threads || []);
   let since = opts.resume?.since || opts.follow?.sentAt || 0;
   if (opts.openId) noteOpenTurn({ id: opts.openId, queued: false });
+  // A mention's thread is listed only while it runs and for 10 minutes after,
+  // so a restart has to find a run that T3 goes on with. It gets no Resume button.
+  const mention = !opts.openId && !opts.delegateWatch && session.role === "thread" && !session.voiceHistory;
+  if (mention) opts.openId = randomUUID();
   const noteSent = () => {
     const thread = String(session.agent?.agentId || "");
     const sentAt = Date.now();
     if (thread) threads.add(thread);
     since ||= sentAt;
     reached = true;
-    if (opts.openId) noteOpenTurn({ id: opts.openId, thread, sentAt, since, threads: [...threads] });
+    if (!opts.openId) return;
+    noteOpenTurn({
+      id: opts.openId,
+      thread,
+      sentAt,
+      since,
+      threads: [...threads],
+      ...(mention
+        ? {
+            mention,
+            sessionId: sid,
+            email: session.email,
+            workspace: sessionWorkspace(session),
+            sender: "",
+            text: "",
+            files: [],
+            root: session.historyRoot,
+          }
+        : {}),
+    });
   };
   let modelRefused = false;
   /** @param {"cut"|"background"|undefined} kind @returns {ResumeMark} */
@@ -8139,6 +8177,8 @@ async function executeAgentTurn(sid, session, opts) {
       await usageLogged;
       await closeTurnCharges(sid, session, opts);
       forgetDelegateWatch(sid);
+      // The 10 minutes a hidden chat has left start at the end of its turn.
+      if (shouldPersistChatEphemeral(session) === true) await persistSessionHistory(sid, session);
       releaseTurnRun(session);
       session.lastResult = {
         content: "",
@@ -8844,7 +8884,9 @@ async function acceptMessage(
       session.mentionPostsToChannel = false;
     }
   }
-  if (mailEffects.pin) pinEphemeralChatIfUiClient(session, uiContext, sid);
+  if (mailEffects.pin && pinEphemeralChatIfUiClient(session, uiContext, sid) && !again) {
+    await showScheduledChat(session, sid);
+  }
   noteDelegatedAppMessage(session, uiContext, mail);
 
   if (!Array.isArray(session.turnQueue)) session.turnQueue = [];
@@ -9812,12 +9854,13 @@ const futureAgents = createFutureAgentScheduler({
  * @param {object} input
  */
 async function continueRepeatedFutureAgent(record) {
-  const minutes = cleanRepeatMinutes(record?.repeatMinutes);
-  if (!minutes || !record?.email || !record?.prompt) return null;
+  if (!record?.email || !record?.prompt) return null;
+  // The file wins. update_future_agent may have changed it during the run.
   const disk = await readFutureAgent(record.sessionId).catch(() => null);
   const prompt = String(disk?.prompt || record.prompt || "").trim();
   const context = disk ? String(disk.context || "") : String(record.context || "");
-  const repeatMinutes = cleanRepeatMinutes(disk?.repeatMinutes) || minutes;
+  const repeatMinutes = cleanRepeatMinutes(disk ? disk.repeatMinutes : record.repeatMinutes);
+  if (!repeatMinutes) return null;
   const modelLock = cleanModelLock(disk?.modelLock || record.modelLock);
   if (!prompt) return null;
   const runAt = new Date(Date.now() + repeatMinutes * 60 * 1000).toISOString();
@@ -9831,7 +9874,6 @@ async function continueRepeatedFutureAgent(record) {
     email: record.email,
     person: record.person,
     origin: record.origin,
-    ephemeral: record.ephemeral === true,
     listHidden: inheritListHidden(record, disk),
     repeatMinutes,
     askedBy: record.askedBy || disk?.askedBy || null,
@@ -9853,10 +9895,21 @@ export async function scheduleFutureAgentLive({ thread, ...input }) {
     result.sessionId,
     "idle"
   );
-  if (result.record.ephemeral) {
-    armEphemeralListRefresh(result.record.email, result.sessionId);
-  }
   return result;
+}
+
+/**
+ * @param {string} sessionId
+ * @param {{ model?: string, effort?: string, fast?: boolean, repeatMinutes?: number }} changes
+ * @param {Session|null} [session] the chat that asks. The local socket has none.
+ */
+export async function updateFutureAgentLive(sessionId, changes, session = null) {
+  const sid = String(sessionId || "").trim();
+  const record = await readFutureAgent(sid);
+  if (session && record && !canManageFutureAgent(record, session)) {
+    throw Object.assign(new Error("forbidden"), { status: 403 });
+  }
+  return updateFutureAgent(sid, changes);
 }
 
 /**
@@ -9965,15 +10018,12 @@ async function scheduledTurnPrompt(session, record, kickoff) {
 
 /**
  * Model for a future-agent kickoff.
- * Sonnet unless the record is locked to Opus.
+ * Sonnet medium unless the record names another. Throws on a model it does not
+ * know, and the run is marked failed.
  * @param {object|null|undefined} record
  */
 export function scheduledAgentModelSpec(record) {
-  const lock = cleanModelLock(record?.modelLock);
-  if (lock === "opus" || lock === "grok" || lock === "grok-fast") {
-    return copyModelSpec(OPUS_56_HIGH_SPEC);
-  }
-  return copyModelSpec(SONNET_MEDIUM_SPEC);
+  return specForChoice(futureAgentChoice(record));
 }
 
 /**
@@ -9982,9 +10032,12 @@ export function scheduledAgentModelSpec(record) {
  * @param {object|null|undefined} record
  */
 function scheduledModelLock(record) {
-  const spec = scheduledAgentModelSpec(record);
-  if (spec.id === "claude-opus-5-6") return "opus";
-  return "sonnet";
+  try {
+    return choiceToLock(futureAgentChoice(record));
+  } catch {
+    // The chat still opens. Only a run needs the model.
+    return "sonnet";
+  }
 }
 
 /**
@@ -10038,6 +10091,8 @@ async function startScheduledTurn(record, claim) {
       sessions.set(sid, session);
     }
   }
+  // An unknown model fails here, before anything shows.
+  scheduledAgentModelSpec(record);
   const claimed = await claim();
   if (!claimed) return null;
   session.person = claimed.person || personFromEmail(email);
@@ -10075,8 +10130,6 @@ async function startScheduledTurn(record, claim) {
 export function startFutureAgentScheduler() {
   futureAgents
     .startChecks()
-    .then(() => backfillInheritedScheduledHides())
-    .then((rows) => rearmInheritedEphemeralHides(rows))
     .catch((err) => {
       console.error("[future-agents] scheduler", err);
     });

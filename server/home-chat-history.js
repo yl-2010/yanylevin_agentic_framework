@@ -774,7 +774,8 @@ function sanitizeModelChoices(raw) {
  * A stored Composer lock becomes Sonnet. grok becomes Opus.
  * grok-fast is a Write chat. Resume keeps that lock so Write stays pinned.
  * @param {unknown} raw
- * @returns {'grok-fast'|'opus'|'sonnet'|'agent'|'agent+'|'agent!'|'agent$'|''}
+ * A scheduled chat keeps its model and effort, such as haiku:low.
+ * @returns {string}
  */
 function sanitizeModelLock(raw) {
   const s = String(raw || "").trim().toLowerCase();
@@ -786,7 +787,8 @@ function sanitizeModelLock(raw) {
     s === "agent" ||
     s === "agent+" ||
     s === "agent!" ||
-    s === "agent$"
+    s === "agent$" ||
+    /^[a-z]+:[a-z]+(:fast)?$/.test(s)
   ) {
     return s;
   }
@@ -1147,7 +1149,8 @@ function cachedChatListRowCurrent(row) {
 /**
  * Hide an ephemeral thread from the UI list once it has sat idle.
  * ephemeralAt is the hide_chat_soon clock. Teams and iMessage files omit
- * that line and use updated. Working sessions stay listed.
+ * that line and use updated. A later turn starts the 10 minutes again, so the
+ * later of the two counts. Working sessions stay listed.
  * @param {{ sessionId?: string, ephemeral?: boolean, updated?: string, ephemeralAt?: string }|null|undefined} row
  * @param {Date} [now]
  * @param {Iterable<string>|Set<string>|undefined} workingIds
@@ -1158,9 +1161,9 @@ export function chatHistoryIsEphemeralHidden(row, now = new Date(), workingIds) 
   const working =
     workingIds instanceof Set ? workingIds : new Set(workingIds || []);
   if (sid && working.has(sid)) return false;
-  const stamped = Date.parse(String(row.ephemeralAt || ""));
-  const updated = Date.parse(String(row.updated || ""));
-  const clock = Number.isFinite(stamped) ? stamped : updated;
+  const clock = Math.max(
+    ...[row.ephemeralAt, row.updated].map((at) => Date.parse(String(at || ""))).filter(Number.isFinite)
+  );
   if (!Number.isFinite(clock)) return false;
   const t = now instanceof Date ? now.getTime() : Date.now();
   return t - clock >= EPHEMERAL_HIDE_MS;
@@ -2169,45 +2172,6 @@ async function patchChatHistoryVisibilityNow(opts) {
   if (next === text) return visibility;
   await replaceFile(abs, next);
   return visibility;
-}
-
-/**
- * Mark a thread ephemeral without moving updated, so the hide clock
- * stays on the last reply.
- * @param {{ email: string, sessionId: string, workspace?: string, root?: string }} opts
- * @returns {Promise<boolean>}
- */
-export function patchChatHistoryEphemeral(opts) {
-  return queueChatWrite(opts, patchChatHistoryEphemeralNow);
-}
-
-async function patchChatHistoryEphemeralNow(opts) {
-  const email = canonicalizeEmail(opts?.email);
-  const sessionId = sanitizeSessionId(opts?.sessionId);
-  const rel = chatHistoryFileRel(email, sessionId, opts?.workspace);
-  if (!email || !sessionId || !rel) return false;
-  const abs = absChatFile(email, rel, opts?.workspace, opts?.root);
-  let text;
-  try {
-    text = await readFile(abs, "utf8");
-  } catch (err) {
-    if (err && /** @type {{ code?: string }} */ (err).code === "ENOENT") {
-      return false;
-    }
-    throw err;
-  }
-  if (/^ephemeral:\s+true\s*$/m.test(text)) return true;
-  let next;
-  if (/^ephemeral:\s+/m.test(text)) {
-    next = text.replace(/^ephemeral:\s+.*$/m, "ephemeral: true");
-  } else if (/^visibility:\s+/m.test(text)) {
-    next = text.replace(/^(visibility:\s+\S+)\s*$/m, "$1\nephemeral: true");
-  } else {
-    return false;
-  }
-  if (next === text) return false;
-  await replaceFile(abs, next);
-  return true;
 }
 
 /**

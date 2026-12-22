@@ -383,6 +383,11 @@ export function createLocalIpcHandler(deps = {}) {
         const result = await scheduleFutureAgentLive(payload);
         return sendJson(res, 200, result);
       }
+      if (method === "POST" && path === "/future-agents/update") {
+        const { sessionId, ...changes } = (await readJsonBody(req)) || {};
+        const { updateFutureAgentLive } = await import("./agent-worker-client.js");
+        return sendJson(res, 200, await updateFutureAgentLive(sessionId, changes));
+      }
       if (method === "POST" && path === "/future-agents/cancel") {
         const payload = await readJsonBody(req);
         const { cancelFutureAgentLive } = await import("./agent-worker-client.js");

@@ -1,6 +1,7 @@
+import "./fake-senders.js";
 import { after, afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -18,17 +19,20 @@ await mkdir(join(ROOT, "t3", "userdata"), { recursive: true });
 
 const { setT3AtWorkForTests, setT3ClientForTests, setT3DelegatePollForTests, setT3LostForTests, setT3SteerReadForTests } = await import("./t3-runtime.js");
 const { JYPE_ACCESS_EMAILS } = await import("./identity.js");
-const { loadChatHistory } = await import("./home-chat-history.js");
+const { chatHistoryFileRel, loadChatHistory } = await import("./home-chat-history.js");
 const { listOpenTurns } = await import("./open-turns.js");
 const { resumeChoice, resumeNote } = await import("./cut-off.js");
 const { senderKey } = await import("./chat-models.js");
 const {
   discardAgentSessionForTests,
   getAgentState,
+  getRunningAgents,
   installAgentSessionForTests,
+  listAgentChats,
   lostAppTurns,
   messageAgent,
   recoverOpenTurns,
+  resumeUnansweredChannelThreads,
   sendChatMessageToolForTests,
   stopAgent,
 } = await import("./personal-agent.js");
@@ -646,6 +650,121 @@ describe("a chat that shows only the updates its agent chose to send", GUESTS, (
     await client.call("t3_thread_interrupt", { threadId: run.threadId });
     await idle(id);
     assert.deepEqual(texts((await state(id)).messages), ["go", "Stopped."]);
+  });
+});
+
+describe("the thread of an @agent mention, which leaves the list 10 minutes after it ends", GUESTS, () => {
+  const ORIGIN = { chat: "Friend", chatId: "19:test@unq.gbl.spaces", to: "19:test@unq.gbl.spaces", key: "teams:test" };
+  const listed = async (id) => {
+    const { chats: rows } = await listAgentChats(OWNER, { workspace: "jype", root: ROOT });
+    return rows.find((row) => row.sessionId === id);
+  };
+  const runs = async (id) =>
+    (await getRunningAgents(OWNER, { workspace: "jype", root: ROOT })).agents.some((row) => row.sessionId === id);
+  /** As if the chat file was last written this long ago. */
+  const age = async (id, minutes) => {
+    const file = join(ROOT, chatHistoryFileRel(OWNER, id, "jype"));
+    const at = new Date(Date.now() - minutes * 60_000).toISOString();
+    await writeFile(file, (await readFile(file, "utf8")).replace(/^updated: .+$/m, `updated: ${at}`));
+  };
+  /** A mention whose agent sent one update and is still at work. */
+  async function mention(id, update = "Building it now.") {
+    const at = new Date().toISOString();
+    const session = chat(id, {
+      createdAt: Date.now(),
+      role: "thread",
+      teamsOrigin: ORIGIN,
+      ephemeralPinned: false,
+      messages: ["one", "two"].map((content) => ({ role: "user", content, at })),
+    });
+    let run;
+    t3.onSend = (started) => (run = started);
+    await messageAgent(id, OWNER, "@agent build a site", [], { client: "teams", workspace: "jype" }, false, {});
+    await until(() => run);
+    if (update) {
+      await sendChatMessageToolForTests(id, session).execute({ text: update, to: "chat" });
+      t3.add(run, { type: "dynamic_tool", toolName: "send_chat_message", input: { text: update, to: "chat" } });
+      await until(async () => (await load(id))?.messages.at(-1).content === update);
+    }
+    return run;
+  }
+
+  it("is listed while it runs, for 10 minutes after, and then not", async () => {
+    const id = "cut-off-mention";
+    const run = await mention(id);
+    await age(id, 30);
+    assert.equal((await listed(id))?.working, true);
+    assert.equal(await runs(id), true);
+    t3.finish(run, "Your site is live.");
+    await idle(id);
+    assert.equal((await listed(id))?.working, false);
+    await age(id, 9);
+    assert.ok(await listed(id));
+    await age(id, 11);
+    assert.equal(await listed(id), undefined);
+    await until(() => !listOpenTurns().length);
+  });
+
+  it("is listed and running after the Mac restarts and T3 goes on with it, and gets the reply", async () => {
+    const id = "cut-off-mention-reboot";
+    const old = await mention(id);
+    await age(id, 30);
+    killWorker();
+    t3.crash();
+    assert.equal(await listed(id), undefined);
+    let next;
+    t3.onWait = () => (next ||= t3.startRun(old.threadId, "notification", "T3 Code restarted and resumed this turn"));
+    await startWorker();
+    assert.equal((await listed(id))?.working, true);
+    assert.equal(await runs(id), true);
+    await until(() => next);
+    await wait(40);
+    assert.equal(next.status, "running", "the thread was not archived under it");
+    assert.equal((await listed(id))?.working, true);
+
+    // A second restart in the middle finds it too.
+    killWorker();
+    await startWorker();
+    assert.equal((await listed(id))?.working, true);
+
+    t3.finish(next, "Your site is live.");
+    await idle(id);
+    assert.equal((await listed(id))?.working, false);
+    const { messages } = await state(id);
+    assert.deepEqual(texts(messages), ["@agent build a site", "Building it now.", "Your site is live."]);
+    assert.equal(errorOf(messages), undefined);
+    assert.equal(t3.sends.length, 1, "the agent got nothing new");
+    await age(id, 11);
+    assert.equal(await listed(id), undefined);
+    await until(() => !listOpenTurns().length);
+  });
+
+  it("is listed for 10 minutes when it ended while no worker was there", async () => {
+    const id = "cut-off-mention-away";
+    const run = await mention(id);
+    await age(id, 30);
+    killWorker();
+    t3.finish(run, "Your site is live.");
+    await startWorker();
+    await idle(id);
+    assert.ok(await listed(id));
+    assert.equal((await load(id)).messages.at(-1).content, "Your site is live.");
+  });
+
+  it("is left to the resend when its agent had not begun", async () => {
+    const id = "cut-off-mention-resend";
+    await mention(id, "");
+    killWorker();
+    t3.crash();
+    await startWorker();
+    assert.equal((await state(id)).status, "idle");
+    assert.deepEqual(listOpenTurns(), []);
+    t3.onSend = (run) => t3.finish(run, "Your site is live.");
+    const dir = join(ROOT, chatHistoryFileRel(OWNER, id, "jype"), "..");
+    const started = await resumeUnansweredChannelThreads({ dirs: [{ dir, email: OWNER, workspace: "jype" }] });
+    assert.deepEqual(started, [id]);
+    await idle(id);
+    assert.equal(t3.sends.filter((row) => row.message.includes("build a site")).length, 2);
   });
 });
 
