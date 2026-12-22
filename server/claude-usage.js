@@ -35,6 +35,16 @@ const APPS = {
   "claude-desktop": "Claude desktop app",
 };
 
+/**
+ * Who ran a call. A scheduled job gets its own name here, so it is not counted
+ * as a chat, and its use goes to `project` whatever folder it ran in. `text` is
+ * part of the job's prompt, and `model` keeps out a chat that only quotes it.
+ * @type {{ name: string, project: string, model: RegExp, text: string }[]}
+ */
+const JOBS = [
+];
+const LANES = ["Chat", "Subagents", ...JOBS.map((job) => job.name)];
+
 const appName = (raw) => APPS[raw] || raw || "Claude Code";
 /** The same limit in every reading. Model limits also carry the model's name. */
 export const limitKey = (limit) => (limit.scope ? `${limit.kind}:${limit.scope}` : limit.kind);
@@ -98,6 +108,15 @@ export function createClaudeUsage(dir = CLAUDE_USAGE_DIR) {
         if (row?.at && readings.at(-1)?.at !== row.at) readings.push(row);
       },
     });
+  }
+
+  /** @returns {{ lane: number, project: string }} lane is a place in LANES */
+  function runBy(row) {
+    const project = row.project || "Other";
+    if (row.sub) return { lane: 1, project };
+    const text = prompts.get(row.prompt)?.text || "";
+    const at = JOBS.findIndex((job) => job.model.test(row.model) && text.includes(job.text));
+    return at < 0 ? { lane: 0, project } : { lane: at + 2, project: JOBS[at].project };
   }
 
   async function readStatus() {
@@ -190,12 +209,13 @@ export function createClaudeUsage(dir = CLAUDE_USAGE_DIR) {
       if (!Number.isFinite(at)) continue;
       if (at < firstAt) firstAt = at;
       if (at < start || at > now + HOUR) continue;
+      const { lane, project } = runBy(row);
       const who = [
         place("session", row.session),
         place("model", claudeModelName(row.model)),
-        place("project", row.project || "Other"),
+        place("project", project),
         place("app", appName(row.app)),
-        row.sub ? 1 : 0,
+        lane,
       ];
       const key = `${Math.floor(at / SLOT)}|${who.join("|")}`;
       const slot = slots.get(key) || [at, ...who, 0, 0, 0, 0, 0, 0, 0];
@@ -228,7 +248,7 @@ export function createClaudeUsage(dir = CLAUDE_USAGE_DIR) {
       machines: status.machines || {},
       loadedFrom: new Date(start).toISOString(),
       firstAt: Number.isFinite(firstAt) ? new Date(firstAt).toISOString() : "",
-      names,
+      names: { ...names, lane: LANES },
       titles: labels,
       events: [...slots.values()].map((slot) => ((slot[10] = Math.round(slot[10] * 1e6) / 1e6), slot)).sort((a, b) => a[0] - b[0]),
     };
@@ -249,10 +269,10 @@ export function createClaudeUsage(dir = CLAUDE_USAGE_DIR) {
         groups.set(row.prompt, group);
       }
       const model = claudeModelName(row.model);
-      const project = row.project || "Other";
-      const key = [model, row.effort, project, row.app, !!row.sub].join("|");
+      const { lane, project } = runBy(row);
+      const key = [model, row.effort, project, row.app, lane].join("|");
       const part = group.parts.get(key) || {
-        model, effort: row.effort || "", project, app: appName(row.app), sub: !!row.sub,
+        model, effort: row.effort || "", project, app: appName(row.app), sub: !!row.sub, lane: LANES[lane],
         calls: 0, cost: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       };
       part.calls += 1;

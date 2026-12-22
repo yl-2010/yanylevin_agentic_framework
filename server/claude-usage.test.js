@@ -112,6 +112,7 @@ test("a chat without a title takes its first prompt, and prompts carry what they
   assert.deepEqual(prompts[0].parts.map((part) => [part.sub, part.calls, part.tokens.output]), [[false, 1, 1e6], [true, 1, 1e6]]);
 });
 
+
 test("keeps only the kinds of row it knows", async () => {
   const usage = createClaudeUsage(dir);
   assert.equal((await usage.ingest({ rows: [{ t: "other", id: "x" }, null, { t: "call" }] })).stored, 0);
