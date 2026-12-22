@@ -1,12 +1,16 @@
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { appendFile, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createJsonlTail, readJsonlFromEnd } from "./jsonl-tail.js";
 
+const dirs = [];
+after(() => Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true }))));
+
 async function setup(names = ["a.jsonl"]) {
   const dir = await mkdtemp(join(tmpdir(), "jsonl-tail-"));
+  dirs.push(dir);
   const paths = names.map((name) => join(dir, name));
   const tail = createJsonlTail(() => paths);
   const read = async () => {
