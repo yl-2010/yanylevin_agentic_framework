@@ -3,50 +3,18 @@ name: health-takeaways
 description: Server job that writes Yan's daily health takeaways. In a chat, only when Yan asks to run it.
 ---
 
-# Health takeaways — Yan only
+# Health takeaways
 
-**Gate:** this job is Yan (`you@example.com`).  Never spawn a cloud agent.
+Turn Yan's new Apple Health dumps into short prose, one paragraph per day. Only his, never another user's. The prompt gives the health folder.
 
-You are a one-shot local Cursor agent. Read new Health dumps, write prose takeaways, update the cursor, stop.
+1. Read the `raw/*.json` files newer than `lastTakeawaysAt` in `state.json`, plus `workouts.md` and `takeaways.md`. Skip `raw/apple-export-*.json`, which is too large. If nothing is new, stop and write nothing. If there is no cursor, every raw file is new, and you still merge.
+2. Run `node server/life-state.js day <that day>` to see office, class, gym, and screens.
+3. For each local day with new evidence, write what he did with his body: workouts by name, duration, and effort, and sleep as hours plus anything off, such as a short night or a lot of awake time. Mention steps, resting HR, and HRV only when they moved against the days around it.
+4. Merge into `takeaways.md`, newest day on top. Leave older days alone unless the dump clearly corrects one.
+5. If the day changes a standing pattern, edit `history-patterns.md` by the rules in `.claude/skills/health-history/SKILL.md`. An ordinary day changes nothing there. Other standing health notes in the folder follow the same rule.
+6. Set `lastTakeawaysAt` in `state.json` to now. Keep `lastIngestAt` and `timezone`.
 
-Local calendar days and clock times are America/Los_Angeles.
-
-Model: **Sonnet 5.6 medium**.
-
-## Files
-
-All under `home/you@example.com/health/`:
-
-| File | Role |
-|------|------|
-| `raw/*.json` | Each Shortcut POST. Do not rewrite. |
-| `raw/apple-export-YYYY.json` | Compact full Apple XML archive. Skip in this job. Too large to load. |
-| `log-YYYY-MM.jsonl` | Ingest index. Do not rewrite. |
-| `workouts.md` | Deterministic workout list. Newest day on top. Node already merged it. |
-| `takeaways.md` | Daily prose. Newest day on top. |
-| `history-patterns.md` | Standing essay. Update only when a pattern changed. Rules in `.claude/skills/health-history/SKILL.md`. |
-| `state.json` | Cursor. Set `lastTakeawaysAt` when you finish. |
-
-Gym stack weights are a different log (`/Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.fitness/you@example.com/`). Leave them alone unless a Health workout name clearly matches a gym session.
-
-## Steps
-
-1. Read `state.json` if it exists (`lastTakeawaysAt`). Missing cursor means all raw files are new, but still merge into existing takeaways.md instead of wiping it.
-2. Read shortcut raw JSON files newer than that cursor, plus `workouts.md` and the current `takeaways.md`. Ignore `raw/apple-export-*.json`.
-3. Also read `/tmp/yanylevin-context-life-state.json` or `node server/life-state.js day <the takeaways day>`. Life-state `sleeping` / `at_gym` / `on_computer` is rooms and movement. Use life-state for office vs class vs gym vs screens. `.cursor/skills/life-state/SKILL.md`.
-4. If nothing is new, stop. Do not rewrite `takeaways.md` or `history-patterns.md`.
-5. For each local calendar day that has new evidence, write a short take: what he did with his body, not a spreadsheet. Workouts by name, duration, and effort. Sleep as hours plus anything that looks off (short night, lots of awake). Steps / RHR / HRV only when they moved versus the surrounding days.
-6. Merge into `takeaways.md`. Newest day on top. Update that day's section; do not rewrite older days unless the new dump clearly corrects one.
-7. Read `history-patterns.md` and `.claude/skills/health-history/SKILL.md`. If this day changes a standing pattern, edit that essay in place. Leave it when the day already fits. Same freedom for other standing health notes in this folder. Do not rewrite `workouts.md`, digest files, raw JSON, or `brain/health.md`.
-8. Write `state.json` keeping `lastIngestAt` and `timezone`, and set `lastTakeawaysAt` to now.
-
-## Summer backfill
-
-When the prompt says summer backfill, keep this same paragraph length and the same markdown shape. Read `digest-summer-shortcut.md` instead of shortcut raw dumps. Cover every local day from 2026-06-10 through today. Newest day on top. Keep days already in `takeaways.md` if they still look right.
-
-That digest is shortcut types only. Ignore Time in Daylight, Physical Effort, UV Index, State of Mind, cycling speed, cycling cadence, and Workout Effort Score. Do not open `raw/apple-export-*.json`.
-
-## Markdown shape
+## Shape
 
 ```markdown
 # Health takeaways
@@ -54,23 +22,12 @@ That digest is shortcut types only. Ignore Time in Daylight, Physical Effort, UV
 ## 2026-01-14 Wednesday
 
 Evening mile run (~8 min, easy). Sleep the night before was about 6.5h with a couple of awake stretches. Resting HR quiet.
-
-## 2026-01-11 Sunday
-
-Strength session plus a stop at the climbing gym. Active calories up versus the rest of the week.
 ```
 
-The weekday in the heading must match that `YYYY-MM-DD` in America/Los_Angeles. Do not copy yesterday's weekday. A rest day stays on its date; do not smear it onto a lift day. RHR/steps are that day's numbers.
+The weekday must match that date in the job's timezone. Keep each number, rest day, and lift day on its own date.
 
-## Anti-patterns
+This is lifestyle context. No diagnoses, conditions, or advice. No sample tables. The gym machine log under `fitness/` is separate, so leave its weights out unless a workout name clearly matches. Do not rewrite `workouts.md`, digest files, raw files, or `brain/health.md`. Do not git commit.
 
-- Diagnoses, conditions, or advice Yan did not already own
-- Pasting raw sample arrays into the markdown
-- Mixing gym machine stack weights into Apple Watch workouts
-- Copying a weekday, rest/lift flag, or RHR onto the neighboring day
-- Rewriting `history-patterns.md` for an ordinary day that already fits
-- Git commit (the Node wrapper does that)
+## Summer backfill
 
-## Verify
-
-takeaways.md has a real take for the new day. workouts.md still lists the sessions. state.json `lastTakeawaysAt` moved.
+Only when the prompt asks for it. Read `digest-summer-shortcut.md` instead of the raw dumps. Cover every local day in the range the prompt gives, in the same length and shape. Keep days that already look right. Ignore Time in Daylight, Physical Effort, UV Index, State of Mind, cycling speed, cycling cadence, and Workout Effort Score.

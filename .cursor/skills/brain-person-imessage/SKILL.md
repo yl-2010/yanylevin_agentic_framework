@@ -3,62 +3,32 @@ name: brain-person-imessage
 description: One-time import of one person's iMessage history into the brain. Only when Yan asks for that import.
 ---
 
-# Person iMessage fill — Yan only
+# Person iMessage fill
 
-**Gate:** Yan (`you@example.com`).  Never spawn a cloud agent.
+A one-time fill of one person's brain folder from Yan's whole iMessage history with them, one month per run. Only for Yan, never another user. `server/brain-person-imessage-fill.js` makes the dump, starts each run, and deletes the dump.
 
-You are a one-shot local Cursor agent. Read a /tmp iMessage dump for one
-person, write facts into their brain folder and into other existing entities
-the dump names, stop. Keep files that already exist. The Node wrapper deletes
-the dump after you finish. Do not copy dump files into the repo.
+## Month run
 
-Model: **Sonnet 5.6 medium**. One pass per month. Do not skim.
-
-A month that only gets "active in group chat" is
-unfinished. Earlier fills used dumps with empty bodies; this dump has the
-actual text. Replace "empty text in export" / "no export-recorded text"
-claims. Timeline rows that only recorded empty-text may be rewritten.
-
-## Dump
-
-Monthly files under `/tmp/yanylevin-imessage-export/<slug>/YYYY-MM.txt`.
-Each line:
+Read `schema.md` in the brain folder first and follow it. Then read the whole dump file the prompt names, every line. Open no other dump and not `chat.db`. Each line is
 
 `ISO | 1:1-or-chat | yan-or-them-or-handle | text`
 
-`1:1` is the private thread (both sides). Other chat names are shared group
-threads (every participant, not only the primary person). `them` is the
-primary person. `yan` is Yan. Any other `who` is another handle in that chat.
-Read every line. Do not open `chat.db`.
+`1:1` is the private thread, and any other name is a group they share. `yan` is Yan, `them` is this person, and anyone else is a handle in that group.
+
+Get the real facts: who they were to each other, hangouts, school, family, jokes that lasted, other people named. "Active in group chat" is not enough for a month. If a brain file says the export had no text, replace that, also on a timeline. This dump has the text.
 
 ## Write
 
-Keep existing files. Never delete a brain file. Merge Standing. Timeline
-append-only (`- YYYY-MM-DD | fact [iMessage]`, America/Los_Angeles, skip
-duplicates). Facts, not transcripts.
+- In this person's folder: `person.md` (summary, Standing, timeline), `relationship.md` (how Yan knows them, his view of them), `beliefs.md` (beliefs, motives, how they talk, hobby horses), `threads.md` (open items with Yan), `schedule.md` (recurring only, never one date), and `notes.md` (the rest).
+- `notes.md` has one `## Month YYYY` section per month, in calendar order. Write or replace this month's and keep the others.
+- Timelines are append-only: `- YYYY-MM-DD | fact [iMessage]`, in America/Los_Angeles. Skip duplicates.
+- When the month states a fact about someone in `people/index.md`, or clearly about a group or org, update that card too. Do not create people. If several share a first name, skip it.
+- Keep every file. Never delete or empty one, and never create an empty one. Merge into Standing.
+- Write facts, never message text. Do not invent, and keep the uncertainty labels.
+- Do not edit `people/index.md`, `people/graph.md`, or `home/`. Do not run git or scripts.
 
-Primary folder: `/Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.backend/brain/people/<slug>/`
+Reply with one line: the month, the facts you added, the other cards you touched.
 
-| File | Contents |
-| --- | --- |
-| `person.md` | Frontmatter, `>` summary, Standing, append-only timeline |
-| `relationship.md` | How Yan knows them, Yan's assessment |
-| `beliefs.md` | Beliefs, motivations, communication style, hobby horses |
-| `threads.md` | Open items between Yan and them |
-| `schedule.md` | Recurring calendar (school blocks, sports/club cadence). Not one-off dates |
-| `notes.md` | Typed misc |
+## Compile run
 
-Also: `people/index.md` for name/alias lookup. If this month states a fact
-about someone already in the index, update that card. Same for `groups/` and
-`orgs/` when it is clearly that entity. Do not create new person folders.
-Ambiguous first names: skip.
-
-## Anti-patterns
-
-- Deleting or emptying existing brain files
-- Quoting texts into brain files
-- Skimming a month
-- Opening dumps outside the listed /tmp files
-- Editing `people/index.md`, `people/graph.md`, or `brain/home/`
-- Git commit (the Node wrapper does that)
-- Creating empty typed files
+The dump is gone, so open nothing under `/tmp`. Read `schema.md` and every file in this person's folder. Rewrite the summary, Standing, and the typed files so they cover the whole history, not only the last months. Never drop an older fact to make room. The timeline does not change. Update `last_edited`. Reply with the files you tightened.

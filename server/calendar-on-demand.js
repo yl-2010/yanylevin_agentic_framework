@@ -1,7 +1,7 @@
 /**
  * Jev gate on new messages. A yes means a calendar event or a specific
- * task the message assigns to Yan. That starts one Composer 2.5 run for
- * the thread, after a short debounce. Composer picks the calendar or a todo.
+ * task the message assigns to Yan. That starts one Sonnet run for the thread,
+ * after a short debounce. Sonnet picks the calendar or a todo.
  */
 
 import { randomUUID } from "node:crypto";
@@ -9,12 +9,13 @@ import { readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AGENT_SENT_FOOTER, messageMentionsAgent } from "./imessage-mention.js";
-import { loadCalendarTombstones } from "./calendar-memory.js";
+import { eventStamp, loadCalendarTombstones } from "./calendar-memory.js";
 import { openCalendarQueue } from "./calendar-queue.js";
 import { addLocalDays, zonedParts } from "./calendar-cli.js";
 import { objectDirId, resolveBookkeepingFile } from "./home-onedrive.js";
 import { listTopLevelProjects, PERSONAL_PROJECTS, YAN_HOME_DIR } from "./onedrive-projects.js";
 import { parseFrontmatter, BRAIN_ROOT } from "./brain-lib.js";
+import { skillBody } from "./job-prompt.js";
 import { phoneDigits } from "./local-clock.js";
 import { choice, noul, systemOne, typesafeConfig } from "./typesafe.js";
 import { jobModelSpec, SONNET_MEDIUM_SPEC } from "./claude-models.js";
@@ -603,6 +604,81 @@ export function pacificWeekdayLines(now = new Date(), days = 21) {
   return lines.join("\n");
 }
 
+/** One message as JSON on one line, without the empty fields. */
+function messageLine(row) {
+  const { source: _source, ...rest } = row;
+  return JSON.stringify(Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== "")));
+}
+
+/** "2026-10-03 16:30", or only the day for an all-day event. */
+function localStamp(event, which) {
+  return eventStamp(event, which) || String(event?.[which] || "");
+}
+
+function eventTimes(event) {
+  const start = localStamp(event, "start");
+  if (event.allDay) {
+    const day = start.slice(0, 10);
+    // An all-day event ends at the midnight after its last day.
+    const last = event.end ? localStamp({ end: Date.parse(event.end) - 1000, allDay: true }, "end") : "";
+    return last > day ? `${day} to ${last} all day` : `${day} all day`;
+  }
+  const end = localStamp(event, "end");
+  if (!end) return start;
+  return `${start} to ${end.slice(0, 10) === start.slice(0, 10) ? end.slice(11) : end}`;
+}
+
+/** @param {object} event */
+function eventPlace(event) {
+  const location = String(event.location || "").trim();
+  const url = String(event.url || "").trim();
+  return [location, url !== location ? url : ""].filter(Boolean).join(" | ");
+}
+
+/** @param {object[]} events */
+export function eventLines(events) {
+  return (events || [])
+    .slice(0, 80)
+    .map((ev) =>
+      [`- ${eventTimes(ev)}`, ev.title, ev.calendar, eventPlace(ev), ev.id ? `id ${ev.id}` : ""]
+        .filter(Boolean)
+        .join(" | ")
+    )
+    .join("\n");
+}
+
+/**
+ * Deleted events that could still come back: the ones from yesterday on. An
+ * event is often in both logs, and the jsonl row has the end and the link.
+ * @param {object[]} rows jsonl rows first
+ * @param {Date} [now]
+ */
+export function deletedEventLines(rows, now = new Date()) {
+  const from = addLocalDays(zonedParts(now, "America/Los_Angeles").dateKey, -1);
+  const seen = new Set();
+  const out = [];
+  for (const row of rows || []) {
+    const start = localStamp(row, "start");
+    const last = localStamp(row, "end") || start;
+    if (last.slice(0, 10) < from) continue;
+    const key = `${row.id || row.title}|${start}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push([`- ${eventTimes(row)}`, row.title, eventPlace(row)].filter(Boolean).join(" | "));
+  }
+  return out.join("\n");
+}
+
+function todoLines(todos) {
+  return (todos || [])
+    .slice(0, 80)
+    .map((row) => {
+      const due = [row.dueDate, row.dueTime].filter(Boolean).join(" ");
+      return [`- ${row.name}`, due ? `due ${due}` : "", row.folder || row.parent].filter(Boolean).join(" | ");
+    })
+    .join("\n");
+}
+
 /**
  * @param {{
  *   source: string,
@@ -612,7 +688,8 @@ export function pacificWeekdayLines(now = new Date(), days = 21) {
  *   tombstones?: object[],
  *   todos?: object[],
  *   deletedTodos?: string,
- *   skillText?: string,
+ *   projects?: { id: string, name: string, todosDir: string }[],
+ *   handleNames?: Map<string, string>,
  *   calendarOnly?: boolean,
  *   now?: Date,
  *   delayed?: boolean,
@@ -622,127 +699,63 @@ export function pacificWeekdayLines(now = new Date(), days = 21) {
  */
 export function buildOnDemandPrompt(pack) {
   const source = pack.source;
+  const now = pack.now instanceof Date ? pack.now : new Date();
   const flags = (pack.messages || []).map((item) => item.calendarOnly === true);
   const allCalendarOnly = flags.length > 0 && flags.every(Boolean);
-  const someCalendarOnly = flags.some(Boolean);
   const calendarOnly = pack.calendarOnly === true || allCalendarOnly;
-  const mixedCalendarOnly = !calendarOnly && someCalendarOnly;
+  const mixedCalendarOnly = !calendarOnly && flags.some(Boolean);
   const handleNames = pack.handleNames instanceof Map ? pack.handleNames : undefined;
-  const triggers = (pack.messages || []).map((item) =>
-    applyHandleNames(
-      clipPackMessage(source, item.message || item, item.calendarOnly === true),
-      handleNames
-    )
-  );
-  const thread = (pack.thread || [])
-    .slice(-55)
-    .map((row) => applyHandleNames(clipPackMessage(source, row), handleNames));
-  const events = (pack.events || []).slice(0, 80).map((ev) => ({
-    id: ev.id,
-    title: ev.title,
-    start: ev.start,
-    end: ev.end,
-    allDay: Boolean(ev.allDay),
-    location: ev.location || "",
-    url: ev.url || "",
-    calendar: ev.calendar || "",
-  }));
-  const tombstones = (pack.tombstones || []).slice(-40).map((row) => ({
-    id: row.id,
-    title: row.title,
-    start: row.start || row.startStamp || "",
-    end: row.end || row.endStamp || "",
-    allDay: Boolean(row.allDay),
-    location: row.location || "",
-    url: row.url || "",
-  }));
-  const todos = (pack.todos || []).slice(0, 80).map((row) => ({
-    name: row.name,
-    dueDate: row.dueDate || "",
-    dueTime: row.dueTime || "",
-    parent: row.parent || "",
-    folder: row.folder || "",
-  }));
-  const deletedTodos = String(pack.deletedTodos || "").trim();
-  const calendarLine =
-    "Calendar. Add an event he is actually showing up for. A named day helps. Look up the weekday on the list below. This Saturday is the first Saturday. Next Saturday is the second. Do not count days yourself. TBD venue is fine when the plan is real. Look up the real start and end before you create. Pass --all-day only when the event has no clock (no school, a birthday, a holiday, a date-range delivery). A game, dinner, practice, appointment, or gym session gets that window, not the whole day. If you cannot find the time, create nothing for it. Do not move an existing event to another calendar. That resends invites, including a move on the same account. Pick the calendar only when you create. New events pick iCloud unless you are inviting someone, then Exchange. Skip college spam, including recruitment mail, Scoir, apply-now, and info sessions he did not register for. Skip the weekly school college-visit list unless Yan said he signed up for that visit. Skip home todos, homework, Canvas, due dates, and other dashboard items. Those stay on the home dashboard. The calendar is events. Also skip the school bell schedule, and Optional school outings unless there is a signup confirmation.";
+  const line = (message, only) =>
+    messageLine(applyHandleNames(clipPackMessage(source, message, only), handleNames));
+
+  const rules = skillBody("calendar-on-demand");
   /** @type {string[]} */
-  const parts = [
-    "Follow .cursor/skills/calendar-on-demand/SKILL.md and .cursor/skills/personal-calendar/SKILL.md.",
-  ];
+  const parts = [calendarOnly ? rules.replace(/\n## Todo\n[\s\S]*?(?=\n## |$)/, "").trim() : rules, "# This run"];
   if (calendarOnly) {
     parts.push(
-      "You are the realtime calendar agent for Yan (you@example.com). Local only. Never spawn a Cursor cloud agent. ",
-      "One item only: the plan this message is about. Do not sweep the inbox, other chats, or the rest of the day for unrelated events.",
-      "Jev chose calendar or nothing. Nothing did not wake you. Jev is that classifier, not a person in the chat and not a guest. Never put Jev in the title, notes, or guest list. Name the event after the people in the thread. You still decide. Create nothing when he is not showing up.",
-      "Your only job is a calendar event if he is showing up. Do not create a todo. Do not update a todo. Do not write todo.json. A chore, a reply, a form, or a file to send is nothing.",
-      calendarLine
+      "Calendar only. Create an event if he is showing up, otherwise nothing. Do not create a todo, update a todo, or write todo.json. A chore, a reply, a form, or a file to send is nothing."
     );
-  } else {
+  }
+  if (mixedCalendarOnly) {
     parts.push(
-      "You are the realtime calendar and todo agent for Yan (you@example.com). Local only. Never spawn a Cursor cloud agent. ",
-      "One item only: the plan or task this message is about. Do not sweep the inbox, other chats, or the rest of the day for unrelated events.",
-      "Jev only asked whether this message might be a calendar event or a specific task the message assigns to Yan. Jev is that classifier, not a person in the chat and not a guest. Never put Jev in the title, notes, guest list, or todo name. Name a calendar event after the people in the thread. You still decide. Create nothing when it is not calendar-worthy and not a specific task assigned to him.",
-      "Pick one. A calendar event if he is showing up. A todo only when the message assigns him a specific task and he is not attending an event. Do not create both unless the message has two separate things. RSVP, see you there, or confirming the plan is the calendar event, not a second todo. A vague follow-up is not that second thing."
+      "A trigger with calendarOnly true" +
+        " is a calendar event or nothing. Do not create or update a todo because of it."
     );
-    if (mixedCalendarOnly) {
-      parts.push(
-        "A trigger with calendarOnly true" +
-          " is a calendar event or nothing. Do not create a todo from it. Do not update a todo from it. Do not write todo.json because of it."
-      );
-    }
-    parts.push(
-      calendarLine,
-      `Todo. Only a specific task the message assigns to him. In a message, someone has to give him the task. In email, the mail has to give him a direct task, such as fill out a form a teacher or the school assigned him, reply to a direct question asked of him, or send an email about something the mail says he has to email about. The action is named in the text. If you cannot point at that sentence, create no todo. Skip FYI, thanks, newsletters, passcodes, suggestions, nudges, let-me-know-if-you-want, questions not asked of him, tasks for someone else, homework, Canvas, and due dates that already live on the home dashboard. Those stay home todos. Skip a call to @agent or @agentg, even if it only shows up in the thread. That message is already the agent's job, from Yan or from anyone else. Do not write a todo for it. Making a site or a page counts, including a get well site and a chem site. Do not invent a reply just because someone wrote. Skip college spam and the weekly school college-visit list unless he signed up. Skip a survey, poll, or form a student sent to his school email, including a stats project, a classmate blast, and the student newsletter. A form a teacher or the school assigned him is not that skip. Set dueDate as YYYY-MM-DD and dueTime as HH:MM from the message. A deadline clock wins. A named part of the day wins when there is no clock: morning 08:30, after school or by Friday with no clock 15:30, tonight 20:00. ASAP or today with no clock is today at 15:30 when the message is still in the school day, otherwise tomorrow at 08:30. Before a named event means due before that start. Do not leave dueDate or dueTime blank. Do not use midnight. If the message is clearly about a project, write the todo in that project's todos folder. A debate task goes on Debate. College application tasks go in ${COLLEGE_PREP_TODOS_DIR}/<slug>/todo.json. Write a user-level todo at ${USER_TODOS_DIR}/<slug>/todo.json only when it matches no project. Do not invent a project. Fields are name, description, dueDate, dueTime, done false, createdAt now as ISO, showInDates false. Description is short markdown: who asked, what he has to do, and the link if the message has one. No school tag. No date.json. Do not also add that task to Apple Calendar. If an open todo below has a similar name, update that folder, including a new deadline. Do not mint (2). If it looks like a deleted todo row, skip it.`
-    );
-    const projectLines = (Array.isArray(pack.projects) ? pack.projects : [])
-      .filter((row) => row && row.id && row.todosDir)
-      .map(
-        (row) =>
-          `- ${row.name || row.id} (${row.id}): ${row.todosDir}/<slug>/todo.json`
-      )
-      .join("\n");
-    if (projectLines) {
-      parts.push(
-        `Projects. Write the todo under the matching one. User-level is the fallback:\n${projectLines}`
-      );
-    }
   }
   if (pack.cutOff === true) {
     parts.push(
-      "An earlier run on this message was cut off, so it may already have written the event or the todo. Before you create anything, list the day again with node server/calendar-cli.js events and look in the todos folder. If it is there, do not create a second one, even under a different title."
+      "An earlier run on this message was cut off, so it may already have written the event or the todo. Before you create anything, list the day again and look in the todos folder. If it is there, stop, even when the title is different."
     );
   }
   if (pack.delayed === true || pack.resumed === true) {
     parts.push(
-      `This run is late, because of a usage limit or a restart. The time now is ${new Date().toISOString()}. The weekday list starts on the day the message arrived. Read today, tonight, and tomorrow from when the message was sent. If a later message in the thread changed or settled it, the later one wins. If it is already on the calendar or the todo list, stop.`
+      `This run is late. The time now is ${new Date().toISOString()}. The weekday list starts on the day the message arrived. Read today, tonight, and tomorrow from when the message was sent. If a later message in the thread changed or settled it, the later one wins. If it is already on the calendar or the todo list, stop.`
     );
   }
   parts.push(
-    "Weekdays in America/Los_Angeles, today first:",
-    pacificWeekdayLines(pack.now instanceof Date ? pack.now : new Date()),
-    "If a similar event is already on that day and this message moves the time, place, or link, update that event. If the old one is only a tombstone and the new time, place, or link differs, create the new one. If create prints skipped deleted-identical, stop. Do not pass --force unless Yan explicitly asked for that exact event back.",
-    "Put a join or register URL on --location, --url, and a one-line --notes. Zoom registration links come from Mail.app message source when the body dropped the href." +
-      "",
-    "fromName and chatName are the person on that phone or email, from their brain card. Use that name on the todo or the event. A name that only appears in the message text is not who the chat is with.",
-    `Trigger (${source}):`,
-    JSON.stringify(triggers, null, 2),
-    "Thread around it (may be empty):",
-    JSON.stringify(thread, null, 2),
-    "Calendar window (yesterday through about three weeks):",
-    JSON.stringify(events, null, 2),
-    "Deleted calendar fingerprints. Identical means similar title and the same start, end, location, and link. A new time, place, or link is a new event:",
-    JSON.stringify(tombstones, null, 2)
+    `Weekdays in America/Los_Angeles, today first:\n${pacificWeekdayLines(now)}`,
+    `Trigger (${source}), one message per line:\n${(pack.messages || [])
+      .map((item) => line(item.message || item, item.calendarOnly === true))
+      .join("\n")}`,
+    `Thread around it:\n${(pack.thread || []).slice(-55).map((row) => line(row)).join("\n") || "None"}`,
+    `On the calendar from yesterday to about three weeks out, in Pacific time:\n${eventLines(pack.events) || "None"}`,
+    `Events Yan deleted, in Pacific time. Do not create one again with the same title, time, place, and link. A new time, place, or link is a new event:\n${
+      deletedEventLines(pack.tombstones, now) || "None"
+    }`
   );
   if (!calendarOnly) {
+    const folders = (Array.isArray(pack.projects) ? pack.projects : [])
+      .filter((row) => row && row.id && row.todosDir)
+      .map((row) => `- ${row.name || row.id} (${row.id}): ${row.todosDir}`);
+    if (!folders.some((row) => row.includes(COLLEGE_PREP_TODOS_DIR))) {
+      folders.push(`- College Prep: ${COLLEGE_PREP_TODOS_DIR}`);
+    }
     parts.push(
-      "Open todos you may update. Similar name means update that folder. Daily briefings are omitted:",
-      JSON.stringify(todos, null, 2),
-      "Deleted todos. Skip a create that looks like one of these:",
-      deletedTodos || "None"
+      `Todo folders:\n${folders.join("\n")}\n- User-level, when no project matches: ${USER_TODOS_DIR}`,
+      `Open todos you may update:\n${todoLines(pack.todos) || "None"}`,
+      `Deleted todos. Do not create one that looks like these:\n${String(pack.deletedTodos || "").trim() || "None"}`
     );
   }
-  parts.push("Personal calendar skill:", String(pack.skillText || "").trim());
   return parts.join("\n\n");
 }
 
@@ -784,17 +797,6 @@ async function defaultRunJob(job, deps) {
   }
   const { promptWithAuthRetry } = await import("./cursor-sdk-auth.js");
   const run = deps.prompt || promptWithAuthRetry;
-  let skillText = deps.skillText;
-  if (skillText == null) {
-    try {
-      skillText = await readFile(
-        join(ROOT, ".cursor/skills/personal-calendar/SKILL.md"),
-        "utf8"
-      );
-    } catch {
-      skillText = "";
-    }
-  }
   const context = deps.prefetch
     ? await deps.prefetch(job)
     : await prefetchContext(job, deps);
@@ -808,7 +810,6 @@ async function defaultRunJob(job, deps) {
     deletedTodos: context.deletedTodos,
     projects: context.projects,
     handleNames: context.handleNames,
-    skillText,
     calendarOnly: job.calendarOnly === true,
     now: job.arrivedAt,
     delayed: job.limitTries > 0,

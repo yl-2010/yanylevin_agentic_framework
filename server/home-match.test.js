@@ -292,6 +292,27 @@ describe("loadHomeActionIndex", () => {
     assert.match(text, /None/);
   });
 
+  it("with since, lists what is current and keeps old work out of the text", async () => {
+    const root = await mkdtemp(join(tmpdir(), "home-match-since-"));
+    const put = async (dir, file, props) => {
+      await mkdir(join(root, dir), { recursive: true });
+      await writeFile(join(root, dir, file), JSON.stringify(props));
+    };
+    try {
+      await put("dates/old-trip", "date.json", { name: "Old trip", date: "2025-03-01" });
+      await put("dates/new-trip", "date.json", { name: "New trip", date: "2026-12-30" });
+      await put("todos/late-form", "todo.json", { name: "Late form", dueDate: "2026-10-01" });
+      await put("todos/2026-12-21-daily-briefing", "todo.json", { name: "Briefing", dueDate: "2026-12-21" });
+      const index = await loadHomeActionIndex(root, { since: "2026-12-08" });
+      assert.equal(index.dates.length, 2);
+      assert.match(index.text, /New trip/);
+      assert.match(index.text, /Late form/);
+      assert.doesNotMatch(index.text, /Old trip|Briefing/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("appends deleted.md with a judgement skip instruction", async () => {
     const root = await mkdtemp(join(tmpdir(), "home-match-del-"));
     try {
@@ -322,6 +343,28 @@ describe("loadHomeActionIndex", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  it("leaves out calendar rows a job cannot use, and keeps every date and todo row", () => {
+    const text = [
+      "# Manually deleted",
+      "Intro for people.",
+      "- deleted 2026-09-02 12:11 | calendar | Old lunch | on 2026-09-03 12:00 | iCloud Personal | was OLD",
+      "- deleted 2026-12-01 12:11 | calendar | New lunch | on 2026-12-30 12:00 | iCloud Personal | was NEW",
+      "- deleted 2026-09-02 12:11 | todo | Old essay | on 2026-09-03 08:30 | class:lit | was todos/old-essay",
+      "- deleted 2026-09-02 12:11 | date | Old trip | on 2026-09-03 | user-level | was dates/old-trip",
+    ].join("\n");
+    const now = new Date("2026-12-22T19:00:00Z");
+    const all = formatDeletedBlock(text, { now });
+    assert.match(all, /New lunch/);
+    assert.match(all, /Old essay/);
+    assert.match(all, /Old trip/);
+    assert.match(all, /skip only an identical one/);
+    assert.doesNotMatch(all, /Old lunch|Intro for people/);
+    const canvas = formatDeletedBlock(text, { calendar: false, now });
+    assert.match(canvas, /Old essay/);
+    assert.match(canvas, /Old trip/);
+    assert.doesNotMatch(canvas, /lunch|Apple Calendar/);
   });
 
   it("formatDeletedBlock is empty when there is no list", () => {

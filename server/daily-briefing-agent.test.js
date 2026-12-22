@@ -21,6 +21,7 @@ import {
   schedulerWait,
   zonedLocalToUtc,
 } from "./daily-briefing-agent.js";
+import { promptWithSkills } from "./job-prompt.js";
 
 const META = {
   timezone: "America/Chicago",
@@ -103,13 +104,16 @@ describe("briefing phase prompts", () => {
       force: false,
       dueTime: "07:00",
     });
-    assert.match(prompt, /daily-news skill/);
-    assert.match(prompt, /Phase 1/);
+    const rules = promptWithSkills(prompt);
+    assert.match(prompt, /Follow \.cursor\/skills\/daily-news\/SKILL\.md\. Do only the news draft/);
     assert.match(prompt, /news-draft-2026-08-22\.json/);
-    assert.match(prompt, /stale/);
-    assert.match(prompt, /not a template/);
-    assert.match(prompt, /Do not write todo\.json/);
-    assert.match(prompt, /Do not unslop/);
+    assert.match(prompt, /Any other news draft in \/tmp is old/);
+    assert.match(prompt, /If that file already exists, stop/);
+    assert.match(rules, /Never copy an old capsule/);
+    assert.match(rules, /\*\*Never\*\* use anything to the right of it/);
+    assert.match(rules, /Never Fox News/);
+    assert.match(rules, /Do not write the todo or `taste\.md`, and do not unslop/);
+    assert.doesNotMatch(rules, /cloud agent|grok ?bot/i);
   });
 
   it("agent recap phase references status prefetch and dated recap draft", () => {
@@ -117,21 +121,23 @@ describe("briefing phase prompts", () => {
       dateKey: "2026-08-22",
       timezone: "America/Chicago",
     });
-    assert.match(prompt, /agent-recap skill/);
+    const rules = promptWithSkills(prompt);
+    assert.match(prompt, /Follow \.cursor\/skills\/agent-recap\/SKILL\.md/);
     assert.match(prompt, new RegExp(NIGHTLY_STATUS_PATH.replace(/\//g, "\\/")));
     assert.match(prompt, /agent-recap-2026-08-22\.json/);
-    assert.match(prompt, /pipelineFinished/);
-    assert.match(prompt, /lifeState\.issues/);
-    assert.match(prompt, /healthShortcut\.issues/);
-    assert.match(prompt, /URGENT/);
-    assert.match(prompt, /last 7 daily briefing agent recaps stays on today's card until you check/);
-    assert.match(prompt, /A quiet night is not a fix/);
-    assert.match(prompt, /School OneNote signed out/);
-    assert.match(prompt, /noVote/);
-    assert.match(prompt, /stayed put is expected/);
-    assert.match(prompt, /no-new-points/);
-    assert.match(prompt, /notes\.calendar is written by synthesis before actions/);
-    assert.match(prompt, /List Apple Calendar before saying an event stayed off/);
+    assert.match(rules, /pipelineFinished/);
+    assert.match(rules, /lifeState\.issues/);
+    assert.match(rules, /healthShortcut\.issues/);
+    assert.match(rules, /URGENT/);
+    assert.match(rules, /last 7 recaps stays until you check/);
+    assert.match(rules, /A quiet night is not a fix/);
+    assert.match(rules, /School OneNote signed out/);
+    assert.match(rules, /noVote/);
+    assert.match(rules, /An old GPS pin is not urgent/);
+    assert.match(rules, /no-new-points/);
+    assert.match(rules, /`notes\.calendar` was written before actions ran/);
+    assert.match(rules, /Before you say an event stayed off the calendar, list that day/);
+    assert.doesNotMatch(rules, /cloud agent|grok ?bot/i);
   });
 
   it("unslop phase merges today's drafts into todo", () => {
@@ -141,14 +147,20 @@ describe("briefing phase prompts", () => {
       force: true,
       dueTime: "07:00",
     });
-    assert.match(prompt, /unslop skill/);
-    assert.match(prompt, /Do not remove an URGENT bullet/);
+    const rules = promptWithSkills(prompt);
+    assert.match(prompt, /Follow \.cursor\/skills\/daily-news\/assemble\.md/);
+    assert.match(prompt, /Unslop skill: .*unslop\/SKILL\.md/);
     assert.match(prompt, /news-draft-2026-08-22\.json/);
     assert.match(prompt, /agent-recap-2026-08-22\.json/);
-    assert.match(prompt, /agent-recap first/);
-    assert.match(prompt, /done false/);
-    assert.match(prompt, /not a copy of yesterday/);
-    assert.match(prompt, /taste\.md/);
+    assert.match(prompt, /This is a rebuild/);
+    assert.match(rules, /keep the vote of any capsule whose id is the same/);
+    assert.match(rules, /Keep every URGENT bullet/);
+    assert.match(rules, /If the news draft is missing, stop/);
+    assert.match(rules, /The recap is first/);
+    assert.match(rules, /Do not add an AP Study capsule/);
+    assert.match(rules, /"done": false/);
+    assert.match(rules, /not a copy of yesterday/);
+    assert.match(rules, /taste\.md/);
   });
 });
 

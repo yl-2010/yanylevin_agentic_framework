@@ -270,7 +270,12 @@ function mergeUniqueById(existing, incoming) {
   return out;
 }
 
-export async function loadHomeActionIndex(userRoot = defaultHomeRoot()) {
+/**
+ * @param {string} [userRoot]
+ * @param {{ since?: string }} [opts] since: leave older dates and older class
+ *   todos out of the text. Canvas keeps finished work, so those lists are long.
+ */
+export async function loadHomeActionIndex(userRoot = defaultHomeRoot(), opts = {}) {
   let dates = [
     ...(await loadObjects(join(userRoot, "dates"), "date.json", "user-level", "dates")),
   ];
@@ -346,12 +351,22 @@ export async function loadHomeActionIndex(userRoot = defaultHomeRoot()) {
 
   const deletedMarkdown = await loadDeletedMarkdown(userRoot);
   const deletedBlock = formatDeletedBlock(deletedMarkdown);
+  const current = (row, dayKey) => {
+    const day = normDay(row[dayKey]);
+    return !opts.since || !day || day >= opts.since;
+  };
+  const listedDates = dates.filter((row) => current(row, "date"));
+  const listedTodos = openTodos.filter(
+    (row) =>
+      !(opts.since && /-daily-briefing$/.test(row.id)) &&
+      (current(row, "dueDate") || !row.parent.startsWith("class:"))
+  );
 
   return {
     dates,
     todos: openTodos,
     deletedMarkdown,
-    text: [formatHomeActionIndex(dates, openTodos), deletedBlock]
+    text: [formatHomeActionIndex(listedDates, listedTodos), deletedBlock]
       .filter(Boolean)
       .join("\n\n"),
   };
@@ -371,18 +386,43 @@ export async function loadDeletedMarkdown(userRoot = defaultHomeRoot()) {
   }
 }
 
+const CALENDAR_ROW = /^\s*-\s+deleted\s[^|]*\|\s*calendar\s*\|/i;
+
+/** The day a deleted.md row was for, or "" when it names none. */
+function rowDay(line) {
+  return line.match(/\|\s*on\s+(\d{4}-\d{2}-\d{2})/i)?.[1] || "";
+}
+
 /**
- * Prompt block for nightly jobs. Empty string when there is no list.
- * Matching is judgement, not a keyed date/time equality check.
+ * Prompt block for nightly jobs: the rows, without the file's own intro.
+ * Empty string when there is no list. Matching is judgement, not a keyed
+ * date/time equality check.
  * @param {string} [deletedMarkdown]
+ * @param {{ calendar?: boolean, now?: Date }} [opts] calendar false leaves out
+ *   the Apple Calendar rows, for a job that does not write Apple Calendar. A
+ *   calendar row whose day is over is always left out. No job writes past events.
  */
-export function formatDeletedBlock(deletedMarkdown) {
-  const body = String(deletedMarkdown || "").trim();
-  if (!body) return "";
-  return [
-    "Manually deleted objects (deleted.md). For a date or todo, if a proposed item looks like one of these, SKIP creating it. Judgement, not exact date/time. Do not write update <gone-path>. Next year's occurrence is allowed. For an Apple Calendar event, skip only an identical tombstone (similar title and the same start, end, location, and link). A new time, place, or link is a new event. Fingerprints also live in /Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.education/calendar/deleted-events.jsonl.",
-    body,
-  ].join("\n");
+export function formatDeletedBlock(deletedMarkdown, opts = {}) {
+  const withCalendar = opts.calendar !== false;
+  const from = new Date((opts.now || new Date()).getTime() - 2 * 24 * 3600_000).toISOString().slice(0, 10);
+  const rows = String(deletedMarkdown || "")
+    .split("\n")
+    .filter((line) => /^\s*-\s/.test(line))
+    .filter((line) => {
+      if (!CALENDAR_ROW.test(line)) return true;
+      const day = rowDay(line);
+      return withCalendar && (!day || day >= from);
+    });
+  if (!rows.length) return "";
+  const rule = [
+    "Manually deleted objects (deleted.md). Do not recreate a date or todo that looks like one of these. Judgement, not exact date/time: the same event in the same year counts even if the name differs a little. Do not write update <gone-path>. Next year's occurrence is allowed.",
+  ];
+  if (withCalendar) {
+    rule.push(
+      "For an Apple Calendar event, skip only an identical one: a similar title and the same start, end, location, and link. A new time, place, or link is a new event. Only calendar rows from yesterday on are listed. Their links are in /Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.education/calendar/deleted-events.jsonl."
+    );
+  }
+  return `${rule.join(" ")}\n${rows.join("\n")}`;
 }
 
 /**
@@ -393,9 +433,9 @@ export function formatHomeActionIndex(dates, todos) {
   const dateLines = (dates || []).map((row) => `- ${formatLine(row, "date", "time")}`);
   const todoLines = (todos || []).map((row) => `- ${formatLine(row, "dueDate", "dueTime")}`);
   return [
-    "Existing home dates (fixtures omitted). Same parent + date + similar name means UPDATE that folder, never a new slug.",
+    "Home dates. Same parent + date + similar name means update that folder, never a new slug.",
     dateLines.length ? dateLines.join("\n") : "None",
-    "Open home todos (done=false). Same parent + dueDate + similar name means UPDATE, never invent (2) unless Yan asked for a second copy.",
+    "Open home todos. Same parent + dueDate + similar name means update that folder, never a second copy unless Yan asked for one.",
     todoLines.length ? todoLines.join("\n") : "None",
   ].join("\n");
 }

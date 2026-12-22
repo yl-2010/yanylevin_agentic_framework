@@ -1,13 +1,20 @@
 # New assignment pass
 
-Yan only (`you@example.com`). This file is the whole job. Do not open `personal-canvas/SKILL.md`.
+Link OneNote pages and files on Yan's new Canvas todos. This file is the whole job, so do not open `SKILL.md`.
 
-Express already created the todo and downloaded teacher files. Do not create a second todo. Do not change name, tag, due, done, or `canvasFiles`.
+Code already created each todo and downloaded the teacher files. Do not create another todo. Do not change its name, tag, due, `done`, `completedAt`, or `canvasFiles`.
 
-The prompt lists the new assignments. For each one, only that assignment.
+For each assignment in the prompt, and only that assignment:
 
-- Open that class notebook. Link OneNote pages that apply to this assignment. If the Canvas description names a Content Library page, that page applies. Do not walk every page against every other todo.
-- Do not run pass 1 or pass 2. Do not rewrite `onenote-seen.json`. Those are nightly.
-- Look at sibling todos in the same class. If Yan would open one of those files or OneNote pages while doing this assignment, add `linkedFiles` on this todo only. Do not add pointers on the siblings.
+1. Open its class notebook and link the pages that apply. A Content Library page named in the description applies. `.cursor/skills/personal-onenote/SKILL.md` says how to sign in and read pages.
+2. Look at the other todos in the same class. If Yan would open one of their files or pages for this assignment, add it to `linkedFiles` on this todo.
 
-Do not open `snapshot.json`. Do not map new classes, do not edit `course-map.json`, do not mine syllabi, do not fold comments, pages, modules, or course files.
+Each page is a site on the todo:
+
+- `name` is the assignment name for a page in Yan's notebook, or `Content Library: ` plus the page title for a teacher page.
+- `oneNote` is `personal` or `content-library`. `url` is the page's `webUrl`, `clientUrl` its `onenote:` link, and `pageId` its id.
+- `main` is true on exactly one OneNote site, the page he would open first.
+
+A pointer in `linkedFiles` is `{ "todo": "<Finder folder id>", "canvasId": "40000000", "name": "Example Essay.docx" }`, or `pageId` instead of `name` for a OneNote page. Do not copy the file.
+
+Do not change any other todo. The nightly sync does the rest, so do not open `snapshot.json`, look for new classes, edit `course-map.json`, read syllabi, fold in comments, pages, modules, or course files, run `link-todos`, or rewrite `onenote-seen.json`.

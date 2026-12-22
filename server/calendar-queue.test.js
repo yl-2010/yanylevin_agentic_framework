@@ -134,7 +134,7 @@ describe("the calendar queue after a restart", () => {
     await wait(30);
     assert.equal(prompts.length, 1);
     assert.match(prompts[0], /earlier run on this message was cut off/);
-    assert.match(prompts[0], /do not create a second one/);
+    assert.match(prompts[0], /may already have written the event or the todo\. .*If it is there, stop/);
   });
 
   it("puts a run that hit the limit while nobody watched back in line", async () => {

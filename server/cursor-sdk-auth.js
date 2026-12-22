@@ -19,6 +19,7 @@
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { withJobRule } from "./job-prompt.js";
 import { kindFromPrefix, logSdkResult } from "./usage-log.js";
 import {
   agentRuntime,
@@ -750,7 +751,7 @@ export async function runWithModelFallback({
  */
 export async function promptWithAuthRetry({
   prefix,
-  prompt,
+  prompt: jobPrompt,
   model,
   cwd,
   delaysMs,
@@ -764,6 +765,7 @@ export async function promptWithAuthRetry({
   usage,
 }) {
   const startedAt = new Date().toISOString();
+  const prompt = withJobRule(jobPrompt);
   const kind = (usage && usage.kind) || kindFromPrefix(prefix);
   const preferred = withoutComposerModel(model || AUTO_MODEL_SELECTION);
   const preferredDelays = delaysMs ?? scheduledPreferredDelaysMs(preferred);

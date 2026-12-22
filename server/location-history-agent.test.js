@@ -7,6 +7,7 @@ import {
   nextLocationHistoryAt,
   nextLocalHmAt,
 } from "./location-history-agent.js";
+import { promptWithSkills } from "./job-prompt.js";
 
 const META = {
   timezone: "America/Chicago",
@@ -37,19 +38,24 @@ describe("location history prompt", () => {
       timezone: "America/Chicago",
       force: false,
     });
-    assert.match(prompt, /location-history skill/);
-    assert.match(prompt, /Mail\.app/);
-    assert.match(prompt, /outside the [A-Za-z]+ metro/);
-    assert.match(prompt, /uber/i);
-    assert.match(prompt, /robotaxi/i);
-    assert.match(prompt, /ONLY when a new stay is outside/);
-    assert.match(prompt, /Skip mail entirely at home/);
-    assert.match(prompt, /life-state/);
-    assert.match(prompt, /Do not split a home stay/);
-    assert.match(prompt, /already-specific stay names/);
-    assert.doesNotMatch(prompt, /light search at home/);
-    assert.doesNotMatch(prompt, /Do not git add/);
-    assert.match(prompt, /Never spawn a Cursor cloud agent/);
+    const rules = promptWithSkills(prompt);
+    assert.match(prompt, /Follow \.cursor\/skills\/location-history\/SKILL\.md/);
+    assert.doesNotMatch(rules, /cloud agent/i);
+    assert.match(rules, /Only his\. Never do this for another user, and never search anyone else\'s mail/);
+    assert.match(rules, /outside the [A-Za-z]+ metro/);
+    assert.match(rules, /Look for ride receipts only when a new stay or trip is outside/);
+    assert.match(rules, /At home, skip mail entirely/);
+    assert.match(rules, /uber/);
+    assert.match(rules, /robotaxi/);
+    assert.match(rules, /life-state\.js day <yesterday>/);
+    assert.match(rules, /Do not rewrite that log/);
+    assert.match(rules, /Never split it into rooms/);
+    assert.match(rules, /Keep a specific name/);
+    assert.match(rules, /Never turn them back into a street number or a walk/);
+    assert.match(rules, /Check last month\'s file too/);
+    assert.match(rules, /No fares, payment details, or mail text/);
+    assert.doesNotMatch(rules, /light search at home/);
+    assert.doesNotMatch(rules, /Do not git add/);
   });
 });
 

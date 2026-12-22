@@ -215,11 +215,6 @@ export function selectChatTitleRefreshTargets(rows, opts = {}) {
  * @param {number} [opts.batch]
  * @param {number} [opts.batchCount]
  */
-export const PERSONAL_CHAT_TITLE_SKILL =
-  ".cursor/skills/chat-title-refresh/SKILL.md";
-export const JYPE_CHAT_TITLE_SKILL =
-  ".cursor/skills/jype-chat-title-refresh/SKILL.md";
-
 export function buildChatTitleRefreshPrompt({
   dateKey,
   timezone,
@@ -230,7 +225,6 @@ export function buildChatTitleRefreshPrompt({
   kind = "personal",
 }) {
   const jype = kind === "jype";
-  const skill = jype ? JYPE_CHAT_TITLE_SKILL : PERSONAL_CHAT_TITLE_SKILL;
   const lines = (chats || []).map((row) => {
     const path = String(row.path || "").trim();
     const title = String(row.title || "").trim() || "(none)";
@@ -242,17 +236,21 @@ export function buildChatTitleRefreshPrompt({
   const window = backfill
     ? "Backfill: every listed thread is from before local today. Skip chats that are only from today."
     : "Nightly window: listed threads were updated in the last 24 hours.";
-  const who = jype
-    ? "Retitle JYPE agent chats from the full transcript. Keep starter:. The wrapper restores Name: after you finish."
-    : "Retitle Personal Agent chats from the full transcript. Never start with Yan:. The wrapper adds Name: only for guest @agent threads.";
+  const names = jype
+    ? 'Do not write Name: yourself, even when the current title has it. The server puts the starter\'s name back. "Alex: Alex English homework BS" becomes "English Homework Help".'
+    : "Never start with Yan: or any other Name:. The server adds a name only for a guest thread.";
   return [
-    `Follow the ${jype ? "jype-chat-title-refresh" : "chat-title-refresh"} skill (${skill}).`,
-    `${who} Local only. Never spawn a Cursor cloud agent.`,
-    `Today's date key: ${dateKey} (timezone ${timezone}). Batch ${batch} of ${batchCount}.`,
+    `Retitle ${jype ? "JYPE" : "Personal Agent"} chats from the full transcript.`,
+    `Today: ${dateKey} (${timezone}). Batch ${batch} of ${batchCount}.`,
     window,
+    "",
     CHAT_TITLE_STYLE,
+    `- ${names}`,
+    "",
     CHAT_TITLE_REFRESH_RULES,
-    "Read each listed file. Rewrite only the title: line. Keep visibility, writeVisibility, ephemeral, starter, and workspace. Do not change messages. Do not glob .chat-history/. Do not git commit.",
+    "",
+    "Open only the listed files. Do not glob .chat-history/. In each file change only the title: line, and add it after updated: if it is missing. Keep every other header line (session, email, started, updated, visibility, writeVisibility, ephemeral, starter, workspace) and every message as it is. Do not git commit. Stop when every listed file has a title.",
+    "",
     "Listed chats:",
     lines.join("\n") || "(none)",
   ].join("\n");

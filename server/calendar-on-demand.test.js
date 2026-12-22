@@ -279,7 +279,6 @@ describe("a run that fails", () => {
           debounceMs: 1,
           limitRetryMs,
           limitGiveUpMs: 5000,
-          skillText: "",
           prefetch: async () => {
             prefetches += 1;
             return { thread: [], events: [], tombstones: [], todos: [], projects: [] };
@@ -338,40 +337,88 @@ describe("calendar on-demand prompt", () => {
         },
       ],
       deletedTodos: "- deleted 2026-09-02 12:11 | todo | Old ask | on 2026-09-15 08:30 | user-level | was todos/old-ask",
-      skillText: "meeting links",
     });
     assert.match(prompt, /Do not sweep the inbox/);
     assert.match(prompt, /deleted-identical/);
     assert.match(prompt, /Saturday 4:30/);
-    assert.match(prompt, /meeting links/);
-    assert.match(prompt, /composer|Composer|personal-calendar/i);
-    assert.match(prompt, /calendar-worthy/);
-    assert.match(prompt, /Create nothing when it is not/);
-    assert.match(prompt, /Pick one/);
-    assert.match(prompt, /Do not create both/);
+    assert.match(prompt, /create --via calendar-on-demand/);
+    assert.match(prompt, /update --via calendar-on-demand --id/);
+    assert.match(prompt, /all three: `--location`, `--url`, and one `--notes` line/);
+    assert.match(prompt, /Create nothing when it is neither an event nor a task/);
+    assert.match(prompt, /Pick one, event or todo\. Do both only when the message has two separate things/);
     assert.match(prompt, /fill out a form/);
-    assert.match(prompt, /specific task the message assigns to him/);
-    assert.match(prompt, /direct question asked of him/);
-    assert.match(prompt, /If you cannot point at that sentence, create no todo/);
-    assert.match(prompt, /Skip a call to @agent or @agentg/);
-    assert.match(prompt, /get well site and a chem site/);
+    assert.match(prompt, /only when the message gives Yan a specific task/);
+    assert.match(prompt, /a question asked of him/);
+    assert.match(prompt, /If you cannot point at the sentence that tells him what to do, create nothing/);
+    assert.match(prompt, /Any call to @agent, .*@agentg in the thread/);
     assert.match(prompt, /Do not invent a reply/);
+    assert.match(prompt, /Never pass `--force` unless Yan explicitly asked/);
+    assert.match(prompt, /Never create on Google/);
+    assert.match(prompt, /Never run `tccutil reset`/);
+    // The rules are in the prompt once. It does not send the model to a skill.
+    assert.doesNotMatch(prompt, /SKILL\.md|<!--|oss-skip/);
+    assert.equal(prompt.match(/deleted-identical/g).length, 1);
     assert.doesNotMatch(prompt, /Only when the action is his/);
     assert.match(prompt, /dueDate/);
     assert.match(prompt, /College Prep/);
     assert.match(prompt, /Open todos you may update/);
     assert.match(prompt, /Reply to the form/);
     assert.match(prompt, /college spam/i);
-    assert.match(prompt, /survey, poll, or form a student sent to his school email/);
-    assert.match(prompt, /Do not move an existing event to another calendar/);
-    assert.match(prompt, /signed up for that visit/);
+    assert.match(prompt, /survey, poll, or form from a student in his school email/);
+    assert.match(prompt, /Never move an existing event to another calendar/);
+    assert.match(prompt, /unless Yan said he signed up for that visit/);
     assert.match(prompt, /home todos/);
-    assert.match(prompt, /Jev is that classifier, not a person/);
+    assert.match(prompt, /Jev is not a person in the chat and not a guest/);
     assert.match(prompt, /Next Saturday is the second/);
     assert.match(prompt, /Look up the real start and end/);
     assert.doesNotMatch(prompt, /Do not invent a clock/);
     assert.match(prompt, /\d{4}-\d{2}-\d{2} (?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)/);
     assert.doesNotMatch(prompt, /Bias is add/);
+  });
+
+  it("sends events and deleted events as short rows in Pacific time", () => {
+    const now = new Date("2026-10-01T19:00:00Z");
+    const prompt = buildOnDemandPrompt({
+      source: "imessage",
+      now,
+      messages: [{ message: { text: "moved to 5" } }],
+      events: [
+        {
+          id: "EV-1",
+          title: "Dinner",
+          start: "2026-10-03T23:30:00Z",
+          end: "2026-10-04T01:00:00Z",
+          location: "Example Cafe",
+          url: "https://example.com/book",
+          calendar: "iCloud Personal",
+        },
+        { id: "EV-2", title: "No school", start: "2026-10-09T07:00:00Z", end: "2026-10-10T07:00:00Z", allDay: true },
+      ],
+      tombstones: [
+        {
+          id: "T-1",
+          title: "Example event",
+          start: "2026-10-05T23:00:00Z",
+          end: "2026-10-06T00:00:00Z",
+          location: "Room 1",
+          url: "https://example.com/room",
+        },
+        { id: "T-old", title: "Last month", start: "2026-09-05T23:00:00Z", end: "2026-09-06T00:00:00Z" },
+        ...Array.from({ length: 60 }, (_, i) => ({ id: `past-${i}`, title: `Past ${i}`, startStamp: "2026-08-01 09:00" })),
+        // The same delete in deleted.md, without the end and the link.
+        { id: "T-1", title: "Example event", startStamp: "2026-10-05 16:00", endStamp: "", location: "", url: "" },
+        { id: "T-2", title: "Picnic", startStamp: "2026-10-04", allDay: true },
+      ],
+    });
+    assert.match(
+      prompt,
+      /- 2026-10-03 16:30 to 18:00 \| Dinner \| iCloud Personal \| Example Cafe \| https:\/\/example\.com\/book \| id EV-1/
+    );
+    assert.match(prompt, /- 2026-10-09 all day \| No school \| id EV-2/);
+    assert.match(prompt, /- 2026-10-05 16:00 to 17:00 \| Example event \| Room 1 \| https:\/\/example\.com\/room/);
+    assert.equal(prompt.match(/Example event/g).length, 1);
+    assert.match(prompt, /- 2026-10-04 all day \| Picnic/);
+    assert.doesNotMatch(prompt, /Last month|Past \d/);
   });
 
   it("drops todos when every text is calendar only", () => {
@@ -389,13 +436,12 @@ describe("calendar on-demand prompt", () => {
       tombstones: [],
       todos: [{ name: "Reply to the form", dueDate: "2026-10-31", folder: "/tmp/todos/reply" }],
       deletedTodos: "- deleted | todo | Old ask",
-      skillText: "meeting links",
     });
     assert.match(prompt, /Do not create a todo/);
-    assert.match(prompt, /Do not write todo\.json/);
+    assert.match(prompt, /Do not create a todo, update a todo, or write todo\.json/);
     assert.match(prompt, /Fill out the form tonight/);
-    assert.match(prompt, /"calendarOnly": true/);
-    assert.doesNotMatch(prompt, /Write a user-level todo/);
+    assert.match(prompt, /"calendarOnly":true/);
+    assert.doesNotMatch(prompt, /User-level/);
     assert.doesNotMatch(prompt, /Open todos you may update/);
     assert.doesNotMatch(prompt, /Reply to the form/);
     assert.doesNotMatch(prompt, /Pick one/);
@@ -413,12 +459,11 @@ describe("calendar on-demand prompt", () => {
       tombstones: [],
       todos: [],
       deletedTodos: "",
-      skillText: "",
     });
     assert.match(prompt, /calendarOnly true.* is a calendar event or nothing/);
-    assert.match(prompt, /Write a user-level todo/);
+    assert.match(prompt, /User-level, when no project matches/);
     assert.match(prompt, /Pick one/);
-    assert.match(prompt, /clearly about a project/);
+    assert.match(prompt, /folder of the project the message is about/);
     assert.match(prompt, /A debate task goes on Debate/);
   });
 
@@ -446,23 +491,22 @@ describe("calendar on-demand prompt", () => {
         },
       ],
       deletedTodos: "",
-      skillText: "",
     });
-    assert.match(prompt, /Projects\. Write the todo under the matching one/);
+    assert.match(prompt, /`<folder>\/<slug>\/todo\.json`/);
     assert.match(prompt, /Debate \(debate\)/);
-    assert.match(prompt, /Projects\/Debate\/todos\/<slug>\/todo\.json/);
-    assert.match(prompt, /only when it matches no project/);
+    assert.match(prompt, /Debate \(debate\): .*Projects\/Debate\/todos$/m);
+    assert.match(prompt, /user-level folder only when no project matches/);
   });
 
   it("names the phone from the brain card, not a name in the text", async () => {
     const dir = await mkdtemp(join(tmpdir(), "handle-names-"));
     try {
-      await mkdir(join(dir, "alex-rivera"));
+      await mkdir(join(dir, "alex-example"));
       await writeFile(
-        join(dir, "alex-rivera", "person.md"),
+        join(dir, "alex-example", "person.md"),
         `---
-name: Alex Rivera
-phones: ["+15555550100"]
+name: Alex Example
+phones: ["+14255550100"]
 emails: ["you@example.com"]
 ---
 `
@@ -474,7 +518,7 @@ emails: ["you@example.com"]
           {
             message: {
               text: "Alr I'll bring it tmmr",
-              chat: "+15555550100",
+              chat: "+14255550100",
               fromMe: true,
             },
           },
@@ -482,8 +526,8 @@ emails: ["you@example.com"]
         thread: [
           {
             text: "The study group moved to Friday",
-            chat: "JYPE",
-            from: "+15555550100",
+            chat: "Study group",
+            from: "+14255550100",
           },
         ],
         events: [],
@@ -491,10 +535,9 @@ emails: ["you@example.com"]
         todos: [],
         deletedTodos: "",
         handleNames,
-        skillText: "",
       });
-      assert.match(prompt, /"chatName": "Alex Rivera"/);
-      assert.match(prompt, /"fromName": "Alex Rivera"/);
+      assert.match(prompt, /"chatName":"Alex Example"/);
+      assert.match(prompt, /"fromName":"Alex Example"/);
       assert.match(prompt, /not who the chat is with/);
       assert.match(prompt, /The study group moved to Friday/);
     } finally {

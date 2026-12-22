@@ -61,7 +61,8 @@ import { SERVER_LOG_PATH } from "./service-logs.js";
 export { SERVER_LOG_PATH };
 /** Global unslop skill. Phase 3 reads it; never inline into prompts. */
 export const UNSLOP_SKILL_PATH = join(homedir(), ".cursor/skills/unslop/SKILL.md");
-import { YAN_HOME_DIR } from "./onedrive-projects.js";
+import { jobPrompt, skillPath } from "./job-prompt.js";
+import { BRAIN_DIR, YAN_HOME_DIR } from "./onedrive-projects.js";
 import {
   HAIKU_MEDIUM_SPEC,
   jobModelSpec,
@@ -645,70 +646,42 @@ function requireKey() {
   return requireCursorApiKey();
 }
 
-export function buildNewsPrompt({ dateKey, timezone, force, dueTime }) {
+export function buildNewsPrompt({ dateKey, timezone, force }) {
   const draft = newsDraftPath(dateKey);
-  const rebuild = force
-    ? `Rebuild: overwrite ${draft} even if it already exists.`
-    : `If ${draft} already exists and this is not a rebuild, stop. An undated ${NEWS_DRAFT_PATH} or a draft for a different date is stale. Ignore it and write today's file.`;
-  return [
-    "Follow the daily-news skill (.cursor/skills/daily-news/SKILL.md). Phase 1 (news draft) only.",
-    "You are phase 1 of Yan's morning Daily Briefing pipeline. Yan only (you@example.com).",
-    "Local only. Never spawn a Cursor cloud agent.",
-    `Today's date key: ${dateKey} (timezone ${timezone}). Due time will be ${dueTime}.`,
-    "Read profile.md, preferences.md, taste.md, and last 7 days of dailyBriefing todos (titles, bodies, votes).",
-    "Pick about 10 good stories. Interest areas in the skill are guidelines, not a quota.",
-    "Sources: credible left-leaning and independent outlets only. WSJ is the rightmost allowed. Never Fox or anything right of WSJ.",
-    "Yesterday's briefing is for de-dupe, not a template. Do not copy its capsules. Repeat a topic only when there is a real new development, labeled New:.",
-    "Do not write todo.json. Do not rewrite taste.md. Do not unslop yet.",
-    `Write only ${draft} as JSON: { "capsules": [...], "citations": [...] }. News capsules only (no agent recap). Each capsule needs id, category, title, body, vote null, citations.`,
-    rebuild,
-  ].join("\n");
+  return jobPrompt([
+    `Follow ${skillPath("daily-news")}. Do only the news draft.`,
+    `Today: ${dateKey} (${timezone}).`,
+    `Home folder: ${YAN_HOME_DIR}`,
+    `Write the draft to ${draft}. Any other news draft in /tmp is old. Ignore it.`,
+    force ? "This is a rebuild. Overwrite the draft if it exists." : "If that file already exists, stop.",
+  ]);
 }
 
 export function buildAgentRecapPrompt({ dateKey, timezone, force }) {
-  const recap = agentRecapDraftPath(dateKey);
-  const rebuild = force
-    ? `Rebuild: overwrite ${recap} even if it already exists.`
-    : `If ${recap} already exists and this is not a rebuild, stop.`;
-  return [
-    "Follow the agent-recap skill (.cursor/skills/agent-recap/SKILL.md).",
-    "You are phase 2 (agent recap) of Yan's morning Daily Briefing pipeline. Yan only (you@example.com).",
-    "Local only. Never spawn a Cursor cloud agent.",
-    `Today's date key: ${dateKey} (timezone ${timezone}).`,
-    `Read ${NIGHTLY_STATUS_PATH} first, then dig as the skill says (brain/state.json notes, journal, git log, server log tail).`,
-    "notes.calendar is written by synthesis before actions. It is not a record of calendar creates. List Apple Calendar before saying an event stayed off.",
-    `pipelineFinished false or lastPipelinePhase not finished means actions/lint did not complete. Put that under URGENT.`,
-    "lifeState.issues is URGENT. Copy the detail (5-minute log fail, no GPS on disk, missing device bundle, guess error, Home/Screen Time snapshot fail). Empty issues means omit. iPad is not the phone heartbeat. Do not invent a stale-GPS failure. An old pin while Yan stayed put is expected: iOS only wakes the iPhone app on a ~500m move, a visit, or opening the app. Location compose skip no-new-points is the same, not URGENT.",
-    "healthShortcut.issues is URGENT. Each issue is a missing or stale iPhone Health Shortcut dump (none in the last 12 hours). Copy the detail. Empty issues means omit. This is the Shortcut POST, not a health-takeaways skip.",
-    `Write only ${recap} as JSON:`,
-    '{ "id": "agent-recap", "title": "Agent Recap", "category": "other", "noVote": true, "vote": null, "body": "..." }',
-    "An URGENT bullet from the last 7 daily briefing agent recaps stays on today's card until you check and the failure is gone. A quiet night is not a fix. One morning that forgot the bullet does not clear it. Rewrite the detail from this morning. School OneNote signed out, or the 1:00 Canvas sync leaving page links unwritten, stays URGENT until a night lists pages and writes the links.",
-    "Body: URGENT section (omit if none), Actions section (omit if none), then general recap prose. No citations.",
-    "Cover every scheduled overnight agent except the daily briefing itself.",
-    rebuild,
-  ].join("\n");
+  return jobPrompt([
+    `Follow ${skillPath("agent-recap")}.`,
+    `Today: ${dateKey} (${timezone}).`,
+    `Nightly status: ${NIGHTLY_STATUS_PATH}`,
+    `Brain folder: ${BRAIN_DIR}`,
+    `Home folder: ${YAN_HOME_DIR}`,
+    `Write the card to ${agentRecapDraftPath(dateKey)}.`,
+    force ? "This is a rebuild. Overwrite the card if it exists." : "If that file already exists, stop.",
+  ]);
 }
 
 export function buildUnslopPrompt({ dateKey, timezone, force, dueTime }) {
-  const draft = newsDraftPath(dateKey);
-  const recap = agentRecapDraftPath(dateKey);
-  const rebuild = force
-    ? "Rebuild/overwrite today's Daily Briefing even if that todo already exists. Preserve capsule votes when reusing the same capsule ids."
-    : "If today's briefing todo already exists, stop. Do not create a (2).";
-  return [
-    "You are phase 3 (unslop + assemble) of Yan's morning Daily Briefing pipeline. Yan only (you@example.com).",
-    "Local only. Never spawn a Cursor cloud agent.",
-    `Today's date key: ${dateKey} (timezone ${timezone}).`,
-    `Read and apply the unslop skill (${UNSLOP_SKILL_PATH}). Do not inline the whole skill.`,
-    `Read ${draft} and ${recap}. Unslop news capsule titles and bodies plus the agent recap body. Do not remove an URGENT bullet. Phase 2 kept it because the failure is still open. A leading "Fixed:" line is a closed item: keep it first, in normal case, and never tag it URGENT.`,
-    `If ${draft} is missing, do not copy yesterday's todo news. Stop and say the news draft is missing.`,
-    `Write ${YAN_HOME_DIR}/todos/${dateKey}-daily-briefing/todo.json:`,
-    `Title like "August 12th Daily Briefing". kind dailyBriefing. dueDate ${dateKey}, dueTime ${dueTime}. showInDates false. done false. createdAt is now, not a copy of yesterday.`,
-    "capsules: agent-recap first (from agent recap draft, keep noVote true), then ~10 news capsules. Do not add an AP Study capsule. Code inserts that after the recap. Top-level citations from news draft only, alphabetical by name.",
-    "Capsule thumbs are 3-way: up, down, null (neutral). Agent recap has noVote and no citations.",
-    "Then rewrite /Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.education/daily-briefing/taste.md from last week's news thumbs only (not agent recap).",
-    rebuild,
-  ].join("\n");
+  return jobPrompt([
+    "Follow .cursor/skills/daily-news/assemble.md.",
+    `Today: ${dateKey} (${timezone}). Due time: ${dueTime}.`,
+    `News draft: ${newsDraftPath(dateKey)}`,
+    `Recap draft: ${agentRecapDraftPath(dateKey)}`,
+    `Unslop skill: ${UNSLOP_SKILL_PATH}`,
+    `Home folder: ${YAN_HOME_DIR}`,
+    `Write the todo to ${YAN_HOME_DIR}/todos/${dateKey}-daily-briefing/todo.json.`,
+    force
+      ? "This is a rebuild. Overwrite today's todo if it exists."
+      : "If today's todo already exists, stop. Do not make a second one.",
+  ]);
 }
 
 /**
