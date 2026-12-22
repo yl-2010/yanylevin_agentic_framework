@@ -817,6 +817,11 @@
    */
   /** @type {Map<string, ModelOptions>} */
   const modelOptions = new Map();
+  /** This person's sender id, from the same answer. "" until then. */
+  let myKey = "";
+  /** Failed messages being sent again right now, by the id on their error. */
+  /** @type {Set<string>} */
+  const retrying = new Set();
   /** What the server uses for each chat it has told us about, "" included. */
   /** @type {Map<string, ModelChoice|null>} */
   const sessionChoices = new Map();
@@ -1058,6 +1063,10 @@
         if (!res.ok || !Array.isArray(data?.models)) return false;
         const models = readModelOptions(data.models);
         modelOptions.set(id, { models, fallback: cleanChoice(data.default) });
+        if (data.me && data.me !== myKey) {
+          myKey = String(data.me);
+          if (messages.some((m) => m?.retry)) renderMessagesDom();
+        }
         // Limits belong to the person, so every other chat's list has them too.
         for (const other of allModels()) {
           const news = models.find((m) => m.key === other.key);
@@ -3687,7 +3696,14 @@
       files: shown.files.map((f) => f.name),
       widgets: msg.widgets || null,
       mailFrom: agentMailId(msg),
+      retry: retryId(msg),
     });
+  }
+
+  /** The id to retry an unanswered message with, or "" when it is not this person's. */
+  function retryId(msg) {
+    const retry = msg?.retry;
+    return retry && (!myKey || retry.by === myKey) ? retry.id : "";
   }
 
   function messagesFingerprint(list) {
@@ -3703,6 +3719,7 @@
           queueId: m.queued && m.queueId ? String(m.queueId) : "",
           widgets: m.widgets || null,
           mailFrom: agentMailId(m),
+          retry: retryId(m),
         };
       })
     );
@@ -3798,6 +3815,25 @@
     else delete turn.dataset.queueId;
   }
 
+  /** The button under "Opus 5.6 isn't available right now." */
+  function buildRetry(id) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "yan-chat-retry";
+    button.dataset.liquidGlass = "rounded";
+    button.dataset.lgRadius = "17";
+    button.dataset.filterId = `lg-home-chat-retry-${++bubbleSeq}`;
+    button.innerHTML =
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4v7h-7"/></svg><span>Retry</span>';
+    button.addEventListener("click", () => retryMessage(id));
+    return button;
+  }
+
+  function syncRetry(turn, msg) {
+    const button = turn.querySelector(":scope > .yan-chat-retry");
+    if (button) button.disabled = retrying.has(retryId(msg));
+  }
+
   function buildTurn(msg, msgIndex) {
     const mailed = Boolean(agentMailId(msg));
     const turn = document.createElement("div");
@@ -3827,6 +3863,9 @@
     if (msg.role === "assistant") {
       const row = renderWidgetsRow(msg, msgIndex);
       if (row) turn.appendChild(row);
+      const failed = retryId(msg);
+      if (failed) turn.appendChild(buildRetry(failed));
+      syncRetry(turn, msg);
     }
     return turn;
   }
@@ -3872,6 +3911,7 @@
       if (turn) {
         pool.delete(key);
         syncQueuedTurn(turn, msg);
+        syncRetry(turn, msg);
       } else {
         turn = buildTurn(msg, i);
         pinObserver?.observe(turn);
@@ -4039,6 +4079,7 @@
         if (files.length) out.files = files;
         const mailFrom = agentMailId(m);
         if (mailFrom) out.mailFrom = mailFrom;
+        if (m.retry?.id) out.retry = { id: String(m.retry.id), by: String(m.retry.by || "") };
         return out;
       });
   }
@@ -4611,6 +4652,80 @@
         focus.input.focus({ preventScroll: true });
       }
     }
+  }
+
+  /**
+   * Send a message again that its model could not take, on the model picked now.
+   * The server holds its text and files, and moves it to the end of the chat.
+   * Asking twice is safe: the error is gone once the first one is accepted.
+   * @param {string} id from the error row
+   */
+  async function retryMessage(id) {
+    const sid = sessionId;
+    if (!sid || !window.YanMacApi || retrying.has(id)) return;
+    const choice = choiceToSend("thread");
+    closeModelBoards();
+    retrying.add(id);
+    messages = messages.filter((m) => m && !m.notice);
+    renderMessagesDom();
+    /** @type {Record<string, unknown>} */
+    const body = { sessionId: sid, retry: id, clientId: `retry-${id}` };
+    if (choice) body.modelChoice = choice;
+    try {
+      const ui = window.__homeUiContext?.();
+      if (ui && typeof ui === "object") body.uiContext = ui;
+    } catch {
+      /* ignore */
+    }
+    let words = "";
+    try {
+      for (let attempt = 0; ; attempt += 1) {
+        const rev = revOf(sid);
+        let res = null;
+        let data = null;
+        try {
+          res = await window.YanMacApi.macFetch(`${API}/agent/message`, {
+            method: "POST",
+            json: { ...body, rev },
+            timeoutMs: 60_000,
+          });
+          data = await res.json().catch(() => null);
+        } catch (err) {
+          if (/** @type {any} */ (err)?.status) throw err;
+        }
+        if (res?.ok && data) {
+          noteChoiceSent(sid, choice);
+          stateEpoch += 1;
+          const fits = Array.isArray(data.messages) && takeChatReply(sid, data, rev);
+          if (sid === sessionId) {
+            lastStateAt = Date.now();
+            if (fits) showCopy();
+            if (!fits || !data.rev) pollState().catch(() => {});
+          }
+          break;
+        }
+        // Another tab or device sent it already, or this tab did and lost the answer.
+        if (data?.code === "retry_gone") {
+          if (sid === sessionId) await pollState().catch(() => {});
+          break;
+        }
+        if (data && res.status < 502) {
+          noteModelRefusal(data, sid, choice);
+          words = data.error || "Something went wrong.";
+          break;
+        }
+        if (attempt >= RESEND_MS.length) throw new Error("no answer");
+        await new Promise((r) => window.setTimeout(r, RESEND_MS[attempt]));
+      }
+    } catch (err) {
+      console.error("[home-chat] retry", err);
+      words = "Could not reach the personal agent. Is the Mac API running?";
+    } finally {
+      retrying.delete(id);
+    }
+    if (sid !== sessionId) return;
+    if (words) appendBubble("assistant", words, { notice: true });
+    else renderMessagesDom({ forceScroll: true });
   }
 
   function openChat() {
