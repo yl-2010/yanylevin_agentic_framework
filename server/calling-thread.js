@@ -1,5 +1,5 @@
 /**
- * Chats that have an @agent orchestrator. The agent sends the reply
+ * Chats that have an @agent router. The agent sends the reply
  * itself. This list is no longer a block.
  */
 

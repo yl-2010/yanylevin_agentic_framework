@@ -4,13 +4,13 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
-  ORCHESTRATOR_INDEX_PATH,
-  loadOrchestratorIndex,
-  orchestratorKey,
-  readOrchestrator,
-  removeOrchestrator,
-  writeOrchestrator,
-} from "./agent-orchestrators.js";
+  ROUTER_INDEX_PATH,
+  loadRouterIndex,
+  routerKey,
+  readRouter,
+  removeRouter,
+  writeRouter,
+} from "./agent-routers.js";
 
 /** @type {string} */
 let root;
@@ -18,8 +18,8 @@ let root;
 let indexPath;
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), "agent-orchestrators-"));
-  indexPath = join(root, "agent-mentions", "orchestrators.json");
+  root = await mkdtemp(join(tmpdir(), "agent-routers-"));
+  indexPath = join(root, "agent-mentions", "routers.json");
   await mkdir(dirname(indexPath), { recursive: true });
 });
 
@@ -27,68 +27,68 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-describe("orchestratorKey", () => {
+describe("routerKey", () => {
   it("keys a teams chat for agent and agentg, and an imessage chat", () => {
     assert.equal(
-      orchestratorKey("teams", "19:chat:id", "agent"),
+      routerKey("teams", "19:chat:id", "agent"),
       "teams:19:chat:id:agent"
     );
     assert.equal(
-      orchestratorKey("teams", "19:chat:id", "agentg"),
+      routerKey("teams", "19:chat:id", "agentg"),
       "teams:19:chat:id:agentg"
     );
     assert.equal(
-      orchestratorKey("teams", " 19:chat:id ", "grok"),
+      routerKey("teams", " 19:chat:id ", "grok"),
       "teams:19:chat:id:agentg"
     );
     assert.equal(
-      orchestratorKey("imessage", "+15551212", "note"),
+      routerKey("imessage", "+15551212", "note"),
       "imessage:+15551212:agent"
     );
-    assert.equal(orchestratorKey("slack", "abc", "agent"), "imessage:abc:agent");
-    assert.equal(orchestratorKey("Teams", "abc", "agentg"), "imessage:abc:agentg");
-    assert.equal(orchestratorKey("tiktok", "chat", "agent"), "tiktok:chat:agent");
-    assert.equal(orchestratorKey("tiktok", "chat", "agentg"), "tiktok:chat:agentg");
-    assert.equal(orchestratorKey("tiktok", "chat", "grok"), "tiktok:chat:agentg");
-    assert.equal(orchestratorKey("instagram", "thread", "agent"), "instagram:thread:agent");
-    assert.equal(orchestratorKey("instagram", "thread", "agentg"), "instagram:thread:agentg");
-    assert.equal(orchestratorKey("instagram", "thread", "grok"), "instagram:thread:agentg");
+    assert.equal(routerKey("slack", "abc", "agent"), "imessage:abc:agent");
+    assert.equal(routerKey("Teams", "abc", "agentg"), "imessage:abc:agentg");
+    assert.equal(routerKey("tiktok", "chat", "agent"), "tiktok:chat:agent");
+    assert.equal(routerKey("tiktok", "chat", "agentg"), "tiktok:chat:agentg");
+    assert.equal(routerKey("tiktok", "chat", "grok"), "tiktok:chat:agentg");
+    assert.equal(routerKey("instagram", "thread", "agent"), "instagram:thread:agent");
+    assert.equal(routerKey("instagram", "thread", "agentg"), "instagram:thread:agentg");
+    assert.equal(routerKey("instagram", "thread", "grok"), "instagram:thread:agentg");
   });
 
   it("returns an empty string when the chat id is blank", () => {
-    assert.equal(orchestratorKey("teams", "", "agent"), "");
-    assert.equal(orchestratorKey("teams", "   ", "agentg"), "");
-    assert.equal(orchestratorKey("imessage", null, "grok"), "");
-    assert.equal(orchestratorKey("teams", undefined, "agent"), "");
+    assert.equal(routerKey("teams", "", "agent"), "");
+    assert.equal(routerKey("teams", "   ", "agentg"), "");
+    assert.equal(routerKey("imessage", null, "grok"), "");
+    assert.equal(routerKey("teams", undefined, "agent"), "");
   });
 });
 
-describe("orchestrator index", () => {
-  it("points the default path at data/agent-mentions/orchestrators.json", () => {
+describe("router index", () => {
+  it("points the default path at data/agent-mentions/routers.json", () => {
     assert.ok(
-      ORCHESTRATOR_INDEX_PATH.endsWith(
-        join("data", "agent-mentions", "orchestrators.json")
+      ROUTER_INDEX_PATH.endsWith(
+        join("data", "agent-mentions", "routers.json")
       )
     );
   });
 
   it("loads a missing file as {}", async () => {
-    assert.deepEqual(await loadOrchestratorIndex(indexPath), {});
-    assert.equal(await readOrchestrator("teams:19:chat:id:agent", indexPath), null);
+    assert.deepEqual(await loadRouterIndex(indexPath), {});
+    assert.equal(await readRouter("teams:19:chat:id:agent", indexPath), null);
   });
 
   it("loads corrupt JSON as {}", async () => {
     await writeFile(indexPath, "{not json", "utf8");
-    assert.deepEqual(await loadOrchestratorIndex(indexPath), {});
+    assert.deepEqual(await loadRouterIndex(indexPath), {});
     await writeFile(indexPath, "[]", "utf8");
-    assert.deepEqual(await loadOrchestratorIndex(indexPath), {});
+    assert.deepEqual(await loadRouterIndex(indexPath), {});
   });
 
   it("writes then reads a row, and a second write keeps the first key", async () => {
-    const teamsKey = orchestratorKey("teams", "19:chat:id", "agent");
-    const grokKey = orchestratorKey("imessage", "+15551212", "grok");
+    const teamsKey = routerKey("teams", "19:chat:id", "agent");
+    const grokKey = routerKey("imessage", "+15551212", "grok");
 
-    const first = await writeOrchestrator(
+    const first = await writeRouter(
       teamsKey,
       {
         sessionId: "sess-1",
@@ -106,7 +106,7 @@ describe("orchestrator index", () => {
       email: "yan@example.com",
     });
 
-    await writeOrchestrator(
+    await writeRouter(
       grokKey,
       {
         sessionId: "sess-2",
@@ -117,13 +117,13 @@ describe("orchestrator index", () => {
       indexPath
     );
 
-    assert.deepEqual(await readOrchestrator(teamsKey, indexPath), {
+    assert.deepEqual(await readRouter(teamsKey, indexPath), {
       sessionId: "sess-1",
       cursorAgentId: "agent-1",
       workspace: "jype",
       email: "yan@example.com",
     });
-    assert.deepEqual(await readOrchestrator(grokKey, indexPath), {
+    assert.deepEqual(await readRouter(grokKey, indexPath), {
       sessionId: "sess-2",
       cursorAgentId: "agent-2",
       workspace: "",
@@ -142,8 +142,8 @@ describe("orchestrator index", () => {
   });
 
   it("keeps the chat target and drops the message body", async () => {
-    const key = orchestratorKey("imessage", "chat:with:colons", "agent");
-    const written = await writeOrchestrator(
+    const key = routerKey("imessage", "chat:with:colons", "agent");
+    const written = await writeRouter(
       key,
       {
         sessionId: "sess-origin",
@@ -165,14 +165,14 @@ describe("orchestrator index", () => {
     assert.equal(written.origin.to, "+15551212");
     assert.equal(written.origin.chatId, "chat:with:colons");
     assert.equal(written.platform, "imessage");
-    const read = await readOrchestrator(key, indexPath);
+    const read = await readRouter(key, indexPath);
     assert.equal(read.origin.chatGuid, "any;-;+15551212");
     assert.equal(read.origin.text, undefined);
   });
 
   it("keeps tiktok and the group flag on the stored origin", async () => {
-    const key = orchestratorKey("tiktok", "conv-1", "agent");
-    const written = await writeOrchestrator(
+    const key = routerKey("tiktok", "conv-1", "agent");
+    const written = await writeRouter(
       key,
       {
         sessionId: "sess-tt",
@@ -195,8 +195,8 @@ describe("orchestrator index", () => {
     assert.equal(written.origin.group, "1");
     assert.equal(written.origin.key, "src-1");
     assert.equal(written.origin.text, undefined);
-    const dmKey = orchestratorKey("tiktok", "conv-dm", "agentg");
-    await writeOrchestrator(
+    const dmKey = routerKey("tiktok", "conv-dm", "agentg");
+    await writeRouter(
       dmKey,
       {
         sessionId: "sess-dm",
@@ -208,15 +208,15 @@ describe("orchestrator index", () => {
       },
       indexPath
     );
-    const dm = await readOrchestrator(dmKey, indexPath);
+    const dm = await readRouter(dmKey, indexPath);
     assert.equal(dm.platform, "tiktok");
     assert.equal(dm.origin.group, "0");
     assert.equal(dm.origin.key, "src-dm");
   });
 
   it("keeps instagram and the group flag on the stored origin", async () => {
-    const key = orchestratorKey("instagram", "thread", "agent");
-    const written = await writeOrchestrator(
+    const key = routerKey("instagram", "thread", "agent");
+    const written = await writeRouter(
       key,
       {
         sessionId: "sess-ig",
@@ -238,8 +238,8 @@ describe("orchestrator index", () => {
     assert.equal(written.origin.group, "1");
     assert.equal(written.origin.chatId, "thread");
     assert.equal(written.origin.text, undefined);
-    const dmKey = orchestratorKey("instagram", "thread-dm", "agentg");
-    await writeOrchestrator(
+    const dmKey = routerKey("instagram", "thread-dm", "agentg");
+    await writeRouter(
       dmKey,
       {
         sessionId: "sess-ig-dm",
@@ -251,13 +251,13 @@ describe("orchestrator index", () => {
       },
       indexPath
     );
-    const dm = await readOrchestrator(dmKey, indexPath);
+    const dm = await readRouter(dmKey, indexPath);
     assert.equal(dm.platform, "instagram");
     assert.equal(dm.origin.group, "0");
   });
 
   it("drops a stored row that has no sessionId", async () => {
-    const key = orchestratorKey("teams", "19:bare", "agent");
+    const key = routerKey("teams", "19:bare", "agent");
     await writeFile(
       indexPath,
       `${JSON.stringify({
@@ -265,25 +265,25 @@ describe("orchestrator index", () => {
       })}\n`,
       "utf8"
     );
-    assert.equal(await readOrchestrator(key, indexPath), null);
+    assert.equal(await readRouter(key, indexPath), null);
   });
 
   it("ignores an empty key and can remove one row", async () => {
-    const key = orchestratorKey("teams", "19:keep", "agent");
-    assert.equal(await writeOrchestrator("", { sessionId: "nope" }, indexPath), null);
+    const key = routerKey("teams", "19:keep", "agent");
+    assert.equal(await writeRouter("", { sessionId: "nope" }, indexPath), null);
     await assert.rejects(stat(indexPath));
 
-    await writeOrchestrator(
+    await writeRouter(
       key,
       { sessionId: "sess-9", cursorAgentId: "c9", workspace: "", email: "" },
       indexPath
     );
-    assert.equal(await removeOrchestrator("", indexPath), false);
-    assert.equal(await removeOrchestrator("teams:missing:agent", indexPath), false);
-    const kept = await readOrchestrator(key, indexPath);
+    assert.equal(await removeRouter("", indexPath), false);
+    assert.equal(await removeRouter("teams:missing:agent", indexPath), false);
+    const kept = await readRouter(key, indexPath);
     assert.equal(kept && kept.sessionId, "sess-9");
-    assert.equal(await removeOrchestrator(key, indexPath), true);
-    assert.equal(await readOrchestrator(key, indexPath), null);
-    assert.deepEqual(await loadOrchestratorIndex(indexPath), {});
+    assert.equal(await removeRouter(key, indexPath), true);
+    assert.equal(await readRouter(key, indexPath), null);
+    assert.deepEqual(await loadRouterIndex(indexPath), {});
   });
 });

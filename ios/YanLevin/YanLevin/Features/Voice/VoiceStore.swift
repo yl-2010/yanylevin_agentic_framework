@@ -397,7 +397,7 @@ private final class PollHandle {
 
 private struct VoicePushState: Decodable {
     var status: String?
-    /// Voice workers and the reply wav. The watch ignores this field.
+    /// Voice threads and the reply wav. The watch ignores this field.
     var agents: String?
     var replies: [VoiceReply]?
 }

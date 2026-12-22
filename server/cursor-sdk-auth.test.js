@@ -784,13 +784,13 @@ describe("t3 runtime", () => {
     );
   });
 
-  it("keeps forced SDK jobs off T3 and leaves orchestrators on T3", () => {
+  it("keeps forced SDK jobs off T3 and leaves routers on T3", () => {
     const prev = process.env.AGENT_RUNTIME;
     process.env.AGENT_RUNTIME = "t3";
     try {
       assert.equal(selectAgentRuntime({ runtime: "sdk" }), "sdk");
-      assert.equal(selectAgentRuntime({ role: "orchestrator", shellGate: false }), "t3");
-      assert.equal(selectAgentRuntime({ role: "orchestrator", shellGate: true }), "t3");
+      assert.equal(selectAgentRuntime({ role: "router", shellGate: false }), "t3");
+      assert.equal(selectAgentRuntime({ role: "router", shellGate: true }), "t3");
     } finally {
       if (prev == null) delete process.env.AGENT_RUNTIME;
       else process.env.AGENT_RUNTIME = prev;
@@ -1216,35 +1216,35 @@ describe("t3 runtime", () => {
     });
   });
 
-  it("interrupts a shell tool on an orchestrator turn", async () => {
+  it("interrupts a shell tool on a router turn", async () => {
     await withT3(async (fake) => {
       const agent = await createLocalCursorAgent({
         model: { id: "claude-sonnet-5-6", params: [] },
         cwd: "/tmp",
-        role: "orchestrator",
+        role: "router",
       });
       fake.threads.get(agent.agentId).items = [
         { id: "shell-1", type: "command_execution", status: "running" },
       ];
-      const run = await agent.send("route this", { role: "orchestrator" });
+      const run = await agent.send("route this", { role: "router" });
       const result = await run.wait();
       assert.equal(result.t3Status, "cancelled");
       assert.ok(fake.calls.some((call) => call.name === "t3_thread_interrupt"));
     });
   });
 
-  it("keeps an orchestrator on T3 when tool calls are invisible", async () => {
+  it("keeps a router on T3 when tool calls are invisible", async () => {
     await withT3(async (fake) => {
       fake.seesToolCalls = false;
       let sdkCreates = 0;
       setLocalSdkFactoryForTests(async () => {
         sdkCreates += 1;
-        return { agentId: "sdk-orch", runtime: "sdk" };
+        return { agentId: "sdk-router", runtime: "sdk" };
       });
       const agent = await createLocalCursorAgent({
         model: { id: "claude-sonnet-5-6", params: [] },
         cwd: "/tmp",
-        role: "orchestrator",
+        role: "router",
       });
       assert.equal(sdkCreates, 0);
       assert.equal(

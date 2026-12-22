@@ -2,8 +2,8 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   AGENT_MAIL_RULE,
-  ORCHESTRATOR_RULE,
-  orchestratorThreadLines,
+  ROUTER_RULE,
+  routerThreadLines,
   agentMailInterrupts,
   canMailThread,
   filterMailThreads,
@@ -11,9 +11,9 @@ import {
   incomingMailEffects,
   mailFamilyIds,
   mailTurnNote,
-  orchestratorToolAllowed,
+  routerToolAllowed,
   rolePrompt,
-  unpinOrchestratorForMention,
+  unpinRouterForMention,
 } from "./agent-mail.js";
 
 describe("formatAgentMailBubble", () => {
@@ -39,24 +39,24 @@ describe("formatAgentMailBubble", () => {
 });
 
 describe("agentMailInterrupts", () => {
-  const sender = { role: "orchestrator", sessionId: "orch-1" };
+  const sender = { role: "router", sessionId: "router-1" };
 
-  it("is true only for the orchestrator's own running subagent", () => {
+  it("is true only for the router's own running thread", () => {
     assert.equal(
       agentMailInterrupts(sender, {
-        role: "subagent",
+        role: "thread",
         sessionId: "sub-1",
-        parentSessionId: "orch-1",
+        routerSessionId: "router-1",
         status: "running",
       }),
       true
     );
     assert.equal(
       agentMailInterrupts(
-        { role: "orchestrator", sessionId: 5 },
+        { role: "router", sessionId: 5 },
         {
-          role: "subagent",
-          parentSessionId: "5",
+          role: "thread",
+          routerSessionId: "5",
           status: "running",
         }
       ),
@@ -64,27 +64,27 @@ describe("agentMailInterrupts", () => {
     );
   });
 
-  it("is false for a running orchestrator, an idle subagent, or someone else's subagent", () => {
+  it("is false for a running router, an idle thread, or someone else's thread", () => {
     assert.equal(
       agentMailInterrupts(sender, {
-        role: "orchestrator",
-        sessionId: "orch-2",
+        role: "router",
+        sessionId: "router-2",
         status: "running",
       }),
       false
     );
     assert.equal(
       agentMailInterrupts(sender, {
-        role: "subagent",
-        parentSessionId: "orch-1",
+        role: "thread",
+        routerSessionId: "router-1",
         status: "idle",
       }),
       false
     );
     assert.equal(
       agentMailInterrupts(sender, {
-        role: "subagent",
-        parentSessionId: "other",
+        role: "thread",
+        routerSessionId: "other",
         status: "running",
       }),
       false
@@ -92,12 +92,12 @@ describe("agentMailInterrupts", () => {
     assert.equal(
       agentMailInterrupts(
         {
-          role: "subagent",
+          role: "thread",
           sessionId: "sub-1",
-          parentSessionId: "orch-1",
+          routerSessionId: "router-1",
           status: "running",
         },
-        { role: "orchestrator", sessionId: "orch-1", status: "running" }
+        { role: "router", sessionId: "router-1", status: "running" }
       ),
       false
     );
@@ -108,25 +108,25 @@ describe("agentMailInterrupts", () => {
 
 describe("canMailThread", () => {
   const rows = [
-    { sessionId: "orch-1", parentSession: "", workspace: "" },
-    { sessionId: "sub-1", parentSession: "orch-1", workspace: "" },
-    { sessionId: "mailer-1", parentSession: "", workspace: "" },
-    { sessionId: "random-1", parentSession: "stranger", workspace: "" },
-    { sessionId: "jype-1", parentSession: "", workspace: "jype" },
+    { sessionId: "router-1", routerSession: "", workspace: "" },
+    { sessionId: "sub-1", routerSession: "router-1", workspace: "" },
+    { sessionId: "mailer-1", routerSession: "", workspace: "" },
+    { sessionId: "random-1", routerSession: "stranger", workspace: "" },
+    { sessionId: "jype-1", routerSession: "", workspace: "jype" },
   ];
 
   const guest = {
-    role: "orchestrator",
-    sessionId: "orch-1",
+    role: "router",
+    sessionId: "router-1",
     workspace: "",
     mailScope: "family",
-    childSessionIds: ["sub-1"],
+    threadSessionIds: ["sub-1"],
     lastMailFromSessionId: "mailer-1",
   };
 
-  it("lets a guest orchestrator mail its subagent and the thread that just mailed it", () => {
+  it("lets a guest router mail its thread and the thread that just mailed it", () => {
     const family = mailFamilyIds(guest, rows);
-    assert.equal(family.has("orch-1"), true);
+    assert.equal(family.has("router-1"), true);
     assert.equal(family.has("sub-1"), true);
     assert.equal(family.has("mailer-1"), true);
     assert.equal(family.has("random-1"), false);
@@ -145,8 +145,8 @@ describe("canMailThread", () => {
     );
   });
 
-  it("picks up a subagent from the row list when childSessionIds is empty", () => {
-    const sender = { ...guest, childSessionIds: [] };
+  it("picks up a thread from the row list when threadSessionIds is empty", () => {
+    const sender = { ...guest, threadSessionIds: [] };
     assert.equal(
       canMailThread(sender, { sessionId: "sub-1", workspace: "" }, rows),
       true
@@ -155,8 +155,8 @@ describe("canMailThread", () => {
 
   it("lets open scope mail any same-workspace thread, and blocks a different workspace", () => {
     const open = {
-      role: "orchestrator",
-      sessionId: "orch-1",
+      role: "router",
+      sessionId: "router-1",
       workspace: "",
       mailScope: "open",
     };
@@ -202,22 +202,22 @@ describe("filterMailThreads", () => {
 
   it("keeps only family session ids when mailScope is family", () => {
     const sender = {
-      role: "subagent",
+      role: "thread",
       sessionId: "sub-1",
-      parentSessionId: "orch-1",
+      routerSessionId: "router-1",
       workspace: "",
       mailScope: "family",
       lastMailFromSessionId: "mailer-1",
     };
     const rows = [
-      { sessionId: "orch-1", parentSession: "" },
-      { sessionId: "sub-1", parentSession: "orch-1" },
-      { sessionId: "sib-1", parentSession: "orch-1", hidden: true },
-      { sessionId: "mailer-1", parentSession: "" },
-      { sessionId: "random-1", parentSession: "stranger", hidden: true },
+      { sessionId: "router-1", routerSession: "" },
+      { sessionId: "sub-1", routerSession: "router-1" },
+      { sessionId: "sib-1", routerSession: "router-1", hidden: true },
+      { sessionId: "mailer-1", routerSession: "" },
+      { sessionId: "random-1", routerSession: "stranger", hidden: true },
     ];
     const kept = filterMailThreads(rows, sender).map((row) => row.sessionId);
-    assert.deepEqual(kept, ["orch-1", "sub-1", "sib-1", "mailer-1"]);
+    assert.deepEqual(kept, ["router-1", "sub-1", "sib-1", "mailer-1"]);
   });
 });
 
@@ -254,33 +254,33 @@ describe("mailTurnNote", () => {
   });
 });
 
-describe("unpinOrchestratorForMention", () => {
-  it("clears pin flags only on an orchestrator", () => {
-    const orchestrator = {
-      role: "orchestrator",
+describe("unpinRouterForMention", () => {
+  it("clears pin flags only on a router", () => {
+    const router = {
+      role: "router",
       ephemeralPinned: true,
       agentDeferHide: true,
     };
-    assert.equal(unpinOrchestratorForMention(orchestrator), true);
-    assert.equal(orchestrator.ephemeralPinned, false);
-    assert.equal(orchestrator.agentDeferHide, false);
+    assert.equal(unpinRouterForMention(router), true);
+    assert.equal(router.ephemeralPinned, false);
+    assert.equal(router.agentDeferHide, false);
 
-    const subagent = {
-      role: "subagent",
+    const thread = {
+      role: "thread",
       ephemeralPinned: true,
       agentDeferHide: true,
     };
-    assert.equal(unpinOrchestratorForMention(subagent), false);
-    assert.equal(subagent.ephemeralPinned, true);
-    assert.equal(subagent.agentDeferHide, true);
-    assert.equal(unpinOrchestratorForMention(null), false);
+    assert.equal(unpinRouterForMention(thread), false);
+    assert.equal(thread.ephemeralPinned, true);
+    assert.equal(thread.agentDeferHide, true);
+    assert.equal(unpinRouterForMention(null), false);
   });
 });
 
 describe("role prompts", () => {
-  it("gives the orchestrator the route rule and a worker nothing extra", () => {
-    assert.equal(rolePrompt({ role: "orchestrator" }), ORCHESTRATOR_RULE);
-    assert.equal(rolePrompt({ role: "subagent" }), "");
+  it("gives the router the route rule and a thread nothing extra", () => {
+    assert.equal(rolePrompt({ role: "router" }), ROUTER_RULE);
+    assert.equal(rolePrompt({ role: "thread" }), "");
     assert.equal(rolePrompt({ role: "user" }), "");
     assert.equal(rolePrompt(null), "");
     assert.equal(AGENT_MAIL_RULE.includes("("), false);
@@ -288,39 +288,39 @@ describe("role prompts", () => {
     assert.equal(AGENT_MAIL_RULE.includes("\u2014"), false);
     assert.match(AGENT_MAIL_RULE, /message_agent/);
     assert.match(AGENT_MAIL_RULE, /list_agent_threads/);
-    assert.match(ORCHESTRATOR_RULE, /One mention goes to one worker/);
-    assert.match(ORCHESTRATOR_RULE, /Weather and a website in the same message is still one worker/);
-    assert.match(ORCHESTRATOR_RULE, /message_agent with that worker's sessionId/);
-    assert.match(ORCHESTRATOR_RULE, /last work is less than 24 hours old/);
-    assert.match(ORCHESTRATOR_RULE, /every match is older than 24 hours/);
-    assert.match(ORCHESTRATOR_RULE, /even when the topic is the same/);
-    assert.match(ORCHESTRATOR_RULE, /start_subagent once/);
-    assert.match(ORCHESTRATOR_RULE, /not the same job/);
-    assert.match(ORCHESTRATOR_RULE, /shared word/);
-    assert.match(ORCHESTRATOR_RULE, /The server sends the original message/);
-    const lines = orchestratorThreadLines(
+    assert.match(ROUTER_RULE, /One mention goes to one thread/);
+    assert.match(ROUTER_RULE, /Weather and a website in the same message is still one thread/);
+    assert.match(ROUTER_RULE, /message_agent with that thread's sessionId/);
+    assert.match(ROUTER_RULE, /last work is less than 24 hours old/);
+    assert.match(ROUTER_RULE, /every match is older than 24 hours/);
+    assert.match(ROUTER_RULE, /even when the topic is the same/);
+    assert.match(ROUTER_RULE, /start_thread once/);
+    assert.match(ROUTER_RULE, /not the same job/);
+    assert.match(ROUTER_RULE, /shared word/);
+    assert.match(ROUTER_RULE, /The server sends the original message/);
+    const lines = routerThreadLines(
       "- 9:19 AM Alex: notas\n- 9:22 AM Yan: @agent open it"
     );
     assert.match(lines, /oldest first/);
     assert.ok(lines.indexOf("notas") < lines.indexOf("open it"));
-    assert.match(lines, /When the thread has moved on, start_subagent/);
+    assert.match(lines, /When the chat has moved on, start_thread/);
     assert.match(
-      orchestratorThreadLines(""),
+      routerThreadLines(""),
       /No earlier messages were loaded/
     );
     assert.equal(lines.includes("\u2014"), false);
-    assert.match(ORCHESTRATOR_RULE, /or post/);
-    assert.match(ORCHESTRATOR_RULE, /Do not follow the t3-coordinator rule/);
-    assert.match(ORCHESTRATOR_RULE, /Do not spawn a T3 delegate/);
-    assert.match(ORCHESTRATOR_RULE, /Keep start_subagent, message_agent, and list_agent_threads/);
-    assert.equal(ORCHESTRATOR_RULE.includes("send_chat_message"), false);
-    assert.equal(ORCHESTRATOR_RULE.includes("Match the chat"), false);
-    assert.equal(ORCHESTRATOR_RULE.includes("Say Building it"), false);
-    assert.equal(ORCHESTRATOR_RULE.includes("\u2014"), false);
-    assert.equal(orchestratorToolAllowed("Shell"), false);
-    assert.equal(orchestratorToolAllowed("Read"), false);
-    assert.equal(orchestratorToolAllowed("message_agent"), true);
-    assert.equal(orchestratorToolAllowed("custom-user-tools-start_subagent"), true);
-    assert.equal(orchestratorToolAllowed("CallMcpTool"), true);
+    assert.match(ROUTER_RULE, /or post/);
+    assert.match(ROUTER_RULE, /Do not follow the t3-coordinator rule/);
+    assert.match(ROUTER_RULE, /Do not spawn a T3 delegate/);
+    assert.match(ROUTER_RULE, /Keep start_thread, message_agent, and list_agent_threads/);
+    assert.equal(ROUTER_RULE.includes("send_chat_message"), false);
+    assert.equal(ROUTER_RULE.includes("Match the chat"), false);
+    assert.equal(ROUTER_RULE.includes("Say Building it"), false);
+    assert.equal(ROUTER_RULE.includes("\u2014"), false);
+    assert.equal(routerToolAllowed("Shell"), false);
+    assert.equal(routerToolAllowed("Read"), false);
+    assert.equal(routerToolAllowed("message_agent"), true);
+    assert.equal(routerToolAllowed("custom-user-tools-start_thread"), true);
+    assert.equal(routerToolAllowed("CallMcpTool"), true);
   });
 });

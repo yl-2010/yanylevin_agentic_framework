@@ -60,7 +60,7 @@ describe("running agents for the Live Activity", () => {
     await persistSessionHistoryForTests(sid);
     return session;
   }
-  const router = (sid, extra = {}) => chat(sid, { role: "orchestrator", ephemeralPinned: false, ...extra });
+  const router = (sid, extra = {}) => chat(sid, { role: "router", ephemeralPinned: false, ...extra });
   const running = async () => (await getRunningAgents(EMAIL, OPTS)).agents;
   const ids = async () => (await running()).map((row) => row.sessionId).sort();
   const set = (sid, visibility, list = "main") =>
@@ -68,7 +68,7 @@ describe("running agents for the Live Activity", () => {
 
   it("is empty while only hidden threads run, whatever hides them", async () => {
     await router("hidden-router");
-    await chat("hidden-spoken", { voiceHistory: "orchestrator" });
+    await chat("hidden-spoken", { voiceHistory: "router" });
     await chat("hidden-transcript", { voiceHistory: "transcript" });
     await chat("hidden-flagged");
     await set("hidden-flagged", "hidden");
@@ -76,10 +76,10 @@ describe("running agents for the Live Activity", () => {
   });
 
   it("names the thread a router started, and not the router waiting on it", async () => {
-    await router("mention-router", { status: "idle", childSessionIds: ["mention-thread"] });
+    await router("mention-router", { status: "idle", threadSessionIds: ["mention-thread"] });
     const thread = await chat("mention-thread", {
-      role: "subagent",
-      parentSessionId: "mention-router",
+      role: "thread",
+      routerSessionId: "mention-router",
       ephemeralPinned: false,
     });
     const rows = await running();

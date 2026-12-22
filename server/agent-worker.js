@@ -238,7 +238,7 @@ async function main() {
     agent.startFutureAgentScheduler();
     // A kill mid-turn leaves the user line on disk and the mention already
     // marked seen. The poller will not ask again.
-    const resumed = agent.resumeUnansweredChannelWorkers({ lost, charges }).catch((err) => {
+    const resumed = agent.resumeUnansweredChannelThreads({ lost, charges }).catch((err) => {
       console.error("[agent-worker] resume unanswered", err);
     });
     // Nobody took the rest, so they come back unless their chat got an answer.

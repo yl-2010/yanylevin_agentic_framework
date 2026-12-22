@@ -876,7 +876,7 @@ export async function takeGuestSlotNow(opts) {
  *   handedOff?: boolean,
  *   routerDone?: boolean,
  * }} MentionCharge
- * since: when the worker's turn for it began. 0 before that.
+ * since: when the thread's turn for it began. 0 before that.
  * threads: the model threads that worked on it.
  * chat: ids of the chat it was written in.
  */
@@ -1663,7 +1663,7 @@ export async function deliverGuestRateLimit(opts) {
 }
 
 /**
- * The worker refuses a shell send into the calling chat unless serverPost
+ * The thread refuses a shell send into the calling chat unless serverPost
  * is set. A refused cap notice used to come back ok:false and get dropped.
  * @param {Promise<{ ok?: boolean, error?: string, skipped?: string }>} pending
  */

@@ -28,7 +28,7 @@ import {
   resumeT3LocalAgent,
   selectAgentRuntime,
   t3OneShotPrompt,
-  t3OrchestratorShellGate,
+  t3RouterShellGate,
 } from "./t3-runtime.js";
 import {
   isComposerModelId,
@@ -1134,7 +1134,7 @@ export async function createLocalCursorAgent({ model, cwd, agents, role, runtime
   const choice = selectAgentRuntime({
     runtime,
     role,
-    shellGate: t3OrchestratorShellGate(),
+    shellGate: t3RouterShellGate(),
   });
   if (choice === "t3") {
     const agent = await createT3LocalAgent({ model, cwd, role });
@@ -1176,7 +1176,7 @@ export async function resumeLocalCursorAgent({ agentId, model, cwd, agents, role
   const choice = selectAgentRuntime({
     runtime,
     role,
-    shellGate: t3OrchestratorShellGate(),
+    shellGate: t3RouterShellGate(),
   });
   if (choice === "t3") {
     if (isLegacyCursorAgentId(agentId)) {

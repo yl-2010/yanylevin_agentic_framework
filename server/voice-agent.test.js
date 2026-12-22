@@ -8,7 +8,7 @@ import {
   VOICE_TURN_NOTE,
   createVoiceDesk,
   recordingPayload,
-  setVoiceWorkersProbe,
+  setVoiceThreadsProbe,
   wavFromPcm,
 } from "./voice-agent.js";
 
@@ -80,7 +80,7 @@ describe("voice recording desk", () => {
       },
       async route(info) {
         routed = info;
-        return { spoken: "Calc is due Friday.", summary: "Calc is due Friday.", orchestratorId: "orch-1" };
+        return { spoken: "Calc is due Friday.", summary: "Calc is due Friday.", routerId: "router-1" };
       },
       async speak() {
         return { pcm: Buffer.alloc(320, 2), sampleRate: 24000 };
@@ -129,7 +129,7 @@ describe("voice recording desk", () => {
     assert.equal(after.replies.length, 0);
   });
 
-  it("adds a spoken card while the worker is still busy, then a second when it finishes", async () => {
+  it("adds a spoken card while the thread is still busy, then a second when it finishes", async () => {
     const email = "progress-voice@example.com";
     const gate = deferred();
     const desk = createVoiceDesk({
@@ -153,7 +153,7 @@ describe("voice recording desk", () => {
           spoken: "Okay, the page is up.",
           summary: "Page is up",
           published: ["Okay, I'll build the page.", "The layout is in."],
-          orchestratorId: "orch-progress",
+          routerId: "router-progress",
         };
       },
       async speak(text) {
@@ -233,7 +233,7 @@ describe("voice recording desk", () => {
     assert.equal(state.replies[0].summary, "Page is up");
   });
 
-  it("routes the next recording after handoff, before any later worker reply", async () => {
+  it("routes the next recording after handoff, before any later thread reply", async () => {
     const email = "steer-voice@example.com";
     let calls = 0;
     let secondAt = 0;
@@ -245,10 +245,10 @@ describe("voice recording desk", () => {
       async route() {
         calls += 1;
         if (calls === 1) {
-          return { spoken: "", summary: "", orchestratorId: "orch-steer" };
+          return { spoken: "", summary: "", routerId: "router-steer" };
         }
         secondAt = Date.now();
-        return { spoken: "Using JYPE.", summary: "Using JYPE.", orchestratorId: "orch-steer" };
+        return { spoken: "Using JYPE.", summary: "Using JYPE.", routerId: "router-steer" };
       },
       async speak() {
         return { pcm: Buffer.alloc(320, 4), sampleRate: 24000 };
@@ -307,7 +307,7 @@ describe("voice recording desk", () => {
     let started = false;
     const desk = createVoiceDesk({
       now: () => Date.now(),
-      workersBusy: () => false,
+      threadsBusy: () => false,
       async speak() {
         started = true;
         await gate.promise;
@@ -337,9 +337,9 @@ describe("voice recording desk", () => {
     assert.equal(after.replies.length, 1);
   });
 
-  it("reports agents busy from a worker probe while status stays idle", async () => {
+  it("reports agents busy from a thread probe while status stays idle", async () => {
     const email = "probe-voice@example.com";
-    setVoiceWorkersProbe(() => true);
+    setVoiceThreadsProbe(() => true);
     try {
       const desk = createVoiceDesk({ now: () => Date.now() });
       const state = await desk.state({ email });
@@ -347,13 +347,13 @@ describe("voice recording desk", () => {
       assert.equal(state.agents, "busy");
       const quiet = createVoiceDesk({
         now: () => Date.now(),
-        workersBusy: () => false,
+        threadsBusy: () => false,
       });
       const overridden = await quiet.state({ email });
       assert.equal(overridden.status, "idle");
       assert.equal(overridden.agents, "idle");
     } finally {
-      setVoiceWorkersProbe(() => false);
+      setVoiceThreadsProbe(() => false);
     }
   });
 });

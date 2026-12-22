@@ -1,9 +1,9 @@
 /**
  * Tap-to-stop voice. The phone posts one recording. Parakeet writes the
- * transcript. A Composer 2.5 Fast orchestrator routes it and never answers.
- * The worker's words are spoken by Orpheus Dan on 127.0.0.1:3016.
+ * transcript. A Composer 2.5 Fast router routes it and never answers.
+ * The thread's words are spoken by Orpheus Dan on 127.0.0.1:3016.
  *
- * The original file stays for 24 hours so that worker can open it.
+ * The original file stays for 24 hours so that thread can open it.
  * This module does not take the website's open chat.
  */
 
@@ -215,15 +215,15 @@ async function toWav16k(src, dest) {
 }
 
 /**
- * Sync check for a voice orchestrator or worker that is still in a turn.
+ * Sync check for a voice router or thread that is still in a turn.
  * personal-agent registers the live one. Tests can replace it.
  * @type {(email: string) => boolean}
  */
-let voiceWorkersBusy = () => false;
+let voiceThreadsBusy = () => false;
 
 /** @param {(email: string) => boolean} fn */
-export function setVoiceWorkersProbe(fn) {
-  voiceWorkersBusy = typeof fn === "function" ? fn : () => false;
+export function setVoiceThreadsProbe(fn) {
+  voiceThreadsBusy = typeof fn === "function" ? fn : () => false;
 }
 
 /** Stubs so the old utterance hooks in personal-agent.js stay callable. */
@@ -367,11 +367,12 @@ export function createVoiceDesk(deps) {
     try {
       const raw = JSON.parse(await readFile(join(dir, "desk.json"), "utf8"));
       return {
-        orchestratorId: String(raw.orchestratorId || ""),
+        // orchestratorId in a desk saved before 2026-12-22.
+        routerId: String(raw.routerId || raw.orchestratorId || ""),
         replies: Array.isArray(raw.replies) ? raw.replies : [],
       };
     } catch {
-      return { orchestratorId: "", replies: [] };
+      return { routerId: "", replies: [] };
     }
   }
 
@@ -418,18 +419,18 @@ export function createVoiceDesk(deps) {
   }
 
   /**
-   * Recording desk, a voice worker still in a turn, or a reply wav still
+   * Recording desk, a voice thread still in a turn, or a reply wav still
    * being spoken. The phone and the watch both read this.
    * @param {string} email
    */
   function agentsBusy(email) {
     if ((busy.get(email) || 0) > 0) return true;
     if ((speaking.get(email) || 0) > 0) return true;
-    const probe = typeof deps.workersBusy === "function" ? deps.workersBusy : voiceWorkersBusy;
+    const probe = typeof deps.threadsBusy === "function" ? deps.threadsBusy : voiceThreadsBusy;
     try {
       return probe(email) === true;
     } catch (err) {
-      console.error("[voice] workers", err);
+      console.error("[voice] threads", err);
       return false;
     }
   }
@@ -504,14 +505,14 @@ export function createVoiceDesk(deps) {
 
   /**
    * @param {string} email
-   * @param {string} orchestratorId
+   * @param {string} routerId
    */
-  function rememberOrchestrator(email, orchestratorId) {
-    const id = String(orchestratorId || "").trim();
+  function rememberRouter(email, routerId) {
+    const id = String(routerId || "").trim();
     if (!id) return Promise.resolve();
     return withDesk(email, async () => {
       const current = await loadDesk(email);
-      current.orchestratorId = id;
+      current.routerId = id;
       await saveDesk(email, current);
     });
   }
@@ -560,13 +561,13 @@ export function createVoiceDesk(deps) {
         email,
         transcript,
         audioPath,
-        orchestratorId: desk.orchestratorId,
+        routerId: desk.routerId,
       });
     } catch (err) {
       console.error("[voice] route", err);
       return;
     }
-    await rememberOrchestrator(email, routed?.orchestratorId);
+    await rememberRouter(email, routed?.routerId);
     const spoken = speakableText(routed?.spoken || "");
     const summary = voiceSummaryLine(routed?.summary || spoken);
     const published = new Set(
@@ -594,8 +595,8 @@ export function createVoiceDesk(deps) {
           busy.set(who, Math.max(0, (busy.get(who) || 1) - 1));
         }
       };
-      // Orders transcription and the orchestrator handoff for this email.
-      // route() returns when the clip is handed off, not when the worker
+      // Orders transcription and the router handoff for this email.
+      // route() returns when the clip is handed off, not when the thread
       // finishes, so the next recording is not stuck behind that turn.
       const prev = tails.get(who) || Promise.resolve();
       const next = prev.then(run, run);
@@ -708,7 +709,7 @@ export async function voiceState(email) {
 }
 
 /**
- * Speak one line now and add its card. A voice worker calls this before
+ * Speak one line now and add its card. A voice thread calls this before
  * the turn ends. The phone and watch pick the card up on the next poll.
  * @param {string} email
  * @param {string} spoken

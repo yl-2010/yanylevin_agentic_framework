@@ -45,7 +45,7 @@ final class VoiceSession: ObservableObject {
     @Published private(set) var playingReplyID: String?
     /// The recording desk is still inside handle. The watch reads this status too.
     @Published private(set) var agentRunning = false
-    /// A voice orchestrator, worker, or one of their subagents is still in a turn,
+    /// A voice router, a thread it started, or a subagent of that thread is still in a turn,
     /// or the reply wav is still being spoken on the Mac. The watch reads this too.
     @Published private(set) var agentsRunning = false
     /// A reply is on the desk and its wav is not in Caches yet.
@@ -98,7 +98,7 @@ final class VoiceSession: ObservableObject {
         return .idle
     }
 
-    /// Rubik. Covers the orchestrator, a subagent, the wav download, and the
+    /// Rubik. Covers the router, the thread it started, the wav download, and the
     /// layout of the card at the top. Playback and the open mic still win.
     var voiceWorking: Bool {
         sending || agentRunning || agentsRunning || awaitingAudio || holdingForCard
@@ -151,7 +151,7 @@ final class VoiceSession: ObservableObject {
     }
 
     /// Poll. `status` is the recording desk. `agents` stays busy for a voice
-    /// worker and its subagents, and while the Mac is still speaking the wav.
+    /// thread and its subagents, and while the Mac is still speaking the wav.
     /// `replies` are the cards whose wav is already in Caches.
     /// `awaitingAudio` is a reply that is listed and not downloaded yet.
     func applyDesk(
@@ -162,14 +162,14 @@ final class VoiceSession: ObservableObject {
     ) {
         if !serverReached { serverReached = true }
         let running = status == "busy"
-        let workers = agents == "busy"
+        let threadsBusy = agents == "busy"
         if agentRunning != running { agentRunning = running }
-        if agentsRunning != workers { agentsRunning = workers }
+        if agentsRunning != threadsBusy { agentsRunning = threadsBusy }
         if awaitingAudio != waiting { awaitingAudio = waiting }
-        if (running || workers || sending || waiting) && !holdingForCard {
+        if (running || threadsBusy || sending || waiting) && !holdingForCard {
             holdingForCard = true
         }
-        if !running && !workers && !uploadOutstanding && sending { sending = false }
+        if !running && !threadsBusy && !uploadOutstanding && sending { sending = false }
         let live = Set(next.map(\.id))
         if visibleReplyIDs.contains(where: { !live.contains($0) }) {
             visibleReplyIDs = visibleReplyIDs.intersection(live)

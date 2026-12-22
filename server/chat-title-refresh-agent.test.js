@@ -139,8 +139,8 @@ describe("selectChatTitleRefreshTargets", () => {
     {
       sessionId: "orch4444-bbbb-4ccc-8ddd-eeeeffff0004",
       updated: "2026-08-18T18:00:00.000Z",
-      path: "orchestrator.md",
-      role: "orchestrator",
+      path: "router.md",
+      role: "router",
     },
   ];
 
@@ -152,10 +152,10 @@ describe("selectChatTitleRefreshTargets", () => {
     );
   });
 
-  it("leaves orchestrator titles alone", () => {
+  it("leaves router titles alone", () => {
     const picked = selectChatTitleRefreshTargets(rows, { sinceMs });
     assert.equal(
-      picked.some((row) => row.role === "orchestrator"),
+      picked.some((row) => row.role === "router"),
       false
     );
   });

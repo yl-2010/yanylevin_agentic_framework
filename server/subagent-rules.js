@@ -2,6 +2,12 @@
  * What the Personal Agent is told about subagents, and what its subagents are
  * told about the person they are working for.
  *
+ * A subagent is a helper a thread starts with the Agent tool. It is part of
+ * that thread, reports to it, and is no chat of its own. The thread a router
+ * starts for a mention is not one: it is independent, and it answers the
+ * person. Nothing here is about how a router starts a thread. Its model comes
+ * from the mention. That thread gets all of this for its own subagents.
+ *
  * These are lines in a prompt. Nothing here checks, caps, or changes the model
  * an agent picks.
  */
@@ -10,6 +16,7 @@ import { claudeEffortFromParams } from "./claude-models.js";
 import { isUncappedGuest, knownGuestSlug } from "./guest-agent.js";
 import { canonicalizeEmail, isFullAccessEmail, OWNER_EMAIL as YAN_EMAIL } from "./identity.js";
 import { jypeGivenName } from "./jype.js";
+import { REPORT_LINE } from "./subagent-limits.js";
 
 
 /**
@@ -18,7 +25,7 @@ import { jypeGivenName } from "./jype.js";
  *   guest: set when the prompt came from a mention by someone who is not the operator
  */
 
-/** In the system prompt of every thread that does its own work. */
+/** In the system prompt of every thread that does its own work, so not of a router. */
 export const SUBAGENT_RULE = [
   "You can start subagents with the Agent tool. Use one when parts of the job can run side by side, or when a long search would fill this thread. Pass run_in_background false, and start independent ones in the same message.",
   "A subagent sees only its prompt. Give it the goal, the paths, and what to report. It has the same limits you have. It reports to you, and you send the reply.",
@@ -76,13 +83,10 @@ export function subagentTurnLine(sender, model) {
   return `This prompt is from ${sender.name}.${runsOn} Change a subagent's model or effort only when there is a reason.`;
 }
 
-const REPORT_LINE =
-  "You are a subagent of a Personal Agent thread. Do your task yourself and report to the agent that started you. That agent sends the reply. Do not post in a chat or message anyone unless your task tells you to.";
-
 /**
  * Saved with each turn and added to every subagent that turn starts.
  * @param {{ sender: PromptSender, limits?: string[] }} turn limits are the lines
- *   in the parent's own prompt that hold this person back.
+ *   in the thread's own prompt that hold this person back.
  */
 export function subagentLimitText({ sender, limits = [] }) {
   const lines = limits.map((line) => String(line || "").trim()).filter(Boolean);

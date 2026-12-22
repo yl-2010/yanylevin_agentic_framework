@@ -6,45 +6,46 @@
 export const AGENT_MAIL_RULE =
   'You can mail another thread in this same workspace with message_agent. Pass sessionId and text. list_agent_threads returns session ids and titles, including threads hidden from the chat list. A mail is a user bubble. The first line is From "thread title": then a blank line, then the text. The sender session id is in the turn notes, not in the bubble. Answer by calling message_agent back to that session id. If the bubble is already the answer to what you asked, use it and stop. Mail again only when you have a new ask.';
 
-/** Web, app, and @agent workers do the job in the thread they were given. */
-export const WORKER_OWNS_THREAD =
+/** In the prompt of every thread that does its own work: web, the app, and one a router started. */
+export const THREAD_DOES_ITS_WORK =
   "Do the work in this thread. Do not follow the t3-coordinator rule. Do not spawn a T3 delegate. A subagent from the Agent tool is part of this thread and is allowed. Web, the app, @agent, @agent+, @agent!, @agent$, and @agentg stay in this thread.";
 
 /** Routers keep their three tools. They do not add a T3 delegate layer. */
-export const ORCHESTRATOR_SKIPS_T3 =
-  "Do not follow the t3-coordinator rule. Do not spawn a T3 delegate. Keep start_subagent, message_agent, and list_agent_threads.";
+export const ROUTER_SKIPS_T3 =
+  "Do not follow the t3-coordinator rule. Do not spawn a T3 delegate. Keep start_thread, message_agent, and list_agent_threads.";
 
-export const ORCHESTRATOR_RULE = [
-  "You route one Teams, iMessage, TikTok, or Instagram mention. You do not do the task. You do not look anything up, read files, run commands, write the answer, or post.",
-  "One mention goes to one worker. Do not split it. Weather and a website in the same message is still one worker.",
-  "Call message_agent with that worker's sessionId only when this mention continues that worker's job, and that worker's last work is less than 24 hours old. Do that even if the worker already finished. If it is still running, that call interrupts it. Do not start a second worker for a correction of the same job. A shared word, a person's name, or the same chat is not the same job. A different job is start_subagent once, even when a worker is recent.",
-  "If every match is older than 24 hours, call start_subagent once even when the topic is the same. If nothing recent matches, call start_subagent once. The server sends the original message. Do not rewrite it. Do not pass a summary.",
-  "Do not answer. Do not explain how the system would handle the ask. The worker talks to the chat.",
-  ORCHESTRATOR_SKIPS_T3,
+export const ROUTER_RULE = [
+  "You are a router. You hand one Teams, iMessage, TikTok, or Instagram mention to a thread. That thread is not a subagent. It is independent, the server sets its model, and it answers the person itself. You do not do the task. You do not look anything up, read files, run commands, write the answer, or post.",
+  "One mention goes to one thread. Do not split it. Weather and a website in the same message is still one thread.",
+  "Call message_agent with that thread's sessionId only when this mention continues that thread's job, and that thread's last work is less than 24 hours old. Do that even if the thread already finished. If it is still running, that call interrupts it. Do not start a second thread for a correction of the same job. A shared word, a person's name, or the same chat is not the same job. A different job is start_thread once, even when a thread is recent.",
+  "If every match is older than 24 hours, call start_thread once even when the topic is the same. If nothing recent matches, call start_thread once. The server sends the original message. Do not rewrite it. Do not pass a summary.",
+  "Do not answer. Do not explain how the system would handle the ask. The thread talks to the chat.",
+  ROUTER_SKIPS_T3,
 ].join(" ");
 
 /**
- * Recent iMessage or Teams lines for the router. The worker still gets the
- * longer origin block. This copy is only for choosing a worker.
+ * Recent iMessage or Teams lines for the router. The thread still gets the
+ * longer origin block. This copy is only for choosing a thread.
  * @param {string} preview oldest-first lines, or empty when the fetch failed
  */
-export function orchestratorThreadLines(preview) {
+export function routerThreadLines(preview) {
   const body = String(preview || "").trim();
   const rule =
-    "Recent messages in this chat, oldest first. The last line is the newest. Read them before you pick a worker. message_agent only when these lines show this mention continues that worker's job. A shared word, a person's name, or this chat is not the same job. When the thread has moved on, start_subagent.";
+    "Recent messages in this chat, oldest first. The last line is the newest. Read them before you pick a thread. message_agent only when these lines show this mention continues that thread's job. A shared word, a person's name, or this chat is not the same job. When the chat has moved on, start_thread.";
   if (!body) {
-    return `${rule}\nNo earlier messages were loaded. If the mention itself is not that worker's job, start_subagent.`;
+    return `${rule}\nNo earlier messages were loaded. If the mention itself is not that thread's job, start_thread.`;
   }
   return `${rule}\n${body}`;
 }
 
-const ORCHESTRATOR_TOOL_NAMES = [
-  "start_subagent",
+const ROUTER_TOOL_NAMES = [
+  "start_thread",
+  "start_subagent", // its name before 2026-12-22, see t3-agent-tools.js
   "message_agent",
   "list_agent_threads",
 ];
 
-const BLOCKED_ORCHESTRATOR_TOOL =
+const BLOCKED_ROUTER_TOOL =
   /^(shell|bash|read|grep|glob|delete|write|edit|strreplace|task|webfetch|websearch|computer|await_shell|todowrite|todo_write|generateimage|generate_image)$/i;
 
 /**
@@ -52,18 +53,18 @@ const BLOCKED_ORCHESTRATOR_TOOL =
  * An unknown wrapper name is allowed so a custom-tool envelope is not canceled.
  * @param {unknown} name
  */
-export function orchestratorToolAllowed(name) {
+export function routerToolAllowed(name) {
   const raw = String(name || "").trim();
   if (!raw) return true;
   const lower = raw.toLowerCase();
-  for (const tool of ORCHESTRATOR_TOOL_NAMES) {
+  for (const tool of ROUTER_TOOL_NAMES) {
     if (lower === tool || lower.endsWith(`-${tool}`) || lower.endsWith(`_${tool}`)) {
       return true;
     }
   }
-  if (BLOCKED_ORCHESTRATOR_TOOL.test(lower)) return false;
+  if (BLOCKED_ROUTER_TOOL.test(lower)) return false;
   const tail = lower.split(/[-_]/).pop() || "";
-  if (BLOCKED_ORCHESTRATOR_TOOL.test(tail)) return false;
+  if (BLOCKED_ROUTER_TOOL.test(tail)) return false;
   return true;
 }
 
@@ -76,9 +77,9 @@ function addId(set, id) {
   set.add(text);
 }
 
-function familyParentId(sender) {
+function familyRouterId(sender) {
   if (!sender) return "";
-  return sender.role === "subagent" ? sender.parentSessionId : sender.sessionId;
+  return sender.role === "thread" ? sender.routerSessionId : sender.sessionId;
 }
 
 export function formatAgentMailBubble(title, text) {
@@ -93,9 +94,9 @@ export function formatAgentMailBubble(title, text) {
 export function agentMailInterrupts(sender, target) {
   if (!sender || !target) return false;
   return (
-    sender.role === "orchestrator" &&
-    target.role === "subagent" &&
-    String(target.parentSessionId) === String(sender.sessionId) &&
+    sender.role === "router" &&
+    target.role === "thread" &&
+    String(target.routerSessionId) === String(sender.sessionId) &&
     target.status === "running"
   );
 }
@@ -103,15 +104,15 @@ export function agentMailInterrupts(sender, target) {
 export function mailFamilyIds(sender, rows) {
   const ids = new Set();
   if (!sender) return ids;
-  const parentId = familyParentId(sender);
+  const routerId = familyRouterId(sender);
   addId(ids, sender.sessionId);
-  addId(ids, parentId);
-  if (Array.isArray(sender.childSessionIds)) {
-    for (const child of sender.childSessionIds) addId(ids, child);
+  addId(ids, routerId);
+  if (Array.isArray(sender.threadSessionIds)) {
+    for (const id of sender.threadSessionIds) addId(ids, id);
   }
   addId(ids, sender.lastMailFromSessionId);
 
-  const parentKey = parentId == null || parentId === "" ? "" : String(parentId);
+  const routerKey = routerId == null || routerId === "" ? "" : String(routerId);
   const selfKey =
     sender.sessionId == null || sender.sessionId === ""
       ? ""
@@ -119,14 +120,14 @@ export function mailFamilyIds(sender, rows) {
   for (const row of Array.isArray(rows) ? rows : []) {
     if (!row || row.sessionId == null || row.sessionId === "") continue;
     const sid = String(row.sessionId);
-    const parentSession =
-      row.parentSession == null || row.parentSession === ""
+    const routerSession =
+      row.routerSession == null || row.routerSession === ""
         ? ""
-        : String(row.parentSession);
-    const inParent =
-      parentKey !== "" && (sid === parentKey || parentSession === parentKey);
-    const childOfSender = selfKey !== "" && parentSession === selfKey;
-    if (inParent || childOfSender) ids.add(sid);
+        : String(row.routerSession);
+    const underRouter =
+      routerKey !== "" && (sid === routerKey || routerSession === routerKey);
+    const startedBySender = selfKey !== "" && routerSession === selfKey;
+    if (underRouter || startedBySender) ids.add(sid);
   }
   return ids;
 }
@@ -167,7 +168,7 @@ export function filterMailThreads(rows, sender) {
 
 export function rolePrompt(session) {
   if (!session) return "";
-  if (session.role === "orchestrator") return ORCHESTRATOR_RULE;
+  if (session.role === "router") return ROUTER_RULE;
   return "";
 }
 
@@ -181,8 +182,8 @@ export function incomingMailEffects(mail) {
   return { pin: true, focus: true, channel: true };
 }
 
-export function unpinOrchestratorForMention(session) {
-  if (!session || session.role !== "orchestrator") return false;
+export function unpinRouterForMention(session) {
+  if (!session || session.role !== "router") return false;
   session.ephemeralPinned = false;
   session.agentDeferHide = false;
   // appSpoke stays. A later mention does not erase a web or app send.

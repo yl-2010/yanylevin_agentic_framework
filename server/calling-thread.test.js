@@ -14,7 +14,7 @@ import {
 } from "./calling-thread.js";
 
 describe("calling thread sends", () => {
-  it("lets a worker shell send into the calling chat", async () => {
+  it("lets a thread shell send into the calling chat", async () => {
     const dir = await mkdtemp(join(tmpdir(), "calling-thread-"));
     const path = join(dir, "calling-threads.json");
     const origin = {

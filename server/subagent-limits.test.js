@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const DIR = mkdtempSync(join(tmpdir(), "subagent-limits-"));
 process.env.SUBAGENT_LIMITS_DIR = DIR;
-const { readSubagentLimits, saveSubagentLimits, subagentHookOutput } = await import("./subagent-limits.js");
+const { readSubagentLimits, REPORT_LINE, saveSubagentLimits, subagentHookOutput } = await import("./subagent-limits.js");
 const { createMemoryT3Client, createT3LocalAgent, setT3ClientForTests } = await import("./t3-runtime.js");
 
 after(() => rmSync(DIR, { recursive: true, force: true }));
@@ -63,6 +63,23 @@ describe("limits a subagent inherits", () => {
       "LIMITS"
     );
     for (const row of many.hookSpecificOutput.updatedInput.threads) assert.match(row.prompt, /LIMITS/);
+  });
+
+  it("calls only a delegate a subagent, and gives the others the same limits", () => {
+    const limits = `${REPORT_LINE}\nLIMITS`;
+    const text = (tool, input, field) =>
+      subagentHookOutput({ hook_event_name: "PreToolUse", tool_name: `mcp__t3-code__${tool}`, tool_input: input }, limits)
+        .hookSpecificOutput.updatedInput[field];
+    assert.match(text("delegate_task", { task: "a" }, "task"), /^a\n\nYou are a subagent of .*report to the agent that started you.*\nLIMITS\n/);
+    const others = [
+      text("t3_thread_launch", { message: "a" }, "message"),
+      text("schedule_task", { prompt: "a" }, "prompt"),
+      text("create_threads", { threads: [{ prompt: "a" }] }, "threads")[0].prompt,
+    ];
+    for (const other of others) {
+      assert.match(other, /A Personal Agent thread started this one\..*Do not post in a chat or message anyone.*\nLIMITS\n/);
+      assert.doesNotMatch(other, /You are a subagent|report to/);
+    }
   });
 
   it("says which thread scheduled a task, because T3 Code does not", () => {

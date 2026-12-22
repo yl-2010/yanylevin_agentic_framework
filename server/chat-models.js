@@ -46,7 +46,7 @@ import { personFromEmail } from "./usage-log.js";
 /** @typedef {{ capped: boolean, models: ModelKey[], efforts: string[], fast: boolean, start: ModelChoice }} ChatPolicy */
 /**
  * One app message on its way to an answer. The object follows the message
- * through the queue, and to a worker thread when a router hands it over.
+ * through the queue, and to the thread a router hands it to.
  * @typedef {{
  *   email: string,
  *   person: string,

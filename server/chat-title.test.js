@@ -162,16 +162,16 @@ describe("isStubChatTitle", () => {
 });
 
 describe("generateAndStoreChatTitle", () => {
-  it("leaves an orchestrator title as the chat name", async () => {
-    const root = await mkdtemp(join(tmpdir(), "orch-title-"));
+  it("leaves a router title as the chat name", async () => {
+    const root = await mkdtemp(join(tmpdir(), "router-title-"));
     const sessionId = "7f3a91c2-abcd-4ef0-8123-456789abcdef";
     try {
       await persistChatHistory({
         root,
         email: "you@example.com",
         sessionId,
-        role: "orchestrator",
-        title: "Orchestrator: JYPE (iMessage)",
+        role: "router",
+        title: "Router: JYPE (iMessage)",
         messages: [
           { role: "user", content: "@agent slime Riley out for scrolling" },
           { role: "assistant", content: "Building it" },
@@ -182,13 +182,13 @@ describe("generateAndStoreChatTitle", () => {
         sessionId,
         root,
       });
-      assert.equal(title, "Orchestrator: JYPE (iMessage)");
+      assert.equal(title, "Router: JYPE (iMessage)");
     } finally {
       await rm(root, { recursive: true, force: true });
     }
   });
 
-  it("uses iMessage: and Teams: on workers and leaves Voice: alone", async () => {
+  it("uses iMessage: and Teams: on threads and leaves Voice: alone", async () => {
     const root = await mkdtemp(join(tmpdir(), "channel-title-"));
     const email = "you@example.com";
     const imessageId = "imessage-title-0000-4000-8000-000000000001";
@@ -208,8 +208,8 @@ describe("generateAndStoreChatTitle", () => {
         formatChatHistoryMarkdown({
           email,
           sessionId: imessageId,
-          role: "subagent",
-          title: "Subagent: Cafe hunt",
+          role: "thread",
+          title: "Thread: Cafe hunt",
           channelOrigin: channel("imessage"),
           messages: [
             { role: "user", content: "find a cafe" },
@@ -222,8 +222,8 @@ describe("generateAndStoreChatTitle", () => {
         formatChatHistoryMarkdown({
           email,
           sessionId: teamsId,
-          role: "subagent",
-          title: "Subagent: Biology link",
+          role: "thread",
+          title: "Thread: Biology link",
           channelOrigin: channel("teams"),
           messages: [
             { role: "user", content: "send the link" },
@@ -236,8 +236,8 @@ describe("generateAndStoreChatTitle", () => {
         formatChatHistoryMarkdown({
           email,
           sessionId: voiceId,
-          role: "subagent",
-          voice: "subagent",
+          role: "thread",
+          voice: "thread",
           title: "Voice: Calc homework",
           channelOrigin: channel("imessage"),
           messages: [
