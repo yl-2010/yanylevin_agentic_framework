@@ -8978,7 +8978,9 @@ async function acceptMessage(
   if (teamsBlock) {
     channelParts.push(teamsBlock);
   }
-  const tiktokBlock = router ? "" : formatTikTokOriginBlock(session.tiktokOrigin);
+  const tiktokBlock = router
+    ? ""
+    : formatTikTokOriginBlock(session.tiktokOrigin, { guestCaller: session.guestCaller });
   if (tiktokBlock) {
     channelParts.push(tiktokBlock);
     if (!session.tiktokDeliverFinal) channelParts.push(OWED_CHANNEL_LATER.tiktok);
@@ -8986,7 +8988,7 @@ async function acceptMessage(
   let instagramBlock = "";
   if (!router && session.instagramOrigin) {
     const { formatInstagramOriginBlock } = await import("./instagram-mention.js");
-    instagramBlock = formatInstagramOriginBlock(session.instagramOrigin) || "";
+    instagramBlock = formatInstagramOriginBlock(session.instagramOrigin, { guestCaller: session.guestCaller }) || "";
   }
   if (instagramBlock) {
     channelParts.push(instagramBlock);
@@ -9891,11 +9893,11 @@ async function scheduledTurnPrompt(session, record, kickoff) {
     guestCaller: askedGuest,
   });
   if (teamsBlock) parts.push("", teamsBlock);
-  const tiktokBlock = formatTikTokOriginBlock(session.tiktokOrigin);
+  const tiktokBlock = formatTikTokOriginBlock(session.tiktokOrigin, { guestCaller: askedGuest });
   if (tiktokBlock) parts.push("", tiktokBlock);
   if (session.instagramOrigin) {
     const { formatInstagramOriginBlock } = await import("./instagram-mention.js");
-    const instagramBlock = formatInstagramOriginBlock(session.instagramOrigin);
+    const instagramBlock = formatInstagramOriginBlock(session.instagramOrigin, { guestCaller: askedGuest });
     if (instagramBlock) parts.push("", instagramBlock);
   }
   parts.push("", formatScheduledSystemBlock(record, { kickoff }));

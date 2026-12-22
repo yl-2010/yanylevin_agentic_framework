@@ -7,6 +7,7 @@ import {
   shouldTriggerTikTokAgent,
   tiktokMessageKey,
 } from "./tiktok-mention.js";
+import { guestCallerLines, POSTED_TEXT_LINE } from "./imessage-mention.js";
 
 describe("tiktok-mention", () => {
   it("triggers on @agent and @agentg for fromMe and groups, and skips the footer", () => {
@@ -124,6 +125,28 @@ describe("tiktok-mention", () => {
       /node server\/tiktok-send\.js --chat "g-1" --source "src-g" --text "<reply>" --group/
     );
     assert.equal(formatTikTokOriginBlock(null), "");
+  });
+
+  it("puts the shared guest rules above the same block, and none for the owner", () => {
+    const origin = normalizeTikTokOrigin({
+      threadId: "g-1",
+      chatId: "g-1",
+      sourceId: "src-g",
+      group: true,
+      text: "@agent hi",
+    });
+    const owner = formatTikTokOriginBlock(origin);
+    assert.equal(formatTikTokOriginBlock(origin, { guestCaller: null }), owner);
+    assert.doesNotMatch(owner, /Called by/);
+    for (const audience of [{ kind: "group", threadLabel: "Robotics" }, { kind: "dm" }]) {
+      const guestCaller = { displayName: "Casey", slug: "", audience };
+      const rules = guestCallerLines(guestCaller, "TikTok");
+      assert.match(rules[0], /Called by Casey.*on TikTok/);
+      assert.equal(
+        formatTikTokOriginBlock(origin, { guestCaller }),
+        [...rules, POSTED_TEXT_LINE, owner].join("\n")
+      );
+    }
   });
 
   it("formats a thread oldest first, Yan for fromMe, and caps at 40 lines", () => {
