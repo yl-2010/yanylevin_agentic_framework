@@ -264,10 +264,10 @@ describe("a run that fails", () => {
     let prefetches = 0;
     fake.call = async (name, args) => {
       const out = await call(name, args);
-      if (name === "t3_thread_launch") {
+      if (name === "t3_thread_send") {
         const items = failures[prompts.length];
         prompts.push(String(args.message));
-        if (items) Object.assign(fake.threads.get(out.threadId), { status: "failed", result: "", items });
+        if (items) Object.assign(fake.threads.get(args.threadId), { status: "failed", result: "", items });
       }
       return out;
     };
@@ -278,6 +278,7 @@ describe("a run that fails", () => {
         {
           debounceMs: 1,
           limitRetryMs,
+          limitGiveUpMs: 5000,
           skillText: "",
           prefetch: async () => {
             prefetches += 1;
@@ -300,8 +301,8 @@ describe("a run that fails", () => {
     const { prompts, prefetches } = await runOne([LIMIT_ROWS, LIMIT_ROWS], [10, 10, 10]);
     assert.equal(prompts.length, 3);
     assert.equal(prefetches, 3);
-    assert.doesNotMatch(prompts[0], /usage limit held this run back/);
-    assert.match(prompts[1], /usage limit held this run back/);
+    assert.doesNotMatch(prompts[0], /This run is late/);
+    assert.match(prompts[1], /This run is late/);
   });
 
   it("stops after the last wait", async () => {

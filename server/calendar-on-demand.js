@@ -4,11 +4,13 @@
  * the thread, after a short debounce. Composer picks the calendar or a todo.
  */
 
+import { randomUUID } from "node:crypto";
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AGENT_SENT_FOOTER, messageMentionsAgent } from "./imessage-mention.js";
 import { loadCalendarTombstones } from "./calendar-memory.js";
+import { openCalendarQueue } from "./calendar-queue.js";
 import { addLocalDays, zonedParts } from "./calendar-cli.js";
 import { objectDirId, resolveBookkeepingFile } from "./home-onedrive.js";
 import { listTopLevelProjects, PERSONAL_PROJECTS, YAN_HOME_DIR } from "./onedrive-projects.js";
@@ -26,6 +28,12 @@ export const DEBOUNCE_MS = 45_000;
  * plan's window is 5 hours, so these add up to 6.
  */
 export const LIMIT_RETRY_MS = [10, 20, 30, 60, 60, 60, 60, 60].map((min) => min * 60_000);
+/** From the first limit to the last try. A restart does not start it over. */
+export const LIMIT_GIVE_UP_MS = LIMIT_RETRY_MS.reduce((sum, ms) => sum + ms, 0);
+/** How often a run that was cut off is started over before it is dropped. */
+export const CUT_OFF_MAX = 5;
+/** How often this process looks for jobs of a process that is gone. */
+const CLAIM_MS = 60_000;
 export const SCHOOL_MAIL_POLL_MS = 30_000;
 export const TEAMS_CHANNEL_POLL_MS = 60_000;
 export const SEEN_PATH = "/tmp/yanylevin-calendar-on-demand-seen.json";
@@ -79,14 +87,46 @@ const handleNameCache = new Map();
 const USER_TODOS_DIR = join(YAN_HOME_DIR, "todos");
 const COLLEGE_PREP_TODOS_DIR = join(PERSONAL_PROJECTS, "College Prep", "todos");
 
-/** @type {Map<string, { key: string, messages: object[], timer: ReturnType<typeof setTimeout>|null, run: Function|null }>} */
+/**
+ * One thread's messages and how far their run is.
+ * @typedef {{
+ *   id: string,
+ *   key: string,
+ *   source: string,
+ *   messages: { source: string, key: string, message: object, calendarOnly?: boolean }[],
+ *   state: "queued"|"running"|"waiting",
+ *   arrivedAt: Date,
+ *   limitTries: number,
+ *   nextAt: number,
+ *   giveUpAt: number,
+ *   t3Thread: string,
+ *   cutOffs: number,
+ *   resumed?: boolean,
+ *   calendarOnly?: boolean,
+ *   run?: Function|null,
+ *   deps?: object,
+ * }} CalendarJob
+ */
+
+/** @type {Map<string, { job: CalendarJob, timer: ReturnType<typeof setTimeout>|null }>} */
 const slots = new Map();
-/** @type {object[]} */
+/** @type {CalendarJob[]} */
 const queue = [];
 let running = false;
-/** Jobs waiting out a usage limit. In memory only, so a restart drops them.
+/** Jobs waiting out a usage limit.
  * @type {Set<ReturnType<typeof setTimeout>>} */
 const limitTimers = new Set();
+/** Every job this process has not finished, by id.
+ * @type {Map<string, CalendarJob>} */
+const live = new Map();
+/** The queue on disk. Null until a scheduler starts, so a test or a one-off
+ * script never writes the real one.
+ * @type {ReturnType<typeof openCalendarQueue>|null} */
+let disk = null;
+/** @type {Set<string>} */
+const claimSources = new Set();
+/** @type {ReturnType<typeof setInterval>|null} */
+let claimTimer = null;
 /** @type {Map<string, Set<string>>} */
 const memorySeen = new Map();
 /** @type {Set<string>} */
@@ -117,6 +157,11 @@ export function resetCalendarOnDemandForTests() {
   slots.clear();
   for (const timer of limitTimers) clearTimeout(timer);
   limitTimers.clear();
+  live.clear();
+  disk = null;
+  claimSources.clear();
+  if (claimTimer) clearInterval(claimTimer);
+  claimTimer = null;
   queue.length = 0;
   running = false;
   memorySeen.clear();
@@ -571,6 +616,8 @@ export function pacificWeekdayLines(now = new Date(), days = 21) {
  *   calendarOnly?: boolean,
  *   now?: Date,
  *   delayed?: boolean,
+ *   resumed?: boolean,
+ *   cutOff?: boolean,
  * }} pack
  */
 export function buildOnDemandPrompt(pack) {
@@ -661,9 +708,14 @@ export function buildOnDemandPrompt(pack) {
       );
     }
   }
-  if (pack.delayed === true) {
+  if (pack.cutOff === true) {
     parts.push(
-      `A usage limit held this run back. The time now is ${new Date().toISOString()}. The weekday list starts on the day the message arrived. Read today, tonight, and tomorrow from when the message was sent. If a later message in the thread changed or settled it, the later one wins. If it is already on the calendar or the todo list, stop.`
+      "An earlier run on this message was cut off, so it may already have written the event or the todo. Before you create anything, list the day again with node server/calendar-cli.js events and look in the todos folder. If it is there, do not create a second one, even under a different title."
+    );
+  }
+  if (pack.delayed === true || pack.resumed === true) {
+    parts.push(
+      `This run is late, because of a usage limit or a restart. The time now is ${new Date().toISOString()}. The weekday list starts on the day the message arrived. Read today, tonight, and tomorrow from when the message was sent. If a later message in the thread changed or settled it, the later one wins. If it is already on the calendar or the todo list, stop.`
     );
   }
   parts.push(
@@ -694,7 +746,42 @@ export function buildOnDemandPrompt(pack) {
   return parts.join("\n\n");
 }
 
+/**
+ * The run a dead process left behind. T3 kept it going, so it may be writing
+ * the event right now, and a second run next to it would write it twice. Wait
+ * for it and take its answer.
+ * @param {CalendarJob} job
+ * @param {object} deps
+ * @returns {Promise<{ result: any, capacityFailed: boolean }|null>} null when it did not get to the end
+ */
+async function earlierRun(job, deps) {
+  const { isCursorCapacityFailure } = await import("./cursor-sdk-auth.js");
+  const resume = deps.resumeRun || (await import("./t3-runtime.js")).t3OneShotResume;
+  console.log(`[calendar-on-demand] ${job.key} has an earlier run ${job.t3Thread}; waiting for it`);
+  const result = await resume(job.t3Thread, { strictModel: true });
+  if (!result) return null;
+  const capacityFailed = isCursorCapacityFailure(null, result);
+  if (result.status === "finished" || capacityFailed || result.t3Status === "needs_input") {
+    return { result, capacityFailed };
+  }
+  job.cutOffs += 1;
+  if (job.cutOffs > CUT_OFF_MAX) {
+    return { result: { status: "error", error: `cut off ${job.cutOffs} times` }, capacityFailed: false };
+  }
+  return null;
+}
+
+/**
+ * @param {CalendarJob} job
+ * @param {object} deps
+ */
 async function defaultRunJob(job, deps) {
+  if (job.t3Thread) {
+    const earlier = await earlierRun(job, deps);
+    if (earlier) return earlier;
+    job.t3Thread = "";
+    saveJob(job);
+  }
   const { promptWithAuthRetry } = await import("./cursor-sdk-auth.js");
   const run = deps.prompt || promptWithAuthRetry;
   let skillText = deps.skillText;
@@ -725,6 +812,8 @@ async function defaultRunJob(job, deps) {
     calendarOnly: job.calendarOnly === true,
     now: job.arrivedAt,
     delayed: job.limitTries > 0,
+    resumed: job.resumed === true,
+    cutOff: job.cutOffs > 0,
   });
   console.log(`[calendar-on-demand] run ${job.key} messages=${job.messages.length}`);
   return run({
@@ -732,7 +821,12 @@ async function defaultRunJob(job, deps) {
     prompt,
     model: modelSelection(CALENDAR_ON_DEMAND_MODEL_SPEC),
     cwd: ROOT,
-    // The wait for a limit is in retryOrDrop. It reads the calendar and the
+    // Saved before the prompt goes out, so a restart can find this run again.
+    onThread: (threadId) => {
+      job.t3Thread = threadId;
+      saveJob(job);
+    },
+    // The wait for a limit is in settleJob. It reads the calendar and the
     // thread again, and other messages do not queue behind it.
     strictModel: true,
     laterDelaysMs: [],
@@ -834,35 +928,141 @@ async function prefetchContext(job, deps) {
   return { thread, events, tombstones, todos, deletedTodos, projects, handleNames };
 }
 
+const MESSAGE_FIELDS = [
+  "id", "guid", "messageId", "chatId", "chat", "channel", "handle", "sender",
+  "from", "fromAddress", "fromEmail", "fromMe", "subject", "at", "received",
+];
+
+/**
+ * Only what the prompt, the thread lookup, and the row key read.
+ * @param {object} message
+ */
+function messageToSave(message) {
+  /** @type {Record<string, unknown>} */
+  const out = {};
+  for (const field of MESSAGE_FIELDS) {
+    const value = message?.[field];
+    if (value == null || value === "") continue;
+    out[field] = typeof value === "string" ? value.slice(0, 500) : value;
+  }
+  out.text = String(message?.text || message?.body || message?.preview || "").slice(0, 2500);
+  return out;
+}
+
+/** The id a message is saved under, or "" when it has none. */
+function savedKey(source, message) {
+  const key = rowKey(source, message);
+  return key ? `${source}|${key}` : "";
+}
+
+/**
+ * A queue that cannot be read or written must not stop the job. It then runs
+ * from memory, as it did before there was a file.
+ * @template T
+ * @param {(disk: ReturnType<typeof openCalendarQueue>) => T} fn
+ * @param {T} fallback
+ * @returns {T}
+ */
+function onDisk(fn, fallback) {
+  if (!disk) return fallback;
+  try {
+    return fn(disk);
+  } catch (err) {
+    console.error("[calendar-on-demand] saved queue", err instanceof Error ? err.message : err);
+    return fallback;
+  }
+}
+
+function toSave(job) {
+  return {
+    ...job,
+    messages: job.messages.map((item) => ({ ...item, message: messageToSave(item.message) })),
+  };
+}
+
+/** @param {CalendarJob} job @returns {boolean} false when another process has it */
+function saveJob(job) {
+  return onDisk((saved) => saved.save(toSave(job)), true);
+}
+
+/** @param {CalendarJob} job */
+function finishJob(job) {
+  live.delete(job.id);
+  onDisk((saved) => saved.finish(toSave(job)), undefined);
+}
+
+/** @param {CalendarJob} job @param {unknown} reason */
+function dropJob(job, reason) {
+  const ids = job.messages.map((item) => rowKey(job.source, item.message)).join(", ");
+  console.error(`[calendar-on-demand] dropped ${job.key} ${ids}: ${String(reason).slice(0, 200)}`);
+  finishJob(job);
+}
+
+/** @param {CalendarJob} job */
+function queueJob(job) {
+  live.set(job.id, job);
+  queue.push(job);
+  void pump();
+}
+
+/** @param {CalendarJob} job */
+function waitForLimit(job) {
+  live.set(job.id, job);
+  const timer = setTimeout(() => {
+    limitTimers.delete(timer);
+    queueJob(job);
+  }, Math.max(0, job.nextAt - Date.now()));
+  timer.unref?.();
+  limitTimers.add(timer);
+}
+
+/**
+ * The T3 server did not answer. After a reboot it can come up later than this
+ * process does.
+ * @param {any} err
+ */
+function t3Unreachable(err) {
+  const code = String(err?.cause?.code || err?.code || "");
+  return (
+    /^(ECONN|EPIPE|ETIMEDOUT|UND_ERR)/.test(code) ||
+    /fetch failed/i.test(String(err?.message || "")) ||
+    [502, 503, 504].includes(Number(err?.status))
+  );
+}
+
 /**
  * The row is already marked seen, so nothing polls it again. A run that hit a
- * usage limit goes back on the queue later. Any other failure is dropped, and
- * the log says so.
- * @param {object} job
+ * usage limit, or could not reach T3, goes back on the queue later. Any other
+ * failure is dropped, and the log says so.
+ * @param {CalendarJob} job
  * @param {{ result?: any, capacityFailed?: boolean }|undefined} outcome
+ * @param {{ keepThread?: boolean }} [opts]
  */
-function retryOrDrop(job, outcome) {
+function settleJob(job, outcome, opts = {}) {
   const result = outcome?.result;
-  if (String(result?.status || "").toLowerCase() !== "error") return;
-  const reason = String(result.error || result.t3Status || "error").slice(0, 200);
-  const tries = job.limitTries || 0;
-  const waits = job.deps?.limitRetryMs || LIMIT_RETRY_MS;
-  if (outcome.capacityFailed && tries < waits.length) {
-    const waitMs = waits[tries];
-    console.warn(
-      `[calendar-on-demand] ${job.key} hit a limit (${reason}); retry ${tries + 1}/${waits.length} in ${Math.round(waitMs / 60_000)} min`
-    );
-    const timer = setTimeout(() => {
-      limitTimers.delete(timer);
-      queue.push({ ...job, limitTries: tries + 1 });
-      void pump();
-    }, waitMs);
-    timer.unref?.();
-    limitTimers.add(timer);
+  if (String(result?.status || "").toLowerCase() !== "error") {
+    finishJob(job);
     return;
   }
-  const ids = job.messages.map((item) => rowKey(job.source, item.message)).join(", ");
-  console.error(`[calendar-on-demand] dropped ${job.key} ${ids}: ${reason}`);
+  const reason = String(result.error || result.t3Status || "error").slice(0, 200);
+  const waits = job.deps?.limitRetryMs || LIMIT_RETRY_MS;
+  const now = Date.now();
+  if (outcome.capacityFailed) {
+    if (!job.giveUpAt) job.giveUpAt = now + (job.deps?.limitGiveUpMs ?? LIMIT_GIVE_UP_MS);
+    if (job.limitTries < waits.length && now < job.giveUpAt) {
+      job.nextAt = Math.min(now + waits[job.limitTries], job.giveUpAt);
+      job.limitTries += 1;
+      job.state = "waiting";
+      if (!opts.keepThread) job.t3Thread = "";
+      saveJob(job);
+      console.warn(
+        `[calendar-on-demand] ${job.key} ${opts.keepThread ? "could not reach T3" : "hit a limit"} (${reason}); retry ${job.limitTries}/${waits.length} in ${Math.round((job.nextAt - now) / 60_000)} min`
+      );
+      waitForLimit(job);
+      return;
+    }
+  }
+  dropJob(job, reason);
 }
 
 async function pump() {
@@ -871,15 +1071,23 @@ async function pump() {
   try {
     while (queue.length) {
       const job = queue.shift();
+      job.state = "running";
+      job.calendarOnly =
+        job.messages.length > 0 && job.messages.every((row) => row.calendarOnly === true);
+      if (!saveJob(job)) {
+        live.delete(job.id);
+        console.warn(`[calendar-on-demand] ${job.key} belongs to another process; not run here`);
+        continue;
+      }
       const run = job.run || defaultRunJob;
       try {
-        retryOrDrop(job, await run(job, job.deps || {}));
+        settleJob(job, await run(job, job.deps || {}));
       } catch (err) {
-        console.error(
-          "[calendar-on-demand] run",
-          job.key,
-          err instanceof Error ? err.message : err
-        );
+        const error = err instanceof Error ? err.message : String(err);
+        // The run may still be going in T3, so its thread is kept.
+        if (t3Unreachable(err)) {
+          settleJob(job, { result: { status: "error", error }, capacityFailed: true }, { keepThread: true });
+        } else dropJob(job, error);
       }
     }
   } finally {
@@ -888,37 +1096,100 @@ async function pump() {
   }
 }
 
+/** Take over what a process that is gone left behind. */
+function claimJobs(deps) {
+  for (const row of onDisk((saved) => saved.claim([...claimSources]), [])) {
+    /** @type {CalendarJob} */
+    const job = { ...row, resumed: true, run: deps.runJob || null, deps };
+    if (!job.messages.length) {
+      dropJob(job, "its saved messages were unreadable");
+      continue;
+    }
+    console.log(`[calendar-on-demand] picked up ${job.key} messages=${job.messages.length} after a restart (${job.state})`);
+    if (job.state === "waiting") waitForLimit(job);
+    else queueJob(job);
+  }
+}
+
 /**
- * @param {{ source: string, message: object }} item
- * @param {{ debounceMs?: number, limitRetryMs?: number[], runJob?: Function, prefetch?: Function, now?: () => Date, skillText?: string, prompt?: Function }} [deps]
+ * Keep the queue on disk from here on, and pick up the jobs a restart cut off.
+ * The scheduler of each source calls this, so a job goes back to the process
+ * that polls its source.
+ * @param {string[]} sources
+ * @param {{ queuePath?: string, queueOwner?: string, isAlive?: (owner: string) => boolean, runJob?: Function }} [deps]
+ */
+export function resumeCalendarJobs(sources, deps = {}) {
+  for (const source of sources) claimSources.add(source);
+  if (!disk) {
+    disk = openCalendarQueue({
+      path: deps.queuePath,
+      owner: deps.queueOwner,
+      isAlive: deps.isAlive,
+      onReset: () => {
+        for (const job of live.values()) saveJob(job);
+      },
+    });
+    onDisk((saved) => saved.check(), undefined);
+    claimTimer = setInterval(() => claimJobs(deps), CLAIM_MS);
+    claimTimer.unref?.();
+  }
+  claimJobs(deps);
+}
+
+/**
+ * @param {{ source: string, message: object, calendarOnly?: boolean }} item
+ * @param {{ debounceMs?: number, limitRetryMs?: number[], limitGiveUpMs?: number, runJob?: Function, prefetch?: Function, now?: () => Date, skillText?: string, prompt?: Function }} [deps]
+ * @returns {boolean} false when this message is already saved
  */
 export function enqueueCalendarThread(item, deps = {}) {
   const key = threadKey(item.source, item.message);
   let slot = slots.get(key);
+  const job = slot?.job || {
+    id: randomUUID(),
+    key,
+    source: item.source,
+    messages: [],
+    state: "queued",
+    arrivedAt: new Date(),
+    limitTries: 0,
+    nextAt: 0,
+    giveUpAt: 0,
+    t3Thread: "",
+    cutOffs: 0,
+  };
+  const row = { ...item, key: savedKey(item.source, item.message) || `none|${randomUUID()}` };
+  const added = onDisk(
+    (saved) => saved.add(toSave(job), { ...row, message: messageToSave(row.message) }),
+    true
+  );
+  if (!added) return false;
   if (!slot) {
-    slot = { key, messages: [], timer: null, run: null };
+    slot = { job, timer: null };
     slots.set(key, slot);
+    live.set(job.id, job);
   }
-  slot.messages.push(item);
-  if (deps.runJob) slot.run = deps.runJob;
+  job.messages.push(row);
+  job.deps = deps;
+  if (deps.runJob) job.run = deps.runJob;
   if (slot.timer) clearTimeout(slot.timer);
   const wait = Number.isFinite(deps.debounceMs) ? deps.debounceMs : DEBOUNCE_MS;
-  const snapshotDeps = deps;
   slot.timer = setTimeout(() => {
     slots.delete(key);
-    const messages = slot.messages.slice();
-    queue.push({
-      key,
-      source: item.source,
-      messages,
-      calendarOnly: messages.length > 0 && messages.every((row) => row.calendarOnly === true),
-      arrivedAt: new Date(),
-      run: slot.run,
-      deps: snapshotDeps,
-    });
-    void pump();
+    queueJob(job);
   }, wait);
   slot.timer.unref?.();
+  return true;
+}
+
+/**
+ * A message that is already queued, running, or over. The mail filer reads the
+ * same mail again on every poll until it can move it.
+ * @param {string} source
+ * @param {object} message
+ */
+function alreadySaved(source, message) {
+  const key = savedKey(source, message);
+  return Boolean(key) && onDisk((saved) => saved.has(key), false);
 }
 
 /**
@@ -931,6 +1202,7 @@ export async function considerCalendarMessage(source, message, deps = {}) {
     return { ok: true, skipped: "student-survey" };
   }
   if (!rowEligible(source, message)) return { ok: true, skipped: "noise" };
+  if (alreadySaved(source, message)) return { ok: true, skipped: "already-queued" };
   let question = CALENDAR_SIGNAL_QUESTION;
   let isYes = calendarSignalYes;
   let calendarOnly = false;
@@ -947,7 +1219,9 @@ export async function considerCalendarMessage(source, message, deps = {}) {
     answer = result?.answers?.calendar;
   }
   if (!isYes(answer)) return { ok: true, skipped: "no-signal" };
-  enqueueCalendarThread({ source, message, calendarOnly }, deps);
+  if (!enqueueCalendarThread({ source, message, calendarOnly }, deps)) {
+    return { ok: true, skipped: "already-queued" };
+  }
   console.log(`[calendar-on-demand] queued ${threadKey(source, message)}`);
   return { ok: true, queued: true };
 }
@@ -1140,6 +1414,7 @@ export function startSchoolMailCalendarScheduler() {
     console.warn("[calendar-on-demand] TYPESAFE_API_KEY missing; school mail calendar and todo off");
     return;
   }
+  resumeCalendarJobs(["school-mail"]);
   const tick = () => {
     if (schoolTicking) return;
     schoolTicking = true;
@@ -1160,6 +1435,7 @@ export function startTeamsChannelCalendarScheduler() {
     console.warn("[calendar-on-demand] TYPESAFE_API_KEY missing; Teams channel calendar and todo off");
     return;
   }
+  resumeCalendarJobs(["teams-channel"]);
   const tick = () => {
     if (channelTicking) return;
     channelTicking = true;

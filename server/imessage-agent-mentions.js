@@ -338,6 +338,9 @@ export function createQuietIMessagePoll({ poll, stamp = settledMessagesStamp, no
 
 export function startIMessageAgentMentionScheduler() {
   if (timer) return;
+  import("./calendar-on-demand.js")
+    .then((mod) => mod.resumeCalendarJobs(["imessage"]))
+    .catch((err) => console.error("[imessage-agent] calendar", err));
   const poll = createQuietIMessagePoll({
     poll: () => pollIMessageAgentMentions({ liveCalendar: true }),
   });
