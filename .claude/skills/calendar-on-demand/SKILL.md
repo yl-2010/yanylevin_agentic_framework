@@ -87,6 +87,12 @@ Fields:
 
 If the task looks like a deleted todo row, skip it. Judgement, not the exact clock. Do not write `update` on a path that is already gone.
 
+## A late or cut-off run
+
+The server saves each message until its run is over, so a restart or a usage limit makes a run late, not lost. The prompt says when a run is late. Read today, tonight, and tomorrow from when the message was sent.
+
+If the prompt says an earlier run was cut off, that run may already have written the event or the todo. List the day again and look in the todos folder first. If it is there, stop, even when the title is different.
+
 ## Already there, or deleted
 
 List the day with `node server/calendar-cli.js events`.

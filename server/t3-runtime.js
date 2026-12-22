@@ -1751,8 +1751,10 @@ export async function resumeT3LocalAgent({ agentId, model, cwd }) {
 /**
  * One-shot prompt. No custom tools. Archive when the turn ends.
  * @param {string} prompt
- * @param {{ model: { id: string, params?: { id: string, value: string }[] }, cwd?: string, person?: string, job?: string, strictModel?: boolean }} opts
+ * @param {{ model: { id: string, params?: { id: string, value: string }[] }, cwd?: string, person?: string, job?: string, strictModel?: boolean, onThread?: (threadId: string) => void }} opts
  *   strictModel: name a usage limit or a refused model. Otherwise each is only "failed".
+ *   onThread: gets the thread's id before the prompt is sent to it, so a caller
+ *   that saves it can find the run after a restart. See t3OneShotResume.
  */
 export async function t3OneShotPrompt(prompt, opts) {
   const t3 = client();
@@ -1762,7 +1764,7 @@ export async function t3OneShotPrompt(prompt, opts) {
   const launched = await t3.call("t3_thread_launch", {
     projectId,
     title: "Scheduled agent",
-    message: String(prompt || ""),
+    ...(opts.onThread ? {} : { message: String(prompt || "") }),
     modelSelection: t3ModelSelection(opts.model),
     runtimeMode: "full-access",
     workspaceStrategy: { type: "root" },
@@ -1771,6 +1773,48 @@ export async function t3OneShotPrompt(prompt, opts) {
   const threadId = threadIdFromLaunch(launched);
   if (!threadId) throw new Error("t3 launch returned no thread id");
   await noteTurn({ thread: threadId, person: opts.person, job: opts.job, at: sentAt });
+  if (opts.onThread) {
+    opts.onThread(threadId);
+    await t3.call("t3_thread_send", {
+      threadId,
+      message: String(prompt || ""),
+      mode: "auto",
+      clientRequestId: randomUUID(),
+    });
+  }
+  return finishOneShot(t3, threadId, opts.strictModel === true);
+}
+
+/**
+ * The answer of a one-shot whose caller died. T3 keeps a run going without it.
+ * @param {string} threadId
+ * @param {{ strictModel?: boolean }} [opts]
+ * @returns {Promise<any>} null when the thread is gone or never got its prompt
+ */
+export async function t3OneShotResume(threadId, opts = {}) {
+  const t3 = client();
+  let read;
+  try {
+    read = await threadRead(t3, { threadId, view: "activity", limit: 30, runLimit: 1 });
+  } catch (err) {
+    if (/not found|thread_not_found/i.test(err instanceof Error ? err.message : String(err))) return null;
+    throw err;
+  }
+  if (threadIsMissing(read)) return null;
+  if (!read.items?.length && !(read.recentRuns || read.runs || []).length) {
+    await archiveOrWarn(threadId, t3);
+    return null;
+  }
+  return finishOneShot(t3, threadId, opts.strictModel === true);
+}
+
+/**
+ * Wait for a one-shot's run, archive its thread, and read the answer.
+ * @param {T3Client} t3
+ * @param {string} threadId
+ * @param {boolean} strictModel
+ */
+async function finishOneShot(t3, threadId, strictModel) {
   /** @type {any[]} */
   let items = [];
   /** @type {any} */
@@ -1811,7 +1855,7 @@ export async function t3OneShotPrompt(prompt, opts) {
       }
     },
   });
-  return settleTurnResult(waited, items, false, threadId, opts.strictModel === true);
+  return settleTurnResult(waited, items, false, threadId, strictModel);
 }
 
 /** @type {((prompt: string, opts: { model: { id: string, params?: { id: string, value: string }[] }, cwd?: string }) => Promise<{ status: string, result: string }>)|null} */
