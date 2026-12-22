@@ -4,8 +4,8 @@
 
 import { SignJWT } from "jose";
 import { getAuthConfig } from "./auth.js";
+import { VISITOR_EMAIL } from "./identity.js";
 
-const VISITOR_EMAIL = "visitor@yanylevin.com";
 
 /**
  * @param {object} [opts]

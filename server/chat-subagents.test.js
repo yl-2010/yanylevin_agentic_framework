@@ -16,17 +16,22 @@ process.env.CURSOR_API_KEY ||= "test-key";
 
 const {
   createT3LocalAgent,
+  endedSubagentsNote,
   resumeT3LocalAgent,
   setT3ChatSendEventsForTests,
+  setT3AtWorkForTests,
   setT3ClientForTests,
   setT3DelegatePollForTests,
   setT3LostForTests,
+  setT3SteerReadForTests,
   t3OneShotPrompt,
 } = await import("./t3-runtime.js");
 const { listDelegateWatches } = await import("./delegate-watch.js");
 const { onHomeNotify } = await import("./home-events.js");
 const { FULL_ACCESS_EMAILS, JYPE_ACCESS_EMAILS } = await import("./identity.js");
 const {
+  INTERRUPT_NOTE,
+  STEER_NOTE,
   busySessionCount,
   discardAgentSessionForTests,
   getAgentState,
@@ -34,6 +39,7 @@ const {
   installAgentSessionForTests,
   messageAgent,
   persistSessionHistoryForTests,
+  promoteQueuedTurn,
   sessionHasBackgroundWork,
   startDelegatedWatch,
   stopAgent,
@@ -71,6 +77,8 @@ function fakeT3() {
     down: false,
     /** What the main agent does with a message. */
     onSend: () => {},
+    /** What it does with one it reads during a run. null: too busy to read it. */
+    onSteer: null,
     startRun(type, text) {
       const run = { runId: `run-${t3.runs.length + 1}`, status: "running", output: "" };
       t3.runs.push(run);
@@ -108,6 +116,23 @@ function fakeT3() {
       }
       if (name === "t3_thread_send") {
         t3.sends.push({ mode: args.mode, message: String(args.message) });
+        const live = t3.runs.findLast((run) => run.status === "running");
+        if (args.mode === "steer" && live) {
+          const messageId = `message-${t3.sends.length}`;
+          const row = { itemId: `item-${++n}`, messageId, runId: live.runId, type: "user_message", text: String(args.message) };
+          // T3 has it as completed for a moment before the agent can read it.
+          t3.items.push(Object.assign(row, { status: "completed" }));
+          setTimeout(() => (row.status = "pending"), 8);
+          if (t3.onSteer) {
+            setTimeout(() => {
+              t3.items.splice(t3.items.indexOf(row), 1);
+              t3.say(live, "Said before reading it");
+              t3.items.push(Object.assign(row, { status: "completed" }));
+              t3.onSteer(live, String(args.message));
+            }, 25);
+          }
+          return { ok: true, runId: live.runId, messageId };
+        }
         const run = t3.startRun("user_message", String(args.message));
         t3.onSend(run, String(args.message));
         return { ok: true, runId: run.runId };
@@ -137,6 +162,7 @@ function fakeT3() {
       if (name === "t3_thread_interrupt") {
         t3.stops += 1;
         for (const run of t3.runs) if (run.status === "running") run.status = "interrupted";
+        for (const item of t3.items) if (item.status === "pending") item.status = "cancelled";
         // T3 takes a moment to end them.
         setTimeout(() => t3.kill(), 20);
         return { ok: true };
@@ -166,12 +192,16 @@ beforeEach(() => {
   setT3ClientForTests(t3);
   setT3DelegatePollForTests(10);
   setT3ChatSendEventsForTests(() => []);
+  setT3SteerReadForTests(200);
+  setT3AtWorkForTests(() => [...t3.tasks.values()].filter((task) => task.kind === "subagent").map((task) => task.taskId));
 });
 afterEach(() => {
   setT3ClientForTests(null);
   setT3DelegatePollForTests(null);
   setT3ChatSendEventsForTests(null);
   setT3LostForTests(null);
+  setT3AtWorkForTests(null);
+  setT3SteerReadForTests(null);
 });
 
 /** The main agent starts these and replies at once. */
@@ -528,6 +558,112 @@ describe("a chat with subagents", { skip: MEMBER ? false : "needs a second accou
     t3.report("a", "All done");
     await idle(session);
     assert.deepEqual(shown(session), ["u:go", "a:Started", "u:next", "a:Second", "a:All done"]);
+    discardAgentSessionForTests(sid);
+  });
+
+  /** The main agent has started these and is still at work. */
+  async function working(sid, ids) {
+    const session = openChat(sid);
+    let main;
+    t3.onSend = (run) => {
+      main = run;
+      for (const id of ids) t3.subagent(id);
+    };
+    await send(sid, "go");
+    await until(() => main && session.activeRun);
+    return { session, main };
+  }
+
+  for (const how of ["a held send", "a held queued message"]) {
+    it(`gives ${how} to an agent at work, which stops one subagent and keeps the other`, async () => {
+      const sid = `steer-part-${how.length}`;
+      const { session, main } = await working(sid, ["a", "b"]);
+      t3.onSteer = (run) => {
+        t3.tasks.delete("a");
+        t3.say(run, "Stopped a");
+        run.status = "completed";
+      };
+      if (how === "a held send") await send(sid, "stop a", true);
+      else {
+        await send(sid, "stop a");
+        await promoteQueuedTurn(sid, MEMBER, session.turnQueue[0].queueId);
+      }
+      await held(session);
+      assert.equal(t3.stops, 0);
+      assert.deepEqual(t3.killed, []);
+      assert.deepEqual(t3.sends.map((row) => row.mode), ["auto", "steer"]);
+      assert.ok(t3.sends[1].message.includes(STEER_NOTE));
+      assert.equal(await status(sid), "running");
+      assert.equal(main.status, "completed");
+      t3.report("b", "b is done");
+      await idle(session);
+      assert.deepEqual(shown(session), ["u:go", "u:stop a", "a:Stopped a", "a:b is done"]);
+      discardAgentSessionForTests(sid);
+    });
+  }
+
+  it("ends when the agent stopped every subagent, without an error", async () => {
+    const sid = "steer-all";
+    const { session } = await working(sid, ["a", "b"]);
+    t3.onSteer = (run) => {
+      t3.tasks.clear();
+      t3.say(run, "Stopped");
+      run.status = "completed";
+    };
+    events.length = 0;
+    await send(sid, "stop", true);
+    await idle(session);
+    assert.deepEqual(shown(session), ["u:go", "u:stop", "a:Stopped"]);
+    assert.deepEqual(events.filter(([, s]) => s !== "running"), [[sid, "idle"]]);
+    assert.equal(t3.sends.length, 2);
+    assert.equal(listDelegateWatches().some((row) => row.sessionId === sid), false);
+    discardAgentSessionForTests(sid);
+  });
+
+  it("interrupts an agent too busy to read, and says which subagents that ended", async () => {
+    const sid = "steer-busy";
+    setT3SteerReadForTests(30);
+    const { session } = await working(sid, ["a", "b"]);
+    t3.onSend = (run) => {
+      t3.say(run, "Stopped");
+      run.status = "completed";
+    };
+    await send(sid, "stop", true);
+    await idle(session);
+    assert.equal(t3.stops, 1);
+    assert.deepEqual(t3.killed, ["a", "b"]);
+    assert.deepEqual(t3.sends.map((row) => row.mode), ["auto", "steer", "auto"]);
+    assert.ok(t3.sends[2].message.startsWith(endedSubagentsNote(["a", "b"])));
+    assert.deepEqual(shown(session), ["u:go", "u:stop", "a:Stopped"]);
+    discardAgentSessionForTests(sid);
+  });
+
+  it("interrupts at once when no subagent is at work", async () => {
+    const sid = "steer-none";
+    const { session } = await working(sid, []);
+    t3.onSend = (run) => {
+      t3.say(run, "Stopped");
+      run.status = "completed";
+    };
+    await send(sid, "stop", true);
+    await idle(session);
+    assert.equal(t3.stops, 1);
+    assert.deepEqual(t3.sends.map((row) => row.mode), ["auto", "auto"]);
+    assert.ok(t3.sends[1].message.includes(INTERRUPT_NOTE));
+    discardAgentSessionForTests(sid);
+  });
+
+  it("does not start again when a stopped delegate reports", async () => {
+    const sid = "steer-late";
+    const session = openChat(sid);
+    startsAndReplies(["a"]);
+    await send(sid, "go");
+    await held(session);
+    t3.tasks.clear();
+    const run = t3.startRun("user_message", "Delegated task [canceled] child thread thread-a");
+    run.status = "completed";
+    await idle(session);
+    assert.equal(t3.sends.length, 1);
     discardAgentSessionForTests(sid);
   });
 

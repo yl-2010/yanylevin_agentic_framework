@@ -59,7 +59,8 @@ Something changed:
 - `navigate` appears as before. Write chats also carry `origin`, `workspace`, `modelLock`, `writePage`, `writeBatch`, `notebookId` and `sectionId`.
 - The old `content` field is not sent. It repeated the last message.
 - Send and interrupt replies are never "unchanged". They add `queued`, and a send adds `attachmentCount`.
-- `status` is `running` until the main agent and every subagent under the chat are done, nested ones included. A router is also `running` while a thread it started is. The reply can already be there while it is still `running`. A message sent then is answered right away and does not stop the subagents. Stop ends them too. This is the only thing a loading animation should follow.
+- `status` is `running` until the main agent and every subagent under the chat are done, nested ones included. A router is also `running` while a thread it started is. The reply can already be there while it is still `running`. A message sent then is answered right away and does not stop the subagents. The stop request ends them too. This is the only thing a loading animation should follow.
+- A message sent with `interrupt` while the main agent works goes to that agent, and its subagents go on unless it stops them. If it cannot read the message within about 10 seconds, it is interrupted, its subagents end, and it is told which ones. The apps have no Stop button. The person writes "stop", and the agent stops the work itself.
 - `/active` with no open chat is `{ ok, sessionId: null, status: null, messages: [] }`, with no `rev`.
 
 Keep the server's copy apart from bubbles the client drew itself. `keep` counts only server messages.
