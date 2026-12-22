@@ -1,10 +1,6 @@
 ---
 name: nightly-triage
-description: >-
-  Phase 1 of Yan's nightly pipeline (02:30): read every source dump since
-  the cursors and write one digest at /tmp/yanylevin-context-notable.md.
-  No brain writes. Yan only. Sonnet 5.6 medium. The server runs it.
-  In a chat, use it only when Yan asks for a manual run.
+description: Server job that writes the nightly digest from the day's messages and logs. In a chat, only when Yan asks to run it.
 ---
 
 # Nightly triage — phase 1 of 5

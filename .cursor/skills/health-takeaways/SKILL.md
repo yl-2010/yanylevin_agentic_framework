@@ -1,10 +1,6 @@
 ---
 name: health-takeaways
-description: >-
-  Scheduled Sonnet 5.6 medium job at 01:00: turn Yan's Apple Health dumps into
-  takeaways.md. Yan only. Not live "how did I sleep" chat — that is
-  personal-health. The server runs it. In a chat, use it only when Yan
-  asks for a manual run.
+description: Server job that writes Yan's daily health takeaways. In a chat, only when Yan asks to run it.
 ---
 
 # Health takeaways — Yan only

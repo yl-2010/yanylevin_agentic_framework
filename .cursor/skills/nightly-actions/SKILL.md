@@ -1,10 +1,6 @@
 ---
 name: nightly-actions
-description: >-
-  Phase 4 of Yan's nightly pipeline: execute directed actions, plus
-  standing writes of Apple Calendar plans (add freely) and rare home dates
-  (skip unless big). Sonnet 5.6 medium. Yan only. The server runs it. In a
-  chat, use it only when Yan asks for a manual run.
+description: Server job that carries out the actions the nightly digest found. In a chat, only when Yan asks to run it.
 ---
 
 # Nightly actions — phase 4 of 5

@@ -1,9 +1,6 @@
 ---
 name: brain-person-imessage
-description: >-
-  One-shot Sonnet 5.6 medium pass: dump a person's iMessage history
-  to /tmp, fill their brain folder from every message, then delete the dump.
-  Yan only. Do not run unless asked.
+description: One-time import of one person's iMessage history into the brain. Only when Yan asks for that import.
 ---
 
 # Person iMessage fill — Yan only

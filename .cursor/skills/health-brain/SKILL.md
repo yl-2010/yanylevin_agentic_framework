@@ -1,10 +1,6 @@
 ---
 name: health-brain
-description: >-
-  03:00 Sonnet 5.6 medium job: project standing Apple Health facts into
-  brain/health.md. Yan only. Not live "how did I sleep" chat, not the
-  01:00 takeaways job. The server runs it. In a chat, use it only when Yan
-  asks for a manual run.
+description: Server job that saves standing Apple Health facts to the brain. In a chat, only when Yan asks to run it.
 ---
 
 # Health brain — Yan only

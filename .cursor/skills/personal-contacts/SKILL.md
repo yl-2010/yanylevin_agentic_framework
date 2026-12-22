@@ -1,38 +1,26 @@
 ---
 name: personal-contacts
-description: >-
-  Search (and rarely create) Yan's Apple Contacts on the Mac Studio via
-  AddressBook sqlite. Use to look up emails and phones before Mail or
-  iMessage. Yan only. Never open Contacts.app.
+description: Look up a phone number or an email in Yan's Contacts, or save a contact when he asks.
 ---
 
-# Contacts — Yan only
+# Contacts
 
-**Gate:** signed-in / default user is `you@example.com`. For any other user, skip this whole skill.
+**Yan only.** The signed-in user must be `you@example.com`. For anyone else, skip this skill.
 
-Read-only dumps from `~/Library/Application Support/AddressBook` (sqlite). **Never** `tell application "Contacts"` / `osascript` for lookup. That launches Contacts.app and leaves it in the Dock.
-
-Cursor agent shells usually cannot open the AddressBook DBs (TCC). The Express LaunchAgent (`node`, Full Disk Access) can. Prefer the local Unix socket (not on the public API):
+Search here when Yan names a person without an address, before you send mail or search iMessage.
 
 ```bash
 curl -sS --unix-socket /tmp/personal-agent-local.sock "http://localhost/contacts/search?q=Alex"
-curl -sS --unix-socket /tmp/personal-agent-local.sock "http://localhost/contacts/list"
 ```
 
-CLI from Terminal.app or the LaunchAgent (often fails inside Cursor):
-
-```bash
-node server/contacts-read.js search "Alex"
-node server/contacts-read.js list
-```
-
-Keep everyday lookups as `search` (name, email, or phone). Do not dump `/contacts/list` into a chat turn. The full dump is for people-brain compile only.
-
-Needs **Full Disk Access** for `node` (same grant as Messages). Do not copy AddressBook files into this repo.
+- Search by name, email, or phone. `/contacts/list` returns everyone. It is only for the people-brain compile, never for a chat.
+- Never look someone up with Contacts.app or `osascript`. It opens the app and leaves it in the Dock.
+- If the socket is down, `node server/contacts-read.js search "Alex"` works from Terminal.app. It often fails in an agent shell, because `node` needs Full Disk Access.
+- Do not copy AddressBook files into this repo.
 
 ## Write
 
-Create or update a card **only when Yan asks**. Writes still need Contacts.app; quit it afterward if it was not already running, so it does not stay in the Dock. Never `activate`.
+Create or update a card only when Yan asks. This does need Contacts.app. Never `activate` it, and quit it if it was not already running.
 
 ```bash
 osascript <<'APPLESCRIPT'
@@ -50,5 +38,3 @@ if wasRunning is false then tell application "Contacts" to quit
 return personName
 APPLESCRIPT
 ```
-
-Use search (sqlite) before Mail send or iMessage search when Yan names a person without an address.

@@ -1,9 +1,6 @@
 ---
 name: location-brain
-description: >-
-  03:00 Sonnet 5.6 medium job: project named GPS stays into brain/places cards.
-  Yan only. Not live "where am I" chat, not GPS compose/enrichment. The
-  server runs it. In a chat, use it only when Yan asks for a manual run.
+description: Server job that saves Yan's named places to the brain. In a chat, only when Yan asks to run it.
 ---
 
 # Location brain — Yan only

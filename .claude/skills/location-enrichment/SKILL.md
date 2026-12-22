@@ -1,10 +1,6 @@
 ---
 name: location-enrichment
-description: >-
-  Nightly Sonnet 5.6 medium job: turn vague GPS stays/trips into named
-  businesses/buildings and trip mode. Not indoor activity (that is
-  life-state). Yan only. Not for live "where am I" chat. The server runs
-  it. In a chat, use it only when Yan asks for a manual run.
+description: Server job that names the places and trips in Yan's location history. In a chat, only when Yan asks to run it.
 ---
 
 # Location enrichment — Yan only

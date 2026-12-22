@@ -1,29 +1,15 @@
 ---
-description: Subagents run on the parent's model by default. Another model needs a reason. Never the retired Grok 4.5
+description: Which model to pass to a Cursor subagent
 alwaysApply: true
 ---
 
-# Subagent models (Cursor Desktop)
+# Subagent models in Cursor
 
-Use subagents freely. By default a subagent runs on the same model, effort, and speed as the parent. With a reason, pick a lower or a higher one. A coding agent in this repo works for Yan, so both are allowed.
+Use subagents freely. A subagent runs on the same model as you by default. With a reason, such as a hard part or a simple search, pick a stronger or a lighter one. A third-party model started from Auto or a Cursor model bills at its own price, so count that.
 
-`cursor-grok-4.5-high` is retired. Cursor still lists it on Task. Treat that slug as invalid, and use `grok-4.7-high` instead.
+- Use `inherit` where the Task type supports it.
+- On **explore**, always pass the model. Leaving it out runs a retired one. From Auto or Grok, pass `grok-4.7-high`. From Composer, pass `composer-2.5` or `composer-2.5-fast`. From Fable or Opus, pass your own slug.
+- Never pass `cursor-grok-4.5-high`. It is retired, even though the Task list still shows it.
+- Do not move Grok to Composer, or pin every Task to Grok, out of habit.
 
-## Same model as the parent
-
-- Prefer `inherit` on Task types that support it.
-- On **explore**, pass the parent's model explicitly, always the current version of that family. Omitting `model` on explore still bills retired 4.5, even under Auto.
-- **Auto** (`default` / `catalogModelId=default`): pass `grok-4.7-high` on explore.
-- **Cursor first-party** (Grok 4.7, Composer): pass that family, such as `grok-4.7-high`, `composer-2.5-fast`, or `composer-2.5`.
-- **Third-party** (Fable, Opus): pass the parent's own slug.
-
-## A different model
-
-- Have a reason for this task, such as a hard part that needs a stronger model, or a simple search that does not.
-- A third-party model from an Auto or first-party parent bills at that model's price. Count that in the reason.
-- Do not steer Grok 4.7 toward Composer, or pin every Task to Grok 4.7, out of habit.
-
-## Other
-
-- This wins over Cursor's Task list that still includes 4.5.
-- Personal Agent turns (Teams, iMessage, the app) follow the personal-agent skill, Subagents.
+A Personal Agent turn follows the personal-agent skill, Subagents.

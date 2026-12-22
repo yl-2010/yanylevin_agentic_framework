@@ -1,55 +1,33 @@
 ---
 name: future-agents
-description: >-
-  Schedule a one-time future agent when someone wants a reminder, a message
-  after something finishes, or anything that has to wait. Use on Personal
-  Agent, JYPE, @agent, @agent+, and Cursor Desktop turns.
+description: Schedule a reminder or anything else that has to happen later. Use whenever part of a request has to wait.
 ---
 
 # Future agents
 
-A future agent is a full Personal Agent or JYPE agent that runs once, later, on Sonnet 5.6 medium. Same tools, same prompt, and same history as a web or iOS personal chat. It is not a note to yourself and it is not a nightly job.
+A future agent is a full Personal Agent or JYPE agent that runs once, later, with the same tools, prompt, and history as this chat.
 
-A shown thread shows up in chat history as soon as you schedule it. The title starts with `Scheduled:`. It uses the same hide rule as the chat that scheduled it. A thread from the app, the website, or JYPE stays in the list. A thread scheduled from an iMessage or Teams @agent drops off on that same timer, 10 minutes after it sits idle. A later message from the web or iOS app keeps it listed. If that scheduled agent schedules another one, the next thread follows the same rule. Do not mention this hide.
+Schedule one in the same turn whenever part of the ask has to wait. A hint is enough: "remind me", "send it later", "once we're done", "when class ends", "tomorrow morning". Do the part you can do now, such as the page, the draft, or looking up the time, and schedule the rest. Do not just say you will remember. If you did not schedule it, nothing will run.
 
-`history` is `shown` or `hidden` in the web and app chat list. Leave it out. That is shown. Pass `hidden` when the user says they do not want this thread in the chat list. Do not mention the list unless they asked. A hidden thread is still written. It does not appear in the list. If you are a hidden scheduled agent and you schedule another one, pass `hidden` again. The server also copies that onto a repeat, so the next run stays off the list. The tool's return field `history` is still `jype` or `personal`. That names the inbox, not whether the thread is listed.
+To be told when a Canvas assignment is graded, use `start_grade_watch` (grade-watch skill) instead.
 
-## When to schedule
+## In a chat
 
-Do this in the same turn whenever the ask cannot be finished now. A hint is enough. You do not need the words "schedule" or "future agent".
+Call `schedule_future_agent`:
 
-Schedule when they say things like:
+- `runAt`: a Pacific clock time in ISO, like `2026-12-01T09:35:00-08:00`.
+- `prompt`: the task in plain words. It is shown as the first message in the new thread.
+- `context`: what the later agent cannot work out alone, such as the live URL, who asked, which chat, and what you finished. It is not shown.
+- `repeatMinutes`: only for a repeat. 30 is every half hour. The later run calls `cancel_future_agent` when the updates should stop.
+- `history`: leave it out. Pass `hidden` only when they asked to keep the thread out of the chat list. If you are a hidden scheduled agent and you schedule another, pass `hidden` again.
 
-- remind me
-- at the end of the period
-- once we're done
-- send it later
-- after the MA
-- tomorrow morning
-- when class ends
+The tool copies this session's Teams or iMessage chat, so do not pass a chat id. Do not run the CLI from a live turn, and do not schedule a second copy into another chat.
 
-Do the part you can do now (make the page, look up the time, write the draft). Schedule the part that has to wait (send the link, post the reminder).
+It returns `runAtLocal`, `replyChat` (where the later run answers), and `pending`. If `pending` has another job for the same task, cancel that one. Tell them the clock time, not "at the end of the period". The thread is in the chat list right away, titled `Scheduled: …`. One scheduled from an `@agent` mention leaves the list 10 minutes after it goes idle. Do not mention that or the list unless they ask.
 
-Do not say you will remember. If you did not call `schedule_future_agent` or the CLI, nothing will run later.
+## On Cursor Desktop
 
-A Canvas grade watch is `.cursor/skills/grade-watch/SKILL.md`. Call `start_grade_watch` for that. Write the texts in that call.
-
-## How to call it
-
-Inside a Personal Agent or JYPE chat, call `schedule_future_agent`.
-
-- `runAt`: ISO clock time in America/Los_Angeles, like `2026-10-13T09:35:00-07:00` or `2026-12-01T09:35:00-08:00`. The server keeps that clock time in Pacific if the offset is the other one.
-- `prompt`: the task, in plain words. This is the first user bubble, under the date line.
-- `context`: what the future agent cannot re-derive. The live URL, who asked, what you already finished, and which chat this came from. A private DM is not the JYPE group.
-- `history`: `shown` or `hidden` in the web and app chat list. Leave it out for shown. Pass `hidden` only when they asked for the thread to stay off the list.
-
-The tool copies this session's Teams or iMessage chat. You do not pass the chat id. Put the situation in `context` anyway, including the URL and who asked. For a repeat, pass `repeatMinutes`. 30 is every half hour. After a successful run the server schedules the next one. The wake calls `cancel_future_agent` when the updates should stop.
-
-The tool returns `runAtLocal`, `sessionId`, `history` (`jype` or `personal`), and `replyChat`. Tell them that time in your reply. `replyChat` is the chat the later run answers in. If `pending` lists another job for the same task, cancel the old one with `cancel_future_agent` instead of making a second thread.
-
-A thread that a mention's router started calls the same tool. The server copies the chat that mentioned `@agent`, from the router. A private Teams DM stays in personal history and the later reply goes to that DM. The JYPE group is only when the mention was in that group. Do not run the CLI from a live turn. Do not schedule a second copy into a different chat. Do not copy a chat id out of this file or out of server code.
-
-On Cursor Desktop, there is no tool. From the repo root:
+There is no tool, so run this from the repo root:
 
 ```bash
 node server/future-agents.js schedule --at "2026-10-13T09:35:00-07:00" --prompt "Send the link in this Teams chat." --context "URL https://yanylevin.com/example/. Yan asked in this Teams chat." --workspace personal --email you@example.com --teams-chat "19:example-chat@thread.v2"
@@ -57,22 +35,17 @@ node server/future-agents.js list
 node server/future-agents.js cancel --session <id>
 ```
 
-`--workspace` is `jype` or `personal`. `--email` is the signed-in user for this turn. Pass `--teams-chat` or `--imessage-to` only for the chat that actually asked. `--history` is `shown` or `hidden`. Leave it out for shown. Pass `--history hidden` when they asked for the thread to stay off the chat list. The id above is an example, not a real chat. If the command says the local socket is down, say so. Do not pretend it was scheduled.
-
-A mention in the JYPE group schedules into JYPE chat history and replies in that group. A private DM, a personal web chat, or an iMessage schedules into that person's own history and replies in that same chat. The future agent gets that same prompt and the same write limits.
+`--workspace` is `jype` or `personal`, and `--email` is the signed-in user. Pass `--teams-chat` or `--imessage-to` only for the chat that asked. That id is an example, not a real chat. `--history hidden` works as above. If it says the local socket is down, say so. Nothing was scheduled.
 
 ## What time
 
-Read `.claude/skills/class-schedule/SKILL.md` when the ask is a period, a bell, or "at the end of class". Open that person's `home/<email>/schedule.json`, including `dayOverrides` for the date. Do not use `home/projects/jype/schedule.json` for bells. That file is trimester bounds only.
+For a period, a bell, or "the end of class", use the class-schedule skill and that person's `home/<email>/schedule.json`, including `dayOverrides` for the date. `home/projects/jype/schedule.json` has trimester dates, not bells.
 
-When they want something ready at the bell, schedule 5 minutes before the period ends. The run needs that buffer so the message is there when the period ends, not after.
+To have something ready at the bell, schedule it 5 minutes before the period ends.
 
+## How it runs
 
-Say the clock time you picked. Do not say "at the end of the period" back to them with no time.
-
-## What the future agent does
-
-It wakes on its own. The first user bubble is already in the thread:
+The server writes the first message, and your `prompt` is its second paragraph:
 
 ```
 Agent scheduled for Thu, Jan 15, 2026, 9:35 AM PT:
@@ -80,17 +53,11 @@ Agent scheduled for Thu, Jan 15, 2026, 9:35 AM PT:
 Send the biology MA link in this Teams chat.
 ```
 
-You do not write that bubble. The server does. Your `prompt` is the second paragraph. Your `context` is added to its instructions, not shown as a second bubble.
+- It answers in the chat that asked, with that chat's history and write limits. A mention in the JYPE group answers in the group and lives in JYPE history. A private DM answers in that DM, never in the group. A schedule from the web or iOS stays in the app unless the task says to send somewhere.
+- An update sent partway through goes to that chat only through `send_chat_message` with `origin` or `both`.
+- A repeating check can stay silent. Say so in the prompt: reply only when something changed, and otherwise reply with exactly `(no update)`. `(no response)` works too. The server posts neither to Teams or iMessage.
+- It can schedule another future agent.
 
-The future agent replies in the chat that scheduled it. A private Teams DM replies in that DM. The JYPE group replies in the group only when the mention was in the group. An update goes there only when `send_chat_message` sends it to `origin` or `both`. Same for iMessage. A web or iOS schedule stays in the app unless the task says to send somewhere.
+## A page they want held
 
-A repeating check can stay silent. Say that in the prompt: reply only when something changed, and when nothing changed reply with exactly `(no update)`. `(no response)` is the same signal. The server does not post either line to Teams or iMessage, and it does not post a reply that ends with that line, or a `send_chat_message` that is only that line. A reminder or any task that asks for a message still posts the final reply.
-
-It can schedule another future agent if the task needs a later step.
-
-## A site they want held
-
-Building a joke, a celebration, or any not-serious page is `.claude/skills/create-fun-site/SKILL.md`. Do that now. The link send is the part that waits. A serious page is `.claude/skills/yanylevin-webpage-create/SKILL.md` and the URL goes out with the reply.
-
-Schedule that send only when the fun-site skill can name the end from a todo, a calendar end, or a bell. A vague "when we're done" with no clock time does not get a future agent. Keep the URL out of this reply until they ask or the scheduled send fires. Put the URL in `context`, not in `prompt`, because the prompt is the visible bubble and the thread shows up immediately.
-
+Build and deploy it now with the create-fun-site skill. Only the link waits. Its `held-link.md` says when a send can be scheduled and when to tell them to ask. Put the URL in `context`, never in `prompt` or in this reply.

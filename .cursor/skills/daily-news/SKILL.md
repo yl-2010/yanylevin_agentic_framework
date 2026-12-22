@@ -1,11 +1,6 @@
 ---
 name: daily-news
-description: >-
-  Compile Yan's morning Daily Briefing as a user-level todo with news capsules.
-  Use when compiling the daily briefing, daily news, daily brief, or when the
-  6:00 scheduler / npm run daily-briefing runs. Also use when the Personal
-  Agent answers news follow-ups or Yan gives written feedback on news
-  selection (append to preferences.md).
+description: Yan's Daily Briefing. Use to compile it, to answer a follow-up about its news, or when he gives feedback on the news picks.
 ---
 
 # Daily News

@@ -1,49 +1,26 @@
 ---
 name: personal-screentime
-description: >-
-  Read Yan's Apple Screen Time / app usage from knowledgeC.db on the Mac
-  Studio (iPhone, MacBook, Mac Studio). Use when Yan asks how he spent his
-  time, screen time, pickups, TikTok/Instagram hours, or which apps he used.
-  Nightly context synthesis also reads this. Yan only.
+description: How long Yan spent on his phone, computers, and apps, from Apple Screen Time.
 ---
 
-# Screen Time — Yan only
+# Screen Time
 
-**Gate:** signed-in / default user is `you@example.com`. For any other user, skip this whole skill.
+**Yan only.** The signed-in user must be `you@example.com`. For anyone else, skip this skill.
 
-Read-only. This is Apple's own usage log (`knowledgeC.db`), not the public Screen Time API. iPhone / iPad / MacBook sessions sync to the Studio when Screen Time sharing is on. Mac Studio usage is local (often a null device id).
-
-Cursor agent shells usually cannot open `~/Library/Application Support/Knowledge/knowledgeC.db` (TCC). The Express LaunchAgent (`node`, Full Disk Access) can. Prefer the local Unix socket (not on the public API):
+Read-only app usage for Yan's iPhone, iPad, MacBook, and Mac Studio, from Apple's own log. The Studio's rows often have no device id.
 
 ```bash
-curl -sS --unix-socket /tmp/personal-agent-local.sock "http://localhost/screentime/summary"
 curl -sS --unix-socket /tmp/personal-agent-local.sock "http://localhost/screentime/summary?days=7"
-curl -sS --unix-socket /tmp/personal-agent-local.sock "http://localhost/screentime/recent"
 curl -sS --unix-socket /tmp/personal-agent-local.sock "http://localhost/screentime/recent?since=2026-08-16T07:00:00Z"
 ```
 
-CLI from Terminal.app or the LaunchAgent (often fails inside Cursor):
+- `summary` covers the last 1 to 14 days, 7 by default, by date, device, app, category, and hour. Start here.
+- `recent` lists single sessions, newest first.
+- If the socket is down, `node server/screentime-read.js summary 7` and `recent <since>` work from Terminal.app. They often fail in an agent shell, because `node` needs Full Disk Access.
+- Do not copy `knowledgeC.db` into this repo.
 
-```bash
-node server/screentime-read.js summary
-node server/screentime-read.js summary 7
-node server/screentime-read.js recent
-node server/screentime-read.js recent 2026-08-16T07:00:00Z
-```
+Today's total only covers the day so far. Totals can be more than clock time when sessions overlap. Ignore ad and tracker hosts in the web data.
 
-Needs **Full Disk Access** for `node` (same grant as Messages). Do not copy `knowledgeC.db` into this repo.
+Say only what answers the question. Do not paste a table of minutes nobody asked for, and do not lecture.
 
-Nightly context synthesis already dumps `/tmp/yanylevin-context-screentime.json`. Prefer that file during a synthesis run.
-
-## How to read it
-
-`summary` is the default: last N days (1–14, default 7) rolled up by local date, device, top apps, categories, and a coarse hourly histogram. `recent` is individual sessions (newest first).
-
-- A midday query only has usage so far that day. The 02:30 synthesizer runs after the local day is over, so treat that day's totals as complete.
-- Totals are summed app-foreground minutes. They can exceed clock time if sessions overlap.
-- Web domains are a weak extra (Safari/Arc); ignore ad/tracker hosts.
-- Quote only what answers the question. Do not paste a 7-day minute table unprompted. Do not lecture.
-
-## Context synthesis
-
-Every 02:30 run must open the prefetch dump and say what the hours added up to (where they went, evening vs daytime, streaks). Cross with places and calendar. Do not treat Screen Time as a separate pile.
+In a 02:30 context synthesis run, read `/tmp/yanylevin-context-screentime.json` instead. That day is complete. Say what the hours added up to, evening against daytime, any streaks, and how they fit his places and calendar.

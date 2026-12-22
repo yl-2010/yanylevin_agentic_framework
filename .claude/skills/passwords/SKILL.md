@@ -1,86 +1,64 @@
 ---
 name: passwords
-description: >-
-  Yan's local password vault on this Mac. List accounts, log a reason, and
-  fill a login in Ardia. Never print a password or send one.
+description: Fill a login or a one-time code from Yan's password vault. Use when Ardia does not have the password saved.
 ---
 
 # Passwords
 
-A password from this vault is for typing into a login form on this Mac. That is the only use.
+**Yan only.** Nobody else gets this vault.
 
-Never put a password, the Mac login password, or a one-time code in the reply, in `send_chat_message`, or in Teams, iMessage, email, or any other outgoing message. Do not ask Yan before using a password. Do not read a secret with `cat`, `security`, or by printing it. There is no command that prints a site password.
+A password from here goes into a login form on this Mac, and nowhere else.
 
-This is Yan only. Nobody else gets this vault.
+- Never put a password, the Mac login password, or a one-time code in a reply, in `send_chat_message`, or in any Teams, iMessage, or email. "Signed in to GitHub as yan" is enough.
+- Never read a secret with `cat`, `security`, or by printing it. No command prints a site password, so do not look for one.
+- Do not ask Yan before using a password.
 
-## Pick, then fill
+## Sign in
 
-List first. The list is the site name, URL, username, and id. It has no secrets.
+1. List the accounts, and pick the one id that matches the site and the username. Do not guess between two.
 
-```bash
-node server/passwords.js list
-node server/passwords.js list --query github
-```
+   ```bash
+   node server/passwords.js list --query github
+   ```
 
-Choose the one id that matches the site and the username. If two rows match, pick the id. Do not guess.
+2. Pick a new session name for this login, such as `github-login-1221`, and use it in every command. Refs belong to a session, so two agents must never share one.
+3. Open the login page in your own tab, take a snapshot, and fill it:
 
-The reason is one sentence about why this login is happening. It goes on the same command that fills the field. An empty reason does nothing and does not unlock the password.
+   ```bash
+   ardia browse --session NAME open https://github.com/login --profile "For agents"
+   ardia browse --session NAME snapshot -i
+   ardia browse --session NAME fill @e10 "the username"
+   node server/passwords.js fill --id ID --reason "Sign in to GitHub to read the repo" --browser ardia --session NAME --ref e11
+   ardia browse --session NAME click @e12
+   ```
 
-Each fill, one-time code, and Mac dialog unlock shows up on the dashboard Actions row. The card says Personal agent unless you pass `--via` with another agent id, such as `--via nightly-actions`.
+   The refs come from that snapshot and differ on every page. Before the fill, check that the tab is on the site the account belongs to. Do not use a tab Yan has open unless he asked you to sign in there.
+4. When the task is done, run `ardia browse --session NAME close`.
 
-The agent fill is Ardia, not Chrome. Ardia keeps tabs and refs per session, and its default session changes with the process that calls it. So pick a session name for this login and pass that same name to every command. Use a new name for each login, such as `github-login-1221`, so two agents never share one. Letters, numbers, dots, dashes, and underscores work.
+`--reason` is one sentence on why this login is happening. Without it nothing unlocks. Every fill, code, and unlock shows on the dashboard Actions row as Personal agent. Pass `--via` with an agent id for another one, such as `--via nightly-actions`.
 
-Open the login page in your own tab, in the `For agents` profile (personal-browser skill), and take the snapshot there. `NAME` is your session name.
+A good fill prints `filled`. If not:
 
-```bash
-ardia browse --session NAME open https://github.com/login --profile "For agents"
-ardia browse --session NAME snapshot -i
-ardia browse --session NAME fill @e10 "the username"
-node server/passwords.js fill --id ID --reason "Sign in to GitHub to read the repo" --browser ardia --session NAME --ref e11
-ardia browse --session NAME click @e12
-```
-
-The refs come from that snapshot. `e11` is the password field, and the numbers differ on every page. Before the fill, check that the tab is on the site the account belongs to. Do not take a ref from a tab Yan has open unless he asked you to sign in there.
-
-Stdout is `filled`. If it still fails with a fresh ref, say the login failed. Do not retry by finding a way to print the password.
-
-- `an Ardia session is required` means `--session` is missing. Nothing was unlocked or logged.
-- `Unknown ref` means the name is not the session that took the snapshot, or the page changed. Take a new snapshot with the same `--session NAME` and use the new ref.
-
-When the task is done, `ardia browse --session NAME close` closes the tabs that session opened.
-
-The reply can name the site and the username. Signed in to GitHub as yan is enough.
+- `an Ardia session is required`: `--session` is missing. Nothing was unlocked.
+- `Unknown ref`: the wrong session, or the page changed. Take a new snapshot in the same session and use the new ref.
+- Still failing with a fresh ref: say the login failed.
 
 ## One-time codes
 
-A code that was in the export:
+Take a new snapshot first, because the code page is a new page. Then look in this order:
 
-```bash
-node server/passwords.js otp --id ID --reason "GitHub 2FA" --browser ardia --session NAME --ref e12
-```
+1. **In the vault:** `node server/passwords.js otp --id ID --reason "GitHub 2FA" --browser ardia --session NAME --ref e12`. Without a ref it prints the 6-digit code for you to type in.
+2. **In Mail or iMessage:** read the newest code with that skill and type it in. Do not forward it.
+3. **In the Passwords app:** bring the app or the macOS password dialog to the front, then run `node server/passwords.js unlock-dialog --reason "Read the GitHub code in Passwords"`. It types the Mac login password, and refuses if another app is in front. Never run it against a browser.
 
-The code page is a new page, so take a new snapshot in the same session first.
+## Import
 
-Without a ref, stdout is the current 6-digit code so you can type it into the form. Do not send that code anywhere.
-
-A code that arrives in Mail.app or iMessage uses those skills. Read the newest code and type it into the form. Do not forward it.
-
-The Passwords app, when the code is not in the export and not in mail or messages. Bring the Passwords app or the macOS password dialog to the front, then:
-
-```bash
-node server/passwords.js unlock-dialog --reason "Read the GitHub code in Passwords"
-```
-
-That types the Mac login password. It refuses if another app is in front. Do not run it against a browser.
-
-## Imports
-
-A new Apple Passwords CSV goes in `~/.yanylevin/passwords/inbox/`. Then:
+Yan puts an Apple Passwords CSV in `~/.yanylevin/passwords/inbox/`. Then:
 
 ```bash
 node server/passwords.js import ~/.yanylevin/passwords/inbox/Passwords.csv
 ```
 
-The command prints counts and deletes the file. A later export adds new rows and updates changed ones. Rows missing from the new file stay. Do not commit the CSV. Do not put it in OneDrive or the repo. Do not read the file into the chat.
+It prints counts and deletes the file. New rows are added, changed rows are updated, and rows missing from the file stay. Never read the CSV into the chat, commit it, or put it in OneDrive or the repo.
 
-`set-mac` stores a new Mac login password from stdin. Do not pass it as an argument. Do not repeat it.
+`set-mac` stores a new Mac login password from stdin. Never pass it as an argument or repeat it.

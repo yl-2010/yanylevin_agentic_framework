@@ -11,7 +11,7 @@ Express API in [`server/`](../server/) proxies chat to **LM Studio** on the Mac 
 
 `/api/chat` is the public site chatbot (`server/site-chat.js`). Each question gets the matching sections of `yan.md` and goes to gpt-oss as a plain completion. There is no agent and there are no tools. When LM Studio is down the visitor gets a 503 with a short message. Never add an agent as a fallback, because anyone can write here.
 
-JWT claims: issuer `yanylevin-next`, audience `yanylevin-mac-api`. Secret is `AUTH_SECRET` in `server/.env` (must match Vercel `NEXTAUTH_SECRET` when Auth.js is added).
+JWT claims: issuer `yanylevin-next`, audience `yanylevin-mac-api`. Secret is `AUTH_SECRET` in `server/.env` (must match Vercel `NEXTAUTH_SECRET`).
 
 ## Env
 
