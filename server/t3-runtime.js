@@ -855,11 +855,33 @@ function latestAssistantText(items) {
 }
 
 /**
+ * Runs that ended on their own. The line such a run closed with is its reply.
+ * @param {DatabaseSync} db
+ * @param {string} threadId
+ * @returns {Set<string>}
+ */
+function completedRuns(db, threadId) {
+  try {
+    const rows = db
+      .prepare(
+        "SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id = ? AND status = 'completed'"
+      )
+      .all(threadId);
+    return new Set(rows.map((row) => String(row.run_id)));
+  } catch {
+    return new Set();
+  }
+}
+
+/**
  * Assistant lines and send_chat_message calls, oldest first.
  * Each row is the moment that text was sent, not when the transcript stored it.
+ * An update that went only to the chat the thread came from is left out.
+ * chosen: the agent meant the person to see it. That is an update it sent, or
+ * the line a finished run closed with. Any other line was written on the way.
  * @param {string} threadId
  * @param {string} [dbPath]
- * @returns {{ text: string, at: string }[]}
+ * @returns {{ text: string, at: string, chosen?: boolean }[]}
  */
 export function loadT3ChatSendEvents(threadId, dbPath) {
   const id = String(threadId || "").trim();
@@ -878,8 +900,10 @@ export function loadT3ChatSendEvents(threadId, dbPath) {
          ORDER BY ordinal ASC`
       )
       .all(id);
-    /** @type {{ text: string, at: string }[]} */
+    /** @type {{ text: string, at: string, chosen?: boolean }[]} */
     const events = [];
+    /** The last line of each run so far. @type {Map<string, { chosen?: boolean }>} */
+    const closing = new Map();
     for (const row of rows) {
       let payload;
       try {
@@ -890,11 +914,19 @@ export function loadT3ChatSendEvents(threadId, dbPath) {
       const at = String(payload?.startedAt || payload?.updatedAt || "");
       if (row.type === "assistant_message") {
         const text = String(payload?.text || "").trim();
-        if (text && payload?.streaming !== true) events.push({ text, at });
+        if (text && payload?.streaming !== true) {
+          const event = { text, at };
+          events.push(event);
+          if (payload?.runId) closing.set(String(payload.runId), event);
+        }
       } else if (String(payload?.toolName || "").includes("send_chat_message")) {
         const text = String(payload?.input?.text || "").trim();
-        if (text) events.push({ text, at });
+        if (text && payload?.input?.to !== "origin") events.push({ text, at, chosen: true });
       }
+    }
+    if (closing.size) {
+      const done = completedRuns(db, id);
+      for (const [runId, event] of closing) if (done.has(runId)) event.chosen = true;
     }
     return events;
   } catch {
@@ -1616,6 +1648,28 @@ function createRun(opts) {
     return false;
   }
 
+  /** Runs whose reply went on the stream. */
+  const replied = new Set();
+
+  /**
+   * Say which line each finished run closed with. The stream has every line,
+   * and only this one is a reply. Call it on a read made after a run ended.
+   * @param {any} read
+   */
+  function takeReplies(read) {
+    for (const run of [...(read?.recentRuns || [])].reverse()) {
+      const runId = String(run?.runId || "");
+      if (!runId || replied.has(runId) || t3Kind(run.status) !== "completed") continue;
+      replied.add(runId);
+      const item = (read.items || []).findLast(
+        (row) => row?.runId === runId && row.type === "assistant_message" && row.text
+      );
+      if (!item || priorIds.includes(activityItemId(item)) || isProviderErrorLine(item.text)) continue;
+      queue.push({ ...mapActivityItem(item), type: "reply" });
+      wake();
+    }
+  }
+
   const prompted = new Set();
 
   async function readActivity() {
@@ -1642,6 +1696,7 @@ function createRun(opts) {
   async function considerDelegates() {
     const read = await readActivity();
     if (await takeActivity(read)) return "stop";
+    takeReplies(read);
     if (pendingInput(read)) {
       finalWait = { ...(finalWait || {}), status: "needs_input" };
       return "done";
@@ -1738,6 +1793,7 @@ function createRun(opts) {
           // line stays in the thread until the next send.
           const tail = await readActivity();
           if (await takeActivity(tail)) return;
+          takeReplies(tail);
           if (heldLine && t3Kind(finalWait.status) === "completed") queue.push(heldLine);
           heldLine = null;
           follow = true;

@@ -469,8 +469,9 @@ function cleanOrigin(raw) {
  * chatId is the conversation. key is the source id.
  * @param {object|null|undefined} origin
  * @param {string} text
+ * @param {{ starting?: boolean }} [opts] starting: an update, not the answer
  */
-export async function deliverScheduledTikTok(origin, text) {
+export async function deliverScheduledTikTok(origin, text, opts = {}) {
   if (isQuietScheduledReply(text)) return { ok: true, skipped: "quiet" };
   const chatId = String(origin?.chatId || origin?.to || "").trim();
   const sourceId = String(origin?.key || origin?.sourceId || "").trim();
@@ -483,6 +484,7 @@ export async function deliverScheduledTikTok(origin, text) {
     sourceId,
     text: body,
     group: origin?.group === "1" || origin?.group === true,
+    starting: opts.starting === true,
   });
 }
 
@@ -490,8 +492,9 @@ export async function deliverScheduledTikTok(origin, text) {
  * Post one scheduled reply into the Instagram thread that asked.
  * @param {object|null|undefined} origin
  * @param {string} text
+ * @param {{ starting?: boolean }} [opts] starting: an update, not the answer
  */
-export async function deliverScheduledInstagram(origin, text) {
+export async function deliverScheduledInstagram(origin, text, opts = {}) {
   if (isQuietScheduledReply(text)) return { ok: true, skipped: "quiet" };
   const threadId = String(
     origin?.to || origin?.key || origin?.threadId || origin?.thread || origin?.chatId || ""
@@ -500,7 +503,7 @@ export async function deliverScheduledInstagram(origin, text) {
   const body = String(text || "").trim();
   if (!body) return { ok: false, skipped: "empty" };
   const { sendInstagram } = await import("./instagram-send.js");
-  return sendInstagram({ threadId, text: body });
+  return sendInstagram({ threadId, text: body, starting: opts.starting === true });
 }
 
 function normalizeWorkspace(raw) {

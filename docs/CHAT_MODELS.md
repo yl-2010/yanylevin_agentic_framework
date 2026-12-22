@@ -77,7 +77,7 @@ To bring Fast back:
 
 An `@agent` mention on iMessage, Teams, TikTok, or Instagram is charged when it starts and is listed under `pending` too. `settleCharge` in `server/guest-agent.js` closes it, the same call the app uses. The row goes away in the same step as the refund, so a charge comes back at most once, also across a restart.
 
-- Answered means the chat got a message from the thread that worked on it. The send commands write each send to `channel-sends.jsonl` with its thread. A line sent with `--starting` does not count, and neither does a notice the server posts, such as a used-up limit.
+- Answered means the chat got a message from the thread that worked on it. The send commands write each send to `channel-sends.jsonl` with its thread. A line sent with `--starting` does not count, an update from `send_chat_message` does not either, and neither does a notice the server posts, such as a used-up limit.
 - It comes back after a model error, an empty result, a stop, a drop from the queue, a reply that was never sent, or a crash that nobody picks up. A message that never left the website does not count as sent.
 - An answer from the fallback model counts as an answer. In the app it does not, because there the person picked the model.
 - A mention that interrupts another one takes over its reply, so both charges go to that turn and end the same way. A charge whose chat already got its answer is settled first.

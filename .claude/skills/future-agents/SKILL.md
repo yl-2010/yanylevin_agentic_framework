@@ -82,7 +82,7 @@ Send the biology MA link in this Teams chat.
 
 You do not write that bubble. The server does. Your `prompt` is the second paragraph. Your `context` is added to its instructions, not shown as a second bubble.
 
-The future agent replies in the chat that scheduled it. A private Teams DM replies in that DM. The JYPE group replies in the group only when the mention was in the group. Intermediate `send_chat_message` lines post there too. Same for iMessage. A web or iOS schedule stays in the app unless the task says to send somewhere.
+The future agent replies in the chat that scheduled it. A private Teams DM replies in that DM. The JYPE group replies in the group only when the mention was in the group. An update goes there only when `send_chat_message` sends it to `origin` or `both`. Same for iMessage. A web or iOS schedule stays in the app unless the task says to send somewhere.
 
 A repeating check can stay silent. Say that in the prompt: reply only when something changed, and when nothing changed reply with exactly `(no update)`. `(no response)` is the same signal. The server does not post either line to Teams or iMessage, and it does not post a reply that ends with that line, or a `send_chat_message` that is only that line. A reminder or any task that asks for a message still posts the final reply.
 

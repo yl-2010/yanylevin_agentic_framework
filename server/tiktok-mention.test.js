@@ -107,7 +107,8 @@ describe("tiktok-mention", () => {
     assert.match(dm, /Do not text Yan on iMessage/);
     assert.match(dm, /slime a person out for something/);
     assert.match(dm, /directly told to tell that person/);
-    assert.match(dm, /send_chat_message does not reach TikTok/);
+    assert.match(dm, /send_chat_message, to "origin" or "both"/);
+    assert.match(dm, /answer goes out with the send command, not as an update/);
 
     const group = formatTikTokOriginBlock(
       normalizeTikTokOrigin({

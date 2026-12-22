@@ -119,7 +119,8 @@ describe("instagram-mention", () => {
     assert.match(dm, /slime a person out for something/);
     assert.match(dm, /directly told to tell that person/);
     assert.match(dm, /one short line in that chat before the work/);
-    assert.match(dm, /send_chat_message does not reach Instagram/);
+    assert.match(dm, /send_chat_message, to "origin" or "both"/);
+    assert.match(dm, /answer goes out with the send command, not as an update/);
 
     const group = formatInstagramOriginBlock(
       normalizeInstagramOrigin({

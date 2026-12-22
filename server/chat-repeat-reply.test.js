@@ -28,6 +28,7 @@ const {
   stampMessage,
 } = await import("./personal-agent.js");
 const { setT3ChatSendEventsForTests } = await import("./t3-runtime.js");
+const { UPDATES_CHOSEN_SINCE } = await import("./reply-style.js");
 
 after(() => rm(ROOT, { recursive: true, force: true }));
 
@@ -142,7 +143,8 @@ describe("a chat that gets the same answer twice", { skip: MEMBER ? false : "nee
       email: MEMBER,
       workspace: "jype",
       status: "idle",
-      createdAt: Date.now(),
+      // Before updates were chosen, so each line of a turn is a bubble.
+      createdAt: UPDATES_CHOSEN_SINCE - 1,
       lastUsedAt: Date.now(),
       messages: messages || [user("zero", "00:00"), user("first", "00:01"), said("Done", "00:05")],
       turnQueue: [],
