@@ -1,5 +1,5 @@
 /**
- * Whose use of the Claude plan each call was, for /usage.
+ * Whose use of the Claude plan each call was, and which job it was, for /usage.
  *
  * Claude Code's logs say which session a call is in, not who asked for it. Three
  * more kinds of row, kept with the usage rows, answer that:
@@ -16,6 +16,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { CODING } from "./usage-jobs.js";
 import { personFromEmail, USAGE_LIVE_DIR } from "./usage-log.js";
 
 /** Someone who signed in or wrote in, but has no name of their own here. */
@@ -115,6 +116,8 @@ export function createPeople() {
   const threads = new Map();
   /** @type {Map<string, { at: number, person: string }[]>} by thread, oldest first */
   const turns = new Map();
+  /** Which job a thread ran. @type {Map<string, { at: number, job: string }[]>} by thread, oldest first */
+  const jobs = new Map();
   /** Which thread sent a session its prompts, "" for one that says nothing. @type {Map<string, { at: number, thread: string, when: number }[]>} */
   const senders = new Map();
   /** @type {Map<string, string>} by session, the session that started it */
@@ -130,6 +133,12 @@ export function createPeople() {
     if (thread && person && Number.isFinite(time)) insert(turns, thread, { at: time, person });
   }
 
+  /** `job` is a kind from usage-log.js. */
+  function addJob(thread, at, job) {
+    const time = Date.parse(at || "");
+    if (thread && job && Number.isFinite(time)) insert(jobs, thread, { at: time, job });
+  }
+
   function addPrompt(row) {
     const time = Date.parse(row.at || "");
     if (!Number.isFinite(time)) return;
@@ -142,28 +151,40 @@ export function createPeople() {
 
   const latest = (map, key, time) => map.get(key)?.findLast((item) => item.at <= time);
 
+  /** The two things to ask of a thread, each with what a thread on the owner's own T3 home answers. */
+  const PERSON = { notes: turns, key: "person", own: owner };
+  const JOB = { notes: jobs, key: "job", own: () => CODING };
+
   /** `seen` stops two threads that point at each other. */
-  function ofThread(id, time, seen, row = threads.get(id)) {
+  function ofThread(what, id, time, seen, row = threads.get(id)) {
     if (!id || seen.has(id)) return "";
     seen.add(id);
-    if (row?.home === "own") return owner();
-    const turn = latest(turns, id, time);
-    if (turn) return turn.person;
+    if (row?.home === "own") return what.own();
+    const note = latest(what.notes, id, time);
+    if (note) return note[what.key];
     if (!row) return "";
-    // A thread another one started is for whoever that one was working for then.
+    // A thread another one started is for whoever that one was working for then, and part of its job.
     const started = Date.parse(row.at) || time;
-    const above = ofThread(row.parent, started, seen) || ofThread(row.root, started, seen);
+    const above = ofThread(what, row.parent, started, seen) || ofThread(what, row.root, started, seen);
     if (above) return above;
     const sent = latest(senders, row.id, time);
-    return sent ? ofThread(sent.thread, sent.when, seen) : "";
+    return sent ? ofThread(what, sent.thread, sent.when, seen) : "";
   }
 
-  function ofSession(id, time, seen = new Set()) {
+  function ofSession(what, id, time, seen = new Set()) {
     const row = sessions.get(id);
-    if (row) return ofThread(row.thread, time, seen, row);
+    if (row) return ofThread(what, row.thread, time, seen, row);
     if (!starts.has(id) || seen.has(id)) return "";
     seen.add(id);
-    return ofSession(starts.get(id), time, seen);
+    return ofSession(what, starts.get(id), time, seen);
+  }
+
+  /** A session with no T3 thread that only the owner can have run. */
+  const byHand = (row) => (row.machine && row.machine !== AGENT_MACHINE) || OWN_APPS.has(row.app);
+
+  /** The kind of job behind a call, or "" when nothing on file says. Same arguments as `whose`. */
+  function jobOf(row, time) {
+    return ofSession(JOB, row.session, time) || (!sessions.has(row.session) && byHand(row) ? CODING : "");
   }
 
   /**
@@ -174,20 +195,23 @@ export function createPeople() {
    * @returns {{ person: string, why: string }}
    */
   function whose(row, time) {
-    const person = ofSession(row.session, time);
+    const person = ofSession(PERSON, row.session, time);
     if (person) return { person, why: "" };
     if (sessions.has(row.session)) return { person: owner(), why: "no turn is noted for its T3 thread or for what started it" };
-    const own = (row.machine && row.machine !== AGENT_MACHINE) || OWN_APPS.has(row.app);
-    return { person: owner(), why: own ? "" : "it has no T3 thread, and no session on file started it" };
+    return { person: owner(), why: byHand(row) ? "" : "it has no T3 thread, and no session on file started it" };
   }
 
   return {
     addThread,
     addTurn,
+    addJob,
     addPrompt,
     addStart: (row) => void starts.set(row.id, row.by),
     whose,
+    jobOf,
     owner,
+    /** The thread of a session on the agents' own T3 home, or "". */
+    agentThread: (session) => (sessions.get(session)?.home === "agents" ? sessions.get(session).thread : ""),
     threadOf: (session) => sessions.get(session)?.thread || "",
     hasThread: (row) => JSON.stringify({ ...sessions.get(row.id), machine: undefined }) === JSON.stringify({ ...row, machine: undefined }),
     hasTurn: (row) => !!turns.get(row.thread)?.some((turn) => turn.at === Date.parse(row.at) && turn.person === row.person),

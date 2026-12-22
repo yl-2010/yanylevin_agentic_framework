@@ -13,6 +13,7 @@ import { appendFile, mkdir, readdir, readFile, rename, writeFile } from "node:fs
 import { join } from "node:path";
 import { claudeCost, claudeModelName } from "./claude-rates.js";
 import { createJsonlTail } from "./jsonl-tail.js";
+import { JOB_LABELS, JOB_NOTES, jobLabel, kindFromFirstLine } from "./usage-jobs.js";
 import { USAGE_LIVE_DIR } from "./usage-log.js";
 import { claudeUsageDir, createPeople, peopleInOrder } from "./usage-people.js";
 
@@ -44,6 +45,11 @@ const APPS = {
  */
 const JOBS = [
 ];
+/** T3 Code puts a line in brackets before a prompt that a tool sent. */
+const T3_NOTE = /^\[T3 Code: [^\]]*\]\s*/;
+/** Prompts are stored cut to 2000 characters, that line included, so compare a little less. */
+const SAME_CHARS = 1800;
+const promptKey = (text) => String(text || "").replace(T3_NOTE, "").trim().slice(0, SAME_CHARS);
 const LANES = ["Chat", "Subagents", ...JOBS.map((job) => job.name)];
 
 const appName = (raw) => APPS[raw] || raw || "Claude Code";
@@ -69,6 +75,13 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
   /** When each prompt was sent, as far as its rows say. @type {Map<string, number>} */
   let sentAt = new Map();
   const people = createPeople();
+  /**
+   * The job of runs from before a run said its job when it started, by prompt.
+   * The agents' log has the job and the whole prompt, but not the thread. Null
+   * when two jobs sent the same prompt.
+   * @type {Map<string, string|null>}
+   */
+  const jobByPrompt = new Map();
   /** @type {Promise<unknown>} */
   let chain = Promise.resolve();
 
@@ -94,7 +107,10 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
   function keep(row) {
     if (row?.t === "session") titles.set(row.id, row.title);
     else if (row?.t === "thread") people.addThread(row);
-    else if (row?.t === "turn") people.addTurn(row.thread, row.at, row.person);
+    else if (row?.t === "turn") {
+      people.addTurn(row.thread, row.at, row.person);
+      people.addJob(row.thread, row.at, row.job);
+    }
     else if (row?.t === "start") people.addStart(row);
     else if (row?.t === "prompt") {
       prompts.set(row.id, prompts.get(row.id) || row);
@@ -124,11 +140,15 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
       },
       onLine: (line) => keep(parse(line)),
     });
-    // A finished turn says when it began and who it was for.
+    // A finished turn says when it began, who it was for and which job it was.
     await turnsTail.read({
       onLine: (line) => {
         const row = line.includes('"source":"sdk"') ? parse(line) : null;
-        if (row?.source === "sdk") people.addTurn(row.conversationId, row.startedAt, row.person);
+        if (row?.source !== "sdk") return;
+        people.addTurn(row.conversationId, row.startedAt, row.person);
+        people.addJob(row.conversationId, row.startedAt, row.kind);
+        const key = row.conversationId || !row.kind ? "" : promptKey(row.prompt);
+        if (key) jobByPrompt.set(key, jobByPrompt.has(key) && jobByPrompt.get(key) !== row.kind ? null : row.kind);
       },
     });
     await limitsTail.read({
@@ -140,16 +160,28 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     });
   }
 
-  const whose = (row) => people.whose(row, sentAt.get(row.prompt) ?? Date.parse(row.at));
+  const promptTime = (row) => sentAt.get(row.prompt) ?? Date.parse(row.at);
+  const whose = (row) => people.whose(row, promptTime(row));
 
-  /** @returns {{ lane: number, project: string, person: string }} lane is a place in LANES */
+  /** Give the threads of older runs the job their prompt was logged under. Nothing on disk changes. */
+  function nameOldRuns() {
+    for (const row of prompts.values()) {
+      const thread = T3_NOTE.test(row.text) && people.agentThread(row.session);
+      if (!thread) continue;
+      const key = promptKey(row.text);
+      people.addJob(thread, row.at, jobByPrompt.get(key) || kindFromFirstLine(key));
+    }
+  }
+
+  /** @returns {{ lane: number, project: string, person: string, job: string }} lane is a place in LANES */
   function runBy(row) {
     const project = row.project || "Other";
+    const job = jobLabel(people.jobOf(row, promptTime(row)));
     const { person } = whose(row);
-    if (row.sub) return { lane: 1, project, person };
+    if (row.sub) return { lane: 1, project, person, job };
     const text = prompts.get(row.prompt)?.text || "";
     const at = JOBS.findIndex((job) => job.model.test(row.model) && text.includes(job.text));
-    return at < 0 ? { lane: 0, project, person } : { lane: at + 2, project: JOBS[at].project, person: people.owner() };
+    return at < 0 ? { lane: 0, project, person, job } : { lane: at + 2, project: JOBS[at].project, person: people.owner(), job: JOBS[at].name };
   }
 
   async function readStatus() {
@@ -225,12 +257,14 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
   /** Everything the page draws, with names in tables and calls summed per ten minutes. */
   async function index({ from, now = Date.now() } = {}) {
     await load();
+    nameOldRuns();
     const status = await readStatus();
     const wanted = Date.parse(from || "");
     const usual = defaultFrom(status.reading, now);
     const start = Number.isFinite(wanted) ? Math.max(now - MAX_BACK, Math.min(wanted, usual)) : usual;
-    const names = { session: [], model: [], project: [], app: [] };
-    const places = { session: new Map(), model: new Map(), project: new Map(), app: new Map() };
+    const jobs = [...JOB_LABELS, ...JOBS.map((job) => job.name)];
+    const names = { session: [], model: [], project: [], app: [], job: jobs };
+    const places = { session: new Map(), model: new Map(), project: new Map(), app: new Map(), job: new Map(jobs.map((name, i) => [name, i])) };
     const place = (key, name) => {
       if (!places[key].has(name)) {
         places[key].set(name, names[key].length);
@@ -246,7 +280,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
       const at = Date.parse(row.at);
       if (!Number.isFinite(at)) continue;
       if (at < firstAt) firstAt = at;
-      const { lane, project, person } = runBy(row);
+      const { lane, project, person, job } = runBy(row);
       if (!(firstUse.get(person) <= at)) firstUse.set(person, at);
       if (at < start || at > now + HOUR) continue;
       const who = [
@@ -256,8 +290,8 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
         place("app", appName(row.app)),
         lane,
       ];
-      const key = `${Math.floor(at / SLOT)}|${who.join("|")}|${person}`;
-      const slot = slots.get(key) || [at, ...who, 0, 0, 0, 0, 0, 0, 0, person];
+      const key = `${Math.floor(at / SLOT)}|${who.join("|")}|${person}|${job}`;
+      const slot = slots.get(key) || [at, ...who, 0, 0, 0, 0, 0, 0, 0, person, place("job", job)];
       const cost = claudeCost(row.model, use(row));
       slot[0] = Math.max(slot[0], at);
       slot[6] += row.in;
@@ -290,6 +324,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
       loadedFrom: new Date(start).toISOString(),
       firstAt: Number.isFinite(firstAt) ? new Date(firstAt).toISOString() : "",
       names: { ...names, lane: LANES, person: everyone },
+      jobNotes: JOB_NOTES,
       titles: labels,
       events: [...slots.values()].map((slot) => ((slot[10] = Math.round(slot[10] * 1e6) / 1e6), slot)).sort((a, b) => a[0] - b[0]),
     };
@@ -298,6 +333,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
   /** One chat's prompts in a window, newest first, each with what it used. */
   async function sessionPrompts({ session, from, to }) {
     await load();
+    nameOldRuns();
     const start = Number.isFinite(Date.parse(from || "")) ? Date.parse(from) : -Infinity;
     const end = Number.isFinite(Date.parse(to || "")) ? Date.parse(to) : Infinity;
     const groups = new Map();
@@ -310,10 +346,10 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
         groups.set(row.prompt, group);
       }
       const model = claudeModelName(row.model);
-      const { lane, project, person } = runBy(row);
-      const key = [model, row.effort, project, row.app, lane, person].join("|");
+      const { lane, project, person, job } = runBy(row);
+      const key = [model, row.effort, project, row.app, lane, person, job].join("|");
       const part = group.parts.get(key) || {
-        model, effort: row.effort || "", project, app: appName(row.app), sub: !!row.sub, lane: LANES[lane], person,
+        model, effort: row.effort || "", project, app: appName(row.app), sub: !!row.sub, lane: LANES[lane], person, job,
         calls: 0, cost: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       };
       part.calls += 1;
