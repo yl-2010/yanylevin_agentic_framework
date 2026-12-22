@@ -25,20 +25,20 @@ import {
   creditsPathFor,
   dayKey,
   formatRetryAt,
-  giveBackUse,
   GUEST_LIMITS_PATH,
   GUEST_TZ,
   guestCredits,
   loadLimitState,
   mentionLimitFor,
   saveLimitState,
+  settleCharge,
   takeGuestSlotNow,
   withLimitState,
 } from "./guest-agent.js";
 import { canonicalizeEmail, isFullAccessEmail, isJypeAccessEmail } from "./identity.js";
 import { jypeMember } from "./jype.js";
 import { zonedLocalToUtc } from "./local-clock.js";
-import { refundCredit, refundLostCredits, settleCredit } from "./usage-credits.js";
+import { refundLostCredits } from "./usage-credits.js";
 import { personFromEmail } from "./usage-log.js";
 
 /** @typedef {"haiku"|"sonnet"|"opus"|"fable"} ModelKey */
@@ -408,38 +408,11 @@ export async function openAppTurn({ email, sessionId, saved, ownSpec, asked, now
   };
 }
 
-/** @param {any} state @param {string} chargeId @param {boolean} answered @param {string} statePath */
-function closePending(state, chargeId, answered, statePath) {
-  const row = state.pending[chargeId];
-  if (!row) return;
-  delete state.pending[chargeId];
-  if (row.credit) {
-    (answered ? settleCredit : refundCredit)(row.credit, creditsPathFor(statePath));
-  } else if (!answered) {
-    giveBackUse(state, { ...row, platform: PLATFORM });
-  }
-}
-
 /**
  * The message is over. Not answered by the chosen model means the use comes
  * back. Safe to call twice; the first call wins.
- * @param {AppTurn|null|undefined} turn
- * @param {{ answered: boolean }} outcome
  */
-export async function settleAppTurn(turn, { answered }) {
-  if (!turn || turn.settled) return;
-  turn.settled = true;
-  const path = turn.statePath || GUEST_LIMITS_PATH;
-  try {
-    await withLimitState(path, async () => {
-      const state = await loadLimitState(path);
-      closePending(state, turn.chargeId, answered, path);
-      await saveLimitState(state, path);
-    });
-  } catch (err) {
-    console.error("[chat-models] settle", err);
-  }
-}
+export const settleAppTurn = settleCharge;
 
 /**
  * Messages a dead worker left without an answer, by chat. Call at boot, before
@@ -460,6 +433,7 @@ export async function lostAppTurns(statePath = GUEST_LIMITS_PATH) {
   const out = new Map();
   const rows = Object.entries(state.pending).sort((a, b) => (a[1]?.at < b[1]?.at ? -1 : 1));
   for (const [chargeId, row] of rows) {
+    // A mention has no choice. lostMentionCharges has those.
     const choice = storedChoice(row?.choice);
     if (!choice) continue;
     const key = String(row.sessionId || "");

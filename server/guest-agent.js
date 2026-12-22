@@ -5,7 +5,9 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { listEntities } from "./brain-lib.js";
 import { contactMatchesQuery } from "./contacts-read.js";
 import {
@@ -43,6 +45,7 @@ import {
   spendCredit,
   USAGE_CREDITS_PATH,
 } from "./usage-credits.js";
+import { channelHadSend } from "./channel-send-log.js";
 import { sendIMessage } from "./imessage-send.js";
 import { isDirectChatId } from "./imessage-read.js";
 import { sendTeamsMessage } from "./school-teams.js";
@@ -54,8 +57,12 @@ import {
   originIsJypeThread,
 } from "./jype.js";
 
+/** node --test sets NODE_TEST_CONTEXT. A test must not count against a real person. */
 export const GUEST_LIMITS_PATH =
-  process.env.GUEST_LIMITS_PATH || "/tmp/yanylevin-guest-agent-limits.json";
+  process.env.GUEST_LIMITS_PATH ||
+  (process.env.NODE_TEST_CONTEXT
+    ? join(tmpdir(), `yanylevin-guest-limits-test-${process.pid}.json`)
+    : "/tmp/yanylevin-guest-agent-limits.json");
 export const GUEST_TZ = "America/Los_Angeles";
 /** Bottom-band @agent turns per Pacific clock hour, per platform. */
 export const HOURLY_LIMIT = 10;
@@ -671,7 +678,8 @@ export function parseLimitState(raw) {
     };
   }
   out.agentBang = agentBang;
-  // App messages in flight. chat-models.js writes and reads them.
+  // Prompts that are charged and not over yet, by charge id. App messages from
+  // chat-models.js, and mentions from openMentionCharge.
   out.pending = src.pending && typeof src.pending === "object" ? { ...src.pending } : {};
   return out;
 }
@@ -713,7 +721,10 @@ export async function loadLimitState(path = GUEST_LIMITS_PATH) {
 
 export async function saveLimitState(state, path = GUEST_LIMITS_PATH) {
   const next = parseLimitState(state);
-  await writeFile(path, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+  // In one step, so a worker killed here does not leave half a file.
+  const tmp = `${path}.${process.pid}.tmp`;
+  await writeFile(tmp, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+  await rename(tmp, path);
   return next;
 }
 
@@ -748,7 +759,7 @@ export function counterFor(kind, command, now) {
  * @param {any} state
  * @param {{ platform: string, personKey: string, kind: string, command: string, window: string }} use
  */
-export function giveBackUse(state, use) {
+function giveBackUse(state, use) {
   const fields = COUNTERS[use.kind]?.[use.command];
   const row = state[use.platform]?.[use.personKey];
   if (!fields || !row || row[fields[0]] !== use.window) return;
@@ -851,29 +862,166 @@ export async function takeGuestSlotNow(opts) {
 }
 
 /**
- * The mention started, or it did not. One that did not gives its use or its
- * credit back, so the poller's next try is not charged again.
- * @param {{ statePath?: string, credit?: string, platform: string, personKey: string, kind: string, command: string, window: string }|null|undefined} charge
- * @param {{ started: boolean }} outcome
+ * One charged mention, from the poller to the reply.
+ * @typedef {{
+ *   chargeId: string,
+ *   statePath: string,
+ *   platform: string,
+ *   credit: string,
+ *   sessionId: string,
+ *   since: number,
+ *   threads: string[],
+ *   chat: string[],
+ *   settled?: boolean,
+ *   handedOff?: boolean,
+ *   routerDone?: boolean,
+ * }} MentionCharge
+ * since: when the worker's turn for it began. 0 before that.
+ * threads: the model threads that worked on it.
+ * chat: ids of the chat it was written in.
  */
-export async function closeGuestCharge(charge, { started }) {
-  if (!charge) return;
+
+/** @param {string} chargeId @param {any} row @param {string} statePath @returns {MentionCharge} */
+function mentionCharge(chargeId, row, statePath) {
+  return {
+    chargeId,
+    statePath,
+    platform: String(row.platform || ""),
+    credit: String(row.credit || ""),
+    sessionId: String(row.sessionId || ""),
+    since: Number(row.since) || 0,
+    threads: Array.isArray(row.threads) ? row.threads.map(String) : [],
+    chat: Array.isArray(row.chat) ? row.chat.map(String) : [],
+  };
+}
+
+/**
+ * takeGuestSlot for a mention. What it took is written down as pending until
+ * settleCharge, so a worker that dies in between can still give it back.
+ * charge is null when nothing was taken.
+ * @param {Parameters<typeof takeGuestSlot>[0]} opts
+ * @returns {Promise<{ slot: Awaited<ReturnType<typeof takeGuestSlotNow>>, charge: MentionCharge|null }>}
+ */
+async function openMentionCharge(opts) {
+  const path = opts.statePath || GUEST_LIMITS_PATH;
+  const ref = opts.ref || randomUUID();
+  const chargeId = `mention:${ref}`;
+  return withLimitState(path, async () => {
+    const paid = (await loadLimitState(path)).pending[chargeId];
+    // The same message again, before the first one is over.
+    if (paid) {
+      return {
+        slot: { blocked: false, overHourly: false, overDaily: false, useGrok: false },
+        charge: mentionCharge(chargeId, paid, path),
+      };
+    }
+    const slot = await takeGuestSlotNow({ ...opts, ref });
+    if (!slot.credit && !slot.counted) return { slot, charge: null };
+    const row = {
+      mention: true,
+      platform: guestPlatform(opts.platform),
+      personKey: opts.personKey,
+      command: opts.command,
+      ...(slot.credit ? { credit: slot.credit } : slot.counted),
+      at: (opts.now || new Date()).toISOString(),
+    };
+    const state = await loadLimitState(path);
+    state.pending[chargeId] = row;
+    await saveLimitState(state, path);
+    return { slot, charge: mentionCharge(chargeId, row, path) };
+  });
+}
+
+/**
+ * The prompt is over. With no answer, its use or its credit comes back. The
+ * pending row goes away in the same step, so only the first call counts, even
+ * across a restart. Mentions and app messages both end here.
+ * @param {{ chargeId: string, statePath?: string, settled?: boolean }|null|undefined} charge
+ * @param {{ answered: boolean }} outcome
+ */
+export async function settleCharge(charge, { answered }) {
+  if (!charge || charge.settled) return;
+  charge.settled = true;
   const path = charge.statePath || GUEST_LIMITS_PATH;
   try {
-    if (charge.credit) {
-      if (started) settleCredit(charge.credit, creditsPathFor(path));
-      else refundCredit(charge.credit, creditsPathFor(path));
-      return;
-    }
-    if (started) return;
     await withLimitState(path, async () => {
       const state = await loadLimitState(path);
-      giveBackUse(state, charge);
+      const row = state.pending[charge.chargeId];
+      if (!row) return;
+      delete state.pending[charge.chargeId];
+      if (row.credit) {
+        // A death before the save below runs this again. The ledger refunds a ref once.
+        (answered ? settleCredit : refundCredit)(row.credit, creditsPathFor(path));
+      } else if (!answered) {
+        giveBackUse(state, { platform: "jype", ...row });
+      }
       await saveLimitState(state, path);
+      if (row.mention && !answered) console.log(`[guest-agent] no answer, charge returned ${charge.chargeId}`);
     });
   } catch (err) {
-    console.error("[guest-agent] close charge", err);
+    console.error("[guest-agent] settle charge", err);
   }
+}
+
+/**
+ * Write down how far a mention got. The next worker reads it after a crash.
+ * @param {MentionCharge[]} charges
+ * @param {{ sessionId?: string, since?: number, thread?: string, chat?: string[] }} at
+ */
+export async function noteMentionCharges(charges, at) {
+  const open = charges.filter((charge) => !charge.settled);
+  for (const charge of open) {
+    if (at.sessionId) charge.sessionId = at.sessionId;
+    if (at.since && !charge.since) charge.since = at.since;
+    if (at.chat?.length) charge.chat = at.chat;
+    if (at.thread && !charge.threads.includes(at.thread)) charge.threads.push(at.thread);
+  }
+  for (const path of new Set(open.map((charge) => charge.statePath))) {
+    try {
+      await withLimitState(path, async () => {
+        const state = await loadLimitState(path);
+        for (const charge of open) {
+          const row = charge.statePath === path && state.pending[charge.chargeId];
+          if (!row) continue;
+          const { sessionId, since, threads, chat } = charge;
+          Object.assign(row, { sessionId, since, threads, chat });
+        }
+        await saveLimitState(state, path);
+      });
+    } catch (err) {
+      console.error("[guest-agent] note charge", err);
+    }
+  }
+}
+
+/**
+ * True when the chat a mention came from got a message from the agent working
+ * on it. A line that says work is starting is not an answer, and neither is a
+ * notice the server posts.
+ * @param {MentionCharge} charge
+ */
+export async function mentionWasAnswered(charge) {
+  if (!charge.since) return false;
+  return channelHadSend({
+    kind: charge.platform,
+    ids: charge.chat,
+    sinceMs: charge.since,
+    answerFrom: charge.threads,
+  });
+}
+
+/**
+ * Mentions a dead worker left open, oldest first. Call at boot, before any new
+ * one.
+ * @param {string} [statePath]
+ * @returns {Promise<MentionCharge[]>}
+ */
+export async function lostMentionCharges(statePath = GUEST_LIMITS_PATH) {
+  const state = await withLimitState(statePath, () => loadLimitState(statePath));
+  return Object.entries(state.pending)
+    .filter(([, row]) => row?.mention === true)
+    .sort((a, b) => (a[1].at < b[1].at ? -1 : 1))
+    .map(([chargeId, row]) => mentionCharge(chargeId, row, statePath));
 }
 
 /** The person's own limit, without credits. */
@@ -983,6 +1131,7 @@ async function takeLimitSlot(opts) {
       overDaily: false,
       useGrok: countPlus,
       hourCount: count + 1,
+      counted: { kind: "hourly", window: hour },
       agentgCount: countPlus ? row.plusHourCount : undefined,
     };
   }
@@ -1015,6 +1164,7 @@ async function takeLimitSlot(opts) {
     overHourly: false,
     overDaily: false,
     useGrok: countPlus,
+    counted: { kind: "daily", window: day },
     count:
       command === "agent!"
         ? row.bangDayCount
@@ -1213,7 +1363,7 @@ export function guestRunModels(caller) {
  * @returns {Promise<{
  *   action: 'ignore'|'rate-limit'|'start',
  *   caller?: object,
- *   charge?: object, for closeGuestCharge once the start is known
+ *   charge?: MentionCharge|null, what it cost. Whoever starts it settles it
  *   text?: string,
  *   platform?: string,
  * }>}
@@ -1327,7 +1477,7 @@ export async function evaluateGuestMention(opts) {
   const rankSlug = rankSlugForQuota(slug, personKey);
   const jypeWorkspace = messageIsJypeThread(message) ? { workspace: "jype" } : {};
 
-  const slot = await takeGuestSlot({
+  const { slot, charge } = await openMentionCharge({
     platform,
     personKey,
     slug: rankSlug || slug,
@@ -1337,16 +1487,6 @@ export async function evaluateGuestMention(opts) {
     agentg: plus,
     ref: opts.messageKey ? `${platform}:${opts.messageKey}` : "",
   });
-  const limitKind = mentionLimitFor(rankSlug || slug, personKey, command).kind;
-  const charge = {
-    statePath: opts.statePath,
-    credit: slot.credit || "",
-    platform,
-    personKey,
-    kind: limitKind,
-    command,
-    window: counterFor(limitKind, command, now)?.window || "",
-  };
   if (slot.blocked) {
     return {
       action: "rate-limit",
@@ -1478,7 +1618,7 @@ export async function deliverGuestRateLimit(opts) {
     }
     const send =
       opts.sendInstagram || (await import("./instagram-send.js")).sendInstagram;
-    return noteRateLimitSend(send({ threadId, text }));
+    return noteRateLimitSend(send({ threadId, text, serverPost: true }));
   }
   if (guestPlatform(opts.platform) === "tiktok") {
     const chatId = message.chatId;
@@ -1493,6 +1633,7 @@ export async function deliverGuestRateLimit(opts) {
         sourceId: message.sourceId,
         text,
         group: message.group,
+        serverPost: true,
       })
     );
   }

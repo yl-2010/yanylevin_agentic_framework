@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { recordChannelSend } from "./channel-send-log.js";
+import { recordChannelSend, sendMarks } from "./channel-send-log.js";
 import { applyAgentSentFooter, textHasAgentSentFooter } from "./imessage-mention.js";
 import { instagramJson } from "./instagram-read.js";
 import { loadInstagramSession, requireInstagramSession } from "./instagram-session.js";
@@ -38,6 +38,7 @@ async function recordInstagramSend(threadId, opts = {}) {
     kind: "instagram",
     ids,
     path: opts.channelLogPath,
+    ...sendMarks(opts),
   }).catch((err) => console.error("[channel-send] instagram", err));
 }
 
@@ -127,7 +128,7 @@ export async function sendInstagram(opts = {}) {
 }
 
 function parseCliArgs(argv) {
-  const out = { thread: "", text: "" };
+  const out = { thread: "", text: "", starting: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     const next = argv[i + 1];
@@ -137,6 +138,8 @@ function parseCliArgs(argv) {
     } else if (arg === "--text" && next != null) {
       out.text = next;
       i += 1;
+    } else if (arg === "--starting") {
+      out.starting = true;
     }
   }
   return out;
@@ -162,12 +165,13 @@ if (runningAsCli()) {
     process.exit(1);
   }
   if (!parsed.thread || !parsed.text) {
-    console.error("Usage: node server/instagram-send.js --thread <id> --text <text>");
+    console.error("Usage: node server/instagram-send.js --thread <id> --text <text> [--starting]");
     process.exit(1);
   }
   sendInstagram({
     threadId: parsed.thread,
     text: parsed.text,
+    starting: parsed.starting,
     session,
   }).then(
     (result) => {

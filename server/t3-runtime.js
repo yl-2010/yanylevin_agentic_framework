@@ -1668,6 +1668,8 @@ function createRun(opts) {
     },
     /** True while only subagents are left, and once such a turn is let go. */
     held: () => held || released,
+    /** True once a held turn was ended early. Its subagents may still answer. */
+    released: () => released,
     /** End a held turn now. Its subagents go on. False when it is not held. */
     release,
   };
@@ -1944,6 +1946,26 @@ export async function t3ThreadHasLiveRun(threadId) {
       runLimit: 1,
     });
     return runIsLive(read);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True while a thread has a run or a subagent at work. False when T3 cannot say.
+ * @param {string} threadId
+ */
+export async function t3ThreadIsWorking(threadId) {
+  const id = String(threadId || "").trim();
+  if (!id) return false;
+  try {
+    const read = await threadRead(client(), {
+      threadId: id,
+      view: "activity",
+      limit: 5,
+      runLimit: 1,
+    });
+    return runIsLive(read) || subagentsRunning(read);
   } catch {
     return false;
   }

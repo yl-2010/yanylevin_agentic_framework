@@ -9,9 +9,9 @@ import { fileURLToPath } from "node:url";
 import { defaultMessagesDb, recentMessages } from "./imessage-read.js";
 import { findChatGuid } from "./imessage-send.js";
 import {
-  closeGuestCharge,
   deliverGuestRateLimit,
   evaluateGuestMention,
+  settleCharge,
 } from "./guest-agent.js";
 import {
   isMutedChatThread,
@@ -245,17 +245,18 @@ export async function pollIMessageAgentMentions(deps = {}) {
       if (decision.action === "start" && decision.caller) {
         message.guestCaller = decision.caller;
         charge = decision.charge;
+        // From a start that works, the agent settles it when the turn is over.
+        message.guestCharge = charge;
       } else {
         continue;
       }
     }
     try {
       await start(message);
-      await closeGuestCharge(charge, { started: true });
       started += 1;
     } catch (err) {
       console.error("[imessage-agent] start", err);
-      await closeGuestCharge(charge, { started: false });
+      await settleCharge(charge, { answered: false });
       removeSeenMentionKey(nextSeen, seen, key);
       const createdMs = Date.parse(messageAtIso(hit));
       if (Number.isFinite(createdMs)) {
