@@ -4,9 +4,9 @@
  * prints a site password.
  */
 
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, randomInt } from "node:crypto";
 import { spawn } from "node:child_process";
-import { chmod, mkdir, readFile, rename, stat, unlink, writeFile, appendFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, rmdir, stat, unlink, writeFile, appendFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -170,6 +170,7 @@ function storedMeta(entry) {
     url: String(entry?.url || ""),
     username: String(entry?.username || ""),
     hasOtp: !!entry?.hasOtp,
+    signIn: String(entry?.signIn || ""),
     updatedAt: String(entry?.updatedAt || ""),
   };
 }
@@ -181,6 +182,7 @@ function publicAccount(entry) {
     url: entry.url,
     username: entry.username,
     hasOtp: !!entry.hasOtp,
+    ...(entry.signIn ? { signIn: entry.signIn } : {}),
   };
 }
 
@@ -317,6 +319,7 @@ export function passwordActionSummary(entry) {
   const kind = String(entry?.kind || "fill");
   let verb = `Filled the ${title} password${who}`;
   if (kind === "otp") verb = `Used a ${title} one-time code${who}`;
+  if (kind === "export") verb = `Copied the ${title} login${who} for the Passwords app`;
   if (kind === "unlock-dialog") verb = "Typed the Mac login password";
   return reason ? `${verb}. ${reason}` : verb;
 }
@@ -444,6 +447,10 @@ export async function importCsv(file, opts = {}) {
   const rows = parseCsv(text);
   if (!rows.length) throw new Error("CSV is empty");
   const map = headerMap(rows[0]);
+  return withLock(vault.dir, () => importRows(rows, map, vault, file, opts));
+}
+
+async function importRows(rows, map, vault, file, opts) {
   const index = await readIndex(vault.dir);
   const byId = new Map(index.map((entry) => [entry.id, entry]));
   let added = 0;
@@ -499,6 +506,7 @@ export async function importCsv(file, opts = {}) {
     }
     const hasOtp = otp == null ? prev.hasOtp : !!otp;
     byId.set(id, {
+      ...prev,
       id,
       title,
       url,
@@ -513,6 +521,106 @@ export async function importCsv(file, opts = {}) {
   await writeIndex(vault.dir, [...byId.values()]);
   if (opts.deleteFile !== false) await wipeFile(file);
   return { added, updated, unchanged };
+}
+
+const PASSWORD_SETS = [
+  "abcdefghijkmnpqrstuvwxyz",
+  "ABCDEFGHJKLMNPQRSTUVWXYZ",
+  "23456789",
+];
+
+/** A random password with at least one of each kind of character. */
+export function generatePassword({ length = 20, symbols = "!@#$%*-" } = {}) {
+  const size = Number(length);
+  if (!Number.isInteger(size) || size < 8 || size > 64) throw new Error("length must be 8 to 64");
+  const sets = symbols ? [...PASSWORD_SETS, symbols] : PASSWORD_SETS;
+  const pick = (set) => set[randomInt(set.length)];
+  const chars = sets.map(pick);
+  while (chars.length < size) chars.push(pick(sets.slice(0, 3).join("")));
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join("");
+}
+
+/** Several agents can add a login at once, and the index is one file. */
+async function withLock(dir, work) {
+  await ensureDir(dir);
+  const lock = join(dir, "index.lock");
+  const deadline = Date.now() + 15_000;
+  for (;;) {
+    try {
+      await mkdir(lock);
+      break;
+    } catch (err) {
+      if (err.code !== "EEXIST") throw err;
+      if (Date.now() > deadline) throw new Error(`the vault is busy. If nothing is using it, remove ${lock}`);
+      await new Promise((done) => setTimeout(done, 50));
+    }
+  }
+  try {
+    return await work();
+  } finally {
+    await rmdir(lock).catch(() => {});
+  }
+}
+
+/**
+ * Add one login. It never replaces one that is already there. An account with
+ * no password, such as one that mails a code, takes signIn instead.
+ */
+export async function addAccount(opts = {}) {
+  const vault = resolveVault(opts);
+  const title = String(opts.title || "").trim();
+  const url = String(opts.url || "").trim();
+  const username = String(opts.username || "").trim();
+  const signIn = String(opts.signIn || "").trim();
+  const password = String(opts.password || "");
+  if (!title) throw new Error("title is required");
+  if (!hostOf(url)) throw new Error("url is required");
+  if (!username) throw new Error("username is required");
+  if (!password && !signIn) throw new Error("a password or --sign-in is required");
+  const id = accountId(title, url, username);
+  return withLock(vault.dir, async () => {
+    const index = await readIndex(vault.dir);
+    if (index.some((entry) => entry.id === id)) throw new Error(`that login is already in the vault as ${id}`);
+    if (password) await setSecret(vault, PASSWORD_SERVICE, id, password, `${title} (${username})`);
+    const entry = storedMeta({ id, title, url, username, signIn, updatedAt: new Date().toISOString() });
+    await writeIndex(vault.dir, [...index, entry]);
+    return publicAccount(entry);
+  });
+}
+
+function csvCell(value) {
+  return `"${String(value ?? "").replace(/"/g, '""')}"`;
+}
+
+/** Write chosen logins to a CSV that the Passwords app can import. */
+export async function appleCsv(opts = {}) {
+  const vault = resolveVault(opts);
+  const lines = ["Title,URL,Username,Password,Notes,OTPAuth"];
+  for (const id of opts.ids || []) {
+    const entry = await mustEntry(vault, id);
+    const secret = await getSecret(vault, PASSWORD_SERVICE, entry.id);
+    if (!secret) throw new Error(`no password stored for ${entry.title}`);
+    await appendAccess(vault, { ...entry, reason: requireReason(opts.reason), kind: "export" }, opts);
+    lines.push([entry.title, entry.url, entry.username, secret, "", ""].map(csvCell).join(","));
+  }
+  if (lines.length === 1) throw new Error("ids are required");
+  const dir = join(vault.dir, "outbox");
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const file = join(dir, "Passwords.csv");
+  await writeFile(file, `${lines.join("\n")}\n`, { mode: 0o600 });
+  await chmod(file, 0o600);
+  return { file, count: lines.length - 1 };
+}
+
+export async function clearOutbox(opts = {}) {
+  const vault = resolveVault(opts);
+  await wipeFile(join(vault.dir, "outbox", "Passwords.csv")).catch((err) => {
+    if (err.code !== "ENOENT") throw err;
+  });
 }
 
 export async function listAccounts(opts = {}) {
@@ -798,6 +906,40 @@ async function main() {
       process.stdout.write(result.filled ? "filled\n" : `${result.code}\n`);
       return;
     }
+    if (cmd === "add") {
+      const signIn = flag(argv, "--sign-in");
+      let password = "";
+      if (argv.includes("--password-stdin")) password = chomp(await readStdin());
+      else if (argv.includes("--generate")) {
+        password = generatePassword({
+          length: Number(flag(argv, "--length") || 20),
+          ...(argv.includes("--no-symbols") ? { symbols: "" } : {}),
+        });
+      }
+      const entry = await addAccount({
+        title: flag(argv, "--title"),
+        url: flag(argv, "--url"),
+        username: flag(argv, "--username"),
+        password,
+        signIn,
+      });
+      process.stdout.write(`${JSON.stringify(entry)}\n`);
+      return;
+    }
+    if (cmd === "apple-csv") {
+      const { file, count } = await appleCsv({
+        ids: flag(argv, "--ids").split(",").filter(Boolean),
+        reason: flag(argv, "--reason"),
+        agent: flag(argv, "--via"),
+      });
+      process.stdout.write(`wrote ${count} to ${file}\n`);
+      return;
+    }
+    if (cmd === "clear-outbox") {
+      await clearOutbox();
+      process.stdout.write("cleared\n");
+      return;
+    }
     if (cmd === "unlock-dialog") {
       await unlockDialog({
         reason: flag(argv, "--reason"),
@@ -811,7 +953,7 @@ async function main() {
       process.stdout.write("saved\n");
       return;
     }
-    throw new Error("commands: list, import, fill, otp, unlock-dialog, set-mac");
+    throw new Error("commands: list, add, import, apple-csv, clear-outbox, fill, otp, unlock-dialog, set-mac");
   } catch (err) {
     process.stderr.write(`${err.message || "password command failed"}\n`);
     process.exitCode = 1;

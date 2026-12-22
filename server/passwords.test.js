@@ -7,7 +7,11 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { readAgentActions } from "./agent-actions.js";
 import {
+  addAccount,
+  appleCsv,
+  clearOutbox,
   fillAccount,
+  generatePassword,
   importCsv,
   listAccounts,
   otpAccount,
@@ -406,4 +410,71 @@ test("the access reader drops a password field someone stuffed into the log", as
   assert.equal(rows.length, 1);
   assert.equal("password" in rows[0], false);
   assert.equal(JSON.stringify(rows).includes("should-not-surface"), false);
+});
+
+test("add keeps every login when several agents add at once, and never replaces one", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "passwords-add-"));
+  const names = Array.from({ length: 8 }, (_, i) => `site${i}`);
+  await Promise.all(
+    names.map((name) =>
+      addAccount({ ...vaultOpts(dir), title: name, url: `https://${name}.example`, username: "yan", password: `pw-${name}` })
+    )
+  );
+  const rows = await listAccounts(vaultOpts(dir));
+  assert.equal(rows.length, 8);
+  await assert.rejects(
+    addAccount({ ...vaultOpts(dir), title: "again", url: "https://site0.example", username: "yan", password: "new" }),
+    /already in the vault/
+  );
+  let typed = "";
+  await fillAccount({
+    ...vaultOpts(dir),
+    id: rows[0].id,
+    reason: "test",
+    browser: "chrome",
+    ref: "1",
+    typePassword: async ({ secret }) => {
+      typed = secret;
+    },
+  });
+  assert.equal(typed, "pw-site0");
+});
+
+test("a login with no password says how it signs in", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "passwords-signin-"));
+  const entry = await addAccount({
+    ...vaultOpts(dir),
+    title: "Mail code site",
+    url: "https://code.example",
+    username: "yan",
+    signIn: "Email code",
+  });
+  assert.equal(entry.signIn, "Email code");
+  assert.equal((await listAccounts(vaultOpts(dir)))[0].signIn, "Email code");
+  await assert.rejects(addAccount({ ...vaultOpts(dir), title: "x", url: "https://x.example", username: "yan" }), /password/);
+});
+
+test("the Passwords app CSV imports back unchanged, and clearing removes it", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "passwords-csv-"));
+  const other = await mkdtemp(join(tmpdir(), "passwords-csv-in-"));
+  const password = 'a,"b"c';
+  const entry = await addAccount({ ...vaultOpts(dir), title: "Site", url: "https://s.example", username: "yan", password });
+  const { file, count } = await appleCsv({ ...vaultOpts(dir), ids: [entry.id], reason: "test" });
+  assert.equal(count, 1);
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  assert.deepEqual(await importCsv(file, { ...vaultOpts(other), deleteFile: false }), { added: 1, updated: 0, unchanged: 0 });
+  await clearOutbox(vaultOpts(dir));
+  await assert.rejects(stat(file), /ENOENT/);
+});
+
+test("a generated password has every kind of character", () => {
+  for (let i = 0; i < 50; i++) {
+    const value = generatePassword();
+    assert.equal(value.length, 20);
+    assert.match(value, /[a-z]/);
+    assert.match(value, /[A-Z]/);
+    assert.match(value, /\d/);
+    assert.match(value, /[!@#$%*-]/);
+  }
+  assert.match(generatePassword({ length: 12, symbols: "" }), /^[a-zA-Z0-9]{12}$/);
 });
