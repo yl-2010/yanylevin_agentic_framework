@@ -78,7 +78,7 @@ enum YLHaptics {
         playImpact(.soft, intensity: 0.92)
     }
 
-    /// Spoken Grok answer, the moment that audio starts. Medium, same as leaving Voice,
+    /// Spoken answer, the moment that audio starts. Medium, same as leaving Voice,
     /// but it plays because the answer started, not because he left.
     static func voiceAnswer() {
         playImpact(.medium)

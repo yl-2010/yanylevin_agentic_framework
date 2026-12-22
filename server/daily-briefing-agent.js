@@ -1,14 +1,9 @@
 /**
- * Morning Daily Briefing: 3-phase local Cursor SDK pipeline.
- *   1. news        Grok 4.7 high   draft news capsules
- *   2. agent-recap Composer 2.5    overnight agent recap card
- *   3. unslop      Composer 2.5   unslop + write todo.json + taste.md
+ * Morning Daily Briefing, in three phases. Each is one scheduled agent.
+ *   1. news         Opus 5.6 high      draft news capsules
+ *   2. agent-recap  Sonnet 5.6 medium  overnight agent recap card
+ *   3. unslop       Haiku 5.5 medium   unslop + write todo.json + taste.md
  * Yan only.
- *
- * DAILY_BRIEFING_RUNNER=grokbot moves the model work to a Grok Bot routine.
- * Express then never starts a Cursor SDK run for the briefing. The routine
- * drives `daily-briefing-grokbot.js` (prepare, phase-done, finalize), which
- * reuses the prompts, prefetch, lock, and paths in this file.
  */
 
 import { execFile } from "node:child_process";
@@ -44,9 +39,7 @@ import {
   BRIEFING_LATER_RETRY_MS,
   createLaterAuthRetry,
   promptWithAuthRetry,
-  reloadCursorApiKeyFromEnv,
-  requireCursorApiKey,
-} from "./cursor-sdk-auth.js";
+} from "./agent-turns.js";
 import { assessLifeStateHeartbeat } from "./life-state.js";
 import {
   assessHealthShortcutHeartbeat,
@@ -60,7 +53,7 @@ export const LOCK_PATH = "/tmp/yanylevin-daily-briefing.lock";
 import { SERVER_LOG_PATH } from "./service-logs.js";
 export { SERVER_LOG_PATH };
 /** Global unslop skill. Phase 3 reads it; never inline into prompts. */
-export const UNSLOP_SKILL_PATH = join(homedir(), ".cursor/skills/unslop/SKILL.md");
+export const UNSLOP_SKILL_PATH = join(REPO_ROOT, ".cursor/skills/unslop/SKILL.md");
 import { jobPrompt, skillPath } from "./job-prompt.js";
 import { BRAIN_DIR, YAN_HOME_DIR } from "./onedrive-projects.js";
 import {
@@ -72,20 +65,6 @@ import {
 
 export const META_PATH = join(YAN_HOME_DIR, "daily-briefing", "meta.json");
 export const BRIEFING_REPO_ROOT = REPO_ROOT;
-
-/**
- * Who does the briefing's model work. `cursor` (default) runs the Cursor SDK
- * phases inside Express. `grokbot` leaves them to the Grok Bot routine.
- * @param {Record<string, string|undefined>} [env]
- * @returns {"cursor"|"grokbot"}
- */
-export function briefingRunner(env = process.env) {
-  const raw = String(env?.DAILY_BRIEFING_RUNNER || "")
-    .trim()
-    .toLowerCase()
-    .replace(/[\s_-]+/g, "");
-  return "cursor";
-}
 
 /** Undated leftover from before date-keyed drafts. Ignore it. */
 export const NEWS_DRAFT_PATH = "/tmp/yanylevin-daily-briefing-news-draft.json";
@@ -114,18 +93,17 @@ export function agentRecapDraftPath(dateKey) {
 }
 
 export const BRIEFING_NEWS_MODEL_SPEC = jobModelSpec(
-  process.env.CURSOR_PERSONAL_ATTACHMENT_MODEL ||
-    process.env.CURSOR_HOME_ATTACHMENT_MODEL,
+  process.env.PERSONAL_ATTACHMENT_MODEL,
   OPUS_56_HIGH_SPEC
 );
 
 export const AGENT_RECAP_MODEL_SPEC = jobModelSpec(
-  process.env.CURSOR_AGENT_RECAP_MODEL,
+  process.env.AGENT_RECAP_MODEL,
   SONNET_MEDIUM_SPEC
 );
 
 export const BRIEFING_UNSLOP_MODEL_SPEC = jobModelSpec(
-  process.env.CURSOR_BRIEFING_UNSLOP_MODEL,
+  process.env.BRIEFING_UNSLOP_MODEL,
   HAIKU_MEDIUM_SPEC
 );
 
@@ -170,41 +148,6 @@ function modelSelection(spec) {
       value: String(p.value),
     })),
   };
-}
-
-/**
- * @param {string} apiKey
- * @param {{ id: string, params: { id: string, value: string }[] }} spec
- */
-async function resolveModelSelection(apiKey, spec) {
-  const fallback = modelSelection(spec);
-  if (String(process.env.AGENT_RUNTIME || "").trim().toLowerCase() === "t3") {
-    return fallback;
-  }
-  try {
-    const { Cursor } = await import("@cursor/sdk");
-    const models = await Cursor.models.list({ apiKey });
-    const listed = models?.find((m) => m?.id === fallback.id);
-    if (!listed) return fallback;
-    const wanted = fallback.params;
-    const variant = (listed.variants || []).find((v) => {
-      const params = v?.params || [];
-      if (wanted.length === 0) return !params.length;
-      return wanted.every((w) =>
-        params.some((p) => p.id === w.id && p.value === w.value)
-      );
-    });
-    if (variant?.params?.length) {
-      return modelSelection({ id: listed.id, params: variant.params });
-    }
-    return fallback;
-  } catch (err) {
-    console.warn(
-      "[daily-briefing] model catalog lookup failed; using explicit ModelSelection",
-      err instanceof Error ? err.message : err
-    );
-    return fallback;
-  }
 }
 
 export async function readBriefingMeta() {
@@ -642,10 +585,6 @@ export async function draftFileExists(path) {
   }
 }
 
-function requireKey() {
-  return requireCursorApiKey();
-}
-
 export function buildNewsPrompt({ dateKey, timezone, force }) {
   const draft = newsDraftPath(dateKey);
   return jobPrompt([
@@ -685,8 +624,7 @@ export function buildUnslopPrompt({ dateKey, timezone, force, dueTime }) {
 }
 
 /**
- * Date, zone, and due time for one briefing run. Cursor and Grok Bot runs
- * resolve them the same way.
+ * Date, zone, and due time for one briefing run.
  * @param {{ dateKey?: string, meta?: object, now?: Date }} [opts]
  */
 export async function briefingContext({ dateKey: dateKeyOpt, meta: metaOpt, now: nowOpt } = {}) {
@@ -702,7 +640,7 @@ export async function briefingContext({ dateKey: dateKeyOpt, meta: metaOpt, now:
 }
 
 /**
- * @param {{ force?: boolean, dateKey?: string, runner?: "cursor"|"grokbot" }} [opts]
+ * @param {{ force?: boolean, dateKey?: string }} [opts]
  */
 export async function runDailyBriefing(opts = {}) {
   if (inFlight) return inFlight;
@@ -732,7 +670,7 @@ async function runPhase(name, handle, prompt, phaseModel) {
     cwd: REPO_ROOT,
   });
   if (outcome.usedFallback) {
-    console.warn(`[daily-briefing-${name}] used auto after preferred-model retries`);
+    console.warn(`[daily-briefing-${name}] used the fallback model after retries`);
   }
   console.log(
     `[daily-briefing-${name}] status=${outcome.result?.status || (outcome.transientFailed ? "error" : "finished")} in ${Math.round((Date.now() - t0) / 1000)}s`
@@ -763,23 +701,15 @@ function phaseFailed(phase, outcome, dateKey) {
 }
 
 /**
- * @param {{ force?: boolean, dateKey?: string, runner?: "cursor"|"grokbot" }} [opts]
+ * @param {{ force?: boolean, dateKey?: string }} [opts]
  */
-async function runDailyBriefingOnce({ force = false, dateKey: dateKeyOpt, runner } = {}) {
+async function runDailyBriefingOnce({ force = false, dateKey: dateKeyOpt } = {}) {
   const { dateKey, timezone, dueTime } = await briefingContext({ dateKey: dateKeyOpt });
 
   if (!force && (await briefingExists(dateKey))) {
     console.log(`[daily-briefing] skip ${dateKey}: already exists`);
     laterAuthRetry.clear();
     return { ok: true, skipped: true, reason: "exists", dateKey };
-  }
-
-  if ((runner || briefingRunner()) === "grokbot") {
-    console.log(
-      `[daily-briefing] skip ${dateKey}: DAILY_BRIEFING_RUNNER=grokbot, the Grok Bot routine compiles it (no Cursor SDK run)`
-    );
-    laterAuthRetry.clear();
-    return { ok: true, skipped: true, reason: "runner-grokbot", dateKey };
   }
 
   const handle = await acquireLock();
@@ -793,11 +723,9 @@ async function runDailyBriefingOnce({ force = false, dateKey: dateKeyOpt, runner
       return { ok: true, skipped: true, reason: "exists", dateKey };
     }
 
-    await reloadCursorApiKeyFromEnv();
-    const apiKey = requireKey();
-    const newsModel = await resolveModelSelection(apiKey, BRIEFING_NEWS_MODEL_SPEC);
-    const recapModel = await resolveModelSelection(apiKey, AGENT_RECAP_MODEL_SPEC);
-    const unslopModel = await resolveModelSelection(apiKey, BRIEFING_UNSLOP_MODEL_SPEC);
+    const newsModel = modelSelection(BRIEFING_NEWS_MODEL_SPEC);
+    const recapModel = modelSelection(AGENT_RECAP_MODEL_SPEC);
+    const unslopModel = modelSelection(BRIEFING_UNSLOP_MODEL_SPEC);
     console.log(
       `[daily-briefing] compiling ${dateKey} tz=${timezone} news=${newsModel.id} recap=${recapModel.id} unslop=${unslopModel.id}`
     );
@@ -887,7 +815,7 @@ function armTimer(meta) {
   const when = nextCompileAt(meta);
   const wait = schedulerWait(when);
   console.log(
-    `[daily-briefing] next compile ${when.toISOString()} (in ${Math.round(wait.delay / 60000)} min)${wait.fire ? "" : " recheck"} runner=${briefingRunner()}`
+    `[daily-briefing] next compile ${when.toISOString()} (in ${Math.round(wait.delay / 60000)} min)${wait.fire ? "" : " recheck"}`
   );
   timer = setTimeout(() => {
     const job = wait.fire
@@ -933,9 +861,7 @@ const isMain = (() => {
 
 if (isMain) {
   const force = process.argv.includes("--force");
-  // --cursor runs the Cursor SDK phases by hand even in grokbot mode.
-  const runner = process.argv.includes("--cursor") ? "cursor" : undefined;
-  runDailyBriefing({ force, runner })
+  runDailyBriefing({ force })
     .then((result) => {
       console.log("[daily-briefing]", result);
       if (!result?.ok && !result?.skipped) process.exitCode = 1;

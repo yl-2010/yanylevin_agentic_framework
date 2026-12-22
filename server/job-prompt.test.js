@@ -18,7 +18,7 @@ describe("job prompts", () => {
     assert.equal(withJobRule(once), once);
     assert.match(JOB_DOES_ITS_WORK, /do not start a T3 delegate/);
     // Every one-shot job gets it here, so no job can forget it.
-    assert.match(source("cursor-sdk-auth.js"), /const prompt = withJobRule\(jobPrompt\)/);
+    assert.match(source("agent-turns.js"), /const prompt = withJobRule\(jobPrompt\)/);
   });
 
   it("carry that rule in a job that does not go through promptWithAuthRetry", () => {

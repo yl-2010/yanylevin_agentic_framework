@@ -11,7 +11,6 @@ const ROOT = await mkdtemp(join(tmpdir(), "running-agents-"));
 process.env.USAGE_DIR = join(ROOT, "usage");
 process.env.USAGE_LIVE_DIR = join(ROOT, "usage-live");
 process.env.DELEGATE_WATCH_FILE = join(ROOT, "watches.json");
-process.env.CURSOR_API_KEY ||= "test-key";
 
 const { FULL_ACCESS_EMAILS } = await import("./identity.js");
 const { patchChatHistoryVisibility } = await import("./home-chat-history.js");

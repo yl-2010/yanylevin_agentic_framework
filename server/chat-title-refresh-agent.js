@@ -1,5 +1,5 @@
 /**
- * Nightly Composer 2.5 (Fast off): retitle Personal Agent chats from the
+ * Nightly Haiku 5.5 medium: retitle Personal Agent chats from the
  * full transcript. 01:30 local, 30 minutes after the first nightly round.
  * --backfill covers every thread before local today.
  */
@@ -26,12 +26,7 @@ import { normalizeJypeWorkspace } from "./jype.js";
 import { YAN_HOME_DIR } from "./onedrive-projects.js";
 import { gitAddCommitPush } from "./git-publish.js";
 import { FULL_ACCESS_EMAILS, OWNER_EMAIL as YAN_EMAIL } from "./identity.js";
-import {
-  createLaterAuthRetry,
-  promptWithAuthRetry,
-  reloadCursorApiKeyFromEnv,
-  requireCursorApiKey,
-} from "./cursor-sdk-auth.js";
+import { createLaterAuthRetry, promptWithAuthRetry } from "./agent-turns.js";
 import { nextLocalHmAt } from "./location-history-agent.js";
 import { HAIKU_MEDIUM_SPEC, jobModelSpec } from "./claude-models.js";
 
@@ -50,7 +45,7 @@ export const CHAT_TITLE_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 export const CHAT_TITLE_REFRESH_BATCH_SIZE = 36;
 
 export const CHAT_TITLE_REFRESH_MODEL_SPEC = jobModelSpec(
-  process.env.CURSOR_CHAT_TITLE_REFRESH_MODEL,
+  process.env.CHAT_TITLE_REFRESH_MODEL,
   HAIKU_MEDIUM_SPEC
 );
 
@@ -77,41 +72,6 @@ function modelSelection(spec) {
       value: String(p.value),
     })),
   };
-}
-
-/**
- * @param {string} apiKey
- * @param {{ id: string, params: { id: string, value: string }[] }} spec
- */
-async function resolveModelSelection(apiKey, spec) {
-  const fallback = modelSelection(spec);
-  if (String(process.env.AGENT_RUNTIME || "").trim().toLowerCase() === "t3") {
-    return fallback;
-  }
-  try {
-    const { Cursor } = await import("@cursor/sdk");
-    const models = await Cursor.models.list({ apiKey });
-    const listed = models?.find((m) => m?.id === fallback.id);
-    if (!listed) return fallback;
-    const wanted = fallback.params;
-    const variant = (listed.variants || []).find((v) => {
-      const params = v?.params || [];
-      if (wanted.length === 0) return !params.length;
-      return wanted.every((w) =>
-        params.some((p) => p.id === w.id && p.value === w.value)
-      );
-    });
-    if (variant?.params?.length) {
-      return modelSelection({ id: listed.id, params: variant.params });
-    }
-    return fallback;
-  } catch (err) {
-    console.warn(
-      "[chat-title-refresh] model catalog lookup failed; using explicit ModelSelection",
-      err instanceof Error ? err.message : err
-    );
-    return fallback;
-  }
 }
 
 async function readMeta() {
@@ -409,12 +369,7 @@ async function runChatTitleRefreshOnce({
       };
     }
 
-    await reloadCursorApiKeyFromEnv();
-    const apiKey = requireCursorApiKey();
-    const model = await resolveModelSelection(
-      apiKey,
-      CHAT_TITLE_REFRESH_MODEL_SPEC
-    );
+    const model = modelSelection(CHAT_TITLE_REFRESH_MODEL_SPEC);
     const personalChats = chats.filter(
       (row) => normalizeJypeWorkspace(row.workspace) !== "jype"
     );
@@ -460,7 +415,7 @@ async function runChatTitleRefreshOnce({
         lastResult = result;
         if (usedFallback) {
           console.warn(
-            "[chat-title-refresh] used auto after preferred-model retries"
+            "[chat-title-refresh] used the fallback model after retries"
           );
         }
         if (transientFailed) {

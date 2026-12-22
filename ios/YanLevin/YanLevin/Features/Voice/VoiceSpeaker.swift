@@ -7,7 +7,7 @@ import Foundation
 /// that model use company. The answer is the Personal Agent's spoken line.
 enum VoicePlaybackRole: Equatable {
     case firstSound
-    /// More lines while Grok is still working. Not the answer.
+    /// More lines while the agent is still working. Not the answer.
     case company
     case answer
 }

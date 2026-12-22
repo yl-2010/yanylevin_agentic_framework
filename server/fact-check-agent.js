@@ -1,5 +1,5 @@
 /**
- * Nightly Composer 2.5: fact-check overnight agent writes against
+ * Nightly Sonnet 5.6 medium: fact-check overnight agent writes against
  * source dumps. Starts as soon as both 03:00 agents (location-brain
  * and health-brain) finish, before the 06:00 briefing. Yan only.
  */
@@ -17,10 +17,8 @@ import {
 import {
   createLaterAuthRetry,
   promptWithAuthRetry,
-  reloadCursorApiKeyFromEnv,
-  requireCursorApiKey,
   sleep,
-} from "./cursor-sdk-auth.js";
+} from "./agent-turns.js";
 import { gitAddCommitPush } from "./git-publish.js";
 import { BRAIN_REL } from "./context-synthesis-agent.js";
 import { YAN_HOME_DIR } from "./onedrive-projects.js";
@@ -45,7 +43,7 @@ const WAIT_MS = 90 * 60 * 1000;
 const WAIT_POLL_MS = 5000;
 
 export const FACT_CHECK_MODEL_SPEC = jobModelSpec(
-  process.env.CURSOR_FACT_CHECK_MODEL,
+  process.env.FACT_CHECK_MODEL,
   SONNET_MEDIUM_SPEC
 );
 
@@ -68,41 +66,6 @@ function modelSelection(spec) {
       value: String(p.value),
     })),
   };
-}
-
-/**
- * @param {string} apiKey
- * @param {{ id: string, params: { id: string, value: string }[] }} spec
- */
-async function resolveModelSelection(apiKey, spec) {
-  const fallback = modelSelection(spec);
-  if (String(process.env.AGENT_RUNTIME || "").trim().toLowerCase() === "t3") {
-    return fallback;
-  }
-  try {
-    const { Cursor } = await import("@cursor/sdk");
-    const models = await Cursor.models.list({ apiKey });
-    const listed = models?.find((m) => m?.id === fallback.id);
-    if (!listed) return fallback;
-    const wanted = fallback.params;
-    const variant = (listed.variants || []).find((v) => {
-      const params = v?.params || [];
-      if (wanted.length === 0) return !params.length;
-      return wanted.every((w) =>
-        params.some((p) => p.id === w.id && p.value === w.value)
-      );
-    });
-    if (variant?.params?.length) {
-      return modelSelection({ id: listed.id, params: variant.params });
-    }
-    return fallback;
-  } catch (err) {
-    console.warn(
-      "[fact-check] model catalog lookup failed; using explicit ModelSelection",
-      err instanceof Error ? err.message : err
-    );
-    return fallback;
-  }
 }
 
 async function readMeta() {
@@ -324,9 +287,7 @@ async function runFactCheckOnce({ force = false, dateKey: dateKeyOpt } = {}) {
       return { ok: true, skipped: true, reason: "already-ran", dateKey };
     }
 
-    await reloadCursorApiKeyFromEnv();
-    const apiKey = requireCursorApiKey();
-    const model = await resolveModelSelection(apiKey, FACT_CHECK_MODEL_SPEC);
+    const model = modelSelection(FACT_CHECK_MODEL_SPEC);
     console.log(`[fact-check] ${dateKey} tz=${timezone} model=${model.id}`);
 
     const prompt = buildFactCheckPrompt({
@@ -344,7 +305,7 @@ async function runFactCheckOnce({ force = false, dateKey: dateKeyOpt } = {}) {
       });
 
     if (usedFallback) {
-      console.warn("[fact-check] used auto after grok retries");
+      console.warn("[fact-check] used the fallback model after retries");
     }
     if (transientFailed) {
       laterAuthRetry.schedule(dateKey);

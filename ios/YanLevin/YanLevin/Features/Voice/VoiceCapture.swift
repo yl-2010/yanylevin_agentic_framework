@@ -51,7 +51,7 @@ final class VoiceCapture: ObservableObject {
     /// The next finished take replaces it. `consumeFinishedRecording()` takes it once.
     @Published private(set) var finishedRecordingURL: URL?
 
-    /// Store sets this while a Grok turn from this session is running.
+    /// Store sets this while a turn from this session is running.
     var liveTurnRunning = false
 
     let speaker = VoiceSpeaker()

@@ -3,7 +3,7 @@
  * Sonnet 5.6 medium run for later. The chat thread is written immediately.
  * The JSON file is what the timer and the dashboard rail read.
  *
- * CLI (Cursor Desktop, no live chat session):
+ * CLI (no live chat session):
  *   node server/future-agents.js schedule --at <ISO> --prompt "..." --context "..." --workspace personal --email you@example.com --teams-chat <id> [--history shown|hidden]
  *   node server/future-agents.js list
  *   node server/future-agents.js cancel --session <id>

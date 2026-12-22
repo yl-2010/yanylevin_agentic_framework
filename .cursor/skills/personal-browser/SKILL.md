@@ -11,7 +11,7 @@ Try curl, fetch, or search first. Open a browser for a login wall, a JavaScript 
 
 ## Ardia
 
-Read `~/.cursor/skills/ardia/SKILL.md` and drive it with `ardia browse`, `ardia repl`, or `ardia call`. It has Yan's cookies and saved logins.
+Read `~/.claude/skills/ardia/SKILL.md` and drive it with `ardia browse`, `ardia repl`, or `ardia call`. It has Yan's cookies and saved logins.
 
 Open your own tabs in the `For agents` profile. Every profile shares the same logins, so a site Yan is signed in to works there too. The profile only keeps agent tabs out of his sidebars.
 

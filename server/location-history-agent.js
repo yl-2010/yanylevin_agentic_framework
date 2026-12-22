@@ -1,6 +1,6 @@
 /**
- * Compose Yan's GPS JSONL into stays + trips (Composer 2.5, Fast off).
- * Local Cursor SDK one-shot. Yan only. Does not git-commit location files.
+ * Compose Yan's GPS JSONL into stays + trips (Sonnet 5.6 medium).
+ * One scheduled agent run. Yan only. Does not git-commit location files.
  */
 
 import { open, readFile, rm, stat } from "node:fs/promises";
@@ -13,12 +13,7 @@ import {
   resolveBriefingTimezone,
   zonedLocalToUtc,
 } from "./daily-briefing-agent.js";
-import {
-  createLaterAuthRetry,
-  promptWithAuthRetry,
-  reloadCursorApiKeyFromEnv,
-  requireCursorApiKey,
-} from "./cursor-sdk-auth.js";
+import { createLaterAuthRetry, promptWithAuthRetry } from "./agent-turns.js";
 import {
   LOCATION_HISTORY_REL,
   hasUnprocessedLocationPoints,
@@ -35,7 +30,7 @@ const INTERVAL_MS = 4 * 60 * 60 * 1000;
 const LOCK_STALE_MS = 45 * 60 * 1000;
 
 export const LOCATION_HISTORY_MODEL_SPEC = jobModelSpec(
-  process.env.CURSOR_LOCATION_HISTORY_MODEL,
+  process.env.LOCATION_HISTORY_MODEL,
   SONNET_MEDIUM_SPEC
 );
 
@@ -60,41 +55,6 @@ function modelSelection(spec) {
       value: String(p.value),
     })),
   };
-}
-
-/**
- * @param {string} apiKey
- * @param {{ id: string, params: { id: string, value: string }[] }} spec
- */
-async function resolveModelSelection(apiKey, spec) {
-  const fallback = modelSelection(spec);
-  if (String(process.env.AGENT_RUNTIME || "").trim().toLowerCase() === "t3") {
-    return fallback;
-  }
-  try {
-    const { Cursor } = await import("@cursor/sdk");
-    const models = await Cursor.models.list({ apiKey });
-    const listed = models?.find((m) => m?.id === fallback.id);
-    if (!listed) return fallback;
-    const wanted = fallback.params;
-    const variant = (listed.variants || []).find((v) => {
-      const params = v?.params || [];
-      if (wanted.length === 0) return !params.length;
-      return wanted.every((w) =>
-        params.some((p) => p.id === w.id && p.value === w.value)
-      );
-    });
-    if (variant?.params?.length) {
-      return modelSelection({ id: listed.id, params: variant.params });
-    }
-    return fallback;
-  } catch (err) {
-    console.warn(
-      "[location-history] model catalog lookup failed; using explicit ModelSelection",
-      err instanceof Error ? err.message : err
-    );
-    return fallback;
-  }
 }
 
 async function readMeta() {
@@ -288,9 +248,7 @@ async function runLocationHistoryOnce({ force = false } = {}) {
       return { ok: true, skipped: true, reason: "no-new-points", dateKey };
     }
 
-    await reloadCursorApiKeyFromEnv();
-    const apiKey = requireCursorApiKey();
-    const model = await resolveModelSelection(apiKey, LOCATION_HISTORY_MODEL_SPEC);
+    const model = modelSelection(LOCATION_HISTORY_MODEL_SPEC);
     console.log(
       `[location-history] composing ${dateKey} tz=${timezone} model=${model.id} dir=${locationHistoryDir()}`
     );
@@ -305,7 +263,7 @@ async function runLocationHistoryOnce({ force = false } = {}) {
     });
 
     if (usedFallback) {
-      console.warn("[location-history] used auto after preferred-model retries");
+      console.warn("[location-history] used the fallback model after retries");
     }
     if (transientFailed) {
       laterAuthRetry.schedule(dateKey);

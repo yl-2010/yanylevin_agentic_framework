@@ -1,5 +1,5 @@
 /**
- * Long-lived Personal Agent worker. Owns Cursor SDK agents, sessions, turn
+ * Long-lived Personal Agent worker. Owns the agents, sessions, turn
  * queues, channel replies, the @agent mention pollers, and the future-agent
  * scheduler. The Express API (index.js) proxies to it over loopback HTTP, so
  * `launchctl kickstart -k com.personalagent.server` no longer kills running turns.

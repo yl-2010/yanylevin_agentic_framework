@@ -1,84 +1,49 @@
 /**
- * Cursor SDK recovery without restarting Express.
+ * Starts, resumes, and retries Personal Agent turns and scheduled jobs.
  *
- * Auth / stale executor: the SDK caches one local executor per cwd+apiKey.
- * Recreating the Agent handle is not enough while any other session still
- * holds a lease. Interactive retries dispose Personal Agent handles so the
- * executor refcount can hit 0, then create a new one and replay the UI
- * transcript. They skip a full evict while a scheduled Agent.prompt job
- * holds the lease, so a 3am chat retry does not kill nightly actions.
+ * Every agent is a top-level Claude thread on the agent-home T3 server
+ * (127.0.0.1:4773, see t3-runtime.js). There is no other runtime.
  *
- * App/web: first preferred-model send, then reconnect twice. A live T3
- * turn stays on the Claude model it started with. It does not fall back
- * to Cursor Auto, Grok, or Composer.
- *
- * AGENT_RUNTIME=t3 runs those same calls as top-level threads on the
- * agent-home server (127.0.0.1:4773). sdk stays the default.
+ * App/web: first preferred-model send, then reconnect twice. A turn stays on
+ * the Claude model it started with, unless its caller passes a fallback.
  */
 
-import { readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { withJobRule } from "./job-prompt.js";
 import { kindFromPrefix, logSdkResult } from "./usage-log.js";
 import {
-  agentRuntime,
   createT3LocalAgent,
   interruptT3Thread,
   isLegacyCursorAgentId,
   resumeT3LocalAgent,
-  selectAgentRuntime,
   t3OneShotPrompt,
-  t3RouterShellGate,
 } from "./t3-runtime.js";
-import {
-  isComposerModelId,
-  isGrokModelId,
-  normalizeClaudeModelSpec,
-  remapStoredModelSpec,
-} from "./claude-models.js";
-
-const DEFAULT_ENV_PATH = join(dirname(fileURLToPath(import.meta.url)), ".env");
+import { remapStoredModelSpec, SONNET_MEDIUM_SPEC } from "./claude-models.js";
 
 /**
  * App/web: first preferred-model send, then two reconnects (0s, 2s, 2s).
- * Reconnects evict the shared local executor.
  */
 export const INTERACTIVE_MODEL_DELAYS_MS = [0, 2000, 2000];
 
-/** @deprecated alias — interactive agents now use INTERACTIVE_MODEL_DELAYS_MS. */
-export const INTERACTIVE_AUTH_DELAYS_MS = INTERACTIVE_MODEL_DELAYS_MS;
-
-/** Composer / non-Grok scheduled jobs: first attempt, then 3s / 15s / 45s. */
+/** Scheduled jobs: first attempt, then 3s / 15s / 45s. */
 export const BRIEFING_AUTH_DELAYS_MS = [0, 3000, 15000, 45000];
 
-/** Nightly Grok jobs: eight preferred-model attempts. */
-export const NIGHTLY_GROK_DELAYS_MS = [
-  0, 3000, 8000, 15000, 30000, 60000, 120000, 180000,
-];
-
-/** After preferred-model attempts are exhausted, try Auto. Live T3 turns pass null. */
-export const AUTO_MODEL_SELECTION = { id: "auto", params: [] };
-
 export const INTERACTIVE_FALLBACK_DELAYS_MS = [0, 2000];
-export const NIGHTLY_FALLBACK_DELAYS_MS = [0, 3000];
 
 /** Chat Working bubble copy while a user-facing turn is in flight. */
 export const WORKING_LABEL_DEFAULT = "Working…";
-export const WORKING_LABEL_GROK = "Reconnecting to Grok 4.7...";
-export const WORKING_LABEL_AUTO = "Reconnecting to auto model...";
+export const WORKING_LABEL_RETRY = "Reconnecting…";
+export const WORKING_LABEL_FALLBACK = "Trying another model…";
 
 /**
- * @param {{ model?: { id?: string }, isFallback?: boolean, recreate?: boolean }} opts
+ * @param {{ isFallback?: boolean, recreate?: boolean }} opts
  */
-export function workingLabelForAttempt({ model, isFallback, recreate }) {
-  const id = String(model?.id || "").toLowerCase();
-  if (isFallback || id === "auto") return WORKING_LABEL_AUTO;
-  if (recreate) return WORKING_LABEL_GROK;
+export function workingLabelForAttempt({ isFallback, recreate }) {
+  if (isFallback) return WORKING_LABEL_FALLBACK;
+  if (recreate) return WORKING_LABEL_RETRY;
   return WORKING_LABEL_DEFAULT;
 }
 
-/** After Auto has failed twice, wait 5 min three times, then escalate. */
+/** High load after every attempt: wait 5 min three times, then escalate. */
 export const CAPACITY_LATER_RETRY_MS = [
   5 * 60 * 1000,
   5 * 60 * 1000,
@@ -96,7 +61,7 @@ const AUTH_RE = /authentication error|not logged in|logging out and back in|inva
 
 /**
  * T3 runs carry t3Status. Capacity and auth come from that field.
- * SDK errors still match the old sentences.
+ * An error without it is matched by its text.
  * @param {unknown} err
  * @param {unknown} [result]
  */
@@ -147,8 +112,8 @@ function collectText(value, out) {
 }
 
 /**
- * Cursor leaves a run RUNNING when the worker dies mid-turn. The next send
- * throws this and is not retryable. The run itself is stale.
+ * A run left open by a worker that died mid-turn. The next send throws this
+ * and is not retryable. The run itself is stale.
  * @param {unknown} err
  */
 export function isAgentBusyError(err) {
@@ -160,52 +125,27 @@ export function isAgentBusyError(err) {
 }
 
 /**
- * Mark this agent's RUNNING rows cancelled. A dead worker's row blocks every
- * later send on that agent id.
- * @param {string} agentId
- * @param {string} cwd
- */
-export async function cancelActiveLocalRuns(agentId, cwd) {
-  const id = String(agentId || "").trim();
-  if (!id) return 0;
-  if (agentRuntime() === "t3") return interruptT3Thread(id);
-  const { Agent } = await import("@cursor/sdk");
-  const listed = await Agent.listRuns(id, { runtime: "local", cwd });
-  const items = Array.isArray(listed?.items) ? listed.items : [];
-  let n = 0;
-  for (const run of items) {
-    const status = String(run?.status || "").toLowerCase();
-    if (status !== "running") continue;
-    if (typeof run?.cancel !== "function") continue;
-    await run.cancel();
-    n += 1;
-  }
-  return n;
-}
-
-/**
  * Send one turn. On a leftover active run, cancel it and try once more.
  * @param {{
  *   agent: { send: (payload: unknown, opts: object) => Promise<unknown> },
  *   payload: unknown,
  *   sendOpts: object,
  *   agentId?: string,
- *   cwd: string,
- *   cancelRuns?: (agentId: string, cwd: string) => Promise<number>,
+ *   cancelRuns?: (agentId: string) => Promise<number>,
  * }} opts
  */
 export async function sendLocalAgentTurn(opts) {
-  const { agent, payload, sendOpts, cwd } = opts;
+  const { agent, payload, sendOpts } = opts;
   const agentId = String(opts.agentId || "").trim();
-  const cancelRuns = opts.cancelRuns || cancelActiveLocalRuns;
+  const cancelRuns = opts.cancelRuns || interruptT3Thread;
   try {
     return await agent.send(payload, sendOpts);
   } catch (err) {
     if (!isAgentBusyError(err) || !agentId) throw err;
-    console.warn(`[cursor-sdk] cancelling stale run on ${agentId}`);
-    await cancelRuns(agentId, cwd).catch((cancelErr) => {
+    console.warn(`[agent-turns] cancelling stale run on ${agentId}`);
+    await cancelRuns(agentId).catch((cancelErr) => {
       console.warn(
-        "[cursor-sdk] cancel stale run",
+        "[agent-turns] cancel stale run",
         cancelErr instanceof Error ? cancelErr.message : cancelErr
       );
     });
@@ -214,11 +154,11 @@ export async function sendLocalAgentTurn(opts) {
 }
 
 /**
- * Grok 4.7 (and other) capacity / high-load failures. Not auth.
+ * Capacity / high-load failures. Not auth.
  * @param {unknown} err
  * @param {unknown} [result]
  */
-export function isCursorCapacityFailure(err, result) {
+export function isCapacityFailure(err, result) {
   const t3Status = t3StatusOf(err, result);
   if (t3Status) return t3Status === "capacity";
   if (
@@ -248,10 +188,10 @@ export function isCursorCapacityFailure(err, result) {
  * @param {unknown} [result]
  * @param {number} [elapsedMs]
  */
-export function isCursorAuthFailure(err, result, elapsedMs) {
+export function isAuthFailure(err, result, elapsedMs) {
   const t3Status = t3StatusOf(err, result);
   if (t3Status) return t3Status === "auth";
-  if (isCursorCapacityFailure(err, result)) return false;
+  if (isCapacityFailure(err, result)) return false;
 
   if (
     err &&
@@ -294,22 +234,19 @@ export function isCursorAuthFailure(err, result, elapsedMs) {
 }
 
 /**
- * Auth, high-load, SDK isRetryable, or a finished run with status=error.
+ * Auth, high-load, isRetryable, or a finished run with status=error.
  * @param {unknown} err
  * @param {unknown} [result]
  * @param {number} [elapsedMs]
  */
-export function isCursorRetryableFailure(err, result, elapsedMs) {
+export function isRetryableFailure(err, result, elapsedMs) {
   const t3Status = t3StatusOf(err, result);
   if (t3Status) return t3Status === "capacity" || t3Status === "auth" || t3Status === "failed";
-  if (
-    err instanceof Error &&
-    /CURSOR_API_KEY missing|@cursor\/sdk not installed/i.test(err.message)
-  ) {
+  if (err && typeof err === "object" && /** @type {{ isRetryable?: boolean }} */ (err).isRetryable === false) {
     return false;
   }
-  if (isCursorCapacityFailure(err, result)) return true;
-  if (isCursorAuthFailure(err, result, elapsedMs)) return true;
+  if (isCapacityFailure(err, result)) return true;
+  if (isAuthFailure(err, result, elapsedMs)) return true;
   if (
     err &&
     typeof err === "object" &&
@@ -327,95 +264,6 @@ export function isCursorRetryableFailure(err, result, elapsedMs) {
       : ""
   ).toLowerCase();
   return status === "error";
-}
-
-/**
- * @param {{ id?: string }|null|undefined} model
- */
-export function isGrokModel(model) {
-  return String(model?.id || "")
-    .toLowerCase()
-    .startsWith("grok");
-}
-
-/**
- * A leftover Composer or Grok selection is remapped before the SDK or T3
- * sees it. Composer and a cheap Grok id become Sonnet 5.6 medium. A normal
- * or strong Grok id becomes Opus 5.6 high. An older Claude id moves to the
- * current version of its family.
- * @param {{ id?: string, params?: { id: string, value: string }[] }|null|undefined} model
- */
-function withoutComposerModel(model) {
-  if (!model || typeof model !== "object") return model;
-  const id = String(model.id || "").trim();
-  if (isComposerModelId(id) || isGrokModelId(id)) return remapStoredModelSpec(model);
-  return normalizeClaudeModelSpec(model);
-}
-
-/**
- * Nightly one-shot jobs: Grok gets 8 attempts, others keep the shorter auth ladder.
- * @param {{ id?: string }|null|undefined} model
- */
-export function scheduledPreferredDelaysMs(model) {
-  return isGrokModel(model) ? NIGHTLY_GROK_DELAYS_MS : BRIEFING_AUTH_DELAYS_MS;
-}
-
-/**
- * Re-read CURSOR_API_KEY from server/.env into process.env.
- * Node --env-file only loads at boot; a rotated key would otherwise need a restart.
- * @param {string} [envPath]
- * @returns {Promise<boolean>} whether a non-empty key is now set
- */
-export async function reloadCursorApiKeyFromEnv(envPath = DEFAULT_ENV_PATH) {
-  try {
-    const raw = await readFile(envPath, "utf8");
-    for (const line of raw.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith("#")) continue;
-      const eq = trimmed.indexOf("=");
-      if (eq <= 0) continue;
-      const name = trimmed.slice(0, eq).trim();
-      if (name !== "CURSOR_API_KEY") continue;
-      let value = trimmed.slice(eq + 1).trim();
-      if (
-        (value.startsWith('"') && value.endsWith('"')) ||
-        (value.startsWith("'") && value.endsWith("'"))
-      ) {
-        value = value.slice(1, -1);
-      }
-      if (value) process.env.CURSOR_API_KEY = value;
-      break;
-    }
-  } catch {
-    /* keep whatever is already in process.env */
-  }
-  return Boolean(String(process.env.CURSOR_API_KEY || "").trim());
-}
-
-export function requireCursorApiKey() {
-  if (agentRuntime() === "t3") return "";
-  const apiKey = String(process.env.CURSOR_API_KEY || "").trim();
-  if (!apiKey) {
-    const err = new Error("CURSOR_API_KEY missing");
-    err.status = 503;
-    throw err;
-  }
-  return apiKey;
-}
-
-/**
- * Catalog lookup is a Cursor SDK call. Live T3 turns keep the explicit spec.
- * @param {{ id: string, params?: { id: string, value: string }[] }} spec
- */
-export function liveModelSelection(spec) {
-  const normalized = normalizeClaudeModelSpec(spec) || spec;
-  return {
-    id: String(normalized?.id || ""),
-    params: (normalized?.params || []).map((p) => ({
-      id: String(p.id),
-      value: String(p.value),
-    })),
-  };
 }
 
 export function sleep(ms) {
@@ -443,7 +291,6 @@ export async function sleepAbortable(ms, shouldAbort) {
 
 /**
  * Try `preferredModel` with `delaysMs`, then `fallbackModel` if one is set.
- * Live product turns pass no Auto fallback.
  *
  * @param {object} opts
  * @param {string} opts.prefix
@@ -473,8 +320,8 @@ export async function runWithModelFallback({
   run,
 }) {
   /** @type {{ model: { id: string, params?: { id: string, value: string }[] }, delays: number[], fallback: boolean }[]} */
-  preferredModel = withoutComposerModel(preferredModel);
-  fallbackModel = withoutComposerModel(fallbackModel);
+  preferredModel = remapStoredModelSpec(preferredModel);
+  fallbackModel = remapStoredModelSpec(fallbackModel);
   const stages = [{ model: preferredModel, delays: delaysMs, fallback: false }];
   if (
     fallbackModel &&
@@ -527,7 +374,6 @@ export async function runWithModelFallback({
     if (shouldAbort?.()) return { aborted: true };
     if (meta.delayMs) await sleep(meta.delayMs);
     if (shouldAbort?.()) return { aborted: true };
-    await reloadCursorApiKeyFromEnv();
     const t0 = Date.now();
     try {
       const next = await run(currentModel);
@@ -537,11 +383,11 @@ export async function runWithModelFallback({
         `[${prefix}] agent status=${next?.status || "unknown"} elapsedMs=${took} model=${currentModel.id}`
       );
       if (status === "error") {
-        const retryable = isCursorRetryableFailure(null, next, took);
-        const capacity = isCursorCapacityFailure(null, next);
-        const auth = isCursorAuthFailure(null, next, took);
+        const retryable = isRetryableFailure(null, next, took);
+        const capacity = isCapacityFailure(null, next);
+        const auth = isAuthFailure(null, next, took);
         if (capacity) {
-          logCursorCapacityFailure(
+          logCapacityFailure(
             prefix,
             null,
             next,
@@ -550,7 +396,7 @@ export async function runWithModelFallback({
             currentModel
           );
         } else if (auth) {
-          logCursorAuthFailure(prefix, null, next, took, meta.attempt);
+          logAuthFailure(prefix, null, next, took, meta.attempt);
         }
         return {
           ok: false,
@@ -564,11 +410,11 @@ export async function runWithModelFallback({
       return { ok: true, result: next, elapsedMs: took };
     } catch (err) {
       const took = Date.now() - t0;
-      const retryable = isCursorRetryableFailure(err, null, took);
-      const capacity = isCursorCapacityFailure(err, null);
-      const auth = isCursorAuthFailure(err, null, took);
+      const retryable = isRetryableFailure(err, null, took);
+      const capacity = isCapacityFailure(err, null);
+      const auth = isAuthFailure(err, null, took);
       if (capacity) {
-        logCursorCapacityFailure(
+        logCapacityFailure(
           prefix,
           err,
           null,
@@ -577,7 +423,7 @@ export async function runWithModelFallback({
           currentModel
         );
       } else if (auth) {
-        logCursorAuthFailure(prefix, err, null, took, meta.attempt);
+        logAuthFailure(prefix, err, null, took, meta.attempt);
       }
       return {
         ok: false,
@@ -721,8 +567,8 @@ export async function runWithModelFallback({
 }
 
 /**
- * Agent.prompt with scheduled-job retries. Live T3 jobs stay on the preferred
- * Claude model. Reloads CURSOR_API_KEY from server/.env between SDK attempts.
+ * One-shot prompt with scheduled-job retries. A job stays on its preferred
+ * Claude model unless it passes a fallback.
  *
  * @param {object} opts
  * @param {string} opts.prefix
@@ -733,10 +579,9 @@ export async function runWithModelFallback({
  * @param {{ id: string, params?: { id: string, value: string }[] }|null} [opts.fallbackModel]
  * @param {number[]} [opts.fallbackDelaysMs]
  * @param {number[]} [opts.laterDelaysMs]
- * @param {(apiKey: string, model?: { id: string, params?: { id: string, value: string }[] }) => Promise<any>} [opts.promptFn]
- * @param {"sdk"|"t3"} [opts.runtime]
- * @param {boolean} [opts.strictModel] on T3, say when a run failed on a usage limit, so capacityFailed is set
- * @param {(threadId: string) => void} [opts.onThread] on T3, called with each attempt's thread before its prompt is sent
+ * @param {(model: { id: string, params?: { id: string, value: string }[] }) => Promise<any>} [opts.promptFn] runs the prompt in place of T3, for a test
+ * @param {boolean} [opts.strictModel] say when a run failed on a usage limit, so capacityFailed is set
+ * @param {(threadId: string) => void} [opts.onThread] called with each attempt's thread before its prompt is sent
  * @param {false|{ person?: string, kind?: string, threadId?: string, prompt?: string }} [opts.usage]
  * @returns {Promise<{
  *   result: any,
@@ -759,7 +604,6 @@ export async function promptWithAuthRetry({
   fallbackDelaysMs,
   laterDelaysMs,
   promptFn,
-  runtime,
   strictModel,
   onThread,
   usage,
@@ -767,21 +611,11 @@ export async function promptWithAuthRetry({
   const startedAt = new Date().toISOString();
   const prompt = withJobRule(jobPrompt);
   const kind = (usage && usage.kind) || kindFromPrefix(prefix);
-  const preferred = withoutComposerModel(model || AUTO_MODEL_SELECTION);
-  const preferredDelays = delaysMs ?? scheduledPreferredDelaysMs(preferred);
-  const fbModel =
-    fallbackModel == null ? null : withoutComposerModel(fallbackModel);
-  const fbDelays =
-    fallbackDelaysMs ??
-    (isGrokModel(preferred)
-      ? NIGHTLY_FALLBACK_DELAYS_MS
-      : INTERACTIVE_FALLBACK_DELAYS_MS);
+  const preferred = remapStoredModelSpec(model || SONNET_MEDIUM_SPEC);
 
-  let useT3 = runtime !== "sdk" && agentRuntime() === "t3";
-
-  let runPrompt = promptFn;
-  if (useT3) {
-    runPrompt = (_apiKey, currentModel) =>
+  const runPrompt =
+    promptFn ||
+    ((currentModel) =>
       t3OneShotPrompt(prompt, {
         model: currentModel,
         cwd,
@@ -789,68 +623,39 @@ export async function promptWithAuthRetry({
         job: kind,
         strictModel,
         onThread,
-      });
-  } else if (!runPrompt) {
-    let Agent;
-    try {
-      ({ Agent } = await import("@cursor/sdk"));
-    } catch (err) {
-      const e = new Error(
-        `@cursor/sdk not installed: ${err instanceof Error ? err.message : String(err)}`
-      );
-      e.status = 503;
-      throw e;
-    }
-    runPrompt = (apiKey, currentModel) =>
-      Agent.prompt(prompt, {
-        apiKey,
-        model: currentModel,
-        local: { cwd },
-      });
-  }
+      }));
 
-  beginScheduledCursorWork();
-  try {
-    const outcome = await runWithModelFallback({
-      prefix,
-      preferredModel: preferred,
-      delaysMs: preferredDelays,
-      fallbackModel: fbModel,
-      fallbackDelaysMs: fbDelays,
-      laterDelaysMs: laterDelaysMs ?? CAPACITY_LATER_RETRY_MS,
-      onBeforeAttempt: async ({ recreate }) => {
-        if (recreate) {
-          await evictLocalCursorExecutor({ skipIfScheduledAtLeast: 2 });
-        }
-      },
-      run: async (currentModel) =>
-        runPrompt(useT3 ? "" : requireCursorApiKey(), currentModel),
-    });
-    if (usage !== false && prefix !== "test") {
-      try {
-        const note = usage && typeof usage === "object" ? usage : {};
-        await logSdkResult({
-          person: note.person || "Yan",
-          kind,
-          threadId: note.threadId || "",
-          prompt: note.prompt != null ? note.prompt : prompt,
-          model: outcome.model,
-          result: outcome.aborted ? null : outcome.result,
-          startedAt,
-          repo: "yanylevin-agents",
-        });
-      } catch (err) {
-        console.error("[usage] sdk log failed", err);
-      }
+  const outcome = await runWithModelFallback({
+    prefix,
+    preferredModel: preferred,
+    delaysMs: delaysMs ?? BRIEFING_AUTH_DELAYS_MS,
+    fallbackModel,
+    fallbackDelaysMs,
+    laterDelaysMs: laterDelaysMs ?? CAPACITY_LATER_RETRY_MS,
+    run: runPrompt,
+  });
+  if (usage !== false && prefix !== "test") {
+    try {
+      const note = usage && typeof usage === "object" ? usage : {};
+      await logSdkResult({
+        person: note.person || "Yan",
+        kind,
+        threadId: note.threadId || "",
+        prompt: note.prompt != null ? note.prompt : prompt,
+        model: outcome.model,
+        result: outcome.aborted ? null : outcome.result,
+        startedAt,
+        repo: "yanylevin-agents",
+      });
+    } catch (err) {
+      console.error("[usage] sdk log failed", err);
     }
-    return outcome;
-  } finally {
-    endScheduledCursorWork();
   }
+  return outcome;
 }
 
 /**
- * Same-day follow-ups after Cursor auth died. Does not restart Express.
+ * Same-day follow-ups after a job's sign-in failed. Does not restart Express.
  * The `run` callback should skip if the job already succeeded.
  *
  * @param {object} opts
@@ -927,7 +732,7 @@ export function formatLogValue(value) {
   return s === "[object Object]" ? "" : s;
 }
 
-export function logCursorAuthFailure(prefix, err, result, elapsedMs, attempt) {
+export function logAuthFailure(prefix, err, result, elapsedMs, attempt) {
   const status =
     result && typeof result === "object"
       ? /** @type {{ status?: unknown }} */ (result).status
@@ -943,7 +748,7 @@ export function logCursorAuthFailure(prefix, err, result, elapsedMs, attempt) {
   const msg = err instanceof Error ? err.message : err ? formatLogValue(err) : "";
   const errorText = formatLogValue(errorCode);
   console.warn(
-    `[${prefix}] cursor auth failure attempt=${attempt ?? 1}` +
+    `[${prefix}] auth failure attempt=${attempt ?? 1}` +
       (elapsedMs != null ? ` elapsedMs=${elapsedMs}` : "") +
       (status ? ` status=${status}` : "") +
       (errorText ? ` error=${errorText}` : "") +
@@ -959,7 +764,7 @@ export function logCursorAuthFailure(prefix, err, result, elapsedMs, attempt) {
  * @param {number} [attempt]
  * @param {{ id?: string }} [model]
  */
-export function logCursorCapacityFailure(
+export function logCapacityFailure(
   prefix,
   err,
   result,
@@ -980,7 +785,7 @@ export function logCursorCapacityFailure(
         )
       : "";
   console.warn(
-    `[${prefix}] cursor capacity failure attempt=${attempt ?? 1}` +
+    `[${prefix}] capacity failure attempt=${attempt ?? 1}` +
       (model?.id ? ` model=${model.id}` : "") +
       (elapsedMs != null ? ` elapsedMs=${elapsedMs}` : "") +
       (body ? ` error=${body}` : "") +
@@ -988,54 +793,21 @@ export function logCursorCapacityFailure(
   );
 }
 
-/** @type {Set<any>} */
-const liveLocalAgents = new Set();
-
 /** @type {((opts: object) => Promise<any>)|null} */
-let sdkFactoryForTests = null;
+let agentFactoryForTests = null;
 
 /**
+ * Hand out fake agents in place of T3 threads.
  * @param {((opts: object) => Promise<any>)|null} fn
  */
-export function setLocalSdkFactoryForTests(fn) {
-  sdkFactoryForTests = fn;
-}
-
-/** @type {Set<() => void>} */
-const executorEvictListeners = new Set();
-
-/** Nightly / scheduled Agent.prompt jobs currently holding the shared executor. */
-let scheduledCursorWork = 0;
-
-/** Serialize overlapping evicts so refcount teardown stays ordered. */
-let evictChain = Promise.resolve();
-
-export function beginScheduledCursorWork() {
-  scheduledCursorWork += 1;
-}
-
-export function endScheduledCursorWork() {
-  scheduledCursorWork = Math.max(0, scheduledCursorWork - 1);
-}
-
-export function scheduledCursorWorkCount() {
-  return scheduledCursorWork;
-}
-
-/**
- * Owners register so they can drop disposed Agent handles (session.agent = null).
- * @param {() => void} fn
- * @returns {() => void} unsubscribe
- */
-export function onLocalCursorExecutorEvict(fn) {
-  executorEvictListeners.add(fn);
-  return () => executorEvictListeners.delete(fn);
+export function setLocalAgentFactoryForTests(fn) {
+  agentFactoryForTests = fn;
 }
 
 /**
  * @param {unknown} agent
  */
-async function disposeAgentHandle(agent) {
+export async function disposeLocalAgent(agent) {
   if (!agent || typeof agent !== "object") return;
   const a = /** @type {{ [key: symbol]: unknown, close?: Function }} */ (agent);
   try {
@@ -1049,205 +821,55 @@ async function disposeAgentHandle(agent) {
   }
 }
 
-async function evictLocalCursorExecutorUnlocked() {
-  // A T3 chat is not on this executor. Closing it would archive its thread and
-  // kill the subagents that are still at work there.
-  const agents = [...liveLocalAgents].filter((agent) => agent?.runtime !== "t3");
-  for (const agent of agents) liveLocalAgents.delete(agent);
-  await Promise.all(agents.map((agent) => disposeAgentHandle(agent)));
-  for (const fn of [...executorEvictListeners]) {
-    try {
-      fn();
-    } catch {
-      /* ignore */
-    }
-  }
-}
-
-/**
- * Drop every live Agent so the SDK executor cache refcount hits 0 and the
- * stale gRPC client is actually torn down. Next create()+send() is a cache miss.
- *
- * Personal Agent retries pass skipIfScheduledAtLeast: 1 so a nightly job keeps
- * the shared executor. They also pass waitMs so a short brain-extraction hold
- * can finish before the retry sends into the stale client. Nightly self-retries
- * pass 2 so a sibling scheduled job is not killed.
- *
- * @param {{ skipIfScheduledAtLeast?: number, waitMs?: number }} [opts]
- * @returns {Promise<{ skipped: boolean, scheduled?: number }>}
- */
-export async function evictLocalCursorExecutor(opts = {}) {
-  const min = Number(opts.skipIfScheduledAtLeast);
-  const waitMs = Number(opts.waitMs);
-  if (Number.isFinite(min) && min > 0 && scheduledCursorWork >= min) {
-    if (Number.isFinite(waitMs) && waitMs > 0) {
-      const deadline = Date.now() + waitMs;
-      while (scheduledCursorWork >= min && Date.now() < deadline) {
-        await sleep(250);
-      }
-    }
-    if (scheduledCursorWork >= min) {
-      console.warn(
-        `[cursor-sdk] skip executor evict; ${scheduledCursorWork} scheduled job(s) hold the lease`
-      );
-      return { skipped: true, scheduled: scheduledCursorWork };
-    }
-  }
-  const run = evictChain.then(() => evictLocalCursorExecutorUnlocked());
-  evictChain = run.catch(() => {});
-  await run;
-  return { skipped: false, scheduled: scheduledCursorWork };
-}
-
-/**
- * @param {unknown} agent
- */
-export async function disposeCursorAgent(agent) {
-  liveLocalAgents.delete(agent);
-  await disposeAgentHandle(agent);
-}
-
-/** Built-in computer use. Model follows the parent turn (Grok or Composer). */
-const COMPUTER_USE_AGENT = {
-  computerUse: {
-    description:
-      "Drive one Mac app with Cursor computer use when a command cannot click, type, or see the window. server/computer-use.js is off.",
-    prompt:
-      "Use Cursor computer use only. Do not run server/computer-use.js. Stay on one app in the background. Take the whole display only if the parent said the user asked for that, then release it. Report what changed.",
-    model: "inherit",
-  },
-};
-
-/**
- * Computer use stays on every local agent. Extra defs are voice-only.
- * @param {Record<string, object>|undefined} extra
- */
-function localAgents(extra) {
-  if (!extra) return COMPUTER_USE_AGENT;
-  return { ...COMPUTER_USE_AGENT, ...extra };
-}
-
 /**
  * @param {{
  *   model: { id: string, params?: { id: string, value: string }[] },
  *   cwd: string,
- *   agents?: Record<string, object>,
+ *   role?: string,
  * }} opts
  */
-export async function createLocalCursorAgent({ model, cwd, agents, role, runtime }) {
-  model = withoutComposerModel(model);
-  const choice = selectAgentRuntime({
-    runtime,
-    role,
-    shellGate: t3RouterShellGate(),
-  });
-  if (choice === "t3") {
-    const agent = await createT3LocalAgent({ model, cwd, role });
-    liveLocalAgents.add(agent);
-    return agent;
-  }
-  if (sdkFactoryForTests) {
-    const agent = await sdkFactoryForTests({ model, cwd, agents, role });
-    liveLocalAgents.add(agent);
-    return agent;
-  }
-  await reloadCursorApiKeyFromEnv();
-  const apiKey = requireCursorApiKey();
-  const { Agent } = await import("@cursor/sdk");
-  const agent = await Agent.create({
-    apiKey,
-    model,
-    local: { cwd },
-    agents: localAgents(agents),
-  });
-  liveLocalAgents.add(agent);
-  return agent;
+export async function createLocalAgent({ model, cwd, role }) {
+  const spec = remapStoredModelSpec(model);
+  if (agentFactoryForTests) return agentFactoryForTests({ model: spec, cwd, role });
+  return createT3LocalAgent({ model: spec, cwd });
 }
 
 /**
- * Resume a local Cursor agent by id. Same key, model, and cwd as create.
+ * Resume a saved agent by id. An id from before T3 has no thread to resume,
+ * so the caller starts a new agent and replays the transcript.
  * @param {{
  *   agentId: string,
  *   model: { id: string, params?: { id: string, value: string }[] },
  *   cwd: string,
- *   agents?: Record<string, object>,
+ *   role?: string,
  * }} opts
  */
-export async function resumeLocalCursorAgent({ agentId, model, cwd, agents, role, runtime }) {
-  model = withoutComposerModel(model);
+export async function resumeLocalAgent({ agentId, model, cwd, role }) {
   if (typeof agentId !== "string" || !agentId.trim()) {
     throw new Error("agentId is required");
   }
-  const choice = selectAgentRuntime({
-    runtime,
-    role,
-    shellGate: t3RouterShellGate(),
-  });
-  if (choice === "t3") {
-    if (isLegacyCursorAgentId(agentId)) {
-      throw new Error(`resume failed for ${agentId}`);
-    }
-    const agent = await resumeT3LocalAgent({ agentId, model, cwd });
-    liveLocalAgents.add(agent);
-    return agent;
+  const spec = remapStoredModelSpec(model);
+  if (agentFactoryForTests) return agentFactoryForTests({ agentId, model: spec, cwd, role });
+  if (isLegacyCursorAgentId(agentId)) {
+    throw new Error(`resume failed for ${agentId}`);
   }
-  if (sdkFactoryForTests) {
-    const agent = await sdkFactoryForTests({
-      agentId,
-      model,
-      cwd,
-      agents,
-      role,
-    });
-    liveLocalAgents.add(agent);
-    return agent;
-  }
-  await reloadCursorApiKeyFromEnv();
-  const apiKey = requireCursorApiKey();
-  const { Agent } = await import("@cursor/sdk");
-  /** @type {Record<string, unknown>} */
-  const resumeOpts = {
-    apiKey,
-    model,
-    local: { cwd },
-  };
-  if (agents) resumeOpts.agents = localAgents(agents);
-  const agent = await Agent.resume(agentId, resumeOpts);
-  liveLocalAgents.add(agent);
-  return agent;
+  return resumeT3LocalAgent({ agentId, model: spec, cwd });
 }
 
 /**
- * Dispose only the caller's failing Agent, then create a fresh one.
- * Other chats keep their agents; owner evict listeners do not fire.
- * `attach` runs in the same lock as create so the owner pointer is never a
- * handle that a full evict already disposed.
+ * Dispose only the caller's failing agent, then create a fresh one.
+ * Other chats keep their agents.
  * @param {{
  *   model: { id: string, params?: { id: string, value: string }[] },
  *   cwd: string,
  *   attach?: (agent: any) => void,
  *   previous?: unknown,
- *   agents?: Record<string, object>,
+ *   role?: string,
  * }} opts
  */
-export async function recreateLocalCursorAgent({
-  model,
-  cwd,
-  attach,
-  previous,
-  agents,
-  role,
-  runtime,
-}) {
-  const run = evictChain.then(async () => {
-    if (previous) {
-      liveLocalAgents.delete(previous);
-      await disposeAgentHandle(previous);
-    }
-    const agent = await createLocalCursorAgent({ model, cwd, agents, role, runtime });
-    if (typeof attach === "function") attach(agent);
-    return agent;
-  });
-  evictChain = run.catch(() => {});
-  return run;
+export async function recreateLocalAgent({ model, cwd, attach, previous, role }) {
+  await disposeLocalAgent(previous);
+  const agent = await createLocalAgent({ model, cwd, role });
+  attach?.(agent);
+  return agent;
 }

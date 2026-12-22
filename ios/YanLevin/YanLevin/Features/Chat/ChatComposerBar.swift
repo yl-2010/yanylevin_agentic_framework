@@ -37,7 +37,7 @@ enum ChatAttachmentLimits {
     /// Match Mac personal-agent MAX_ATTACHMENT_BYTES / MAX_TOTAL_ATTACHMENT_BYTES.
     static let maxFileBytes = 64 * 1024 * 1024
     static let maxTotalBytes = 64 * 1024 * 1024
-    /// Soft JPEG target under Grok ~20MiB image input.
+    /// Soft JPEG target, so a photo stays under about 20 MiB.
     static let imageSoftBytes = 18 * 1024 * 1024
 }
 
@@ -622,7 +622,7 @@ enum ChatAttachmentIngest {
         guard let image = UIImage(data: data) else { return nil }
         var quality: CGFloat = 0.82
         var out = image.jpegData(compressionQuality: quality)
-        // Soft target under Grok ~20MiB; hard cap is 64MB on the Mac API.
+        // Soft target is about 20 MiB; hard cap is 64MB on the Mac API.
         while let bytes = out, bytes.count > ChatAttachmentLimits.imageSoftBytes, quality > 0.35 {
             quality -= 0.12
             out = image.jpegData(compressionQuality: quality)

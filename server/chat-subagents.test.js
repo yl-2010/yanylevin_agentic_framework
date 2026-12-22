@@ -1,4 +1,4 @@
-import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
+import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,8 +11,6 @@ process.env.USAGE_LIVE_DIR = join(ROOT, "usage-live");
 process.env.GUEST_LIMITS_PATH = join(ROOT, "limits.json");
 process.env.DELEGATE_WATCH_FILE = join(ROOT, "watches.json");
 process.env.SUBAGENT_LIMITS_DIR = join(ROOT, "subagent-limits");
-process.env.AGENT_RUNTIME = "t3";
-process.env.CURSOR_API_KEY ||= "test-key";
 
 const {
   createT3LocalAgent,
@@ -68,7 +66,6 @@ function fakeT3() {
   let n = 0;
   const t3 = {
     registerTools: false,
-    seesToolCalls: true,
     runs: [],
     items: [],
     tasks: new Map(),
@@ -444,15 +441,12 @@ describe("a chat with subagents", { skip: MEMBER ? false : "needs a second accou
   const events = [];
   let off;
   before(async () => {
-    const { Cursor } = await import("@cursor/sdk");
-    mock.method(Cursor.models, "list", async () => []);
     off = onHomeNotify((_email, event, data) => {
       if (event === "change" && data.source === "agent") events.push([data.sessionId, data.status]);
     });
   });
   after(() => {
     off?.();
-    mock.restoreAll();
   });
   beforeEach(() => (events.length = 0));
 

@@ -3,7 +3,7 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { setLocalSdkFactoryForTests } from "./cursor-sdk-auth.js";
+import { setLocalAgentFactoryForTests } from "./agent-turns.js";
 import { chatHistoryDirRel, persistChatHistory } from "./home-chat-history.js";
 import { onHomeNotify } from "./home-events.js";
 import { FULL_ACCESS_EMAILS, JYPE_ACCESS_EMAILS } from "./identity.js";
@@ -34,7 +34,7 @@ async function until(fn, ms = 20_000) {
 /** Agents whose start and turns wait until the test lets them go. */
 function fakeAgents() {
   const state = { made: 0, sends: [], disposed: 0, resumed: [], open: [] };
-  setLocalSdkFactoryForTests(async (opts) => {
+  setLocalAgentFactoryForTests(async (opts) => {
     if (opts.agentId) state.resumed.push(opts.agentId);
     state.made += 1;
     const n = state.made;
@@ -59,16 +59,11 @@ function fakeAgents() {
 }
 
 let root;
-let keyBefore;
 before(async () => {
   root = await mkdtemp(join(tmpdir(), "chat-cold-"));
-  keyBefore = process.env.CURSOR_API_KEY;
-  process.env.CURSOR_API_KEY ||= "test-key";
 });
 after(async () => {
-  setLocalSdkFactoryForTests(null);
-  if (keyBefore == null) delete process.env.CURSOR_API_KEY;
-  else process.env.CURSOR_API_KEY = keyBefore;
+  setLocalAgentFactoryForTests(null);
   await rm(root, { recursive: true, force: true });
 });
 
@@ -199,7 +194,7 @@ describe("starting an agent while someone types", () => {
   it("falls back to a start with the message when the early one failed", async () => {
     let tries = 0;
     const sends = [];
-    setLocalSdkFactoryForTests(async () => {
+    setLocalAgentFactoryForTests(async () => {
       tries += 1;
       if (tries === 1) throw new Error("no agent yet");
       return {

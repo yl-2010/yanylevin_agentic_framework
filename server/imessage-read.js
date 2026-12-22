@@ -602,7 +602,7 @@ async function hydrateReferences(messages, opts = {}) {
 }
 
 /**
- * Copy/convert recent stills into /tmp so Cursor can Read them.
+ * Copy/convert recent stills into /tmp so an agent can Read them.
  * HEIC becomes jpeg via sips. Video/zip/Keynote are skipped. Stickers stay metadata-only.
  * @param {object[]} messages
  * @param {{

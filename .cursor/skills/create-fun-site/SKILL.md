@@ -19,7 +19,7 @@ Go by the mention in the message that asked, like `From Alex on Teams: @agent+ m
 |---|---|
 | `@agent`, `@agent+`, or `@agentg` | 2D |
 | `@agent!` or `@agent$` | 3D |
-| No mention: web, iOS, JYPE site, voice, a future agent, Cursor Desktop | Your model. Haiku or Sonnet is 2D. Opus or Fable is 3D |
+| No mention: web, iOS, JYPE site, voice, a future agent, T3 Code | Your model. Haiku or Sonnet is 2D. Opus or Fable is 3D |
 
 What they asked for wins: "make it 3D", "just 2D", "keep it simple". Do not ask which one they want, and do not explain the choice.
 

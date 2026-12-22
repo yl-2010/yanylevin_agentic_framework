@@ -157,10 +157,6 @@ export function agentSentFooterFor(origin) {
   return `// ${AGENT_SENT_FOOTER}`;
 }
 
-export function messageForcesGrok(raw) {
-  return AGENT_GROK_MENTION_RE.test(String(raw || ""));
-}
-
 export function messageMentionsAgent(raw) {
   return messageMentionCommand(raw) !== "";
 }

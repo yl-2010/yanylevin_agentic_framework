@@ -1,7 +1,7 @@
 /**
  * Side-effect import for CLIs run outside the LaunchAgent: loads server/.env
  * the way `node --env-file=.env index.js` does, so a CLI sees the same
- * settings (DAILY_BRIEFING_RUNNER, model ids) as the running server.
+ * settings (model ids, paths) as the running server.
  * Import it first. Variables already in the environment win.
  */
 import { existsSync } from "node:fs";
