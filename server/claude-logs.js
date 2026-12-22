@@ -1,8 +1,7 @@
 /**
  * Reads Claude Code's own session logs (~/.claude/projects/**.jsonl) and hands
  * back what ran on the Claude plan: one row per API message, one per prompt,
- * one per chat title, and the links that say which prompt started what, see
- * claude-log-links.js.
+ * one per chat title, and what a session started, see claude-log-links.js.
  *
  * Claude Code writes which credential each request used. "login" is the
  * claude.ai plan. A request on an API key or a cloud provider is not plan use
@@ -14,7 +13,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { open, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
-import { createLogLinks, messageInTurn, startedIds } from "./claude-log-links.js";
+import { startedIds } from "./claude-log-links.js";
 
 export const CLAUDE_PROJECTS = join(homedir(), ".claude", "projects");
 const PROMPT_MAX = 2000;
@@ -25,11 +24,9 @@ const NEWLINE = 0x0a;
 const READER = 2;
 
 /**
- * `start` is the prompt a subagent's file belongs to. `within` is the newest
- * message the chat read in the middle of the turn it is in. `open` holds the calls
- * that start other threads and have no answer yet, with when each was made and
- * the prompt it was made for. `unused` says nothing is under the newest prompt yet.
- * @typedef {{ offset: number, reader?: number, route?: string, owner?: string, prompt?: string, title?: string, named?: boolean, start?: string, within?: string, unused?: boolean, open?: import("./claude-log-links.js").OpenCalls }} FileMark
+ * `start` is the first prompt in a subagent's file. `open` holds the calls that
+ * start other threads and have no answer yet, with when each was made.
+ * @typedef {{ offset: number, reader?: number, route?: string, owner?: string, prompt?: string, title?: string, named?: boolean, start?: string, open?: import("./claude-log-links.js").OpenCalls }} FileMark
  */
 
 /**
@@ -120,7 +117,6 @@ export function callRow(row, mark, session, projectName) {
   const message = row?.message;
   const usage = message?.usage;
   if (row?.type !== "assistant" || !usage || !message.id || !message.model || message.model === "<synthetic>") return null;
-  const by = mark.start || mark.within;
   const made = usage.cache_creation || {};
   const w1 = count(made.ephemeral_1h_input_tokens);
   const w5 = count(usage.cache_creation_input_tokens) - w1;
@@ -130,9 +126,8 @@ export function callRow(row, mark, session, projectName) {
     at: row.timestamp,
     session,
     prompt: mark.prompt || "",
-    // Claude Code logs a subagent under the chat's newest prompt, which can be someone else's,
-    // and a message read in the middle of a turn under that turn's.
-    ...(by && by !== mark.prompt ? { by } : {}),
+    // Claude Code logs a subagent under the chat's newest prompt, which can be for another job.
+    ...(mark.start && mark.start !== mark.prompt ? { by: mark.start } : {}),
     model: message.model,
     effort: row.effort || "",
     ...(usage.speed === "fast" ? { fast: true } : {}),
@@ -148,12 +143,12 @@ export function callRow(row, mark, session, projectName) {
 }
 
 /** Skip lines that cannot matter before parsing them. Some hold a whole request. */
-const WANTED = /"type":"(?:assistant|user|session-owner|derived-from|api-request-route|custom-title|ai-title|queued_command)"/;
+const WANTED = /"type":"(?:assistant|user|session-owner|derived-from|api-request-route|custom-title|ai-title)"/;
 
 /**
  * @param {string} line
  * @param {FileMark} mark
- * @param {{ session: string, account: string, projectName: (cwd: string) => string, rows: object[], skipped: { count: number }, wakes?: { id: string, text: string }[] }} to
+ * @param {{ session: string, account: string, projectName: (cwd: string) => string, rows: object[], skipped: { count: number }, subagent?: boolean }} to
  */
 export function readLogLine(line, mark, to) {
   if (!WANTED.test(line)) return;
@@ -186,34 +181,18 @@ export function readLogLine(line, mark, to) {
       rows.push({ t: "session", id: session, title });
       return;
     }
-    case "attachment": {
-      const message = mark.start ? null : messageInTurn(row);
-      if (!message) return;
-      mark.within = message.id;
-      rows.push({ t: "prompt", ...message, session, text: message.text.slice(0, PROMPT_MAX) });
-      return;
-    }
     case "user": {
       const text = promptText(row);
-      if (row.promptId && row.promptId !== mark.prompt) {
-        mark.unused = true;
-        mark.within = "";
-      }
       if (row.promptId) mark.prompt = row.promptId;
+      if (to.subagent && !mark.start) mark.start = mark.prompt;
       if (text && row.promptId) rows.push({ t: "prompt", id: row.promptId, at: row.timestamp, session, text });
-      // Background work reported, and the chat answers it. That turn is part of what started the work.
-      // A notice that comes in the middle of a turn is under that turn's prompt, and changes nothing.
-      const wake = mark.unused && !mark.start && row.turnOrigin === "task_notification";
-      if (wake) to.wakes?.push({ id: row.promptId, text: line });
-      if (wake || text) mark.unused = false;
-      for (const { call, at, prompt, id } of startedIds(row, mark)) {
-        rows.push({ t: "from", id: `${id}|${call}`, started: id, at, session, prompt });
+      for (const { call, at, id } of startedIds(row, mark)) {
+        rows.push({ t: "from", id: `${id}|${call}`, started: id, at, session });
       }
       return;
     }
     case "assistant": {
       startedIds(row, mark);
-      mark.unused = false;
       const call = callRow(row, mark, session, to.projectName);
       if (!call) return;
       // Older logs name no credential. Those count, because this only runs when Claude Code is on the plan.
@@ -251,7 +230,6 @@ export async function readNewUsage({ marks, account = "", root = CLAUDE_PROJECTS
   };
   const skipped = { count: 0 };
   const files = await logFiles(root);
-  const links = createLogLinks(root, files);
   for (const name of files) {
     const path = join(root, name);
     const info = await stat(path).catch(() => null);
@@ -264,7 +242,6 @@ export async function readNewUsage({ marks, account = "", root = CLAUDE_PROJECTS
     if (parts.length > 2) {
       const parent = marks[join(parts[0], `${session}.jsonl`)];
       mark = { route: parent?.route, owner: parent?.owner, ...mark };
-      if (!mark.start) mark.start = await links.startOf(name);
     }
     const fh = await open(path, "r");
     try {
@@ -282,18 +259,8 @@ export async function readNewUsage({ marks, account = "", root = CLAUDE_PROJECTS
         const next = { ...mark };
         /** @type {object[]} */
         const rows = [];
-        /** @type {{ id: string, text: string }[]} */
-        const wakes = [];
         for (const line of buf.toString("utf8", 0, end).split("\n")) {
-          readLogLine(line, next, { session, account, projectName, rows, skipped, wakes });
-        }
-        for (const wake of wakes) {
-          const by = await links.startOfWake(session, wake.text);
-          if (by && by !== wake.id) rows.push({ t: "cause", id: wake.id, by });
-        }
-        for (const row of rows) {
-          const prompt = row.t === "start" ? await links.startOfShell(name, row.by) : "";
-          if (prompt) row.prompt = prompt;
+          readLogLine(line, next, { session, account, projectName, rows, skipped, subagent: parts.length > 2 });
         }
         // One message is several lines with the same id. The last one has the whole count.
         const last = new Map(rows.map((row) => [`${row.t}:${row.id}`, row]));

@@ -88,6 +88,9 @@ export function sanitizeSessionId(sessionId) {
   return s;
 }
 
+/** Whose a chat's use counts as, see usagePerson. The starter is for titles, and a thread can have its router's. */
+const sanitizePerson = (raw) => String(raw || "").replace(/\s+/g, " ").trim().slice(0, 80);
+
 /**
  * @param {string} email
  * @param {unknown} sessionId
@@ -1201,6 +1204,8 @@ export function formatChatHistoryMarkdown(opts) {
   if (workspace) lines.push(`workspace: ${workspace}`);
   const starter = String(opts?.starter || "").trim();
   if (starter) lines.push(`starter: ${starter}`);
+  const person = sanitizePerson(opts?.person);
+  if (person) lines.push(`person: ${person}`);
   const origin = sanitizeChatOrigin(opts?.origin);
   const writePage = sanitizeWriteId(opts?.writePage);
   const writeBatch = sanitizeWriteId(opts?.writeBatch);
@@ -1291,6 +1296,7 @@ export function formatChatHistoryMarkdown(opts) {
  *   preview: string,
  *   workspace: string,
  *   starter: string,
+ *   person: string,
  *   scheduled: boolean,
  *   scheduledRunAt: string,
  *   scheduledStatus: string,
@@ -1354,6 +1360,7 @@ export function parseChatHistoryMeta(markdown) {
     ephemeralAt: sanitizeChatEphemeralAt(field("ephemeralAt")),
     workspace: normalizeJypeWorkspace(field("workspace")),
     starter: field("starter"),
+    person: sanitizePerson(head("person")),
     scheduled: field("scheduled") === "true",
     scheduledRunAt: field("scheduledRunAt"),
     scheduledStatus: field("scheduledStatus"),
@@ -1770,6 +1777,7 @@ async function persistChatHistoryNow(opts) {
   let previousUpdated = "";
   let isNew = false;
   let starter = String(opts?.starter || "").trim();
+  let person = sanitizePerson(opts?.person);
   let scheduled = opts?.scheduled === true ? true : opts?.scheduled === false ? false : null;
   let scheduledRunAt = String(opts?.scheduledRunAt || "").trim();
   let scheduledStatus = String(opts?.scheduledStatus || "").trim();
@@ -1810,6 +1818,7 @@ async function persistChatHistoryNow(opts) {
     if (ephemeral == null) ephemeral = meta.ephemeral;
     keepEphemeralAt = meta.ephemeralAt || "";
     if (!starter) starter = meta.starter;
+    if (!person) person = meta.person;
     if (scheduled == null) scheduled = meta.scheduled;
     if (!scheduledRunAt) scheduledRunAt = meta.scheduledRunAt;
     if (!scheduledStatus) scheduledStatus = meta.scheduledStatus;
@@ -1922,6 +1931,7 @@ async function persistChatHistoryNow(opts) {
     ephemeralAt,
     workspace: opts?.workspace,
     starter,
+    person,
     scheduled: Boolean(scheduled),
     scheduledRunAt,
     scheduledStatus,
@@ -2310,6 +2320,7 @@ export async function loadChatHistory(opts) {
     preview: meta.preview,
     workspace: meta.workspace || normalizeJypeWorkspace(opts?.workspace),
     starter: meta.starter,
+    person: meta.person,
     scheduled: meta.scheduled,
     scheduledRunAt: meta.scheduledRunAt,
     scheduledStatus: meta.scheduledStatus,

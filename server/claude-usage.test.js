@@ -125,7 +125,7 @@ const byPerson = ({ names, events }) => {
   return sums;
 };
 
-test("a call goes to the person whose turn it was made in, in a chat two people share", async () => {
+test("a call goes to the person who wrote first, in a chat two people share", async () => {
   const usage = createClaudeUsage(dir);
   await usage.ingest({
     machine: "studio",
@@ -140,12 +140,12 @@ test("a call goes to the person whose turn it was made in, in a chat two people 
     ],
   });
   const index = await usage.index({ now: NOW });
-  assert.deepEqual(byPerson(index), { Ana: 15, Ben: 7 });
+  assert.deepEqual(byPerson(index), { Ana: 22 });
   const { prompts } = await usage.sessionPrompts({ session: "s1" });
-  assert.deepEqual(prompts.map((prompt) => [...new Set(prompt.parts.map((part) => part.person))]), [["Ben"], ["Ana"]]);
+  assert.deepEqual(prompts.map((prompt) => [...new Set(prompt.parts.map((part) => part.person))]), [["Ana"], ["Ana"]]);
 });
 
-test("a thread another one started is for the person that one was working for then", async () => {
+test("a thread another one started is for the person who started that one", async () => {
   const usage = createClaudeUsage(dir);
   await usage.ingest({
     machine: "studio",
@@ -165,7 +165,7 @@ test("use that nothing puts a name to counts as the owner's, and the reason is k
   await usage.ingest({
     machine: "studio",
     rows: [
-      thread("agents"), thread("own", { home: "own" }), turn("t-late", 1, "Ana"), thread("late"),
+      thread("agents"), thread("own", { home: "own" }), thread("late"),
       call("m1", { session: "agents", prompt: "a", app: "t3-code", out: 1 }),
       call("m2", { session: "gone", prompt: "b", app: "t3-code", out: 2 }),
       call("m3", { session: "late", prompt: "c", app: "t3-code", out: 4, at: ago(3) }),
@@ -226,8 +226,9 @@ test("threads that point at each other still end", async () => {
 
 test("people add up to the whole in every range, and keep one order", async () => {
   const usage = createClaudeUsage(dir);
-  const rows = [thread("s1"), turn("t-s1", 24 * 25, "Zed"), turn("t-s1", 24 * 5, "Ana"), turn("t-s1", 24, VISITORS)];
-  for (let i = 0; i < 60; i++) rows.push(call(`m${i}`, { session: i % 7 ? "s1" : "gone", prompt: `p${i}`, app: "t3-code", out: i + 1, at: ago(i * 10) }));
+  const rows = [thread("s1"), turn("t-s1", 1, "Ana"), thread("s2"), turn("t-s2", 1, "Zed"), thread("s3"), turn("t-s3", 1, VISITORS)];
+  const session = (i) => (i % 7 === 0 ? "gone" : i > 30 ? "s2" : i > 10 ? "s1" : "s3");
+  for (let i = 0; i < 60; i++) rows.push(call(`m${i}`, { session: session(i), prompt: `p${i}`, app: "t3-code", out: i + 1, at: ago(i * 10) }));
   rows.push(call("mine", { session: "x", prompt: "x", out: 1000 }));
   await usage.ingest({ machine: "studio", rows });
   for (const from of [undefined, ago(24 * 20), ago(24 * 60)]) {
@@ -302,7 +303,7 @@ test("one chat's turns can be different jobs", async () => {
   assert.deepEqual(byJob(await usage.index({ now: NOW })), { "personal chat": 1, "future agent": 2 });
 });
 
-test("a turn from before jobs were noted has the job its chat says next, and keeps its own person", async () => {
+test("a turn from before jobs were noted has the job its chat says next, and its thread keeps its person", async () => {
   const usage = createClaudeUsage(dir);
   await usage.ingest({
     machine: "studio",
@@ -316,7 +317,7 @@ test("a turn from before jobs were noted has the job its chat says next, and kee
   });
   const index = await usage.index({ now: NOW });
   assert.deepEqual(byJob(index), { "personal chat": 7, other: 8 });
-  assert.deepEqual(byPerson(index), { Ana: 13, Ben: 2 });
+  assert.deepEqual(byPerson(index), { Ana: 15 });
 });
 
 

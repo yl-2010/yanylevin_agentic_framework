@@ -1,16 +1,19 @@
 /**
  * Whose use of the Claude plan each call was, and which job it was, for /usage.
  *
- * Claude Code's logs say which session a call is in, not who asked for it. Five
- * more kinds of row, kept with the usage rows, answer that:
+ * A thread's use belongs to whoever sent its first message, for as long as the
+ * thread lasts and whoever writes in it later. So does everything the thread
+ * starts, at any depth. A router's own use is the owner's, and the thread it
+ * starts belongs to whoever sent the mention.
+ *
+ * Claude Code's logs only say which session a call is in. Five more kinds of
+ * row, kept with the usage rows, lead from there to a person:
  *   thread  the T3 thread a session belongs to, and the thread that started it
- *   turn    who a thread was working for, and which job it ran, from a moment on
+ *   turn    whose a thread is, and which job it ran from a moment on
+ *   first   whose a thread is, found later in the saved chats. It beats a turn,
+ *           because until December 22, 2026 a turn had the sender of that turn
  *   start   the session whose shell started this one, as claude -p does
- *   from    the prompt that started a T3 thread or a T3 scheduled task
- *   cause   a prompt that only reports on work, and the prompt that work is for
- * One chat can serve several people, so a call goes to the turn it was made in.
- * Work that a turn started, such as a subagent, stays with that turn however
- * long it runs and whoever writes next.
+ *   from    the session that started a T3 thread or a T3 scheduled task
  * Use that none of these put a name to counts as the owner's. To see it and why,
  * run: node server/usage-defaulted.js
  */
@@ -21,7 +24,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { CODING } from "./usage-jobs.js";
-import { personFromEmail, USAGE_LIVE_DIR, VISITORS } from "./usage-log.js";
+import { personFromEmail, personFromGuest, USAGE_LIVE_DIR, VISITORS } from "./usage-log.js";
 
 /** The agents for other people run only here. Any other Mac is its owner's. */
 const AGENT_MACHINE = "studio";
@@ -32,16 +35,14 @@ const SENT_BY = /^\[T3 Code: the agent in T3 thread "([^"]+)" sent/;
 /** T3 Code does not say who scheduled a task. A "from" row does, or the line subagent-limits.js adds. */
 const TASK = /^\[T3 Code: scheduled task "([^"]+)"/;
 const SCHEDULED_BY = /^\[T3 Code: scheduled task [^\]]*\]\s*\[For T3 thread "([^"]+)" at ([^\]\s]+)\]/;
-/** What a delegated task's report to the thread that started it opens with. */
-const REPORT = /^Delegated task \S+ \(.*\) in child thread (\S+) \[/;
 
 export const claudeUsageDir = () => process.env.CLAUDE_USAGE_DIR || join(USAGE_LIVE_DIR, "claude");
 const owner = () => personFromEmail("");
 
 /**
- * Say who a thread is about to work for. Call it before the prompt goes out, so
- * a turn that is still running, or dies, already has its person and its job.
- * @param {{ thread: string, person?: string, job?: string, at?: number }} turn job is a kind from usage-log.js
+ * Say whose a thread is and which job it is about to do. Call it before the
+ * prompt goes out, so a turn that is still running, or dies, already has both.
+ * @param {{ thread: string, person?: string, job?: string, at?: number }} turn person is whoever sent the thread's first message. job is a kind from usage-log.js
  */
 export async function noteTurn({ thread, person, job, at = Date.now() }) {
   const name = String(person || "").trim().slice(0, 80);
@@ -64,18 +65,29 @@ export async function noteTurn({ thread, person, job, at = Date.now() }) {
 /** How a turn from a chat app opens, see formatGuestUserBubble in guest-agent.js. */
 const BUBBLE = /^From ([^\n]{1,80}?) on [A-Za-z]+:\n/;
 
-/** Who a chat app message says wrote it, or "" when it names nobody. @param {unknown} text */
-export function senderInBubble(text) {
-  const name = String(text || "").match(BUBBLE)?.[1] || "";
-  return name === "someone" ? "" : name;
+/**
+ * Whose a saved chat is. One from before December 22, 2026 does not say, so it
+ * is the sender of its first message.
+ * @param {{ role?: string, person?: string, email?: string, workspace?: string, starter?: string, channelOrigin?: { kind?: string }|null, messages?: { role: string, content: string }[] }} chat
+ */
+export function personOfChat(chat) {
+  if (chat.role === "router") return owner();
+  if (chat.person) return chat.person;
+  const first = chat.messages?.find((message) => message.role === "user")?.content;
+  const name = String(first || "").match(BUBBLE)?.[1];
+  // The owner's own mention can open the same way.
+  if (name) return name === owner() ? name : personFromGuest({ displayName: name });
+  // A mention with no name on it is the owner's own. `starter` can be a guest there, because it was the router's.
+  if (chat.role === "thread" && chat.channelOrigin?.kind) return owner();
+  return (chat.workspace === "jype" && chat.starter) || personFromEmail(chat.email);
 }
 
 /** A thread at work has a note from the last few days. */
 const NOTE_FILES = 7;
 
 /**
- * Who a T3 thread is working for now, or "" when nothing on file says. For
- * when the chat that knew is gone, as after a restart, or cannot be asked.
+ * Whose a T3 thread is, or "" when nothing on file says. For what an agent
+ * starts from a shell, where only the thread's id is known.
  * @param {string} thread
  * @param {{ home: string, dir: string }[]} [homes]
  */
@@ -86,17 +98,18 @@ export async function personOfThread(thread, homes) {
   const names = await readdir(dir).catch(() => []);
   for (const name of names.filter((file) => file.endsWith(".jsonl")).sort().slice(-NOTE_FILES)) {
     for (const line of (await readFile(join(dir, name), "utf8")).split("\n")) {
-      if (!line.startsWith('{"t":"turn"')) continue;
+      if (!line.startsWith('{"t":"turn"') && !line.startsWith('{"t":"first"')) continue;
       try {
         const row = JSON.parse(line);
-        people.addTurn(row.thread, row.at, row.person);
+        if (row.t === "first") people.addFirst(row);
+        else people.addTurn(row.thread, row.at, row.person);
       } catch {
         // torn line
       }
     }
   }
   for (const row of readT3Threads(homes)) people.addThread(row);
-  return people.personOf(thread, Date.now());
+  return people.personOf(thread);
 }
 
 /** The T3 homes on a Mac. "agents" works for many people, "own" for the Mac's owner. */
@@ -151,31 +164,28 @@ function insert(map, key, item) {
   map.set(key, list);
 }
 
-/**
- * Holds every kind of row but the usage, and names the person behind a call.
- * @param {(prompt: string) => number|undefined} sentAt when a prompt was sent
- */
-export function createPeople(sentAt = () => undefined) {
+const latest = (map, key, time) => map.get(key)?.findLast((item) => item.at <= time);
+
+/** Holds every kind of row but the usage, and names the person and the job behind a call. */
+export function createPeople() {
   /** @type {Map<string, object>} by session */
   const sessions = new Map();
   /** @type {Map<string, object>} by thread */
   const threads = new Map();
-  /** @type {Map<string, { at: number, person: string }[]>} by thread, oldest first */
+  /** The oldest turn of each thread. @type {Map<string, { at: number, person: string }>} */
   const turns = new Map();
+  /** @type {Map<string, string>} by thread, whose it is */
+  const firsts = new Map();
   /** Which job a thread ran. @type {Map<string, { at: number, job: string }[]>} by thread, oldest first */
   const jobs = new Map();
-  /** Which thread or scheduled task sent a session its prompts, "" for one that says nothing. @type {Map<string, { at: number, thread: string, task: string, when: number }[]>} */
+  /** Which thread or scheduled task sent a session each prompt, "" when it does not say. @type {Map<string, { at: number, thread: string, task: string, when: number }[]>} */
   const senders = new Map();
-  /** @type {Map<string, { by: string, prompt?: string }>} by session, the session that started it */
+  /** @type {Map<string, string>} by session, the session that started it */
   const starts = new Map();
-  /** @type {Map<string, { at: number, id: string, session: string, prompt: string }[]>} by the thread or task that was started, oldest first */
+  /** @type {Map<string, { at: number, id: string, session: string }[]>} by the thread or task that was started, oldest first */
   const links = new Map();
-  /** @type {Map<string, string>} by prompt, the one it goes back to */
-  const causes = new Map();
-  /** Prompts that report on a child thread. @type {Map<string, { session: string, child: string, at: number }>} */
-  const reports = new Map();
-  /** Turns the agents' log has under the owner, though the prompt names who sent it. @type {{ thread: string, job: string, at: number, end: number, person: string }[]} */
-  const fixes = [];
+  /** @type {Set<string>} */
+  const turnIds = new Set();
 
   function addThread(row) {
     sessions.set(row.id, row);
@@ -184,7 +194,7 @@ export function createPeople(sentAt = () => undefined) {
 
   function addTurn(thread, at, person) {
     const time = Date.parse(at || "");
-    if (thread && person && Number.isFinite(time)) insert(turns, thread, { at: time, person });
+    if (thread && person && !(turns.get(thread)?.at <= time) && Number.isFinite(time)) turns.set(thread, { at: time, person });
   }
 
   /** `job` is a kind from usage-log.js. */
@@ -193,135 +203,102 @@ export function createPeople(sentAt = () => undefined) {
     if (thread && job && Number.isFinite(time)) insert(jobs, thread, { at: time, job });
   }
 
-  /**
-   * A finished turn from the agents' log. Runs that did not say who sent them
-   * were logged under the owner, and the prompt itself can still name someone.
-   * @param {{ thread: string, job: string, at: string, end: string, person: string, sender: string }} turn sender is "" when the prompt names nobody
-   */
-  function addLogged({ thread, job, at, end, person, sender }) {
-    addTurn(thread, at, person);
-    addJob(thread, at, job);
-    if (person === owner() && (thread ? sender : job)) {
-      fixes.push({ thread, job, at: Date.parse(at), end: Date.parse(end), person: sender || person });
-    }
-  }
-
   function addPrompt(row) {
     const time = Date.parse(row.at || "");
     if (!Number.isFinite(time)) return;
     const text = String(row.text || "");
-    const child = text.match(REPORT)?.[1];
-    if (child) reports.set(row.id, { session: row.session, child, at: time });
     const found = text.match(SENT_BY) || text.match(SCHEDULED_BY);
-    const task = text.match(TASK)?.[1] || "";
-    if (found || task || senders.has(row.session)) {
-      insert(senders, row.session, { at: time, thread: found?.[1] || "", task, when: Date.parse(found?.[2] || "") || time });
-    }
-  }
-
-  function addLink(row) {
-    const time = Date.parse(row.at || "");
-    if (!Number.isFinite(time) || hasLink(row)) return;
-    insert(links, row.started, { at: time, id: row.id, session: row.session, prompt: row.prompt });
+    insert(senders, row.session, { at: time, thread: found?.[1] || "", task: text.match(TASK)?.[1] || "", when: Date.parse(found?.[2] || "") || time });
   }
 
   const hasLink = (row) => !!links.get(row.started)?.some((link) => link.id === row.id);
 
-  /** The prompt that work under this one goes back to. A report on work is part of that work. */
-  function origin(prompt) {
-    const seen = new Set();
-    let id = prompt;
-    while (id && !seen.has(id)) {
-      seen.add(id);
-      const report = reports.get(id);
-      const link = report && latest(links, report.child, report.at);
-      const same = link && sessions.get(link.session)?.thread === sessions.get(report.session)?.thread;
-      const next = causes.get(id) || (same ? link.prompt : "");
-      if (!next) break;
-      id = next;
-    }
-    return id;
+  function addLink(row) {
+    const time = Date.parse(row.at || "");
+    if (Number.isFinite(time) && !hasLink(row)) insert(links, row.started, { at: time, id: row.id, session: row.session });
   }
 
-  /** When the prompt behind some work was sent. */
-  const originTime = (prompt) => sentAt(origin(prompt)) ?? sentAt(prompt);
-
-  const latest = (map, key, time) => map.get(key)?.findLast((item) => item.at <= time);
-
-  /** The two things to ask of a thread, each with what a thread on the owner's own T3 home answers. */
-  const PERSON = { notes: turns, key: "person", own: owner };
-  const JOB = { notes: jobs, key: "job", own: () => CODING };
-
-  /** The person a note names. The log can know better, see addLogged. */
-  function noted(what, id, note) {
-    if (what === JOB || note.person !== owner()) return note[what.key];
-    const job = latest(jobs, id, note.at)?.job;
-    const said = new Set();
-    for (const fix of fixes) {
-      if (fix.at <= note.at && note.at <= fix.end && (fix.thread ? fix.thread === id : fix.job === job)) said.add(fix.person);
-    }
-    return said.size === 1 ? [...said][0] : note.person;
+  /** Whose a thread is: its first sender, or whoever has what started it. `seen` stops threads that point at each other. */
+  function personOf(id, seen = new Set()) {
+    if (!id || seen.has(id)) return "";
+    seen.add(id);
+    const row = threads.get(id);
+    if (row?.home === "own") return owner();
+    const said = firsts.get(id) || turns.get(id)?.person;
+    if (said || !row) return said || "";
+    // A later link is a message to a thread that was already there.
+    const made = latest(links, id, Date.parse(row.at) || Infinity);
+    const first = senders.get(row.id)?.[0];
+    const task = first?.task && latest(links, first.task, first.at);
+    return personOfSession(made?.session, seen) || personOf(row.parent, seen) || personOf(row.root, seen) || personOfSession(task?.session, seen) || personOf(first?.thread, seen);
   }
 
-  /** What started a thread or a scheduled task, as its own call says. */
-  function ofLink(what, id, time, seen) {
-    const link = latest(links, id, time);
-    return link ? ofSession(what, link.session, originTime(link.prompt) ?? link.at, seen) : "";
+  function personOfSession(id, seen = new Set()) {
+    const row = sessions.get(id);
+    if (row) return personOf(row.thread, seen);
+    if (!id || seen.has(id)) return "";
+    seen.add(id);
+    return personOfSession(starts.get(id), seen);
   }
 
-  /** Whether this was asked before. It stops threads that point at each other. The same one at another time is a new question. */
+  /** Whether this was asked before. The same thread at another time is a new question. */
   function asked(seen, id, time) {
     const step = `${id}|${time}`;
     return seen.has(step) || !seen.add(step);
   }
 
-  function ofThread(what, id, time, seen, row = threads.get(id)) {
-    if (!id || asked(seen, id, time)) return "";
-    if (row?.home === "own") return what.own();
-    const note = latest(what.notes, id, time);
-    const sent = row && latest(senders, row.id, time);
-    const bySender = () => (sent?.task && ofLink(what, sent.task, sent.at, seen)) || (sent?.thread && (ofLink(what, id, sent.at, seen) || ofThread(what, sent.thread, sent.when, seen))) || "";
-    // Another agent or a scheduled task wrote here after the last person did, so this is not that person's.
-    // The job stays, because a chat keeps to one channel.
-    if (note) return (what === PERSON && sent && sent.at > note.at && bySender()) || noted(what, id, note);
-    if (!row) return "";
-    // A thread another one started is for whoever that one was working for then, and part of its job.
-    const started = Date.parse(row.at) || time;
-    const above = ofLink(what, id, time, seen) || ofThread(what, row.parent, started, seen) || ofThread(what, row.root, started, seen);
-    if (above) return above;
-    const from = bySender();
-    // A chat stays on one channel, so a turn from before jobs were noted was the job its next turn says.
-    // Not so for the person, because one chat can serve several.
-    return from || (what === JOB && what.notes.get(id)?.[0]?.job) || "";
+  /** What started a thread or a scheduled task, as its own call says. */
+  function jobOfLink(id, time, seen) {
+    const link = latest(links, id, time);
+    return link ? jobOfSession(link.session, link.at, seen) : "";
   }
 
-  function ofSession(what, id, time, seen = new Set()) {
+  /** The job a thread was at work on then. One chat can have several, such as a scheduled run and then a chat. */
+  function jobOfThread(id, time, seen, row = threads.get(id)) {
+    if (!id || asked(seen, id, time)) return "";
+    if (row?.home === "own") return CODING;
+    const note = latest(jobs, id, time);
+    if (note) return note.job;
+    if (!row) return "";
+    // A thread another one started is part of that one's job.
+    const started = Date.parse(row.at) || time;
+    const above = jobOfLink(id, time, seen) || jobOfThread(row.parent, started, seen) || jobOfThread(row.root, started, seen);
+    if (above) return above;
+    const sent = latest(senders, row.id, time);
+    const from = (sent?.task && jobOfLink(sent.task, sent.at, seen)) || (sent?.thread && (jobOfLink(id, sent.at, seen) || jobOfThread(sent.thread, sent.when, seen)));
+    // A chat stays on one channel, so a turn from before jobs were noted was the job its next turn says.
+    return from || jobs.get(id)?.[0]?.job || "";
+  }
+
+  function jobOfSession(id, time, seen = new Set()) {
     const row = sessions.get(id);
-    if (row) return ofThread(what, row.thread, time, seen, row);
-    const start = starts.get(id);
-    if (!start || asked(seen, id, time)) return "";
-    return ofSession(what, start.by, originTime(start.prompt) ?? time, seen);
+    if (row) return jobOfThread(row.thread, time, seen, row);
+    const by = starts.get(id);
+    return !by || asked(seen, id, time) ? "" : jobOfSession(by, time, seen);
   }
 
   /** A session with no T3 thread that only the owner can have run. */
   const byHand = (row) => (row.machine && row.machine !== AGENT_MACHINE) || OWN_APPS.has(row.app);
 
-  /** The kind of job behind a call, or "" when nothing on file says. Same arguments as `whose`. */
+  /**
+   * The kind of job behind a call, or "" when nothing on file says.
+   * @param {{ session: string, machine?: string, app?: string }} row
+   * @param {number} time when the prompt behind the call was sent
+   */
   function jobOf(row, time) {
-    return ofSession(JOB, row.session, time) || (!sessions.has(row.session) && byHand(row) ? CODING : "");
+    return jobOfSession(row.session, time) || (!sessions.has(row.session) && byHand(row) ? CODING : "");
   }
 
   /**
    * Whose call it was. `why` is set when nothing on file says, and the call
    * counts as the owner's.
    * @param {{ session: string, machine?: string, app?: string }} row
-   * @param {number} time when the prompt behind the call was sent
    * @returns {{ person: string, why: string }}
    */
-  function whose(row, time) {
-    const person = ofSession(PERSON, row.session, time);
+  function whose(row) {
+    const person = personOfSession(row.session);
     if (person) return { person, why: "" };
-    if (sessions.has(row.session)) return { person: owner(), why: "no turn is noted for its T3 thread or for what started it" };
+    if (sessions.has(row.session)) return { person: owner(), why: "nothing says who wrote first in its T3 thread or in what started it" };
     return { person: owner(), why: byHand(row) ? "" : "it has no T3 thread, and no session on file started it" };
   }
 
@@ -331,11 +308,15 @@ export function createPeople(sentAt = () => undefined) {
     addJob,
     addPrompt,
     addLink,
-    addLogged,
-    addCause: (row) => void causes.set(row.id, row.by),
-    addStart: (row) => void starts.set(row.id, { by: row.by, prompt: row.prompt }),
-    originTime,
-    personOf: (thread, time) => ofThread(PERSON, thread, time, new Set()),
+    addFirst: (row) => void firsts.set(row.thread, row.person),
+    addStart: (row) => void starts.set(row.id, row.by),
+    /** A row in the store. The same turn twice is kept once. */
+    addTurnRow(row) {
+      turnIds.add(row.id);
+      addTurn(row.thread, row.at, row.person);
+      addJob(row.thread, row.at, row.job);
+    },
+    personOf: (thread) => personOf(thread),
     whose,
     jobOf,
     owner,
@@ -343,10 +324,10 @@ export function createPeople(sentAt = () => undefined) {
     agentThread: (session) => (sessions.get(session)?.home === "agents" ? sessions.get(session).thread : ""),
     threadOf: (session) => sessions.get(session)?.thread || "",
     hasThread: (row) => JSON.stringify({ ...sessions.get(row.id), machine: undefined }) === JSON.stringify({ ...row, machine: undefined }),
-    hasTurn: (row) => !!turns.get(row.thread)?.some((turn) => turn.at === Date.parse(row.at) && turn.person === row.person),
-    hasStart: (row) => starts.get(row.id)?.by === row.by && starts.get(row.id).prompt === row.prompt,
+    hasTurn: (row) => turnIds.has(row.id),
+    hasFirst: (row) => firsts.get(row.thread) === row.person,
+    hasStart: (row) => starts.get(row.id) === row.by,
     hasLink,
-    hasCause: (row) => causes.get(row.id) === row.by,
   };
 }
 

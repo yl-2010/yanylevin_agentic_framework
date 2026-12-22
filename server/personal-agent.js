@@ -21,7 +21,7 @@ import { chatRevision, compareRevision, createChatPublisher, revisionToken } fro
 import { canonicalizeEmail, isJypeAccessEmail, isFullAccessEmail, OWNER_EMAIL as YAN_EMAIL } from "./identity.js";
 import { usageCreditTools } from "./usage-credit-tools.js";
 import { logSdkResult, personFromEmail, personFromGuest } from "./usage-log.js";
-import { personOfThread, senderInBubble } from "./usage-people.js";
+import { personOfChat, personOfThread } from "./usage-people.js";
 import { rememberToolSchemas } from "./t3-agent-tools.js";
 import {
   browserActorIsYan,
@@ -70,7 +70,7 @@ import {
 import { chatHistoryAbsDir, homeDataDir, JYPE_DIR } from "./onedrive-projects.js";
 import { gitAddCommitPush } from "./git-publish.js";
 import { encodeHomeRouteId } from "./home-route-id.js";
-import { enqueueBrainExtraction } from "./brain-extraction.js";
+import { accountSpeaker, enqueueBrainExtraction, mentionSpeaker } from "./brain-extraction.js";
 import { parseLocationPayload } from "./phone-location.js";
 import { formatCalendarLiveLines } from "./calendar-cli.js";
 import { formatCanvasLiveLine } from "./canvas-sync.js";
@@ -290,7 +290,7 @@ const PA_ERROR_REPLY =
  *   promptSender?: import("./subagent-rules.js").PromptSender,
  *   subagentLimits?: string,
  *   sender?: string,
- *   person?: string,
+ *   speaker?: import("./brain-extraction.js").Speaker|null,
  *   creditsGiven?: Set<string>,
  *   asker?: string,
  *   openId?: string,
@@ -301,7 +301,8 @@ const PA_ERROR_REPLY =
  *
  * sender: verified email of the person whose message this turn answers. Empty
  * when the server did not see one, such as mail, a wake or a restart.
- * person: the name the turn's use counts under, see turnPerson.
+ * speaker: who wrote that message, guests included, for what memory saves from
+ * it. Empty in the same cases, and then memory saves nothing.
  * app: a person typed this in the web or app chat, with their model choice.
  * asker: whoever typed it there, also in a Write chat, which has no app. Only
  * they get a Resume button when the reply is cut off.
@@ -370,11 +371,13 @@ const PA_ERROR_REPLY =
  *   modelChoices?: Record<string, import("./chat-models.js").ModelChoice>,
  *   pendingApp?: import("./chat-models.js").AppTurn|null,
  *   pendingSender?: string, who sent pendingMention, as TurnOpts.sender
- *   pendingPerson?: string, the same, as TurnOpts.person
- *   person?: string, who the newest turn is for, as TurnOpts.person
+ *   pendingSpeaker?: import("./brain-extraction.js").Speaker|null, the same, as TurnOpts.speaker
+ *   pendingPerson?: string, the same, by the name their use counts under
+ *   person?: string, who sent the chat's first message, by that name. See usagePerson
  *   pendingCharge?: MentionCharge|null, what pendingMention was charged
  *   owedCharges?: MentionCharge[], mentions whose turn ended before their answer. The next turn takes them
  *   promptSender?: import("./subagent-rules.js").PromptSender, who sent the prompt it is working on
+ *   speaker?: import("./brain-extraction.js").Speaker|null, who wrote the message it is working on, as TurnOpts.speaker
  *   resuming?: Set<string>, cut-off turns being resumed right now
  *   origin?: ''|'write',
  *   writePage?: string,
@@ -467,30 +470,23 @@ export function isWriteSession(session) {
 }
 
 /**
- * Whose use this is. A turn says who sent it. Without a turn it is whoever the
- * newest one was for, so what an agent schedules or sends belongs to them.
+ * Whose use a chat is, for as long as it lasts: whoever sent its first message.
+ * What it starts, schedules or runs later is theirs too. A router's own use is
+ * the owner's, whoever wrote the mention.
  * @param {object|null|undefined} session
- * @param {TurnOpts|null} [opts]
  */
-export function usagePerson(session, opts) {
-  if (opts?.app?.person) return opts.app.person;
-  if (opts?.person) return opts.person;
-  if (session?.usagePerson && (opts?.scheduledKickoff || !session.person)) return String(session.usagePerson).trim();
-  if (session?.person) return session.person;
-  if (session?.guestCaller) return personFromGuest(session.guestCaller);
-  return personFromEmail(session?.email);
+export function usagePerson(session) {
+  if (session?.role === "router") return personFromEmail("");
+  return session?.person || personFromEmail(session?.email);
 }
 
 /**
- * Who sent a message, by the name its use counts under. A chat can have several
- * people, so this is asked once for each message, when it arrives.
+ * Who sent a message, by the name their use counts under.
  * @param {object} session
- * @param {{ app?: import("./chat-models.js").AppTurn|null, mailFrom?: string, fromApp?: boolean, email?: string }} message
+ * @param {{ app?: import("./chat-models.js").AppTurn|null, fromApp?: boolean, email?: string }} message
  */
-export function turnPerson(session, { app, mailFrom, fromApp, email }) {
+function senderName(session, { app, fromApp, email }) {
   if (app?.person) return app.person;
-  // Mail is for whoever the thread that wrote it is working for.
-  if (mailFrom && sessions.has(mailFrom)) return usagePerson(sessions.get(mailFrom));
   if (!fromApp && session.guestCaller) return personFromGuest(session.guestCaller);
   // A mention with no guest on it is the owner's own message.
   return personFromEmail(!fromApp && sessionHasChannel(session) ? "" : email);
@@ -3228,8 +3224,6 @@ export async function startDelegatedWatch(sessionId, email, prompt = "", takeCha
       ...cursorVoiceExtras(session),
     });
   }
-  // A restart forgets who the turn was for. Its note is still on disk.
-  if (!session.person) session.person = await personOfThread(threadId).catch(() => "");
   session.agent = agent;
   session.cursorAgentId = String(agent?.agentId || threadId);
   if (typeof agent?.watch !== "function") return false;
@@ -3364,8 +3358,6 @@ async function resumeUnansweredNow(opts, lost) {
       ) {
         continue;
       }
-      // The message says who wrote it. The thread can have had other people since it began.
-      const person = senderInBubble(text) || (await personOfThread(session.cursorAgentId).catch(() => ""));
       session.cursorAgentId = "";
       session.agent = null;
       session.replayUiTranscript = true;
@@ -3389,7 +3381,7 @@ async function resumeUnansweredNow(opts, lost) {
         [],
         { client: hit.kind, workspace: hit.workspace },
         false,
-        { reuseLastUser: true, charges, ...(appTurn ? { appTurn } : { person }) }
+        { reuseLastUser: true, charges, ...(appTurn ? { appTurn } : {}) }
       );
       takeLostCharges(opts.charges, hit.sessionId, (charge) => charges.includes(charge));
       lost.delete(hit.sessionId);
@@ -3525,9 +3517,9 @@ async function followOpenTurn(sid, session, row, sent) {
     bubble: row.text,
     files: row.files,
     sender: row.sender,
+    speaker: accountSpeaker(row.sender),
     asker: row.sender,
     openId: row.id,
-    person: turnPerson(session, { app, fromApp: true, email: row.sender }),
     choice: row.choice,
     follow: { thread: row.thread, sentAt: row.sentAt },
     resume: { kind: row.kind, since: row.since, threads: row.threads, sent },
@@ -3773,9 +3765,10 @@ async function createThreadSession(routerSid, router, text) {
  * @param {string} targetSid
  * @param {string} bubble
  * @param {string} from who sent it, as TurnOpts.sender
- * @param {string} [person] the same, as TurnOpts.person
+ * @param {string} person the same, by the name their use counts under
+ * @param {import("./brain-extraction.js").Speaker|null} speaker the same, as TurnOpts.speaker
  */
-async function deliverMentionForward(fromSid, targetSid, bubble, from, person) {
+async function deliverMentionForward(fromSid, targetSid, bubble, from, person, speaker) {
   /** @type {import("./chat-models.js").AppTurn|null} */
   let app = null;
   /** @type {MentionCharge|null} */
@@ -3845,6 +3838,7 @@ async function deliverMentionForward(fromSid, targetSid, bubble, from, person) {
       {
         mentionForward: true,
         sender: from,
+        speaker,
         person,
         ...(app ? { appTurn: app } : {}),
         ...(charge ? { charges: [charge] } : {}),
@@ -3935,6 +3929,7 @@ async function routeMention(sid, session, choice) {
   const forward = String(session.pendingForward || mention).trim() || mention;
   const from = session.pendingSender || "";
   const person = session.pendingPerson || "";
+  const speaker = session.pendingSpeaker || null;
   let create = choice.create === true;
   if (!create) {
     const targetId = sanitizeSessionId(choice.targetId || "");
@@ -3957,7 +3952,8 @@ async function routeMention(sid, session, choice) {
         threadId,
         withVoiceRecordingNote(mention, forward),
         from,
-        person
+        person,
+        speaker
       );
       if (!sent || sent.ok === false) {
         session.mentionRouted = false;
@@ -3966,7 +3962,7 @@ async function routeMention(sid, session, choice) {
       rememberVoiceRouterRoute(session);
       return threadId;
     }
-    const sent = await deliverMentionForward(sid, choice.targetId || "", forward, from, person);
+    const sent = await deliverMentionForward(sid, choice.targetId || "", forward, from, person, speaker);
     if (!sent || sent.ok === false) {
       session.mentionRouted = false;
       return String(sent?.error || "forward failed");
@@ -4323,6 +4319,7 @@ function persistSessionHistory(sid, session) {
     appSpoke: session.appSpoke === true,
     workspace: sessionWorkspace(session),
     starter: session.starter || "",
+    person: session.person || "",
   };
   if (ephemeral != null) opts.ephemeral = ephemeral;
   if (session.agentDeferHide && ephemeral === true) opts.stampEphemeralClock = true;
@@ -4720,7 +4717,7 @@ async function continueAgentSend(session, sid, text, model, opts) {
   const chunks = [];
   try {
     const run = await session.agent.send(text, {
-      person: usagePerson(session, opts),
+      person: usagePerson(session),
       job: usageKind(session),
       model,
       role: session.role || "",
@@ -4750,7 +4747,7 @@ async function continueAgentSend(session, sid, text, model, opts) {
     if (session.interrupting) return "";
     const result = await run.wait();
     await logSdkResult({
-      person: usagePerson(session, opts),
+      person: usagePerson(session),
       kind: usageKind(session),
       threadId: sid,
       conversationId: session.cursorAgentId || "",
@@ -5721,7 +5718,7 @@ export function systemPrompt(email, opts = {}) {
     `Always Read ${PERSONAL_SKILL_PATHS.soul} for persona and judgment. Do not skip it. Do not inline it.`,
     `When this turn names a person (given name, nickname, or alias), pull the entity card: node server/brain-entity-card.js "<name or slug>" (fields, edges, typed files, recent timeline in one call), guided by ${PERSONAL_SKILL_PATHS.people}. Aliases live on the card. Do not guess who they are, and do not glob brain/people/.`,
     `Unknown shorthand: node server/brain-glossary.js "<term>". New slang this turn: node server/brain-glossary.js add --term "..." --gloss "..." before the turn ends. Person nicknames stay on the person card.`,
-    `When Yan states a fact or correction about a person or entity, write it the same turn per ${PERSONAL_SKILL_PATHS.people}: dated timeline entry or frontmatter field on that entity. Do not also copy the person fact onto identity.md. Identity people lines are name, role, and a people/slug pointer. Facts about Yan himself go to /Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.backend/brain/identity.md (map) or identity-school.md / identity-accounts.md / identity-logistics.md or threads/. Rewrite a standing line. Do not wait for the nightly job.`,
+    `When Yan states a fact or correction about a person or entity, write it the same turn per ${PERSONAL_SKILL_PATHS.people}: dated timeline entry or frontmatter field on that entity. Do not also copy the person fact onto identity.md. Identity people lines are name, role, and a people/slug pointer. Facts about Yan himself go to /Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.backend/brain/identity.md (map) or identity-school.md / identity-accounts.md / identity-logistics.md or threads/. Rewrite a standing line. Do not wait for the nightly job. Anyone else's words are their claim: "NAME said ..." on their card, never Yan's.`,
     "Do not preload other skills. Read only the file this turn needs:",
     `- Identity / permissions / reply style: ${PERSONAL_SKILL_PATHS.agent}`,
     `- Home dashboard (classes, todos, dates, projects, school attachments): ${PERSONAL_SKILL_PATHS.homeDashboard}`,
@@ -7036,6 +7033,7 @@ async function routeChannelMention(platform, message) {
     interrupt,
     {
       sender: !guest && message?.fromMe === true ? YAN_EMAIL : "",
+      speaker: mentionSpeaker({ guest, fromMe: message?.fromMe, platform: platformLabel(platform) }),
       person,
       ...(message?.guestCharge ? { charges: [message.guestCharge] } : {}),
       mentionForwardText: formatGuestUserBubble({
@@ -7448,6 +7446,7 @@ export async function resumeAgent(sessionId, email, opts = {}) {
     freshAgent: !opts.agent,
     email: normalized,
     workspace: sessionWs,
+    person: personOfChat({ ...loaded, email: normalized }),
     starter: resolveChatStarter({
       workspace: sessionWs,
       email: normalized,
@@ -7727,7 +7726,7 @@ async function executeAgentTurn(sid, session, opts) {
 
   session.pendingNavigate = null;
   if (opts.promptSender) session.promptSender = opts.promptSender;
-  session.person = usagePerson(session, opts);
+  session.speaker = opts.speaker || null;
   const usageStartedAt = new Date().toISOString();
   const turnId = mintNavigateId();
   session.activeTurnId = turnId;
@@ -7917,7 +7916,7 @@ async function executeAgentTurn(sid, session, opts) {
           strictModel: Boolean(opts.app),
           // T3 can restart in the middle of a turn.
           keepWaiting: canResume,
-          person: usagePerson(session, opts),
+          person: usagePerson(session),
           job: usageKind(session, opts),
           subagentLimits: opts.subagentLimits,
           releaseWhen: () => queuedTurnCount(session) > 0,
@@ -8055,7 +8054,7 @@ async function executeAgentTurn(sid, session, opts) {
     // Not awaited here. The reply goes on disk before the usage file, which
     // can be slow. Both are done before the turn counts as finished.
     const usageLogged = logSdkResult({
-      person: usagePerson(session, opts),
+      person: usagePerson(session),
       kind: usageKind(session, opts),
       threadId: sid,
       conversationId: session.cursorAgentId || "",
@@ -8244,7 +8243,9 @@ async function executeAgentTurn(sid, session, opts) {
         sessionId: sid,
         userText: opts.bubble,
         assistantText: content,
-        person: usagePerson(session, opts),
+        // The thread a router hands a mention to has the same message.
+        speaker: session.role === "router" ? null : session.speaker,
+        person: usagePerson(session),
       });
     }
 
@@ -8405,6 +8406,7 @@ async function executeAgentTurn(sid, session, opts) {
  *   asker?: string,
  *   openId?: string,
  *   sender?: string,
+ *   speaker?: import("./brain-extraction.js").Speaker|null,
  *   charges?: MentionCharge[],
  * }} [opts] files: pre-uploaded draft files on disk. mail skips focus, pin, and channel delivery.
  *   app: the API sets this for a signed-in web or app send, and only those use
@@ -8413,6 +8415,7 @@ async function executeAgentTurn(sid, session, opts) {
  *   resend, asker, openId: a message that a crash caught before the model had it.
  *   sender: the verified email of whoever sent this, from a caller that checked
  *   it. An app send uses email. Mail, wakes and restarts leave it out.
+ *   speaker: the same for a mention, where a guest has no email here.
  *   charges: what a mention was charged. If this throws, the caller settles it.
  */
 export async function messageAgent(
@@ -8757,6 +8760,7 @@ async function acceptMessage(
   const appTurn = opts?.appTurn || null;
   const charges = opts?.charges || [];
   const sender = opts?.app ? normalized : String(opts?.sender || "");
+  const speaker = mail ? null : opts?.speaker || accountSpeaker(appTurn?.email || sender);
   const asker = opts?.app ? normalized : String(opts?.asker || "");
   // Only a real pick is kept. A chat nobody picked for stays on its own model.
   if (appTurn?.spec && !again?.keepChoice) {
@@ -8770,8 +8774,8 @@ async function acceptMessage(
     String(session.messages[session.messages.length - 1].content || "").trim() === text;
   const mailEffects = incomingMailEffects(mail);
   const mailFrom = mail?.fromSessionId ? String(mail.fromSessionId) : "";
-  const person =
-    opts?.person || turnPerson(session, { app: appTurn, mailFrom, fromApp: isUiChatClient(uiContext), email: normalized });
+  const person = opts?.person || senderName(session, { app: appTurn, fromApp: isUiChatClient(uiContext), email: normalized });
+  session.person ||= person;
   if (session.role === "router" && mail) {
     session.pendingMention = "";
     session.mentionRouted = true;
@@ -8783,6 +8787,7 @@ async function acceptMessage(
     session.pendingApp = appTurn;
     session.pendingCharge = charges[0] || null;
     session.pendingSender = sender;
+    session.pendingSpeaker = speaker;
     session.pendingPerson = person;
     const forwarded = String(opts?.mentionForwardText || "").trim();
     session.pendingForward = forwarded || text;
@@ -9131,7 +9136,7 @@ async function acceptMessage(
     ...(appTurn ? { app: appTurn } : {}),
     ...(charges.length ? { charges: [...charges] } : {}),
     ...(sender ? { sender } : {}),
-    person,
+    ...(speaker ? { speaker } : {}),
     ...(asker ? { asker } : {}),
     ...(again
       ? {
@@ -9430,6 +9435,7 @@ async function hydrateAgentSession(sid, email, opts = {}) {
     agent: null,
     email: normalized,
     workspace,
+    person: personOfChat({ ...loaded, email: normalized }),
     starter: resolveChatStarter({
       workspace,
       email: normalized,
@@ -9795,9 +9801,9 @@ async function continueRepeatedFutureAgent(record) {
   return futureAgents.scheduleNext(next, scheduleFutureAgentLive);
 }
 
-/** `thread` is the T3 thread it was scheduled from, for a caller that cannot say which person asked. */
+/** `thread` is the T3 thread it was scheduled from. The run belongs to whoever that thread belongs to. */
 export async function scheduleFutureAgentLive({ thread, ...input }) {
-  const person = input.person || (await personOfThread(thread).catch(() => ""));
+  const person = (await personOfThread(thread).catch(() => "")) || input.person;
   const result = await scheduleFutureAgent({ ...input, person });
   futureAgents.arm(result.record);
   notifyScheduledThread(
@@ -9986,7 +9992,6 @@ async function startScheduledTurn(record, claim) {
         instagramOrigin: null,
         instagramDeliverFinal: false,
         guestCaller: null,
-        usagePerson: record.person || personFromEmail(email),
         ephemeralPinned: workspace === "jype" ? true : !loaded.ephemeral,
         modelChoices: loaded.modelChoices,
       };
@@ -9995,7 +10000,7 @@ async function startScheduledTurn(record, claim) {
   }
   const claimed = await claim();
   if (!claimed) return null;
-  session.usagePerson = claimed.person || personFromEmail(email);
+  session.person = claimed.person || personFromEmail(email);
   attachScheduledToSession(session, claimed);
   session.scheduledKickoff = true;
   session.replayUiTranscript = true;
@@ -10081,7 +10086,7 @@ async function hiddenAgentText(session, prompt) {
   const run = await sendLocalAgentTurn({
     agent: session.agent,
     payload: prompt,
-    sendOpts: { model },
+    sendOpts: { model, person: usagePerson(session) },
     agentId: session.cursorAgentId || session.agent?.agentId || "",
     cwd: REPO_ROOT,
   });

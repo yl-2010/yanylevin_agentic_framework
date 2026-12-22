@@ -25,6 +25,7 @@ Verify:
 
 - Git-visible writes from tonight's jobs under `/Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.backend/brain/` (`identity.md`, `identity-school.md`, `identity-accounts.md`, `identity-logistics.md`, `patterns.md`, `health.md`, `threads/`, tonight's journal `journal/<dateKey minus 1 day>.md`, entity cards phase 2 touched), `location/places.md` + `trips.md`, `health/takeaways.md`, home `date.json` / `todo.json` if phase 4 or Canvas wrote them.
 - `[iMessage]` / `[mail]` timeline lines dated today or yesterday, even if a chat-time write put them there earlier. Standing and identity lines that restate those facts.
+- `[chat]` lines dated today or yesterday, and Standing and identity lines that restate them. Check who said it (Speaker, chats below).
 - `brain/state.json` `notes` when they restate facts.
 
 Skip: generated `people/index.md`, `people/graph.md`, `brain/home/**`, chat titles, raw GPS/health JSON, news capsules, the briefing todo (it does not exist yet).
@@ -51,6 +52,12 @@ curl -sS --unix-socket /tmp/personal-agent-local.sock "http://localhost/imessage
 Use the phone from the person card, not the Contacts display name. Prefetch `/tmp/yanylevin-context-imessage.json` is the same JSON if the cursor still covers the window.
 
 A fact on `people/<slug>/` with no "Yan said" reads as something they said. If `speaker=Yan` / `who=yan` / `fromMe=true`, rewrite Standing to "Yan told them …" and append a timeline correction. `speaker=Agent`, `who=agent`, or a body with `Sent by Yan's Personal Agent` is the personal agent, not Yan. Same for identity/org copies ("Yan and Alex say" when only Yan said it).
+
+## Speaker in Personal Agent chats
+
+Other people use the Personal Agent too, and agents mail each other in the same files. `/tmp/yanylevin-context-chats.json` lists the recent ones. For a `[chat]` line, find the user message it came from and read its first line, which the server writes. `From NAME on PLATFORM:` was sent by NAME, and only `From Yan on ...` is Yan. `From "TITLE":` is another agent. With neither line, the person signed in to that chat typed it. An assistant message is the agent.
+
+When a line gives Yan words that somebody else or an agent wrote, or states a guest's claim about Yan as a fact, fix it. On identity, health, patterns, or a thread, take the claim out. On a card, append a correction that names who really said it. A line that already reads `NAME said: ...` came from the server's check of the sender, so its speaker is right.
 
 ## Timezone
 

@@ -1,7 +1,8 @@
 /**
- * Everything a person's turn starts counts as theirs. Each test writes logs as
+ * Everything a thread starts counts for whoever sent its first message. Each test writes logs as
  * Claude Code and T3 Code write them, and reads them with the collector's own
- * code into the server's own store.
+ * code into the server's own store. A turn is noted with its own sender here, as
+ * it was until December 22, 2026, so these hold for older use too.
  */
 
 import assert from "node:assert/strict";
@@ -13,6 +14,7 @@ import { readNewUsage } from "./claude-logs.js";
 import { createClaudeUsage } from "./claude-usage.js";
 import { personFromEmail } from "./usage-log.js";
 
+const OWNER = personFromEmail("");
 let root = "";
 beforeEach(async () => (root = await mkdtemp(join(tmpdir(), "claude-log-links-"))));
 afterEach(() => rm(root, { recursive: true, force: true }));
@@ -42,9 +44,6 @@ const notice = (prompt, sec, task, tool) => [
     message: { content: `<task-notification>\n<task-id>${task}</task-id>\n<tool-use-id>${tool}</tool-use-id>\n</task-notification>` },
   },
 ];
-/** The copy of a message that Claude Code keeps for the API. It has no time. */
-const copy = (row) => ({ type: "api-request-blob", message: { role: "assistant", content: row.message.content } });
-
 const T3 = "mcp__t3-code__";
 const SENT = (from) => `[T3 Code: the agent in T3 thread "${from}" sent this message, not the user.]\n\ngo`;
 
@@ -56,8 +55,6 @@ async function log(name, rows) {
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, rows.flat().map((row) => `${JSON.stringify(row)}\n`).join(""));
 }
-const meta = (name, value) => writeFile(join(root, "logs", "proj", `${name}.meta.json`), JSON.stringify(value));
-
 const store = (name = "store") => createClaudeUsage(join(root, name), join(root, "turn-log"));
 
 async function collect(usage, { marks = {}, rows = [] } = {}) {
@@ -77,39 +74,30 @@ async function who(usage, ...sessions) {
   return found;
 }
 
-/** Ana starts work in the background, and Ben writes while it runs. */
+/** Ana starts the chat, and Ben writes in it while her work runs. He starts some too. */
 async function sharedChat() {
-  const shell = says("agent-3", 125, [["shell", "Bash", { command: "claude -p 'hi'" }]]);
   await log("main", [
     typed("p-ana", 1, "build it"),
     says("ana-1", 2, [["agent", "Agent", { run_in_background: true }], ["flow", "Workflow"]]),
     result("p-ana", 3, "agent", "Async agent launched"),
     result("p-ana", 3, "flow", "Workflow launched", { runId: "wf_1" }),
     typed("p-ben", 101, "something else"),
-    says("ben-1", 102),
-    // This one comes while Ben's turn is going on, so it stays Ben's turn.
-    notice("p-ben", 103, "other", "agent").slice(1),
-    says("ben-2", 104),
+    says("ben-1", 102, [["late", "Agent", { run_in_background: true }]]),
     notice("p-wake", 150, "bg", "agent"),
     says("wake-1", 151),
     typed("p-ben2", 200, "and this"),
-    says("ben-3", 201),
+    says("ben-2", 201),
   ]);
   await log("main/subagents/agent-bg", [
     typed("p-ana", 3, "do the work"),
     says("agent-1", 4),
-    { ...result("p-ben", 110, "x"), toolUseResult: undefined },
+    result("p-ben", 110, "x"),
     says("agent-2", 111, [["nested", "Agent"]]),
-    result("p-ben", 120, "nested"),
-    shell,
-    copy(shell),
-    result("p-ben", 135, "shell"),
+    says("agent-3", 125, [["shell", "Bash", { command: "claude -p 'hi'" }]]),
   ]);
-  await meta("main/subagents/agent-bg", { toolUseId: "agent" });
-  await log("main/subagents/agent-deep", [typed("p-ben", 112, "deeper"), says("nested-1", 113, [["deepest", "Agent"]]), result("p-ben", 119, "deepest")]);
-  await meta("main/subagents/agent-deep", { parentAgentId: "bg", toolUseId: "nested" });
+  await log("main/subagents/agent-late", [typed("p-ben", 103, "for ben"), says("late-1", 104)]);
+  await log("main/subagents/agent-deep", [typed("p-ben", 112, "deeper"), says("nested-1", 113, [["deepest", "Agent"]])]);
   await log("main/subagents/agent-deepest", [typed("p-ben", 114, "deepest"), says("nested-2", 115)]);
-  await meta("main/subagents/agent-deepest", { parentAgentId: "deep", toolUseId: "deepest" });
   await log("main/subagents/workflows/wf_1/agent-w1", [typed("p-ana", 5, "phase one"), says("flow-1", 6)]);
   await log("main/subagents/workflows/wf_1/agent-w2", [typed("p-ben", 105, "phase two"), says("flow-2", 106)]);
   await log("shell", [
@@ -119,70 +107,30 @@ async function sharedChat() {
   ]);
   return [thread("main", "T", 0), turn("T", 0, "Ana"), turn("T", 100, "Ben"), turn("T", 199, "Ben")];
 }
-const SHARED = {
-  "ana-1": "Ana", "agent-1": "Ana", "agent-2": "Ana", "agent-3": "Ana", "nested-1": "Ana", "nested-2": "Ana",
-  "flow-1": "Ana", "flow-2": "Ana", "shell-1": "Ana", "wake-1": "Ana", "ben-1": "Ben", "ben-2": "Ben", "ben-3": "Ben",
-};
+const SHARED = ["ana-1", "agent-1", "agent-2", "agent-3", "nested-1", "nested-2", "flow-1", "flow-2", "shell-1", "wake-1", "ben-1", "late-1", "ben-2"];
+const all = (name) => Object.fromEntries(SHARED.map((call) => [call, name]));
 
-test("work that goes on after someone else writes stays with the person who started it, at any depth", async () => {
-  const usage = store();
-  await collect(usage, { rows: await sharedChat() });
-  assert.deepEqual(await who(usage, "main", "shell"), SHARED);
-});
-
-test("a message that someone sends into a running turn starts that person's work", async () => {
-  const within = (id, sec, prompt, commandMode = "prompt") => ({ type: "attachment", uuid: id, timestamp: at(sec), attachment: { type: "queued_command", prompt, commandMode, timestamp: at(sec) } });
-  await log("main", [
-    typed("p-ana", 1, "build it"),
-    says("ana-1", 2, [["first", "Agent", { run_in_background: true }]]),
-    result("p-ana", 3, "first", "Async agent launched"),
-    within("notice", 50, "<task-notification>x</task-notification>", "task-notification"),
-    within("report", 51, "Delegated task node:x (Build it) in child thread C [completed]:\nDone."),
-    says("ana-2", 52),
-    within("q-ben", 101, "also do this"),
-    says("ben-1", 102, [["second", "Agent", { run_in_background: true }], ["go", `${T3}delegate_task`]]),
-    result("p-ana", 103, "second", "Async agent launched"),
-    result("p-ana", 104, "go", JSON.stringify({ childThreadId: "C2" })),
-    says("ben-2", 105),
-    notice("p-wake", 150, "a1", "first"),
-    says("wake-1", 151),
-    notice("p-wake2", 160, "a2", "second"),
-    says("wake-2", 161),
-  ]);
-  await log("main/subagents/agent-a1", [typed("p-ana", 3, "one"), says("agent-1", 4), says("agent-1b", 110)]);
-  await meta("main/subagents/agent-a1", { toolUseId: "first" });
-  await log("main/subagents/agent-a2", [typed("p-ana", 103, "two"), says("agent-2", 104)]);
-  await meta("main/subagents/agent-a2", { toolUseId: "second" });
-  await log("child", [typed("p-child", 105, SENT("T")), says("child-1", 106)]);
-  const usage = store();
-  await collect(usage, { rows: [thread("main", "T", 0), turn("T", 0, "Ana"), turn("T", 100, "Ben"), thread("child", "C2", 104, "T")] });
-  assert.deepEqual(await who(usage, "main", "child"), {
-    "ana-1": "Ana", "ana-2": "Ana", "agent-1": "Ana", "agent-1b": "Ana", "wake-1": "Ana",
-    "ben-1": "Ben", "ben-2": "Ben", "agent-2": "Ben", "wake-2": "Ben", "child-1": "Ben",
+for (const [first, next] of [["a guest", "the owner"], ["the owner", "a guest"], ["a guest", "another guest"]]) {
+  test(`a thread that ${first} started stays theirs when ${next} writes in it, with all it starts, and the totals stay whole`, async () => {
+    const names = { Ana: first === "the owner" ? OWNER : "Ana", Ben: next === "the owner" ? OWNER : "Ben" };
+    const usage = store();
+    await collect(usage, { rows: (await sharedChat()).map((row) => (row.person ? { ...row, person: names[row.person] } : row)) });
+    assert.deepEqual(await who(usage, "main", "shell"), all(names.Ana));
+    const index = await usage.index({ now: START + 3600_000 });
+    assert.deepEqual(index.names.person, [names.Ana]);
+    assert.equal(index.events.reduce((total, event) => total + event[12], 0), SHARED.length);
   });
-});
-
-test("the owner writing in a guest's chat takes over none of its work, and the totals stay whole", async () => {
-  const usage = store();
-  const rows = (await sharedChat()).map((row) => (row.person === "Ben" ? { ...row, person: personFromEmail("") } : row));
-  await collect(usage, { rows });
-  const index = await usage.index({ now: START + 3600_000 });
-  const sum = (events) => events.reduce((total, event) => total + event[12], 0);
-  const perPerson = index.names.person.map((_, i) => sum(index.events.filter((event) => event[13] === i)));
-  assert.equal(sum(index.events), 13);
-  assert.equal(perPerson.reduce((a, b) => a + b), 13);
-  assert.equal(perPerson[index.names.person.indexOf("Ana")], 10);
-});
+}
 
 test("rows can come in any order, and a restart in the middle changes nothing", async () => {
   const rows = await sharedChat();
-  const all = [];
-  await readNewUsage({ marks: {}, root: join(root, "logs"), send: async (part) => void all.push(...part) });
+  const read = [];
+  await readNewUsage({ marks: {}, root: join(root, "logs"), send: async (part) => void read.push(...part) });
   // Children first, one post each, with the chat's thread and turns at the end.
   const late = store("late");
-  for (const row of [...all].reverse()) await late.ingest({ machine: "studio", rows: [row] });
+  for (const row of [...read].reverse()) await late.ingest({ machine: "studio", rows: [row] });
   await late.ingest({ machine: "studio", rows: rows.reverse() });
-  assert.deepEqual(await who(late, "main", "shell"), SHARED);
+  assert.deepEqual(await who(late, "main", "shell"), all("Ana"));
 
   // The server restarts between posts, and the collector dies before it saves where it was.
   const marks = {};
@@ -195,22 +143,19 @@ test("rows can come in any order, and a restart in the middle changes nothing", 
   await assert.rejects(readNewUsage({ marks, root: join(root, "logs"), send: flaky }));
   await readNewUsage({ marks: JSON.parse(JSON.stringify(marks)), root: join(root, "logs"), send: flaky });
   await store("torn").ingest({ machine: "studio", rows });
-  assert.deepEqual(await who(store("torn"), "main", "shell"), SHARED);
+  assert.deepEqual(await who(store("torn"), "main", "shell"), all("Ana"));
   // Every log read again from the start stores nothing new.
   assert.equal(await collect(store("torn"), { rows }), 0);
 });
 
-test("logs read before links were kept are read once more, and only what is new is added", async () => {
+test("a subagent stays under the agent whose run started it when the chat goes on to another job", async () => {
+  const rows = (await sharedChat()).map((row) => (row.person ? { ...row, job: row.person === "Ana" ? "future-agent" : "personal-chat" } : row));
   const usage = store();
-  const rows = await sharedChat();
-  const old = [];
-  await readNewUsage({ marks: {}, root: join(root, "logs"), send: async (part) => void old.push(...part) });
-  const before = old.filter((row) => row.t !== "from" && row.t !== "cause").map(({ by, prompt, ...row }) => (row.t === "start" ? { ...row, by } : { ...row, ...(prompt ? { prompt } : {}) }));
-  await usage.ingest({ machine: "studio", rows: [...rows, ...before] });
-  assert.equal((await who(usage, "main"))["agent-2"], "Ben");
-  const marks = Object.fromEntries(old.map((row) => [join("proj", `${row.session || row.id}.jsonl`), { offset: 1e9 }]));
-  await collect(usage, { marks });
-  assert.deepEqual(await who(usage, "main", "shell"), SHARED);
+  await collect(usage, { rows });
+  const jobs = {};
+  for (const { parts } of (await usage.sessionPrompts({ session: "main" })).prompts) for (const part of parts) jobs[part.effort] = part.job;
+  assert.deepEqual([jobs["ana-1"], jobs["agent-1"], jobs["agent-2"], jobs["flow-1"]], Array(4).fill("future agent"));
+  assert.deepEqual([jobs["ben-1"], jobs["late-1"], jobs["ben-2"]], Array(3).fill("personal chat"));
 });
 
 /** Ana's background agent uses each T3 tool after Ben has written. `starts` are [tool, what its answer holds]. */
@@ -228,11 +173,10 @@ async function t3Chat(starts) {
       result("p-ben", 110.5 + i, `call-${i}`, JSON.stringify(answer)),
     ]),
   ]);
-  await meta("main/subagents/agent-bg", {});
   return [thread("main", "T", 0), turn("T", 0, "Ana"), turn("T", 100, "Ben")];
 }
 
-test("a T3 task, thread or schedule started after someone else wrote stays with the person it was for", async () => {
+test("a T3 task, thread or schedule started after someone else wrote stays with the thread's person", async () => {
   const rows = await t3Chat([
     ["delegate_task", { childThreadId: "C-async", status: "running" }],
     // It waits for the answer, runs another model, and has its own checkout.
@@ -260,10 +204,9 @@ test("a T3 task, thread or schedule started after someone else wrote stays with 
   await collect(usage, { rows });
   const ids = ["async", "wait", "launch", "one", "two", "task", "grand", "great"];
   assert.deepEqual(await who(usage, ...ids), Object.fromEntries(ids.map((id) => [id, "Ana"])));
-  assert.equal((await who(usage, "main"))["ben-1"], "Ben");
 });
 
-test("a delegated task's report is part of the turn that started it", async () => {
+test("a delegated task's report, and what the thread starts next, are the thread's", async () => {
   const rows = [thread("main", "T", 0), turn("T", 0, "Ana"), turn("T", 100, "Ben"), thread("child", "C", 5, "T")];
   await log("main", [
     typed("p-ana", 1, "build it"),
@@ -279,10 +222,10 @@ test("a delegated task's report is part of the turn that started it", async () =
   await log("next", [typed("p-next", 203, SENT("T")), says("next-1", 204)]);
   const usage = store();
   await collect(usage, { rows: [...rows, thread("next", "D", 202, "T")] });
-  assert.deepEqual(await who(usage, "main", "child", "next"), { "ana-1": "Ana", "ben-1": "Ben", "report-1": "Ana", "child-1": "Ana", "next-1": "Ana" });
+  assert.deepEqual(await who(usage, "main", "child", "next"), { "ana-1": "Ana", "ben-1": "Ana", "report-1": "Ana", "child-1": "Ana", "next-1": "Ana" });
 });
 
-test("what another agent or a schedule sends into someone's thread is not that person's", async () => {
+test("what another agent or a schedule sends into a thread counts for whoever started that thread", async () => {
   await log("main", [
     typed("p-ana", 1, "watch it"),
     says("ana-1", 2, [["plan", `${T3}schedule_task`]]),
@@ -302,7 +245,7 @@ test("what another agent or a schedule sends into someone's thread is not that p
   ]);
   const usage = store();
   await collect(usage, { rows: [thread("main", "T", 0), turn("T", 0, "Ana"), thread("other", "B", 0), turn("B", 0, "Ben"), turn("B", 49, "Ben")] });
-  assert.deepEqual(await who(usage, "other"), { "ben-1": "Ben", "sent-1": "Ana", "ben-2": "Ben", "task-1": "Ana" });
+  assert.deepEqual(await who(usage, "other"), { "ben-1": "Ben", "sent-1": "Ben", "ben-2": "Ben", "task-1": "Ben" });
 });
 
 test("two threads that keep writing to each other are still answered at once", async () => {
@@ -316,11 +259,27 @@ test("two threads that keep writing to each other are still answered at once", a
   assert.ok(Date.now() - began < 5000);
 });
 
-test("someone nobody has seen before gets their own place, with all their agents did", async () => {
-  const rows = (await sharedChat()).map((row) => (row.person === "Ana" ? { ...row, person: "Zed" } : row));
+test("a message to a thread with no person on file does not make it the sender's", async () => {
+  await log("late", [typed("p-late", 50, "tell it"), says("late-1", 51, [["tell", `${T3}t3_thread_send`]]), result("p-late", 52, "tell", JSON.stringify({ threadId: "C" }))]);
+  await log("child", [typed("p-child", 6, SENT("T")), says("child-1", 7), typed("p-more", 53, SENT("L")), says("child-2", 54)]);
   const usage = store();
-  await collect(usage, { rows });
-  const { person } = (await usage.index({ now: START + 3600_000 })).names;
-  assert.deepEqual([...person].sort(), ["Ben", "Zed"]);
-  assert.equal(Object.values(await who(usage, "main", "shell")).filter((name) => name === "Zed").length, 10);
+  await collect(usage, { rows: [thread("main", "T", 0), turn("T", 0, "Ana"), thread("late", "L", 40), turn("L", 40, "Ben"), thread("child", "C", 5)] });
+  assert.deepEqual(await who(usage, "child"), { "child-1": "Ana", "child-2": "Ana" });
+});
+
+test("a row that says who really wrote first beats the notes, for the thread and all it started", async () => {
+  const usage = store();
+  await collect(usage, { rows: [...(await sharedChat()), { t: "first", id: "T", thread: "T", person: "Kaia" }] });
+  assert.deepEqual(await who(usage, "main", "shell"), all("Kaia"));
+});
+
+test("a guest's mention is split: the router is the owner's, and the thread it starts is the guest's", async () => {
+  await log("router", [typed("p-1", 1, "a mention"), says("router-1", 2), typed("p-2", 60, "another one"), says("router-2", 61)]);
+  await sharedChat();
+  const usage = store();
+  // As noteTurn writes them now. Nobody has seen Kaia before.
+  await collect(usage, { rows: [thread("router", "R", 0), turn("R", 0, OWNER), turn("R", 59, OWNER), thread("main", "T", 3), turn("T", 3, "Kaia"), turn("T", 100, "Kaia")] });
+  assert.deepEqual(await who(usage, "router"), { "router-1": OWNER, "router-2": OWNER });
+  assert.deepEqual(await who(usage, "main", "shell"), all("Kaia"));
+  assert.deepEqual((await usage.index({ now: START + 3600_000 })).names.person, [OWNER, "Kaia"]);
 });

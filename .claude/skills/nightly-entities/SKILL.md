@@ -74,6 +74,10 @@ for people; you are where person facts land.
   "Yan said" in the digest). `speaker=Agent`, `who=agent`, or a body with
   `Sent by Yan's Personal Agent` is the personal agent, not Yan. Do not collapse that into Standing that reads
   as their claim. In a 1:1, `handle` is the other person even on Yan's texts.
+- Another person's claim about Yan goes on that person's card, as
+  `NAME said ...`. It is not a fact about Yan. `NAME said: ...` lines with
+  `[chat]` were written by the server and already say who sent them. Do not
+  turn one into Standing or frontmatter unless a second source agrees.
 - Times: copy digest `atLocal` or YYYY-MM-DD. Dump `at` is UTC ISO. Do not
   paste `02:15` as 2:15 AM PT. Convert weekday words with the job date helper
   in the prompt (`Thursday this week` is a date, not a vibe).

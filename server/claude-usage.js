@@ -2,7 +2,7 @@
  * Usage of the Claude plan, for /usage. claude-usage-collect.js posts what it
  * reads and this keeps it, because Claude Code deletes its logs after a month:
  *   rows/<day>.jsonl  one row per API message, prompt and chat title, and
- *                     whose turn it was, see usage-people.js
+ *                     whose thread it was in, see usage-people.js
  *   limits.jsonl      the plan's limits, a line when a number moves
  *   status.json       the newest reading and when each Mac last checked in
  * The files are next to the other busy usage files, so the hourly copy to
@@ -15,7 +15,7 @@ import { claudeCost, claudeModelName } from "./claude-rates.js";
 import { createJsonlTail } from "./jsonl-tail.js";
 import { JOB_LABELS, JOB_NOTES, jobLabel, kindFromFirstLine } from "./usage-jobs.js";
 import { USAGE_LIVE_DIR } from "./usage-log.js";
-import { claudeUsageDir, createPeople, peopleInOrder, senderInBubble } from "./usage-people.js";
+import { claudeUsageDir, createPeople, peopleInOrder } from "./usage-people.js";
 
 const HOUR = 60 * 60 * 1000;
 const WEEK = 7 * 24 * HOUR;
@@ -59,14 +59,7 @@ const appName = (raw) => APPS[raw] || raw || "Claude Code";
 /** The same limit in every reading. Model limits also carry the model's name. */
 export const limitKey = (limit) => (limit.scope ? `${limit.kind}:${limit.scope}` : limit.kind);
 const signature = (row) => JSON.stringify(Object.entries({ ...row, machine: undefined }).filter(([, value]) => value !== undefined).sort());
-const ROW_KINDS = ["call", "prompt", "session", "thread", "turn", "start", "from", "cause"];
-
-/** Who a logged turn's prompt says wrote it. A brain pass quotes the turn it reads. */
-function senderIn({ kind, prompt }) {
-  const text = String(prompt || "");
-  if (kind === "brain-extract") return senderInBubble(text.split("=== Yan said ===\n")[1]);
-  return /-agent$/.test(kind || "") ? senderInBubble(text) : "";
-}
+const ROW_KINDS = ["call", "prompt", "session", "thread", "turn", "first", "start", "from"];
 
 /**
  * @param {string} [dir]
@@ -85,7 +78,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
   let readings = [];
   /** When each prompt was sent, as far as its rows say. @type {Map<string, number>} */
   let sentAt = new Map();
-  const people = createPeople((prompt) => sentAt.get(prompt));
+  const people = createPeople();
   /**
    * The job of runs from before a run said its job when it started, by prompt.
    * The agents' log has the job and the whole prompt, but not the thread. Null
@@ -118,13 +111,10 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
   function keep(row) {
     if (row?.t === "session") titles.set(row.id, row.title);
     else if (row?.t === "thread") people.addThread(row);
-    else if (row?.t === "turn") {
-      people.addTurn(row.thread, row.at, row.person);
-      people.addJob(row.thread, row.at, row.job);
-    }
+    else if (row?.t === "turn") people.addTurnRow(row);
+    else if (row?.t === "first") people.addFirst(row);
     else if (row?.t === "start") people.addStart(row);
     else if (row?.t === "from") people.addLink(row);
-    else if (row?.t === "cause") people.addCause(row);
     else if (row?.t === "prompt") {
       prompts.set(row.id, prompts.get(row.id) || row);
       sent(row.id, row.at);
@@ -159,15 +149,13 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
       },
       onLine: (line) => keep(parse(line)),
     });
-    // A finished turn says when it began, who it was for and which job it was.
+    // A finished turn says when it began, whose its thread is and which job it was.
     await turnsTail.read({
       onLine: (line) => {
         const row = line.includes('"source":"sdk"') ? parse(line) : null;
         if (row?.source !== "sdk") return;
-        people.addLogged({
-          thread: row.conversationId || "", job: row.kind || "", at: row.startedAt, end: row.endedAt || row.at,
-          person: row.person, sender: senderIn(row),
-        });
+        people.addTurn(row.conversationId, row.startedAt, row.person);
+        people.addJob(row.conversationId, row.startedAt, row.kind);
         const key = row.conversationId || !row.kind ? "" : promptKey(row.prompt);
         if (key) jobByPrompt.set(key, jobByPrompt.has(key) && jobByPrompt.get(key) !== row.kind ? null : row.kind);
       },
@@ -182,8 +170,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
   }
 
   /** When the turn behind a call began. A subagent's is the one that started it. */
-  const promptTime = (row) => people.originTime(row.by) ?? people.originTime(row.prompt) ?? Date.parse(row.at);
-  const whose = (row) => people.whose(row, promptTime(row));
+  const promptTime = (row) => sentAt.get(row.by) ?? sentAt.get(row.prompt) ?? Date.parse(row.at);
 
   /** Give the threads of older runs the job their prompt was logged under. Nothing on disk changes. */
   function nameOldRuns() {
@@ -199,7 +186,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
   function countsUnder(row) {
     const project = DAY_FOLDER.test(row.project) && people.agentThread(row.session) ? HOME_PROJECT : row.project || "Other";
     const job = jobLabel(people.jobOf(row, promptTime(row)));
-    const { person } = whose(row);
+    const { person } = people.whose(row);
     const text = prompts.get(row.prompt)?.text || "";
     // A chat that quotes the prompt can have a subagent on that model.
     const named = !row.sub && JOBS.find((job) => job.model.test(row.model) && text.includes(job.text));
@@ -219,9 +206,9 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     if (row.t === "prompt") return prompts.has(row.id);
     if (row.t === "thread") return people.hasThread(row);
     if (row.t === "turn") return people.hasTurn(row);
+    if (row.t === "first") return people.hasFirst(row);
     if (row.t === "start") return people.hasStart(row);
     if (row.t === "from") return people.hasLink(row);
-    if (row.t === "cause") return people.hasCause(row);
     const have = calls.get(row.id);
     return !!have && signature(merged(have, row)) === signature(have);
   }
@@ -395,7 +382,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     await load();
     const chats = new Map();
     for (const row of calls.values()) {
-      const { why } = whose(row);
+      const { why } = people.whose(row);
       if (!why) continue;
       const chat = chats.get(row.session) || {
         session: row.session, thread: people.threadOf(row.session), why, at: row.at, calls: 0, tokens: 0,
