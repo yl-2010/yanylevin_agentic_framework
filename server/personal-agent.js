@@ -44,7 +44,7 @@ import {
   listDelegateWatches,
   rememberDelegateWatch,
 } from "./delegate-watch.js";
-import { REPLY_STYLE_BLOCK } from "./reply-style.js";
+import { EARLIER_UPDATE_RULE, REPLY_STYLE_BLOCK, UPDATE_RULE, updatesAreChosen } from "./reply-style.js";
 import { writeCanvasTools } from "./write-canvas-tools.js";
 import {
   jypeEmailForSlug,
@@ -316,7 +316,6 @@ const PA_ERROR_REPLY =
  *   imessageDeliverFinal?: boolean,
  *   teamsOrigin?: object|null,
  *   teamsDeliverFinal?: boolean,
- *   channelProgress?: ''|'imessage'|'teams',
  *   lastChannelProgressText?: string,
  *   activeTurnId?: string,
  *   guestCaller?: object|null,
@@ -1132,10 +1131,10 @@ const OWED_CHANNEL_LATER = {
 };
 
 const OWED_CHANNEL_DELIVER = {
-  teams: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that Teams chat. ${POSTED_TEXT_LINE} Markdown is fine. Send it in that Teams chat before you finish. The personal-agent skill, Teams @agent, is the rule. send_chat_message stays on the website.`,
-  imessage: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that iMessage. ${POSTED_TEXT_LINE} Plain words, no markdown. Send it in that iMessage before you finish. The personal-agent skill, iMessage @agent, is the rule. send_chat_message stays on the website.`,
-  tiktok: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that TikTok chat. ${POSTED_TEXT_LINE} Plain words, no markdown. Send it in that TikTok chat before you finish. The personal-agent skill, TikTok @agent, is the rule. send_chat_message stays on the website.`,
-  instagram: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that Instagram chat. ${POSTED_TEXT_LINE} Plain words, no markdown. Send it in that Instagram chat before you finish. The personal-agent skill, Instagram @agent, is the rule. send_chat_message stays on the website.`,
+  teams: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that Teams chat. ${POSTED_TEXT_LINE} Markdown is fine. Send it in that Teams chat before you finish. The personal-agent skill, Teams @agent, is the rule. send_chat_message is for updates, not for this reply.`,
+  imessage: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that iMessage. ${POSTED_TEXT_LINE} Plain words, no markdown. Send it in that iMessage before you finish. The personal-agent skill, iMessage @agent, is the rule. send_chat_message is for updates, not for this reply.`,
+  tiktok: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that TikTok chat. ${POSTED_TEXT_LINE} Plain words, no markdown. Send it in that TikTok chat before you finish. The personal-agent skill, TikTok @agent, is the rule. send_chat_message is for updates, not for this reply.`,
+  instagram: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that Instagram chat. ${POSTED_TEXT_LINE} Plain words, no markdown. Send it in that Instagram chat before you finish. The personal-agent skill, Instagram @agent, is the rule. send_chat_message is for updates, not for this reply.`,
 };
 
 /**
@@ -1625,7 +1624,11 @@ function syncProjectedTail(session) {
   if (!session || session.role === "router") return "";
   const id = String(session.cursorAgentId || "");
   if (!id) return "";
-  const tail = projectedTailToAppend(session.messages, loadT3ChatSendEvents(id));
+  const events = loadT3ChatSendEvents(id);
+  const tail = projectedTailToAppend(
+    session.messages,
+    updatesAreChosen(session) ? events.filter((event) => event.chosen) : events
+  );
   if (!tail.length) return "";
   if (!Array.isArray(session.messages)) session.messages = [];
   let last = "";
@@ -1662,9 +1665,10 @@ function moveLastToSendTime(messages, at) {
 }
 
 /**
- * A mid-turn assistant line from the T3 activity feed. send_chat_message
- * may already have posted different text. This one keeps its send time
- * so a late poll still sorts ahead of the reply.
+ * A line from the T3 activity feed that belongs in the chat. That is a run's
+ * reply, or any line at all in a thread from before updates were chosen.
+ * send_chat_message may already have posted different text. This one keeps its
+ * send time so a late poll still sorts ahead of the reply.
  * @param {Session} session
  * @param {string} sid
  * @param {string} text
@@ -2154,7 +2158,7 @@ function voiceCardTool(sid, session) {
 export function voiceThreadTurnLines() {
   return [
     "This is a voice thread. At the end, choose the chat list. Important work stays. That is a new object, a page, a file, research, mail, or a multi-step job. Call keep_voice_chat. Minor work hides 10 minutes after the reply. That is a short answer, a lookup, or a one-field edit. Call hide_chat_soon. Do not mention the choice.",
-    "Long work uses send_chat_message the same way a normal chat does. Send one short status before you start, then more when there is news. Those bubbles stay in this chat and are not spoken. A short answer is one reply only.",
+    "Long work uses send_chat_message the same way a normal chat does. Send one short status before you start, then another only for a key change or key progress. Those bubbles stay in this chat and are not spoken. A short answer is one reply only.",
     "Speak with voice_card. spoken is short sentences with no markdown and no stage directions. summary is one line. On a long job, call it right away with what you are about to do, then again when there is something new worth hearing. Each call is its own spoken reply on the phone and the watch. The final text is also spoken when the turn ends, so do not put that same ending in voice_card. A short answer can be the final text alone. The user message names the recording file. If the transcript looks wrong, listen to that file.",
   ];
 }
@@ -3309,6 +3313,15 @@ async function resumeUnansweredNow(opts, lost) {
       if (!last || last.role !== "user") continue;
       const text = String(last.content || "").trim();
       if (!text) continue;
+      // The agent was at work on it. The chat only shows what it chose to
+      // send, so T3 has to say. That run can still be going.
+      const since = Date.parse(last.at || "");
+      if (
+        updatesAreChosen(session) &&
+        loadT3ChatSendEvents(session.cursorAgentId).some((event) => Date.parse(event.at) >= since)
+      ) {
+        continue;
+      }
       // The message says who wrote it. The thread can have had other people since it began.
       const person = senderInBubble(text) || (await personOfThread(session.cursorAgentId).catch(() => ""));
       session.cursorAgentId = "";
@@ -3897,7 +3910,7 @@ function sessionCustomTools(sid, session, turn) {
     return mail;
   }
   return {
-    ...sendChatMessageTool(sid, session),
+    ...sendChatMessageTool(sid, session, turn),
     ...mail,
     ...futureAgentTools(sid, session),
     ...usageCreditTools({ sender: turn?.sender, turn }),
@@ -3932,67 +3945,82 @@ export function sendChatMessageToolForTests(sid, session) {
 }
 
 /**
+ * The agent decides that an update exists, and where it goes. Nothing else
+ * posts one. Every thread shares this description, so what a thread's own text
+ * does belongs in its prompt.
  * @param {string} sid
  * @param {Session} session
+ * @param {TurnOpts} [turn]
  */
-function sendChatMessageTool(sid, session) {
+function sendChatMessageTool(sid, session, turn) {
   return {
     send_chat_message: {
       description:
-        "Send a user-visible chat bubble on the website and in the app immediately, without ending the turn. This does not reach Teams, iMessage, TikTok, or Instagram. On a website or app chat, assistant text you already wrote is already a bubble in the transcript and already delivered. Web and the app are one thread. Call this only for an update that is not already that line. Do not call it to rephrase a status you just wrote, and do not call it because a follow-up said the previous bubble did not count. A send after that assistant text is a second bubble, even when the words are different. Before a long job (a new page, a study guide, a big write), send one short line of what you are about to do when that line is not already in the transcript, then start the work. Send another only when the website should hear something new. Do not send still working with no news. A Teams, iMessage, TikTok, or Instagram reply is a real send from the personal-agent skill, not this tool. Do not call this for a short answer. On an iMessage, Teams, TikTok, or Instagram turn, the people in that chat get the reply. The website is not a second narration of the same send. Do not put a mid-run status, a recap of what you sent, or a note that a second send was skipped on the website. A new thing the website should hear can still be its own bubble.",
+        "Send one progress update now, without ending the turn. You choose where it goes. to \"chat\" is the website and the app, which are one thread. to \"origin\" is the iMessage, Teams, TikTok, or Instagram chat this thread was started from, the same conversation, group or not. to \"both\" is both. A thread started on the website or in the app only has \"chat\". Use this for a key change or key progress the person would want to know. Skip routine steps, retries, downloads, and trouble inside your own scripts. Do not send two for the same step, even in different words, and do not send a line that is already in the transcript. The origin chat gets fewer than the website. A short job needs none. This is not how the final reply goes out. The final reply to an iMessage, Teams, TikTok, or Instagram chat is a real send from the personal-agent skill. Do not use the website for a recap of what you sent there, or a note that a second send was skipped.",
       inputSchema: {
         type: "object",
         properties: {
           text: {
             type: "string",
-            description: "Markdown bubble text. Widget fences allowed.",
+            description:
+              "Markdown bubble text. Widget fences show on the website and in the app only. iMessage, TikTok, and Instagram show plain words, so write it that way when it goes there.",
+          },
+          to: {
+            type: "string",
+            enum: ["chat", "origin", "both"],
+            description:
+              "chat: the website and the app. origin: the chat this thread was started from. both: the two of them.",
           },
         },
-        required: ["text"],
+        required: ["text", "to"],
       },
-      async execute({ text }) {
+      async execute({ text, to }) {
         const raw = String(text || "").trim();
         if (!raw) return "ignored empty";
         if (!sessions.has(sid) || sessions.get(sid) !== session) {
           return "session gone";
         }
+        // A thread from before to existed leaves it out.
+        const place = String(to || "chat").trim().toLowerCase();
+        if (!["chat", "origin", "both"].includes(place)) {
+          return 'not sent. to is "chat", "origin", or "both".';
+        }
         const parsed = parseAgentReply(raw);
         const content =
           parsed.content || (parsed.widgets.length ? "" : raw);
         if (!content && !parsed.widgets.length) return "ignored empty";
-        if (!Array.isArray(session.messages)) session.messages = [];
-        const placed = placeWebsiteAssistantBubble(session.messages, content, {
-          widgets: parsed.widgets,
-          channel: sessionHasChannel(session),
-        });
-        if (placed === "skip") {
-          if (session.channelProgress && content) {
-            const sent = await deliverChannelProgress(session, content);
-            return channelSendToolResult(sent);
+        const kind = originKind(session);
+        if (place === "origin" && !kind) {
+          return 'not sent. This thread was started on the website or in the app, so there is no other chat. Use "chat".';
+        }
+        /** @type {string[]} */
+        const results = [];
+        if (place !== "origin") {
+          if (!Array.isArray(session.messages)) session.messages = [];
+          const placed = placeWebsiteAssistantBubble(session.messages, content, {
+            widgets: parsed.widgets,
+            channel: !to && sessionHasChannel(session),
+          });
+          if (turn?.app && !turn.app.onFallback) turn.app.heard = true;
+          if (placed !== "skip") {
+            persistSessionHistory(sid, session);
+            notifyHomeClients(session.email, "change", {
+              source: "agent",
+              sessionId: sid,
+              status: "running",
+            });
           }
-          return "delivered";
+          const owed = String(session.channelReplyOwed || "");
+          results.push(
+            !to && owed && placed !== "skip"
+              ? `saved on the website. It was not sent to ${channelName(owed)}. Read the personal-agent skill and send it there if this chat should see it.`
+              : "delivered"
+          );
         }
-        persistSessionHistory(sid, session);
-        notifyHomeClients(session.email, "change", {
-          source: "agent",
-          sessionId: sid,
-          status: "running",
-        });
-        const owed = String(session.channelReplyOwed || "");
-        if (owed === "teams" || owed === "imessage" || owed === "tiktok" || owed === "instagram") {
-          const where =
-            owed === "teams"
-              ? "Teams"
-              : owed === "tiktok"
-                ? "TikTok"
-                : owed === "instagram"
-                  ? "Instagram"
-                  : "iMessage";
-          return `saved on the website. It was not sent to ${where}. Read the personal-agent skill and send it there if this chat should see it.`;
+        if (place !== "chat" && kind) {
+          results.push(`${channelName(kind)}: ${originUpdateResult(await deliverOriginUpdate(session, kind, content))}`);
         }
-        if (!session.channelProgress || !content) return "delivered";
-        const sent = await deliverChannelProgress(session, content);
-        return channelSendToolResult(sent);
+        return results.join(". ");
       },
     },
   };
@@ -4155,6 +4183,19 @@ export function channelProgressKind(opts) {
   return "";
 }
 
+/**
+ * The chat this thread was started from. Empty for the website and the app.
+ * @param {Session|null|undefined} session
+ * @returns {''|'imessage'|'teams'|'tiktok'|'instagram'}
+ */
+function originKind(session) {
+  if (session?.imessageOrigin) return "imessage";
+  if (session?.teamsOrigin) return "teams";
+  if (session?.tiktokOrigin) return "tiktok";
+  if (session?.instagramOrigin) return "instagram";
+  return "";
+}
+
 function originForChannel(session, kind) {
   if (kind === "teams") return session?.teamsOrigin;
   if (kind === "tiktok") return session?.tiktokOrigin;
@@ -4197,33 +4238,43 @@ export async function deliverIMessageProgressReply(origin, content) {
     to: to || chatGuid,
     text: body,
     chatGuid: chatGuid || undefined,
-    serverPost: true,
+    starting: true,
   });
 }
 
+/** An update is logged as starting, so it never counts as the answer. */
+const ORIGIN_UPDATE_SENDERS = {
+  imessage: deliverIMessageProgressReply,
+  teams: (origin, body) => deliverTeamsFinalReply(origin, body, { starting: true }),
+  tiktok: (origin, body) => deliverScheduledTikTok(origin, body, { starting: true }),
+  instagram: (origin, body) => deliverScheduledInstagram(origin, body, { starting: true }),
+};
+/** @type {typeof ORIGIN_UPDATE_SENDERS|null} */
+let originUpdateSendersForTests = null;
+
+/** @param {typeof ORIGIN_UPDATE_SENDERS|null} senders */
+export function setOriginUpdateSendersForTests(senders) {
+  originUpdateSendersForTests = senders;
+}
+
 /**
- * Post one in-progress line to the iMessage or Teams chat this turn came from.
+ * Post one update to the chat this thread was started from.
  * @param {Session} session
+ * @param {'imessage'|'teams'|'tiktok'|'instagram'} kind
  * @param {string} content
  */
-async function deliverChannelProgress(session, content) {
-  const kind = session.channelProgress;
+async function deliverOriginUpdate(session, kind, content) {
   const body = String(content || "").trim();
-  if (!kind || !body) return { ok: false, skipped: "empty" };
-  if (body.includes(PA_ERROR_REPLY)) return { ok: false, skipped: "error" };
-  const rawOrigin = originForChannel(session, kind);
+  if (!body) return { ok: false, skipped: "empty" };
   try {
-    const result =
-      kind === "imessage"
-        ? await deliverIMessageProgressReply(rawOrigin, body)
-        : await deliverTeamsFinalReply(rawOrigin, body);
+    const send = (originUpdateSendersForTests || ORIGIN_UPDATE_SENDERS)[kind];
+    const result = await send(originForChannel(session, kind), body);
     if (result?.ok && !result?.skipped) {
       session.lastChannelProgressText = body;
-      if (session.role === "router") session.lastRouterPost = body;
     }
     return result;
   } catch (err) {
-    console.error(`[personal-agent] ${kind} progress`, err);
+    console.error(`[personal-agent] ${kind} update`, err);
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
 }
@@ -4280,7 +4331,12 @@ export function resetTeamsDeliverCountForTests() {
   teamsDeliverCalls = 0;
 }
 
-export async function deliverTeamsFinalReply(origin, content) {
+/**
+ * @param {object|null|undefined} origin
+ * @param {string} content
+ * @param {{ starting?: boolean }} [opts] starting: an update, not the answer
+ */
+export async function deliverTeamsFinalReply(origin, content, opts = {}) {
   teamsDeliverCalls += 1;
   const body = String(content || "").trim();
   if (!body) return { ok: true, skipped: "empty" };
@@ -4291,7 +4347,7 @@ export async function deliverTeamsFinalReply(origin, content) {
   return sendTeamsMessage({
     chat,
     text: body,
-    serverPost: true,
+    ...(opts.starting === true ? { starting: true } : { serverPost: true }),
   });
 }
 
@@ -4385,6 +4441,17 @@ export function channelSendToolResult(sent) {
     return `not sent. ${error} This turn is not done until that text is in the chat. Send it again.`;
   }
   return `not sent. ${error} Do not send it again. It may already be in the chat.`;
+}
+
+/**
+ * The same for an update. The work goes on without it, so a failure is not a
+ * reason to keep trying.
+ * @param {{ ok?: boolean, skipped?: string, error?: string }|null|undefined} sent
+ */
+function originUpdateResult(sent) {
+  if (sent?.ok && !sent.skipped) return "delivered to the chat";
+  if (sent?.skipped) return `not sent (${sent.skipped})`;
+  return `not sent. ${sent?.error || "send failed"}. It is only an update, so go on with the work`;
 }
 
 /**
@@ -4579,8 +4646,9 @@ function latestSessionAssistant(session) {
  * @param {string} content
  * @param {object|null|undefined} origin
  * @param {string} [latestAssistant]
+ * @param {{ chosenUpdates?: boolean }} [opts] chosenUpdates: see updatesAreChosen
  */
-export function channelSendReminder(channel, content, origin, latestAssistant = "") {
+export function channelSendReminder(channel, content, origin, latestAssistant = "", opts = {}) {
   const where =
     channel === "teams"
       ? "Teams"
@@ -4620,6 +4688,9 @@ export function channelSendReminder(channel, content, origin, latestAssistant = 
       : `You finished this turn and nothing was sent to ${where}.`,
     ask,
     "Do not send a second copy of a message that already landed.",
+    opts.chosenUpdates
+      ? "If your work is still running in the background and this reply only says where it stands, it is an update, not the reply. Do not send it because of this reminder. Close with the same line word for word."
+      : "",
     target ? `The ${where} target on this turn is ${target}.` : "",
     "",
     "The reply you wrote:",
@@ -4642,7 +4713,8 @@ function queueChannelReminder(session, content, opts, model, channel) {
     channel,
     content,
     origin,
-    latestSessionAssistant(session)
+    latestSessionAssistant(session),
+    { chosenUpdates: updatesAreChosen(session) }
   );
   session.turnQueue.unshift({
     prompt: reminder,
@@ -4746,7 +4818,9 @@ async function remindChannelSend(session, sid, content, opts, model, channel) {
   const next = await continueAgentSend(
     session,
     sid,
-    channelSendReminder(channel, content, origin, latestSessionAssistant(session)),
+    channelSendReminder(channel, content, origin, latestSessionAssistant(session), {
+      chosenUpdates: updatesAreChosen(session),
+    }),
     model,
     opts
   );
@@ -5366,8 +5440,11 @@ const HOME_VIEWS = new Set([
 /**
  * Slim establishing prompt. Recipes live in PERSONAL_SKILL_PATHS.
  * @param {string} email
+ * @param {{ workspace?: string, origin?: string, earlierUpdates?: boolean }} [opts]
+ *   earlierUpdates: the thread is older than UPDATES_CHOSEN_SINCE
  */
 export function systemPrompt(email, opts = {}) {
+  const updateRule = opts.earlierUpdates ? EARLIER_UPDATE_RULE : UPDATE_RULE;
   const isOwner = isFullAccessEmail(email);
   const isJype = normalizeJypeWorkspace(opts.workspace) === "jype";
   const isWrite =
@@ -5381,6 +5458,7 @@ export function systemPrompt(email, opts = {}) {
       THREAD_DOES_ITS_WORK,
       SUBAGENT_RULE,
       REPLY_STYLE_BLOCK,
+      updateRule,
       `Signed-in user: ${email} (${given}).`,
       "Yan: full write in this repo and on this Mac. An existing Word, Excel, or PowerPoint file is edited in that app with cua_click, cua_type, and cua_key. Do not rewrite its bytes.",
       `JYPE chats live in ${JYPE_DIR}/.chat-history/. They stay in the history list. No 10-minute hide.`,
@@ -5421,6 +5499,7 @@ export function systemPrompt(email, opts = {}) {
     THREAD_DOES_ITS_WORK,
     SUBAGENT_RULE,
     REPLY_STYLE_BLOCK,
+    updateRule,
     "The /home website is still the school dashboard. You are a personal agent that can manage that dashboard when asked, plus mail, news, location, and anything else the user asks.",
     `Signed-in user email: ${email}`,
     "Yan: full write in this repo and on this Mac. Do not refuse repo-wide or Mac-wide work. Class files go on OneDrive (home-dashboard skill). Personal data is /Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.education. An existing Word, Excel, or PowerPoint file is edited in that app with cua_click, cua_type, and cua_key. Do not rewrite its bytes.",
@@ -5482,7 +5561,6 @@ export function systemPrompt(email, opts = {}) {
     AGENT_MAIL_RULE,
     "Math on the website and in the iOS app is a display block, with a blank line before and after. Put $$ on its own line, then LaTeX, then $$ on its own line. Stack equations one per line in that block. Use \\(x\\) or $x^2$ only for a symbol inside a sentence. Never backticks for math. iMessage and Teams cannot render KaTeX, so those replies stay plain words.",
     "Send to a person who is not already in this chat, with no channel named: iMessage, then Teams, then email. Named channel wins. If that person is already in this chat, say it here. When someone says tell the person, and that person is already in this chat, say it in this same chat. If that person is not in this chat, reach them on another thread. If the ask names the place, use that place. This only picks the thread. Yan is a person in the chat too. \"Tell Yan\" in a chat Yan is already in means say it in that same chat. Do not text Yan on iMessage, or on any other app, unless the ask names that place. The same is true for anyone else who is already in the chat. Name iMessage only when the ask names iMessage. When someone says slime a person out for something, keep that in the chat it was said in, unless they name another place. Sliming out is a joke. If that person is in the thread, they see the slime-out in that same thread. If they are not in the thread, the slime-out is an inside joke for the people in the thread. Do not message that person in another chat to say they were slimed out. Text a person outside this chat only when you were directly told to tell that person. A funny line between the people in the chat stays in this chat. A mention, a complaint, or a joke about someone stays in this chat. A direct tell still follows the same-chat rule. iMessage cannot attach a file. Messages accepts the send and the file never arrives. A file for iMessage or Teams goes out as a yanylevin.com link. Put it in the repo, use a non-guessable folder when it should not be easy to find, commit, push, npm run deploy:web, confirm the URL is 200, then send the link. Email the file with Mail.app only when they asked for email. A request to send the file is the link. Attach it in Messages or Teams with cua_click only when they specifically ask for the file to go through that app. A message with images has no pixels. Open that chat in the Teams app with cua_snapshot and look. School Outlook still cannot send.",
-    "Long work on the website or in the app: assistant text you write is already a bubble in this transcript and already delivered. Web and the app are one thread. Call send_chat_message only when the update is not that line. Do not write a status and then send a rephrase of it. Do not send again because a continuation or reminder said the previous bubble did not count. Send more mid-run only when there is news. Then a final Done. Quick answers: one reply only (that is the end of turn). On an iMessage or Teams @agent or @agentg first turn, that first status is also posted to the chat before you start the work. On an iMessage, Teams, TikTok, or Instagram turn, do not put that status, a recap of the send, or a note that a second send was skipped on the website.",
     "To show one home page on web/iOS, call open_home_page (home-dashboard skill). The jump happens once when this turn ends, not when you call the tool. Last call in the turn wins. Skip if already on that page. Not on Cursor Desktop.",
     "A one-field edit on an existing home object, and nothing else in this thread, call hide_chat_soon yourself at the end. Due date, due time, rename, check off, tag, or hide it from the home list. Skip it for a new object, a page, a file, research, mail, a multi-step job, a thread that already has a real back-and-forth, a future agent scheduled this turn, or an iMessage or Teams thread. Do not mention the hide. Pass sessionId only when asked to hide a different thread in 10 minutes.",
     ...(isWrite
@@ -7400,7 +7478,6 @@ async function executeAgentTurn(sid, session, opts) {
   const turnId = mintNavigateId();
   session.activeTurnId = turnId;
   session.projectedTailSynced = false;
-  session.channelProgress = "";
   if (!opts.channelWatchSince) opts.channelWatchSince = Date.now();
   if (session.role !== "router") {
     opts.charges = [...(session.owedCharges || []), ...(opts.charges || [])];
@@ -7411,6 +7488,9 @@ async function executeAgentTurn(sid, session, opts) {
   /** @type {ReturnType<typeof composeTurnPrompt>["sent"]|null} */
   let pendingSent = null;
   const pickedOnly = keepsPickedModel(session, opts);
+  // What the chat shows of the stream. A line on the way to the reply stays
+  // out, unless the thread is from before updates were chosen.
+  const shownEvent = updatesAreChosen(session) ? "reply" : "assistant";
   // Any attempt that said or did something. A retry could then do it twice.
   let started = false;
   try {
@@ -7565,11 +7645,12 @@ async function executeAgentTurn(sid, session, opts) {
                 }
               }
               if (event?.type === "tool_call") started = true;
-              if (event?.type === "assistant" && event.message?.content) {
+              if ((event?.type === "assistant" || event?.type === "reply") && event.message?.content) {
                 for (const block of event.message.content) {
                   if (block?.type === "text" && typeof block.text === "string") {
-                    chunks.push(block.text);
+                    if (event.type === "assistant") chunks.push(block.text);
                     if (block.text.trim()) started = true;
+                    if (event.type !== shownEvent) continue;
                     if (opts.app && !opts.app.onFallback && block.text.trim()) opts.app.heard = true;
                     noteStreamedAssistant(session, sid, block.text, event.startedAt);
                   }
@@ -7931,7 +8012,6 @@ async function executeAgentTurn(sid, session, opts) {
       });
       await closeTurnCharges(sid, session, opts);
     }
-    if (session.activeTurnId === turnId) session.channelProgress = "";
     if (session.status !== "running") forgetDelegateWatch(sid);
     if (session.status !== "running") {
       let otherRunning = false;
@@ -8389,6 +8469,7 @@ async function acceptMessage(
     : systemPrompt(normalized, {
         workspace: sessionWorkspace(session),
         origin: isWriteSession(session) ? "write" : "",
+        earlierUpdates: !updatesAreChosen(session),
       });
   if (!router && session.teamsOrigin) {
     promptSystem = teamsVoicePrompt(promptSystem);
@@ -9319,7 +9400,7 @@ async function scheduledTurnPrompt(session, record, kickoff) {
   const model = scheduledAgentModelSpec(record);
   /** @type {string[]} */
   const parts = [
-    systemPrompt(email, { workspace }),
+    systemPrompt(email, { workspace, earlierUpdates: !updatesAreChosen(session) }),
     "",
     formatLiveContextBlock(
       nowContext,

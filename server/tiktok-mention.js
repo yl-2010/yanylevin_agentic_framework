@@ -113,9 +113,9 @@ export function formatTikTokOriginBlock(origin) {
     "When someone says slime a person out for something, keep that in the chat it was said in, unless they name another place. Sliming out is a joke. If that person is in the thread, they see the slime-out in that same thread. If they are not in the thread, the slime-out is an inside joke for the people in the thread. Do not message that person in another chat to say they were slimed out. Text a person outside this chat only when you were directly told to tell that person. A funny line between the people in the chat stays in this chat. A mention, a complaint, or a joke about someone stays in this chat. A direct tell still follows the same-chat rule.",
     "Do not open tiktok.com/messages.",
     "Do not mark the chat read.",
-    "On a long job, one short line in that chat before the work, then the answer. Put --starting on that send, because it is not the answer yet. The answer itself stays that short.",
+    "On a long job, one short line in that chat before the work, then the answer. Send that line with send_chat_message, to \"origin\" or \"both\", or with the send command and --starting, because it is not the answer yet. Another update goes here only for a key change. The answer itself stays that short.",
     "A Video, Photo post, or Photo line is media someone sent. The item id is in brackets. To see the frames or the pictures, run node server/tiktok-watch.js --item <id>. A Photo line with no item id is a picture sent in the chat. Watch that one with node server/tiktok-watch.js --message <message id>. Read the image files it prints.",
-    "send_chat_message does not reach TikTok.",
+    "The answer goes out with the send command, not as an update.",
   ].join("\n");
 }
 

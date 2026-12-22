@@ -26,6 +26,7 @@ const {
   setT3SteerReadForTests,
   t3OneShotPrompt,
 } = await import("./t3-runtime.js");
+const { UPDATES_CHOSEN_SINCE } = await import("./reply-style.js");
 const { listDelegateWatches } = await import("./delegate-watch.js");
 const { onHomeNotify } = await import("./home-events.js");
 const { FULL_ACCESS_EMAILS, JYPE_ACCESS_EMAILS } = await import("./identity.js");
@@ -40,6 +41,7 @@ const {
   messageAgent,
   persistSessionHistoryForTests,
   promoteQueuedTurn,
+  sendChatMessageToolForTests,
   sessionHasBackgroundWork,
   startDelegatedWatch,
   stopAgent,
@@ -461,7 +463,7 @@ describe("a chat with subagents", { skip: MEMBER ? false : "needs a second accou
       email: MEMBER,
       workspace: "jype",
       status: "idle",
-      createdAt: Date.now(),
+      createdAt: UPDATES_CHOSEN_SINCE,
       lastUsedAt: Date.now(),
       messages: ["one", "two"].map((content, i) => ({ role: "user", content, at: `2026-12-20T00:00:0${i}.000Z` })),
       turnQueue: [],
@@ -509,6 +511,68 @@ describe("a chat with subagents", { skip: MEMBER ? false : "needs a second accou
     assert.equal(busySessionCount(), before);
     assert.equal(listDelegateWatches().some((row) => row.sessionId === sid), false);
     assert.deepEqual(events.at(-1), [sid, "idle"]);
+    discardAgentSessionForTests(sid);
+  });
+
+  /** A turn that talks on the way, starts a subagent, and closes with a line. */
+  function talksOnTheWay() {
+    t3.onSend = (run) => {
+      t3.say(run, "Downloads are still running, only my script stopped");
+      t3.add(run, "command_execution", "ls");
+      t3.say(run, "The first shot is rendering now");
+      t3.subagent("a");
+      t3.say(run, "Two parts are being made side by side");
+      run.status = "completed";
+    };
+  }
+
+  it("shows the line each run closed with, and nothing it wrote on the way", async () => {
+    const sid = "updates-chosen";
+    const session = openChat(sid);
+    talksOnTheWay();
+    await send(sid, "go");
+    await held(session);
+    await until(() => shown(session).length > 1);
+    assert.deepEqual(shown(session), ["u:go", "a:Two parts are being made side by side"]);
+    const run = t3.report("a");
+    t3.say(run, "Reading the report");
+    t3.add(run, "command_execution", "ls");
+    t3.say(run, "The film is up");
+    run.status = "completed";
+    await idle(session);
+    assert.deepEqual(shown(session), ["u:go", "a:Two parts are being made side by side", "a:The film is up"]);
+    discardAgentSessionForTests(sid);
+  });
+
+  it("keeps every line of a thread from before updates were chosen", async () => {
+    const sid = "updates-earlier";
+    const session = openChat(sid, { createdAt: UPDATES_CHOSEN_SINCE - 1 });
+    talksOnTheWay();
+    await send(sid, "go");
+    await held(session);
+    t3.report("a", "The film is up");
+    await idle(session);
+    assert.deepEqual(shown(session), [
+      "u:go",
+      "a:Downloads are still running, only my script stopped",
+      "a:The first shot is rendering now",
+      "a:Two parts are being made side by side",
+      "a:The film is up",
+    ]);
+    discardAgentSessionForTests(sid);
+  });
+
+  it("keeps one copy when a turn closes with its last update word for word", async () => {
+    const sid = "updates-same-line";
+    const session = openChat(sid);
+    t3.onSend = (run) => {
+      void sendChatMessageToolForTests(sid, session).execute({ text: "The first shot is rendering", to: "chat" });
+      t3.say(run, "The first shot is rendering");
+      run.status = "completed";
+    };
+    await send(sid, "go");
+    await idle(session);
+    assert.deepEqual(shown(session), ["u:go", "a:The first shot is rendering"]);
     discardAgentSessionForTests(sid);
   });
 
