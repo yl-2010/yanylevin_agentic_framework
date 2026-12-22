@@ -1685,14 +1685,19 @@ void main() {
   // Shares _mx/_my/_bx/_by with page drag code (index.html applyT).
   function applyMagneticT(el) {
     if (el._lgHold) return;
+    const t = magneticT(el);
+    el.style.transform = t;
+    if (el._lgRider) el._lgRider.style.transform = t;
+  }
+
+  function magneticT(el) {
     const bx = el._bx || 0;
     const by = el._by || 0;
     const mx = el._mx || 0;
     const my = el._my || 0;
     const chrome = document.documentElement.classList.contains("lg-chrome");
     if (!chrome || el._drag) {
-      el.style.transform = `translate(${bx + mx}px, ${by + my}px)`;
-      return;
+      return `translate(${bx + mx}px, ${by + my}px)`;
     }
     const along = el._lgAlong || 1;
     const perp = el._lgPerp || 1;
@@ -1700,13 +1705,12 @@ void main() {
     const press = el._lgPress || 1;
     // Rectangles: axis-aligned scaleX/Y (90° corners). Orbs: rotate-squash.
     if (el._lgMagClamp || rot === 0) {
-      el.style.transform =
-        `translate(${bx + mx}px, ${by + my}px) scale(${along * press}, ${perp * press})`;
-      return;
+      return `translate(${bx + mx}px, ${by + my}px) scale(${along * press}, ${perp * press})`;
     }
-    el.style.transform =
+    return (
       `translate(${bx + mx}px, ${by + my}px) ` +
-      `rotate(${rot}deg) scale(${along * press}, ${perp * press}) rotate(${-rot}deg)`;
+      `rotate(${rot}deg) scale(${along * press}, ${perp * press}) rotate(${-rot}deg)`
+    );
   }
   window.__lgApplyTransform = applyMagneticT;
 
@@ -1820,7 +1824,7 @@ void main() {
         seen.add(node);
         updateMagnetic(node, lastPtr.x, lastPtr.y);
       }
-      node = node.parentElement;
+      node = node._lgRides || node.parentElement;
     }
   }
 
@@ -1871,17 +1875,36 @@ void main() {
     return limits;
   }
 
+  /** Listen on the box, and on whatever rides along with it. */
+  function listenMagnetic(el, type, fn) {
+    el.addEventListener(type, fn);
+    (el._lgPointer || (el._lgPointer = {}))[type] = fn;
+  }
+
+  // A blur inside a blurred box cannot see past it, so some glass sits beside the
+  // box it belongs to. Give that glass a frame the size of the box. The frame then
+  // moves as the box does, and pointing at what is in it pulls the box.
+  window.lgRideAlong = (el, frame) => {
+    el._lgRider = frame;
+    frame._lgRides = el;
+    frame.style.transform = el.style.transform;
+    for (const type of ["pointerenter", "pointermove", "pointerleave"]) {
+      frame.addEventListener(type, (e) => el._lgPointer?.[type]?.(e));
+    }
+  };
+
   function bindMagnetic(el, strength, opts) {
     if (!el || el._lgMagneticBound) return;
     el._lgMagneticBound = true;
     const clamp = !!(opts && opts.clamp);
     el._lgMagStrength = strength;
     el._lgMagClamp = clamp;
-    el.addEventListener("pointerenter", () => {
-      if (!el._lgMagClamp) return;
+    const inside = (node) => Boolean(node) && (el.contains(node) || !!el._lgRider?.contains(node));
+    listenMagnetic(el, "pointerenter", (e) => {
+      if (!el._lgMagClamp || inside(e.relatedTarget)) return;
       el._lgMagLim = computeMagneticLimits(el);
     });
-    el.addEventListener("pointermove", (e) => {
+    listenMagnetic(el, "pointermove", (e) => {
       el._lgPtrX = e.clientX;
       el._lgPtrY = e.clientY;
       const chrome = document.documentElement.classList.contains("lg-chrome");
@@ -1916,9 +1939,9 @@ void main() {
       el._lgPress = 1;
       applyMagneticT(el);
     });
-    el.addEventListener("pointerleave", (e) => {
+    listenMagnetic(el, "pointerleave", (e) => {
       if (el._drag || el._lgHold) return;
-      if (e.relatedTarget && el.contains(e.relatedTarget)) return;
+      if (inside(e.relatedTarget)) return;
       el._mx = 0;
       el._my = 0;
       el._lgMagLim = null;
