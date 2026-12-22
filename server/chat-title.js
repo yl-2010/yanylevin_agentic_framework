@@ -6,6 +6,7 @@
 import { isQuietScheduledReply } from "./future-agents.js";
 import { t3ClaudeText } from "./t3-runtime.js";
 import { stripHarmonyTokens } from "./chat-theme.js";
+import { personFromEmail } from "./usage-log.js";
 import {
   applyChatTitleStarter,
   CHAT_GUEST_WRAP_RE,
@@ -273,7 +274,7 @@ export async function generateAndStoreChatTitle(opts) {
   const seed = titleSeedFromUserMessage(firstUser);
   let title = "";
   try {
-    title = await generateTitleWithAgent(seed, opts.email);
+    title = await generateTitleWithAgent(seed, starter || personFromEmail(opts.email));
     if (title && isStubChatTitle(title, firstUser)) title = "";
   } catch (err) {
     console.warn(
@@ -318,14 +319,14 @@ export async function generateAndStoreChatTitle(opts) {
 
 /**
  * @param {string} firstPrompt
- * @param {string} [email]
+ * @param {string} person whose chat it is, for the usage page
  * @returns {Promise<string>}
  */
-async function generateTitleWithAgent(firstPrompt) {
+async function generateTitleWithAgent(firstPrompt, person) {
   const seed = String(firstPrompt || "").trim();
   if (!seed) return "";
   const text = await Promise.race([
-    t3ClaudeText(`${TITLE_PROMPT}${seed.slice(0, 800)}`),
+    t3ClaudeText(`${TITLE_PROMPT}${seed.slice(0, 800)}`, { person }),
     new Promise((_, reject) => {
       setTimeout(() => reject(new Error("title timed out")), TITLE_TIMEOUT_MS);
     }),

@@ -4232,6 +4232,7 @@ async function continueAgentSend(session, sid, text, model, opts) {
   const chunks = [];
   try {
     const run = await session.agent.send(text, {
+      person: usagePerson(session, opts),
       model,
       role: session.role || "",
       local: {
@@ -7172,6 +7173,7 @@ async function executeAgentTurn(sid, session, opts) {
           model: nextModel,
           role: session.role || "",
           strictModel: Boolean(opts.app),
+          person: usagePerson(session, opts),
           subagentLimits: opts.subagentLimits,
           local: {
             customTools: sessionCustomTools(sid, session, opts),

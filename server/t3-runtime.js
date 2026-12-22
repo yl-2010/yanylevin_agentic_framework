@@ -29,6 +29,7 @@ import {
 import { saveSubagentLimits } from "./subagent-limits.js";
 import { HAIKU_MEDIUM_SPEC, normalizeClaudeModelSpec } from "./claude-models.js";
 import { isModelRejection, isModelUnavailable, isProviderErrorLine } from "./model-rejection.js";
+import { noteTurn } from "./usage-people.js";
 
 export const T3_AGENT_HOME = process.env.T3_AGENT_HOME || "/Users/you/.t3-agent";
 export const T3_AGENT_ORIGIN = process.env.T3_AGENT_ORIGIN || "http://127.0.0.1:4773";
@@ -1180,8 +1181,10 @@ function createHandle(opts) {
      *   strictModel?: boolean,
      *   local?: { customTools?: Record<string, object>, allowCua?: boolean },
      *   subagentLimits?: string,
+     *   person?: string,
      * }} [sendOpts] strictModel: a person picked this model. A turn that cannot
-     *   be put on it fails and is not tried again.
+     *   be put on it fails and is not tried again. person: whose turn it is, for
+     *   the usage page.
      */
     async send(payload, sendOpts = {}) {
       const read = await threadRead(t3, {
@@ -1243,6 +1246,7 @@ function createHandle(opts) {
 
       const role = String(sendOpts.role || "");
       const sentAt = Date.now();
+      await noteTurn({ thread: threadId, person: sendOpts.person, at: sentAt });
       await t3.call("t3_thread_send", {
         threadId,
         message: text,
@@ -1536,12 +1540,13 @@ export async function resumeT3LocalAgent({ agentId, model, cwd }) {
 /**
  * One-shot prompt. No custom tools. Archive when the turn ends.
  * @param {string} prompt
- * @param {{ model: { id: string, params?: { id: string, value: string }[] }, cwd?: string }} opts
+ * @param {{ model: { id: string, params?: { id: string, value: string }[] }, cwd?: string, person?: string }} opts
  */
 export async function t3OneShotPrompt(prompt, opts) {
   const t3 = client();
   const cwd = opts.cwd || process.cwd();
   const projectId = await ensureProject(t3, cwd);
+  const sentAt = Date.now();
   const launched = await t3.call("t3_thread_launch", {
     projectId,
     title: "Scheduled agent",
@@ -1553,6 +1558,7 @@ export async function t3OneShotPrompt(prompt, opts) {
   });
   const threadId = threadIdFromLaunch(launched);
   if (!threadId) throw new Error("t3 launch returned no thread id");
+  await noteTurn({ thread: threadId, person: opts.person, at: sentAt });
   /** @type {any[]} */
   let items = [];
   /** @type {any} */
@@ -1609,7 +1615,7 @@ export function setT3OneShotForTests(fn) {
 /**
  * Short product jobs: Haiku 5.5 medium on the T3 Claude provider.
  * @param {string} prompt
- * @param {{ model?: { id: string, params?: { id: string, value: string }[] }, cwd?: string }} [opts]
+ * @param {{ model?: { id: string, params?: { id: string, value: string }[] }, cwd?: string, person?: string }} [opts]
  */
 export async function t3ClaudeText(prompt, opts = {}) {
   const model = opts.model || HAIKU_MEDIUM_SPEC;
@@ -1617,6 +1623,7 @@ export async function t3ClaudeText(prompt, opts = {}) {
   const outcome = await run(String(prompt || ""), {
     model,
     cwd: opts.cwd || join(dirname(fileURLToPath(import.meta.url)), ".."),
+    ...(opts.person ? { person: opts.person } : {}),
   });
   if (String(outcome?.status || "") !== "finished") {
     throw new Error(outcome?.result || "T3 Claude turn failed");

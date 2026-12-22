@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { createClaudeUsage, limitKey } from "./claude-usage.js";
+import { UNATTRIBUTED } from "./usage-people.js";
+import { personFromEmail } from "./usage-log.js";
 
 let dir = "";
 beforeEach(async () => (dir = await mkdtemp(join(tmpdir(), "claude-usage-"))));
@@ -112,6 +114,101 @@ test("a chat without a title takes its first prompt, and prompts carry what they
   assert.deepEqual(prompts[0].parts.map((part) => [part.sub, part.calls, part.tokens.output]), [[false, 1, 1e6], [true, 1, 1e6]]);
 });
 
+
+const OWNER = personFromEmail("");
+const thread = (id, more = {}) => ({ t: "thread", id, home: "agents", thread: `t-${id}`, at: ago(5), ...more });
+const turn = (name, hours, person) => ({ t: "turn", id: `${name}|${hours}`, at: ago(hours), thread: name, person });
+/** Tokens by person, from what the page is sent. */
+const byPerson = ({ names, events }) => {
+  const sums = {};
+  for (const event of events) sums[names.person[event[13]]] = (sums[names.person[event[13]]] || 0) + event[7];
+  return sums;
+};
+
+test("a call goes to the person whose turn it was made in, in a chat two people share", async () => {
+  const usage = createClaudeUsage(dir);
+  await usage.ingest({
+    machine: "studio",
+    rows: [
+      thread("s1"), turn("t-s1", 4, "Ana"), turn("t-s1", 2, "Ben"),
+      { t: "prompt", id: "p1", at: ago(3.9), session: "s1", text: "one" },
+      { t: "prompt", id: "p2", at: ago(1.9), session: "s1", text: "two" },
+      call("m1", { prompt: "p1", app: "t3-code", out: 10, at: ago(3.8) }),
+      // Still running for Ana's prompt after Ben asked.
+      call("m2", { prompt: "p1", app: "t3-code", out: 5, at: ago(1.5), sub: true }),
+      call("m3", { prompt: "p2", app: "t3-code", out: 7, at: ago(1.8) }),
+    ],
+  });
+  const index = await usage.index({ now: NOW });
+  assert.deepEqual(byPerson(index), { Ana: 15, Ben: 7 });
+  const { prompts } = await usage.sessionPrompts({ session: "s1" });
+  assert.deepEqual(prompts.map((prompt) => [...new Set(prompt.parts.map((part) => part.person))]), [["Ben"], ["Ana"]]);
+});
+
+test("a thread another one started is for the person that one was working for then", async () => {
+  const usage = createClaudeUsage(dir);
+  await usage.ingest({
+    machine: "studio",
+    rows: [
+      thread("top"), turn("t-top", 4, "Ana"), turn("t-top", 2, "Ben"),
+      thread("child", { at: ago(3), parent: "t-top", root: "t-top" }),
+      thread("grandchild", { at: ago(1), parent: "t-child", root: "t-top" }),
+      call("m1", { session: "child", prompt: "c", out: 3 }),
+      call("m2", { session: "grandchild", prompt: "g", out: 4 }),
+    ],
+  });
+  assert.deepEqual(byPerson(await usage.index({ now: NOW })), { Ana: 7 });
+});
+
+test("use that nothing puts a name to is Unattributed, never the owner's by default", async () => {
+  const usage = createClaudeUsage(dir);
+  await usage.ingest({
+    machine: "studio",
+    rows: [
+      thread("agents"), thread("own", { home: "own" }), turn("t-late", 1, "Ana"), thread("late"),
+      call("m1", { session: "agents", prompt: "a", app: "t3-code", out: 1 }),
+      call("m2", { session: "gone", prompt: "b", app: "t3-code", out: 2 }),
+      call("m3", { session: "late", prompt: "c", app: "t3-code", out: 4, at: ago(3) }),
+      call("m4", { session: "own", prompt: "d", app: "t3-code", out: 8 }),
+      call("m5", { session: "typed", prompt: "e", app: "cli", out: 16 }),
+      call("m6", { session: "script", prompt: "f", app: "sdk-cli", out: 32 }),
+    ],
+  });
+  await usage.ingest({ machine: "laptop", rows: [call("m7", { session: "laptop", prompt: "g", app: "t3-code", out: 64 })] });
+  assert.deepEqual(byPerson(await usage.index({ now: NOW })), { [UNATTRIBUTED]: 39, [OWNER]: 88 });
+});
+
+test("people add up to the whole in every range, and keep one order", async () => {
+  const usage = createClaudeUsage(dir);
+  const rows = [thread("s1"), turn("t-s1", 24 * 25, "Zed"), turn("t-s1", 24 * 5, "Ana"), turn("t-s1", 24, "Other")];
+  for (let i = 0; i < 60; i++) rows.push(call(`m${i}`, { session: i % 7 ? "s1" : "gone", prompt: `p${i}`, app: "t3-code", out: i + 1, at: ago(i * 10) }));
+  rows.push(call("mine", { session: "x", prompt: "x", out: 1000 }));
+  await usage.ingest({ machine: "studio", rows });
+  for (const from of [undefined, ago(24 * 20), ago(24 * 60)]) {
+    const index = await usage.index({ now: NOW, from });
+    assert.deepEqual(index.names.person, [OWNER, "Zed", "Ana", "Other", UNATTRIBUTED]);
+    const inRange = rows.filter((row) => row.t === "call" && Date.parse(row.at) >= Date.parse(index.loadedFrom));
+    const sums = byPerson(index);
+    assert.equal(Object.values(sums).reduce((a, b) => a + b, 0), inRange.reduce((sum, row) => sum + row.out, 0));
+  }
+});
+
+test("a finished turn in the agents' own log names its person, also for use from before turns were noted", async () => {
+  const log = join(dir, "turn-log");
+  await mkdir(log);
+  const done = { source: "sdk", conversationId: "t-s1", startedAt: ago(2), person: "Ana", prompt: "hi" };
+  await appendFile(join(log, "2030-01-10.jsonl"), `${JSON.stringify({ source: "billing", at: ago(1) })}\n${JSON.stringify(done)}\n`);
+  const usage = createClaudeUsage(dir, log);
+  await usage.ingest({ machine: "studio", rows: [thread("s1"), call("m1", { app: "t3-code", out: 3 })] });
+  assert.deepEqual(byPerson(await usage.index({ now: NOW })), { Ana: 3 });
+});
+
+test("the same thread or turn is stored once", async () => {
+  const usage = createClaudeUsage(dir);
+  const rows = [thread("s1"), turn("t-s1", 1, "Ana")];
+  assert.equal((await usage.ingest({ machine: "studio", rows })).stored, 2);
+  assert.equal((await usage.ingest({ machine: "studio", rows })).stored, 0);
+});
 
 test("keeps only the kinds of row it knows", async () => {
   const usage = createClaudeUsage(dir);

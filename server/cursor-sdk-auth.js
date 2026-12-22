@@ -775,7 +775,7 @@ export async function promptWithAuthRetry({
   let runPrompt = promptFn;
   if (useT3) {
     runPrompt = (_apiKey, currentModel) =>
-      t3OneShotPrompt(prompt, { model: currentModel, cwd });
+      t3OneShotPrompt(prompt, { model: currentModel, cwd, person: (usage && usage.person) || "Yan" });
   } else if (!runPrompt) {
     let Agent;
     try {
