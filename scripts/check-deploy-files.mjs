@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * Stops `npm run deploy:web` when a private file would go up with it.
+ * Stops `npm run deploy:web` when a private file would go up with it, or when a
+ * public page that git ignores would be left out and so go offline.
  *
  * Vercel serves every uploaded file outside api/ to anyone, at its own path. So
  * this asks the Vercel CLI for the exact upload list (`vercel deploy --dry`, which
@@ -99,6 +100,21 @@ export function findPrivate(files, { ignored = [], gated = gatedDirs, allowed = 
   return problems;
 }
 
+/** The pages of `required` that are not in the upload. A deploy replaces the whole site, so it would remove them. */
+export function findMissing(files, required = publicIgnored) {
+  return required.filter((dir) => !files.some((f) => f.path.startsWith(dir) && /(^|\/)index\.html$/.test(f.path)));
+}
+
+/** The checkout all worktrees share. It has the files git ignores. */
+function mainCheckout(root) {
+  try {
+    const args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+    return dirname(execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim());
+  } catch {
+    return "";
+  }
+}
+
 /** The files `vercel deploy` would send from root, without sending them. */
 function uploadList(root) {
   const out = execFileSync("npx", ["vercel", "deploy", "--prod", "--dry"], {
@@ -139,8 +155,24 @@ function main() {
     console.error(`Deploy stopped. Could not check the upload list: ${err.stderr || err.message}`);
     process.exit(1);
   }
+  const missing = findMissing(files);
+  if (missing.length) {
+    const main = mainCheckout(ROOT);
+    console.error(`Deploy stopped. ${missing.length} live page(s) are not in this upload, so the deploy would take them offline:\n`);
+    for (const dir of missing) console.error(`  ${dir}`);
+    console.error("\nGit ignores them, so a new checkout or worktree does not have them.");
+    if (main && main !== realpathSync(ROOT)) {
+      console.error("Copy them from the main checkout, then deploy again:\n");
+      for (const dir of missing) {
+        const name = dir.replace(/\/$/, "");
+        console.error(`  cp -R "${join(main, name)}" "${join(ROOT, name)}"`);
+      }
+    }
+    console.error("\nIf a page was taken down on purpose, remove it from PUBLIC_IGNORED in scripts/check-deploy-files.mjs.\n");
+  }
   if (!problems.length) {
-    console.log(`Checked ${files.length} files. No private ones.`);
+    if (missing.length) process.exit(1);
+    console.log(`Checked ${files.length} files. No private ones, and no page missing.`);
     return;
   }
   console.error(`Deploy stopped. ${problems.length} private path(s) would be public on the site:\n`);
