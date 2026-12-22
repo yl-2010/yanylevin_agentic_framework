@@ -79,7 +79,7 @@ function quoteArg(value) {
 }
 
 /**
- * Worker prompt for a reply that has to land in this TikTok chat.
+ * Prompt for a reply that has to land in this TikTok chat.
  * @param {object|null|undefined} origin
  */
 export function formatTikTokOriginBlock(origin) {

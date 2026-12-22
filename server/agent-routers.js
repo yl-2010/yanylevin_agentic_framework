@@ -1,5 +1,6 @@
-// One orchestrator session per Teams, iMessage, TikTok, or Instagram chat and agent kind.
-// Default file: data/agent-mentions/orchestrators.json (gitignored).
+// One router session per Teams, iMessage, TikTok, or Instagram chat and agent kind.
+// A router is the hidden chat that hands each mention to a thread.
+// Default file: data/agent-mentions/routers.json (gitignored).
 // The object key is the whole platform:chatId:kind string. Chat ids can
 // contain colons, so nothing here splits a key.
 
@@ -9,11 +10,11 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
-export const ORCHESTRATOR_INDEX_PATH = join(
+export const ROUTER_INDEX_PATH = join(
   repoRoot,
   "data",
   "agent-mentions",
-  "orchestrators.json"
+  "routers.json"
 );
 
 /**
@@ -86,7 +87,7 @@ function sanitizeRow(row) {
  * @param {unknown} chatId
  * @param {unknown} kind
  */
-export function orchestratorKey(platform, chatId, kind) {
+export function routerKey(platform, chatId, kind) {
   const id = asString(chatId);
   if (!id) return "";
   const plat =
@@ -115,24 +116,28 @@ export function orchestratorKey(platform, chatId, kind) {
  * @param {string} [path]
  * @returns {Promise<Record<string, unknown>>}
  */
-export async function loadOrchestratorIndex(path = ORCHESTRATOR_INDEX_PATH) {
-  try {
-    const raw = JSON.parse(await readFile(path, "utf8"));
-    if (!plainObject(raw)) return {};
-    return raw;
-  } catch {
-    return {};
+export async function loadRouterIndex(path = ROUTER_INDEX_PATH) {
+  // The second name is what the file was called before 2026-12-22. It is read
+  // until the first write makes the new one, and never written.
+  for (const file of [path, join(dirname(path), "orchestrators.json")]) {
+    try {
+      const raw = JSON.parse(await readFile(file, "utf8"));
+      return plainObject(raw) ? raw : {};
+    } catch (err) {
+      if (err?.code !== "ENOENT") return {};
+    }
   }
+  return {};
 }
 
 /**
  * @param {unknown} key
  * @param {string} [path]
  */
-export async function readOrchestrator(key, path = ORCHESTRATOR_INDEX_PATH) {
+export async function readRouter(key, path = ROUTER_INDEX_PATH) {
   const id = asString(key);
   if (!id) return null;
-  const index = await loadOrchestratorIndex(path);
+  const index = await loadRouterIndex(path);
   const row = sanitizeRow(index[id]);
   if (!row.sessionId) return null;
   return row;
@@ -160,10 +165,10 @@ async function saveIndex(path, index) {
  * @param {unknown} row
  * @param {string} [path]
  */
-export async function writeOrchestrator(key, row, path = ORCHESTRATOR_INDEX_PATH) {
+export async function writeRouter(key, row, path = ROUTER_INDEX_PATH) {
   const id = asString(key);
   if (!id) return null;
-  const index = await loadOrchestratorIndex(path);
+  const index = await loadRouterIndex(path);
   const clean = sanitizeRow(row);
   index[id] = clean;
   await saveIndex(path, index);
@@ -175,10 +180,10 @@ export async function writeOrchestrator(key, row, path = ORCHESTRATOR_INDEX_PATH
  * @param {unknown} key
  * @param {string} [path]
  */
-export async function removeOrchestrator(key, path = ORCHESTRATOR_INDEX_PATH) {
+export async function removeRouter(key, path = ROUTER_INDEX_PATH) {
   const id = asString(key);
   if (!id) return false;
-  const index = await loadOrchestratorIndex(path);
+  const index = await loadRouterIndex(path);
   if (!Object.hasOwn(index, id)) return false;
   delete index[id];
   await saveIndex(path, index);

@@ -34,6 +34,14 @@ let sweptAt = 0;
 /** Claude Code cuts longer hook text down to a preview. */
 export const HOOK_TEXT_MAX = 10_000;
 
+/** The first line a subagent gets. */
+export const REPORT_LINE =
+  "You are a subagent of a Personal Agent thread. Do your task yourself and report to the agent that started you. That agent sends the reply. Do not post in a chat or message anyone unless your task tells you to.";
+
+/** The same for a new top-level thread or a scheduled task. It is not a subagent, and nobody waits for a report. */
+const SEPARATE_LINE =
+  "A Personal Agent thread started this one. Do your task yourself. Do not post in a chat or message anyone unless your task tells you to.";
+
 const UNREADABLE =
   "You are a subagent of a Personal Agent thread, and the limits for that thread could not be read. Treat the person it is for as someone who is not the operator. Do not open private files, mail, messages, calendar, health, location, or people cards. Do not change files and do not send messages. Tell the agent that started you.";
 
@@ -94,6 +102,14 @@ export function readSubagentLimits(threadId) {
 /** Where each T3 tool that starts another thread keeps that thread's prompt. */
 const PROMPT_FIELD = { delegate_task: "task", t3_thread_launch: "message", schedule_task: "prompt" };
 
+/** @param {string} tool @param {string} limits */
+function limitsFor(tool, limits) {
+  if (tool === "delegate_task") return limits;
+  return limits
+    .replace(REPORT_LINE, SEPARATE_LINE)
+    .replace(/^You are a subagent of a Personal Agent thread, and/, "A Personal Agent thread started this one, and");
+}
+
 /** @param {unknown} text @param {string} limits */
 function withLimits(text, limits) {
   if (typeof text !== "string" || !text || text.includes(limits)) return text;
@@ -103,10 +119,11 @@ function withLimits(text, limits) {
 /**
  * @param {string} tool
  * @param {Record<string, any>} input
- * @param {string} limits
+ * @param {string} saved the limits as a subagent gets them
  * @param {string} threadId
  */
-function threadInput(tool, input, limits, threadId) {
+function threadInput(tool, input, saved, threadId) {
+  const limits = limitsFor(tool, saved);
   if (tool === "create_threads" && Array.isArray(input.threads)) {
     return {
       ...input,

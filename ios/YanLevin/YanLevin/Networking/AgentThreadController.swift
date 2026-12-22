@@ -513,7 +513,7 @@ final class AgentThreadController: ObservableObject {
             } else if chatHistory[i].working {
                 chatHistory[i].working = false
                 // Unread comes from the server list. Working stays on this row
-                // until that reload. Orchestrator and subagent threads stay
+                // until that reload. A thread that a mention's router started stays
                 // read unless this thread was typed in from the app.
                 // A sync stream brings the row by itself.
                 if let token = liveToken, !chatHistory.isEmpty, !eventsCarryChats {

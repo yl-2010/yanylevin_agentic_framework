@@ -16,7 +16,7 @@ import { DatabaseSync } from "node:sqlite";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { orchestratorToolAllowed } from "./agent-mail.js";
+import { routerToolAllowed } from "./agent-mail.js";
 import { ensureReplyStyle } from "./reply-style.js";
 import {
   agentToolsAuthToken,
@@ -128,7 +128,7 @@ export function setT3CatalogLookupForTests(fn) {
  * Live activity includes command_execution. A test client can say it cannot
  * see tool calls. Live product turns still stay on T3 Claude.
  */
-export function t3OrchestratorShellGate() {
+export function t3RouterShellGate() {
   if (testClient && testClient.seesToolCalls === false) return false;
   return true;
 }
@@ -1480,10 +1480,10 @@ function createRun(opts) {
       queue.push(event);
       wake();
       if (
-        role === "orchestrator" &&
+        role === "router" &&
         event.type === "tool_call" &&
         event.status === "running" &&
-        !orchestratorToolAllowed(event.name)
+        !routerToolAllowed(event.name)
       ) {
         cancelled = true;
         await interruptAndWait(threadId, t3);

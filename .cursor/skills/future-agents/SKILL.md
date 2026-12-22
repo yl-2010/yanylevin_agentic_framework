@@ -47,7 +47,7 @@ The tool copies this session's Teams or iMessage chat. You do not pass the chat 
 
 The tool returns `runAtLocal`, `sessionId`, `history` (`jype` or `personal`), and `replyChat`. Tell them that time in your reply. `replyChat` is the chat the later run answers in. If `pending` lists another job for the same task, cancel the old one with `cancel_future_agent` instead of making a second thread.
 
-A subagent calls the same tool. It does not have its own chat. The server copies the chat that mentioned `@agent`, from the orchestrator. A private Teams DM stays in personal history and the later reply goes to that DM. The JYPE group is only when the mention was in that group. Do not run the CLI from a live turn. Do not schedule a second copy into a different chat. Do not copy a chat id out of this file or out of server code.
+A thread that a mention's router started calls the same tool. The server copies the chat that mentioned `@agent`, from the router. A private Teams DM stays in personal history and the later reply goes to that DM. The JYPE group is only when the mention was in that group. Do not run the CLI from a live turn. Do not schedule a second copy into a different chat. Do not copy a chat id out of this file or out of server code.
 
 On Cursor Desktop, there is no tool. From the repo root:
 

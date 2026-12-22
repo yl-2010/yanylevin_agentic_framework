@@ -194,7 +194,7 @@ export function chunkArray(items, size = CHAT_TITLE_REFRESH_BATCH_SIZE) {
  */
 export function selectChatTitleRefreshTargets(rows, opts = {}) {
   const list = (Array.isArray(rows) ? rows : []).filter(
-    (row) => String(row?.role || "") !== "orchestrator"
+    (row) => String(row?.role || "") !== "router"
   );
   if (opts.backfill) {
     const beforeMs = Number(opts.beforeMs);

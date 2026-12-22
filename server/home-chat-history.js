@@ -27,27 +27,38 @@ export const CHAT_HISTORY_READ_FILENAME = ".read.json";
 export const TITLE_MAX = 40;
 /** History titles for future agents. The prefix sits outside TITLE_MAX. */
 export const SCHEDULED_TITLE_PREFIX = "Scheduled: ";
-/** Orchestrator thread titles. The prefix sits outside TITLE_MAX. */
-export const ORCHESTRATOR_TITLE_PREFIX = "Orchestrator: ";
-/** Subagent thread titles. The prefix sits outside TITLE_MAX. */
-export const SUBAGENT_TITLE_PREFIX = "Subagent: ";
-/** iMessage worker titles. The prefix sits outside TITLE_MAX. */
+/** Titles of routers, which hand each mention to a thread. The prefix sits outside TITLE_MAX. */
+export const ROUTER_TITLE_PREFIX = "Router: ";
+/** Titles of threads a router started. The prefix sits outside TITLE_MAX. */
+export const THREAD_TITLE_PREFIX = "Thread: ";
+/** iMessage thread titles. The prefix sits outside TITLE_MAX. */
 export const IMESSAGE_TITLE_PREFIX = "iMessage: ";
-/** Teams worker titles. The prefix sits outside TITLE_MAX. */
+/** Teams thread titles. The prefix sits outside TITLE_MAX. */
 export const TEAMS_TITLE_PREFIX = "Teams: ";
-/** Voice worker titles. The prefix sits outside TITLE_MAX. Never Subagent. */
+/** Voice thread titles. The prefix sits outside TITLE_MAX. Never Thread. */
 export const VOICE_TITLE_PREFIX = "Voice: ";
-/** Voice orchestrator titles. Longer than Voice:, so it is matched first. */
-export const VOICE_ORCHESTRATOR_TITLE_PREFIX = "Voice orchestrator: ";
+/** Voice router titles. Longer than Voice:, so it is matched first. */
+export const VOICE_ROUTER_TITLE_PREFIX = "Voice router: ";
+
+/**
+ * What these prefixes were until 2026-12-22, when a router was called an
+ * orchestrator and the thread it starts a subagent. Saved chats still have them.
+ */
+const OLD_TITLE_PREFIXES = {
+  "Voice orchestrator: ": VOICE_ROUTER_TITLE_PREFIX,
+  "Orchestrator: ": ROUTER_TITLE_PREFIX,
+  "Subagent: ": THREAD_TITLE_PREFIX,
+};
 
 const TITLE_ROLE_PREFIXES = [
   SCHEDULED_TITLE_PREFIX,
-  VOICE_ORCHESTRATOR_TITLE_PREFIX,
-  ORCHESTRATOR_TITLE_PREFIX,
-  SUBAGENT_TITLE_PREFIX,
+  VOICE_ROUTER_TITLE_PREFIX,
+  ROUTER_TITLE_PREFIX,
+  THREAD_TITLE_PREFIX,
   IMESSAGE_TITLE_PREFIX,
   TEAMS_TITLE_PREFIX,
   VOICE_TITLE_PREFIX,
+  ...Object.keys(OLD_TITLE_PREFIXES),
 ];
 const PREVIEW_MAX = 80;
 const RECENT_LIMIT = 12;
@@ -107,7 +118,7 @@ function isoOrNow(raw) {
 }
 
 /**
- * Sentence appended to a spoken turn so the worker can open the file.
+ * Sentence appended to a spoken turn so the thread can open the file.
  * The prompt keeps it. Chat files and the thread do not.
  * @param {unknown} audioPath
  */
@@ -265,7 +276,7 @@ function clampChatTitle(s, max) {
 }
 
 /**
- * Scheduled, Orchestrator, Subagent, iMessage, Teams, and Voice sit outside TITLE_MAX.
+ * Scheduled, Router, Thread, iMessage, Teams, and Voice sit outside TITLE_MAX.
  * An empty tail after the prefix is not a title.
  * @param {string} s
  * @returns {string|null} null when s has none of those prefixes
@@ -288,6 +299,18 @@ export function sanitizeChatTitle(raw) {
 }
 
 /**
+ * A saved title with its old prefix changed to the one used now. Only for a
+ * router and a thread it started. Any other chat keeps the name it was given.
+ * @param {string} title
+ * @param {string} role the chat's role or voice value
+ */
+function currentTitlePrefix(title, role) {
+  if (!role) return title;
+  const old = Object.keys(OLD_TITLE_PREFIXES).find((prefix) => title.startsWith(prefix));
+  return old ? `${OLD_TITLE_PREFIXES[old]}${title.slice(old.length)}` : title;
+}
+
+/**
  * Force the Scheduled: prefix. The name after it still uses TITLE_MAX.
  * @param {unknown} title
  */
@@ -299,7 +322,7 @@ export function withScheduledTitlePrefix(title) {
 }
 
 /**
- * Drop one leading Scheduled, Orchestrator, Subagent, iMessage, Teams, or Voice prefix.
+ * Drop one leading Scheduled, Router, Thread, iMessage, Teams, or Voice prefix.
  * @param {string} title
  */
 function stripLeadingRoleTitlePrefix(title) {
@@ -313,14 +336,14 @@ function stripLeadingRoleTitlePrefix(title) {
 }
 
 /**
- * Orchestrator: or a worker prefix on a thread title.
- * A subagent on iMessage uses iMessage:. A subagent on Teams uses Teams:.
- * Any other subagent uses Subagent:. Every other role uses Orchestrator:.
- * Voice workers use withVoiceTitlePrefix instead.
+ * Router: on a router's title, or the prefix of a thread it started.
+ * A thread on iMessage uses iMessage:. A thread on Teams uses Teams:.
+ * Any other thread uses Thread:. Every other role uses Router:.
+ * Voice threads use withVoiceTitlePrefix instead.
  * Existing role prefixes are stripped first so they do not stack.
  * @param {unknown} role
  * @param {unknown} title
- * @param {unknown} [channel] imessage or teams, for a subagent
+ * @param {unknown} [channel] imessage or teams, for a thread
  */
 export function withRoleTitlePrefix(role, title, channel) {
   let s = normalizeChatTitle(title);
@@ -332,19 +355,19 @@ export function withRoleTitlePrefix(role, title, channel) {
   const bare = clampChatTitle(s, TITLE_MAX) || "Chat";
   const which = String(role || "").trim().toLowerCase();
   const kind = String(channel || "").trim().toLowerCase();
-  let prefix = ORCHESTRATOR_TITLE_PREFIX;
-  if (which === "subagent") {
+  let prefix = ROUTER_TITLE_PREFIX;
+  if (which === "thread") {
     if (kind === "imessage") prefix = IMESSAGE_TITLE_PREFIX;
     else if (kind === "teams") prefix = TEAMS_TITLE_PREFIX;
-    else prefix = SUBAGENT_TITLE_PREFIX;
+    else prefix = THREAD_TITLE_PREFIX;
   }
   return `${prefix}${bare}`;
 }
 
 /**
- * Voice: or Voice orchestrator: on a thread title. Strips Scheduled,
- * Orchestrator, Subagent, and Voice first so they do not stack.
- * orchestrator and transcript use Voice orchestrator. A worker stays Voice:.
+ * Voice: or Voice router: on a thread title. Strips Scheduled,
+ * Router, Thread, and Voice first so they do not stack.
+ * router and transcript use Voice router. A thread stays Voice:.
  * @param {unknown} title
  * @param {unknown} [kind]
  */
@@ -358,13 +381,13 @@ export function withVoiceTitlePrefix(title, kind) {
   const bare = clampChatTitle(s, TITLE_MAX) || "Chat";
   const which = String(kind || "").trim().toLowerCase();
   const prefix =
-    which === "orchestrator" || which === "transcript"
-      ? VOICE_ORCHESTRATOR_TITLE_PREFIX
+    which === "router" || which === "transcript"
+      ? VOICE_ROUTER_TITLE_PREFIX
       : VOICE_TITLE_PREFIX;
   return `${prefix}${bare}`;
 }
 
-const ORCHESTRATOR_PLATFORM_LABEL = {
+const ROUTER_PLATFORM_LABEL = {
   teams: "Teams",
   imessage: "iMessage",
   tiktok: "TikTok",
@@ -413,7 +436,7 @@ export function isPhoneChatLabel(raw) {
  * @param {unknown} chatName
  * @param {boolean|null} group
  */
-export function orchestratorChatName(chatName, group) {
+export function routerChatName(chatName, group) {
   const name = String(chatName || "").replace(/\s+/g, " ").trim();
   if (!name) return "Chat";
   if (group !== false) return name;
@@ -433,7 +456,7 @@ export function orchestratorChatName(chatName, group) {
  * @param {object|null|undefined} origin
  * @param {unknown} label
  */
-export function orchestratorTitleOrigin(platform, origin, label) {
+export function routerTitleOrigin(platform, origin, label) {
   if (!origin || typeof origin !== "object") return origin;
   if (channelOriginIsGroup(platform, origin) !== false) return origin;
   const chat = String(origin.chat || origin.to || "").trim();
@@ -443,31 +466,31 @@ export function orchestratorTitleOrigin(platform, origin, label) {
   return { ...origin, titleName: name };
 }
 
-/** Marks an @agentg orchestrator. Sits in the title body, before the chat name. */
-export const ORCHESTRATOR_GROK_MARK = "[grok] ";
+/** Marks an @agentg router. Sits in the title body, before the chat name. */
+export const ROUTER_GROK_MARK = "[grok] ";
 
 /**
- * List title for a mention orchestrator. The platform stays on the end
+ * List title for a mention router. The platform stays on the end
  * even when the chat name is long. agentg and grok insert [grok] so that
- * thread is not the same line as the @agent orchestrator for the same chat.
+ * router is not the same line as the @agent router for the same chat.
  * @param {unknown} platform
  * @param {{ chat?: string, chatId?: string, to?: string, chatGuid?: string, titleName?: string }|null|undefined} origin
  * @param {unknown} [kind]
  */
-export function orchestratorListTitle(platform, origin, kind) {
+export function routerListTitle(platform, origin, kind) {
   const plat = String(platform || "").trim().toLowerCase();
-  const label = ORCHESTRATOR_PLATFORM_LABEL[plat] || "iMessage";
+  const label = ROUTER_PLATFORM_LABEL[plat] || "iMessage";
   const suffix = ` (${label})`;
   const rawKind = String(kind || "").trim().toLowerCase();
-  const mark = rawKind === "agentg" || rawKind === "grok" ? ORCHESTRATOR_GROK_MARK : "";
+  const mark = rawKind === "agentg" || rawKind === "grok" ? ROUTER_GROK_MARK : "";
   const group = channelOriginIsGroup(plat, origin);
   const pinned = normalizeChatTitle(origin?.titleName || "");
   const named =
     pinned ||
-    normalizeChatTitle(orchestratorChatName(origin?.chat || origin?.to || "", group));
+    normalizeChatTitle(routerChatName(origin?.chat || origin?.to || "", group));
   const room = Math.max(1, TITLE_MAX - suffix.length - mark.length);
   const bare = clampChatTitle(named, room) || "Chat";
-  return `${ORCHESTRATOR_TITLE_PREFIX}${mark}${bare}${suffix}`;
+  return `${ROUTER_TITLE_PREFIX}${mark}${bare}${suffix}`;
 }
 
 /**
@@ -666,26 +689,36 @@ export function sanitizeChatEphemeralAt(raw) {
   return new Date(s).toISOString();
 }
 
+/** Role and voice values in chats saved before 2026-12-22. */
+const OLD_ROLE_NAMES = { orchestrator: "router", subagent: "thread" };
+
+/** @param {unknown} raw a role or voice value, by its old name or its new one */
+function currentRoleName(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  return Object.hasOwn(OLD_ROLE_NAMES, s) ? OLD_ROLE_NAMES[s] : s;
+}
+
 /**
- * orchestrator or subagent. Anything else is omitted.
+ * router, or thread for one a router started. Anything else is omitted, and
+ * so is a chat a person opened.
  * @param {unknown} raw
- * @returns {'orchestrator'|'subagent'|''}
+ * @returns {'router'|'thread'|''}
  */
 function sanitizeChatRole(raw) {
-  const s = String(raw || "").trim().toLowerCase();
-  if (s === "orchestrator" || s === "subagent") return s;
+  const s = currentRoleName(raw);
+  if (s === "router" || s === "thread") return s;
   return "";
 }
 
 /**
- * Voice history kind. The orchestrator file is the spoken transcript and
- * the routing turn. A subagent file is the worker that did the job.
+ * Voice history kind. The router file is the spoken transcript and
+ * the routing turn. A thread file is the thread that did the job.
  * @param {unknown} raw
- * @returns {'orchestrator'|'transcript'|'subagent'|''}
+ * @returns {'router'|'transcript'|'thread'|''}
  */
 export function sanitizeVoiceHistory(raw) {
-  const s = String(raw || "").trim().toLowerCase();
-  if (s === "orchestrator" || s === "transcript" || s === "subagent") return s;
+  const s = currentRoleName(raw);
+  if (s === "router" || s === "transcript" || s === "thread") return s;
   return "";
 }
 
@@ -784,10 +817,10 @@ function sanitizeHeaderToken(raw, max = 200) {
 }
 
 /**
- * Orchestrator key. Colons stay. The whole remainder of the line is the key.
+ * Router key. Colons stay. The whole remainder of the line is the key.
  * @param {unknown} raw
  */
-function sanitizeOrchestratorKey(raw) {
+function sanitizeRouterKey(raw) {
   const s = String(raw ?? "")
     .replace(/[\r\n\0]/g, "")
     .trim();
@@ -795,7 +828,7 @@ function sanitizeOrchestratorKey(raw) {
 }
 
 /**
- * Chat a subagent should schedule into. Not the delivery origin.
+ * Chat a thread should schedule into. Not the delivery origin.
  * @param {unknown} raw
  */
 export function sanitizeRelayOrigin(raw) {
@@ -850,7 +883,7 @@ export function sanitizeRelayOrigin(raw) {
 }
 
 /**
- * Teams or iMessage origin stored on a worker so a restart can rebuild
+ * Teams or iMessage origin stored on a thread so a restart can rebuild
  * the direct @agent prompt. One header line, clipped.
  * @param {unknown} raw
  */
@@ -938,7 +971,7 @@ export function sanitizeChannelOrigin(raw) {
  * @param {unknown} raw
  * @returns {string[]}
  */
-function sanitizeChildren(raw) {
+function sanitizeThreadIds(raw) {
   const parts = Array.isArray(raw) ? raw : String(raw || "").split(",");
   /** @type {string[]} */
   const out = [];
@@ -986,49 +1019,48 @@ function takeRetry(body) {
 }
 
 /**
- * Voice, iMessage, and Teams orchestrators stay on disk and stay off
- * the web and app chat list. A subagent stays listed. A stale list
- * index can omit role and voice, so the orchestrator title prefixes
- * count too.
+ * Voice, iMessage, and Teams routers stay on disk and stay off
+ * the web and app chat list. A thread they started stays listed. A stale
+ * list index can omit role and voice, so the title counts too. Router: alone
+ * does not, because a chat about a Wi-Fi router can have that name.
  * @param {{ role?: string, voice?: string, title?: string }|null|undefined} row
  */
-export function historyHidesOrchestratorThread(row) {
+export function historyHidesRouterThread(row) {
   if (!row) return false;
   const role = String(row.role || "").trim().toLowerCase();
-  if (role === "orchestrator") return true;
+  if (role === "router") return true;
   const voice = String(row.voice || "").trim().toLowerCase();
-  if (voice === "orchestrator" || voice === "transcript") return true;
+  if (voice === "router" || voice === "transcript") return true;
   const title = String(row.title || "");
-  if (title.startsWith(VOICE_ORCHESTRATOR_TITLE_PREFIX)) return true;
-  if (title.startsWith(ORCHESTRATOR_TITLE_PREFIX)) return true;
-  return false;
+  if (title.startsWith(ROUTER_TITLE_PREFIX)) return / \((?:Teams|iMessage|TikTok|Instagram)\)$/.test(title);
+  return [VOICE_ROUTER_TITLE_PREFIX, "Voice orchestrator: ", "Orchestrator: "].some((prefix) => title.startsWith(prefix));
 }
 
 /**
- * iMessage and Teams workers show iMessage: and Teams: in the chat list
- * even when the file still says Subagent:. Voice workers stay Voice:.
+ * iMessage and Teams threads show iMessage: and Teams: in the chat list
+ * even when the file still says Thread:. Voice threads stay Voice:.
  * @param {{ title?: string, role?: string, voice?: string, channelKind?: string }|null|undefined} row
  */
-function channelSubagentListTitle(row) {
+function channelThreadListTitle(row) {
   const title = String(row?.title || "");
   if (!title) return title;
   if (
-    title.startsWith(VOICE_ORCHESTRATOR_TITLE_PREFIX) ||
+    title.startsWith(VOICE_ROUTER_TITLE_PREFIX) ||
     title.startsWith(VOICE_TITLE_PREFIX)
   ) {
     return title;
   }
   const role = String(row?.role || "").trim().toLowerCase();
   const voice = String(row?.voice || "").trim().toLowerCase();
-  if (role !== "subagent" || voice === "subagent") return title;
+  if (role !== "thread" || voice === "thread") return title;
   const kind = String(row?.channelKind || "").trim().toLowerCase();
   if (kind !== "imessage" && kind !== "teams") return title;
-  return withRoleTitlePrefix("subagent", title, kind);
+  return withRoleTitlePrefix("thread", title, kind);
 }
 
 /**
- * Old list-index rows lack channelKind. Re-read a subagent once so the
- * chat list can swap Subagent: for iMessage: or Teams:.
+ * Old list-index rows lack channelKind. Re-read a thread once so the
+ * chat list can swap Thread: for iMessage: or Teams:.
  * @param {object|null|undefined} row
  */
 function cachedChatListRowCurrent(row) {
@@ -1036,7 +1068,7 @@ function cachedChatListRowCurrent(row) {
   if (Object.prototype.hasOwnProperty.call(row, "channelKind")) return true;
   const role = String(row.role || "");
   const title = String(row.title || "");
-  if (role === "subagent" || title.startsWith(SUBAGENT_TITLE_PREFIX)) return false;
+  if (role === "thread" || title.startsWith("Subagent: ")) return false;
   return true;
 }
 
@@ -1071,7 +1103,7 @@ export function chatHistoryIsEphemeralHidden(row, now = new Date(), workingIds) 
  *   list any: seen in the Chat tab or in Write
  */
 export function chatIsListed(row, { list = "main", now = new Date(), workingIds } = {}) {
-  if (!row || historyHidesOrchestratorThread(row)) return false;
+  if (!row || historyHidesRouterThread(row)) return false;
   const shown =
     (list !== "write" && chatShownInMain(row)) || (list !== "main" && chatShownInWrite(row));
   return shown && !chatHistoryIsEphemeralHidden(row, now, workingIds);
@@ -1090,12 +1122,12 @@ export function chatIsListed(row, { list = "main", now = new Date(), workingIds 
  *   ephemeral?: boolean,
  *   role?: string,
  *   cursorAgent?: string,
- *   parentSession?: string,
+ *   routerSession?: string,
  *   mailScope?: string,
  *   modelLock?: string,
  *   modelChoices?: Record<string, { model: string, effort: string, fast: boolean }>,
- *   orchestratorKey?: string,
- *   children?: string[]|string,
+ *   routerKey?: string,
+ *   threads?: string[]|string,
  * }} opts
  */
 export function formatChatHistoryMarkdown(opts) {
@@ -1146,27 +1178,27 @@ export function formatChatHistoryMarkdown(opts) {
   const role = sanitizeChatRole(opts?.role);
   const appSpoke = opts?.appSpoke === true;
   const cursorAgent = sanitizeHeaderToken(opts?.cursorAgent);
-  const parentSession = sanitizeSessionId(opts?.parentSession);
+  const routerSession = sanitizeSessionId(opts?.routerSession);
   const mailScope = sanitizeMailScope(opts?.mailScope);
   const modelLock = sanitizeModelLock(opts?.modelLock);
-  const orchestratorKey = sanitizeOrchestratorKey(opts?.orchestratorKey);
-  const children = sanitizeChildren(opts?.children);
+  const routerKey = sanitizeRouterKey(opts?.routerKey);
+  const threads = sanitizeThreadIds(opts?.threads);
   if (role) lines.push(`role: ${role}`);
   const voice = sanitizeVoiceHistory(opts?.voice);
   if (voice) lines.push(`voice: ${voice}`);
   if (appSpoke) lines.push("appSpoke: true");
   if (cursorAgent) lines.push(`cursorAgent: ${cursorAgent}`);
-  if (parentSession) lines.push(`parentSession: ${parentSession}`);
+  if (routerSession) lines.push(`routerSession: ${routerSession}`);
   if (mailScope) lines.push(`mailScope: ${mailScope}`);
   if (modelLock) lines.push(`modelLock: ${modelLock}`);
   const modelChoices = sanitizeModelChoices(opts?.modelChoices);
   if (Object.keys(modelChoices).length) lines.push(`modelChoices: ${JSON.stringify(modelChoices)}`);
-  if (orchestratorKey) lines.push(`orchestratorKey: ${orchestratorKey}`);
+  if (routerKey) lines.push(`routerKey: ${routerKey}`);
   const relayOrigin = sanitizeRelayOrigin(opts?.relayOrigin);
   if (relayOrigin) lines.push(`relay: ${JSON.stringify(relayOrigin)}`);
   const channelOrigin = sanitizeChannelOrigin(opts?.channelOrigin);
   if (channelOrigin) lines.push(`channelOrigin: ${JSON.stringify(channelOrigin)}`);
-  if (children.length) lines.push(`children: ${children.join(",")}`);
+  if (threads.length) lines.push(`threads: ${threads.join(",")}`);
   lines.push("");
   for (const m of messages) {
     if (!m || (m.role !== "user" && m.role !== "assistant")) continue;
@@ -1216,16 +1248,16 @@ export function formatChatHistoryMarkdown(opts) {
  *   scheduled: boolean,
  *   scheduledRunAt: string,
  *   scheduledStatus: string,
- *   role: ''|'orchestrator'|'subagent',
+ *   role: ''|'router'|'thread',
  *   cursorAgent: string,
- *   parentSession: string,
+ *   routerSession: string,
  *   mailScope: ''|'family'|'open',
  *   modelLock: ''|'composer'|'grok'|'grok-fast',
  *   origin: ''|'write',
  *   writePage: string,
  *   writeBatch: string,
- *   orchestratorKey: string,
- *   children: string[],
+ *   routerKey: string,
+ *   threads: string[],
  * }}
  */
 export function parseChatHistoryMeta(markdown) {
@@ -1234,11 +1266,22 @@ export function parseChatHistoryMeta(markdown) {
     const m = text.match(new RegExp(`^${key}:\\s+(\\S+)`, "m"));
     return m ? m[1] : "";
   };
-  // Rest of the line. Colons in orchestratorKey belong to the key.
+  // Rest of the line. Colons in a key or in JSON belong to it.
   const rest = (key) => {
     const m = text.match(new RegExp(`^${key}:\\s+(.+)$`, "m"));
     return m ? m[1].trim() : "";
   };
+  // Header only. A message about a network can hold a line like role: router.
+  const header = text.split(/^## /m, 1)[0];
+  const head = (...keys) => {
+    for (const key of keys) {
+      const m = header.match(new RegExp(`^${key}:\\s+(.+)$`, "m"));
+      if (m) return m[1].trim();
+    }
+    return "";
+  };
+  const role = sanitizeChatRole(head("role"));
+  const voice = sanitizeVoiceHistory(head("voice"));
   const titleMatch = text.match(/^title:\s+(.+)$/m);
   let preview = "";
   const userIdx = text.search(/^## User\b/m);
@@ -1258,7 +1301,7 @@ export function parseChatHistoryMeta(markdown) {
     email: field("email"),
     started: field("started"),
     updated: field("updated"),
-    title: sanitizeChatTitle(titleMatch ? titleMatch[1] : ""),
+    title: currentTitlePrefix(sanitizeChatTitle(titleMatch ? titleMatch[1] : ""), role || voice),
     visibility: sanitizeChatVisibility(field("visibility")),
     writeVisibility: sanitizeWriteVisibility(field("writeVisibility")),
     ephemeral: sanitizeChatEphemeral(field("ephemeral")),
@@ -1268,24 +1311,22 @@ export function parseChatHistoryMeta(markdown) {
     scheduled: field("scheduled") === "true",
     scheduledRunAt: field("scheduledRunAt"),
     scheduledStatus: field("scheduledStatus"),
-    role: sanitizeChatRole(field("role")),
-    voice: sanitizeVoiceHistory(field("voice")),
+    role,
+    voice,
     appSpoke: field("appSpoke") === "true",
     cursorAgent: sanitizeHeaderToken(field("cursorAgent")),
-    parentSession: sanitizeSessionId(field("parentSession")),
+    // The second name is what the line was called before 2026-12-22.
+    routerSession: sanitizeSessionId(head("routerSession", "parentSession")),
     mailScope: sanitizeMailScope(field("mailScope")),
     modelLock: sanitizeModelLock(field("modelLock")),
-    // Header only. A message could hold a line that looks like this one.
-    modelChoices: sanitizeModelChoices(
-      text.split(/^## /m, 1)[0].match(/^modelChoices:\s+(.+)$/m)?.[1] || ""
-    ),
+    modelChoices: sanitizeModelChoices(head("modelChoices")),
     origin: sanitizeChatOrigin(field("origin")),
     writePage: sanitizeWriteId(field("writePage")),
     writeBatch: sanitizeWriteId(field("writeBatch")),
-    orchestratorKey: sanitizeOrchestratorKey(rest("orchestratorKey")),
+    routerKey: sanitizeRouterKey(head("routerKey", "orchestratorKey")),
     relayOrigin: sanitizeRelayOrigin(rest("relay")),
     channelOrigin: sanitizeChannelOrigin(rest("channelOrigin")),
-    children: sanitizeChildren(field("children")),
+    threads: sanitizeThreadIds(head("threads", "children")),
     preview,
   };
 }
@@ -1479,7 +1520,7 @@ function chatReadFileAbs(email, opts) {
 }
 
 /**
- * Orchestrator and subagent rows stay read in web and the app while every
+ * Router and thread rows stay read in web and the app while every
  * message arrived from Teams, iMessage, or another agent. Typing in that
  * thread from web or the app sets appSpoke. A pin from before that flag
  * counts as the same thing.
@@ -1487,7 +1528,7 @@ function chatReadFileAbs(email, opts) {
  */
 export function historySkipsDelegatedUnread(row) {
   const role = row?.role;
-  if (role !== "orchestrator" && role !== "subagent") return false;
+  if (role !== "router" && role !== "thread") return false;
   if (row.appSpoke === true) return false;
   if (row.ephemeral === false) return false;
   return true;
@@ -1694,7 +1735,7 @@ async function persistChatHistoryNow(opts) {
   let voice = provided("voice") ? sanitizeVoiceHistory(opts.voice) : null;
   let appSpoke = provided("appSpoke") ? opts.appSpoke === true : null;
   let cursorAgent = provided("cursorAgent") ? sanitizeHeaderToken(opts.cursorAgent) : null;
-  let parentSession = provided("parentSession") ? sanitizeSessionId(opts.parentSession) : null;
+  let routerSession = provided("routerSession") ? sanitizeSessionId(opts.routerSession) : null;
   let mailScope = provided("mailScope") ? sanitizeMailScope(opts.mailScope) : null;
   let modelLock = provided("modelLock") ? sanitizeModelLock(opts.modelLock) : null;
   let modelChoices = provided("modelChoices") ? opts.modelChoices : null;
@@ -1704,10 +1745,10 @@ async function persistChatHistoryNow(opts) {
   }
   let writePage = provided("writePage") ? sanitizeWriteId(opts.writePage) : null;
   let writeBatch = provided("writeBatch") ? sanitizeWriteId(opts.writeBatch) : null;
-  let orchestratorKey = provided("orchestratorKey")
-    ? sanitizeOrchestratorKey(opts.orchestratorKey)
+  let routerKey = provided("routerKey")
+    ? sanitizeRouterKey(opts.routerKey)
     : null;
-  let children = provided("children") ? sanitizeChildren(opts.children) : null;
+  let threads = provided("threads") ? sanitizeThreadIds(opts.threads) : null;
   let relayOrigin = provided("relayOrigin") ? sanitizeRelayOrigin(opts.relayOrigin) : null;
   let channelOrigin = provided("channelOrigin")
     ? sanitizeChannelOrigin(opts.channelOrigin)
@@ -1731,15 +1772,15 @@ async function persistChatHistoryNow(opts) {
     if (appSpoke == null) appSpoke = meta.appSpoke === true;
     else if (meta.appSpoke) appSpoke = true;
     if (cursorAgent == null) cursorAgent = meta.cursorAgent;
-    if (parentSession == null) parentSession = meta.parentSession;
+    if (routerSession == null) routerSession = meta.routerSession;
     if (mailScope == null) mailScope = meta.mailScope;
     if (modelLock == null) modelLock = meta.modelLock;
     if (modelChoices == null) modelChoices = meta.modelChoices;
     if (origin == null) origin = meta.origin;
     if (writePage == null) writePage = meta.writePage;
     if (writeBatch == null) writeBatch = meta.writeBatch;
-    if (orchestratorKey == null) orchestratorKey = meta.orchestratorKey;
-    if (children == null) children = meta.children;
+    if (routerKey == null) routerKey = meta.routerKey;
+    if (threads == null) threads = meta.threads;
     if (!provided("relayOrigin")) relayOrigin = meta.relayOrigin;
     if (!provided("channelOrigin")) channelOrigin = meta.channelOrigin;
   } catch {
@@ -1749,7 +1790,7 @@ async function persistChatHistoryNow(opts) {
   if (voice == null) voice = "";
   if (appSpoke == null) appSpoke = false;
   if (cursorAgent == null) cursorAgent = "";
-  if (parentSession == null) parentSession = "";
+  if (routerSession == null) routerSession = "";
   if (mailScope == null) mailScope = "";
   if (modelLock == null) modelLock = "";
   if (origin == null) origin = "";
@@ -1762,8 +1803,8 @@ async function persistChatHistoryNow(opts) {
   }
   if (writePage == null) writePage = "";
   if (writeBatch == null) writeBatch = "";
-  if (orchestratorKey == null) orchestratorKey = "";
-  if (children == null) children = [];
+  if (routerKey == null) routerKey = "";
+  if (threads == null) threads = [];
   const firstUser =
     messages.find((m) => m.role === "user")?.content || "";
   starter = resolveChatStarter({
@@ -1780,10 +1821,10 @@ async function persistChatHistoryNow(opts) {
       firstUserMessage: firstUser,
     });
   }
-  if (title && role === "subagent" && voice !== "subagent") {
+  if (title && role === "thread" && voice !== "thread") {
     const kind = String(channelOrigin?.kind || "").trim().toLowerCase();
     if (kind === "imessage" || kind === "teams") {
-      title = withRoleTitlePrefix("subagent", title, kind);
+      title = withRoleTitlePrefix("thread", title, kind);
     }
   }
 
@@ -1842,17 +1883,17 @@ async function persistChatHistoryNow(opts) {
     voice,
     appSpoke,
     cursorAgent,
-    parentSession,
+    routerSession,
     mailScope,
     modelLock,
     modelChoices,
     origin,
     writePage,
     writeBatch,
-    orchestratorKey,
+    routerKey,
     relayOrigin,
     channelOrigin,
-    children,
+    threads,
   });
   await replaceFile(abs, markdown);
   return rel;
@@ -2184,16 +2225,16 @@ async function patchChatHistoryScheduledNow(opts) {
  *   updated: string,
  *   preview: string,
  *   messages: { role: 'user'|'assistant', content: string, at: string, widgets?: object[], mailFrom?: string }[],
- *   role: ''|'orchestrator'|'subagent',
+ *   role: ''|'router'|'thread',
  *   cursorAgent: string,
- *   parentSession: string,
+ *   routerSession: string,
  *   mailScope: ''|'family'|'open',
  *   modelLock: ''|'composer'|'grok'|'grok-fast',
  *   origin: ''|'write',
  *   writePage: string,
  *   writeBatch: string,
- *   orchestratorKey: string,
- *   children: string[],
+ *   routerKey: string,
+ *   threads: string[],
  * }|null>}
  */
 export async function loadChatHistory(opts) {
@@ -2230,17 +2271,17 @@ export async function loadChatHistory(opts) {
     voice: meta.voice,
     appSpoke: meta.appSpoke === true,
     cursorAgent: meta.cursorAgent,
-    parentSession: meta.parentSession,
+    routerSession: meta.routerSession,
     mailScope: meta.mailScope,
     modelLock: meta.modelLock,
     modelChoices: meta.modelChoices,
     origin: meta.origin,
     writePage: meta.writePage,
     writeBatch: meta.writeBatch,
-    orchestratorKey: meta.orchestratorKey,
+    routerKey: meta.routerKey,
     relayOrigin: meta.relayOrigin,
     channelOrigin: meta.channelOrigin,
-    children: meta.children,
+    threads: meta.threads,
     messages: parseChatHistoryMessages(text),
   };
 }
@@ -2309,6 +2350,21 @@ export function chatIndexPath(dir) {
 }
 
 /**
+ * An index row saved before 2026-12-22 has the old names. Changing them here
+ * saves reading every chat file from the cloud again.
+ * @param {Record<string, any>} row
+ */
+function currentIndexRow(row) {
+  if (Object.hasOwn(row, "parentSession")) {
+    row.routerSession ??= row.parentSession;
+    delete row.parentSession;
+  }
+  if (Object.hasOwn(row, "role")) row.role = sanitizeChatRole(row.role);
+  row.voice = sanitizeVoiceHistory(row.voice);
+  row.title = currentTitlePrefix(String(row.title || ""), row.role || row.voice);
+}
+
+/**
  * @param {string} dir
  * @returns {Promise<Map<string, { mtimeMs: number, size: number, row: object }>>}
  */
@@ -2323,8 +2379,9 @@ async function loadChatListIndex(dir) {
       if (!entry || typeof entry !== "object") continue;
       const row = /** @type {{ row?: object, mtimeMs?: number, size?: number }} */ (entry);
       if (!row.row || typeof row.row !== "object") continue;
+      currentIndexRow(row.row);
       if (!Object.prototype.hasOwnProperty.call(row.row, "role")) continue;
-      if (!Object.prototype.hasOwnProperty.call(row.row, "parentSession")) continue;
+      if (!Object.prototype.hasOwnProperty.call(row.row, "routerSession")) continue;
       if (!Object.prototype.hasOwnProperty.call(row.row, "origin")) continue;
       map.set(sessionId, {
         mtimeMs: Number(row.mtimeMs) || 0,
@@ -2560,7 +2617,7 @@ async function scanChatFolder(dir, workspace, state) {
         voice: meta.voice || "",
         channelKind: meta.channelOrigin?.kind || "",
         appSpoke: meta.appSpoke === true,
-        parentSession: meta.parentSession || "",
+        routerSession: meta.routerSession || "",
         mtimeMs: file.mtimeMs,
       };
       // The fields are slices of the 20 KB head. A copy lets that text go.
@@ -2699,7 +2756,7 @@ export async function listRecentChatHistory(opts) {
 
 /**
  * Full list for the past-chats UI (newest first).
- * Orchestrator threads are left out. The files stay.
+ * Router threads are left out. The files stay.
  * anyList takes the threads of the Chat tab and of Write together.
  * @param {{
  *   email: string,
@@ -2729,7 +2786,7 @@ export async function listChatHistory(opts) {
       /** @type {Record<string, unknown>} */
       const item = {
         sessionId: row.sessionId,
-        title: channelSubagentListTitle(row),
+        title: channelThreadListTitle(row),
         updated: row.updated,
         preview: row.preview,
         started: row.started,

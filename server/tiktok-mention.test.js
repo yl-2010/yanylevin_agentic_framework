@@ -77,7 +77,7 @@ describe("tiktok-mention", () => {
     assert.equal(normalizeTikTokOrigin(null), null);
   });
 
-  it("tells the worker how to send one TikTok DM or group message", () => {
+  it("tells the thread how to send one TikTok DM or group message", () => {
     const dm = formatTikTokOriginBlock(
       normalizeTikTokOrigin({
         chatId: "dm-1",

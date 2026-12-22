@@ -84,7 +84,7 @@ describe("instagram-mention", () => {
     assert.equal(normalizeInstagramOrigin(null), null);
   });
 
-  it("tells the worker how to send one Instagram DM or group message", () => {
+  it("tells the thread how to send one Instagram DM or group message", () => {
     const dm = formatInstagramOriginBlock(
       normalizeInstagramOrigin({
         threadId: "th-dm",

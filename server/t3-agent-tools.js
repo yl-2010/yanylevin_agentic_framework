@@ -75,6 +75,13 @@ const CUA_SCHEMAS = {
   },
 };
 
+/**
+ * Old names of custom tools. A Claude session that is still open keeps the tool
+ * list it started with. start_subagent was renamed on 2026-12-22, because the
+ * thread a router starts is not a subagent.
+ */
+const OLD_TOOL_NAMES = { start_subagent: "start_thread" };
+
 /** @type {Map<string, { allow: Set<string>, tools: Record<string, { execute?: Function }>, allowCua: boolean }>} */
 const turns = new Map();
 
@@ -225,10 +232,11 @@ export function toolNamesForTicket(ticket) {
 }
 
 /**
- * @param {string} name
+ * @param {string} asked
  * @param {Record<string, unknown>} args
  */
-export async function dispatchAgentTool(name, args) {
+export async function dispatchAgentTool(asked, args) {
+  const name = Object.hasOwn(OLD_TOOL_NAMES, asked) ? OLD_TOOL_NAMES[asked] : asked;
   const ticket = String(args?.ticket || "").trim();
   const turn = turns.get(ticket) || readSharedCuaTicket(ticket);
   if (!turn) return { ok: false, error: "rejected: missing or wrong ticket" };

@@ -19,7 +19,7 @@ Stay on one app. Do not take over the display.
 
 Yan's chats, and the AP video job. A Yan chat is a signed-in app or site chat as `you@example.com`, or his `fromMe` `@agent`. Do the task. Do not stop to ask about sending, paying, installing, or a delete he can undo.
 
-Guests, orchestrators, and other nightlies do not get these tools.
+Guests, routers, and other nightlies do not get these tools.
 
 Do not wipe macOS system files (`/System` and other OS-owned paths). Do not download or open a zip bomb.
 

@@ -562,10 +562,10 @@ describe("a chat with subagents", { skip: MEMBER ? false : "needs a second accou
     discardAgentSessionForTests(sid);
   });
 
-  it("keeps a chat running while a chat it started is, nested ones too", async () => {
-    const top = openChat("nested-top", { role: "orchestrator", childSessionIds: ["nested-mid"] });
-    openChat("nested-mid", { parentSessionId: "nested-top", childSessionIds: ["nested-leaf"] });
-    const leaf = openChat("nested-leaf", { parentSessionId: "nested-mid" });
+  it("keeps a router running while a thread it started is, nested ones too", async () => {
+    const top = openChat("nested-top", { role: "router", threadSessionIds: ["nested-mid"] });
+    openChat("nested-mid", { routerSessionId: "nested-top", threadSessionIds: ["nested-leaf"] });
+    const leaf = openChat("nested-leaf", { routerSessionId: "nested-mid" });
     for (const sid of ["nested-top", "nested-mid"]) await persistSessionHistoryForTests(sid);
     startsAndReplies(["a"]);
     await send("nested-leaf", "go");
