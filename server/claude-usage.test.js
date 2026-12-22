@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { appendFile, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { createClaudeUsage, limitKey } from "./claude-usage.js";
 import { subagentHookOutput } from "./subagent-limits.js";
@@ -344,6 +344,21 @@ test("an older run gets its job from the agents' log, by its whole prompt, and n
   const before = await stored();
   assert.deepEqual(byJob(await usage.index({ now: NOW })), { "location history": 1, other: 2, "chat title": 4, "coding chats": 8, "imessage agent": 16 });
   assert.deepEqual(await stored(), before);
+});
+
+test("an agent at work in a folder named for the day is under its own project, not the date", async () => {
+  const usage = createClaudeUsage(dir);
+  const day = { app: "t3-code", project: "2030-01-10" };
+  await usage.ingest({
+    machine: "studio",
+    rows: [
+      thread("s1"), call("m1", { ...day, out: 1 }),
+      thread("own", { home: "own" }), call("m2", { ...day, out: 2, session: "own", prompt: "o" }),
+    ],
+  });
+  const { names, events } = await usage.index({ now: NOW });
+  const home = basename(join(import.meta.dirname, ".."));
+  assert.deepEqual(events.map((event) => [names.project[event[3]], event[7]]).sort((a, b) => a[1] - b[1]), [[home, 1], ["2030-01-10", 2]]);
 });
 
 test("the same thread, turn or start is stored once", async () => {

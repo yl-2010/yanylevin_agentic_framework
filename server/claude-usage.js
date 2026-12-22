@@ -10,7 +10,7 @@
  */
 
 import { appendFile, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { claudeCost, claudeModelName } from "./claude-rates.js";
 import { createJsonlTail } from "./jsonl-tail.js";
 import { JOB_LABELS, JOB_NOTES, jobLabel, kindFromFirstLine } from "./usage-jobs.js";
@@ -51,6 +51,10 @@ const T3_NOTE = /^\[T3 Code: [^\]]*\]\s*/;
 const SAME_CHARS = 1800;
 const promptKey = (text) => String(text || "").replace(T3_NOTE, "").trim().slice(0, SAME_CHARS);
 const LANES = ["Chat", "Subagents", ...JOBS.map((job) => job.name)];
+
+/** The agents' own project. One that works in a folder named for the day is still at work on it. */
+const HOME_PROJECT = basename(join(import.meta.dirname, ".."));
+const DAY_FOLDER = /^\d{4}-\d\d-\d\d$/;
 
 const appName = (raw) => APPS[raw] || raw || "Claude Code";
 /** The same limit in every reading. Model limits also carry the model's name. */
@@ -175,7 +179,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
 
   /** @returns {{ lane: number, project: string, person: string, job: string }} lane is a place in LANES */
   function runBy(row) {
-    const project = row.project || "Other";
+    const project = DAY_FOLDER.test(row.project) && people.agentThread(row.session) ? HOME_PROJECT : row.project || "Other";
     const job = jobLabel(people.jobOf(row, promptTime(row)));
     const { person } = whose(row);
     if (row.sub) return { lane: 1, project, person, job };
