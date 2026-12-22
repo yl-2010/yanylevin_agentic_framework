@@ -13,10 +13,22 @@ import { isHomeUser, resolveNowScheduleContext } from "./home-data.js";
 import { notifyHomeClients, onHomeNotify } from "./home-events.js";
 import {
   promptSender,
+  senderFromRecord,
   SUBAGENT_RULE,
   subagentLimitText,
   subagentTurnLine,
 } from "./subagent-rules.js";
+import {
+  hasSeveralSenders,
+  LEDGER_HEAD,
+  quoteLines,
+  senderLabel,
+  senderLine,
+  senderRecord,
+  WHO_SAID_RULE,
+  whoSaidWhat,
+  withSenderLines,
+} from "./message-sender.js";
 import { chatRevision, compareRevision, createChatPublisher, revisionToken } from "./chat-sync.js";
 import { canonicalizeEmail, isJypeAccessEmail, isFullAccessEmail, OWNER_EMAIL as YAN_EMAIL } from "./identity.js";
 import { usageCreditTools } from "./usage-credit-tools.js";
@@ -257,7 +269,8 @@ const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PA_ERROR_REPLY =
   "The personal agent hit an error. Try again or use Cursor Desktop with the personal-agent skill.";
 
-/** @typedef {{ role: 'user'|'assistant', content: string, queued?: boolean, queueId?: string, widgets?: object[], files?: { name: string, mimeType: string }[], at?: string, endOfTurn?: boolean, scratch?: boolean, mailFrom?: string, resume?: ResumeMark, kept?: boolean }} ChatMessage
+/** @typedef {{ role: 'user'|'assistant', content: string, queued?: boolean, queueId?: string, widgets?: object[], files?: { name: string, mimeType: string }[], at?: string, endOfTurn?: boolean, scratch?: boolean, mailFrom?: string, from?: import("./message-sender.js").MessageSender, resume?: ResumeMark, kept?: boolean }} ChatMessage
+ * from: who the server says sent it, see message-sender.js
  * kept: said before a cut. What comes after the cut does not replace it. */
 /** @typedef {import("./home-chat-history.js").ResumeMark} ResumeMark */
 
@@ -267,7 +280,7 @@ const PA_ERROR_REPLY =
  * full vs delta against session.lastSentContext at send time.
  * @typedef {{
  *   prompt: string,
- *   promptPlan?: { system: string, channel: string, live: { clock: string, schedule: string, client: string, appendix: string }, turn: string },
+ *   promptPlan?: { system: string, channel: string, live: { clock: string, schedule: string, client: string, appendix: string }, turn: string, rules?: string, said?: string },
  *   images: { data: string, mimeType: string }[],
  *   model: ModelSelection,
  *   normalized: string,
@@ -288,7 +301,8 @@ const PA_ERROR_REPLY =
  *   app?: import("./chat-models.js").AppTurn|null,
  *   charges?: MentionCharge[],
  *   promptSender?: import("./subagent-rules.js").PromptSender,
- *   subagentLimits?: string,
+ *   from?: import("./message-sender.js").MessageSender, promptSender as it is saved with the message
+ *   subagentLimits?: string[], the lines that hold the sender back
  *   sender?: string,
  *   speaker?: import("./brain-extraction.js").Speaker|null,
  *   creditsGiven?: Set<string>,
@@ -379,6 +393,10 @@ const PA_ERROR_REPLY =
  *   promptSender?: import("./subagent-rules.js").PromptSender, who sent the prompt it is working on
  *   speaker?: import("./brain-extraction.js").Speaker|null, who wrote the message it is working on, as TurnOpts.speaker
  *   resuming?: Set<string>, cut-off turns being resumed right now
+ *   ownerWork?: boolean, what it is working on is Yan's own request, or one Yan approved. See turnActor
+ *   byMail?: boolean, that prompt is mail from another thread
+ *   subagentsLeft?: boolean, the newest run was let go with subagents still at work
+ *   pendingFrom?: import("./subagent-rules.js").PromptSender|null, who sent pendingMention
  *   origin?: ''|'write',
  *   writePage?: string,
  *   writeBatch?: string,
@@ -963,7 +981,7 @@ setInterval(pruneSessions, 5 * 60 * 1000).unref?.();
 /**
  * UI shape. File tiles ride on `files`. The old `[N files: …]` tag is stripped.
  * @param {ChatMessage|TurnOpts|{ content?: string, role?: string, files?: { name: string, mimeType: string }[], widgets?: object[], queued?: boolean, queueId?: string }} m
- * @param {{ queued?: boolean, queueId?: string, marks?: boolean }} [extra] marks: for the chat file, which keeps all of a ResumeMark
+ * @param {{ queued?: boolean, queueId?: string, marks?: boolean }} [extra] marks: for the chat file, which keeps the sender and all of a ResumeMark
  * @returns {ChatMessage}
  */
 function wireMessage(m, extra) {
@@ -990,6 +1008,7 @@ function wireMessage(m, extra) {
     const mailFrom = sanitizeSessionId(m.mailFrom);
     if (mailFrom) row.mailFrom = mailFrom;
   }
+  if (isUser && m?.from && extra?.marks) row.from = m.from;
   if (!isUser && m?.resume) {
     if (extra?.marks) row.resume = m.resume;
     else if (!m.resume.closed) {
@@ -1123,8 +1142,9 @@ export function snapshotMessages(session, { marks = false } = {}) {
           content: turn.bubble || (normalizeChatFiles(turn.files).length ? "" : "(attachment)"),
           files: turn.files,
           mailFrom: turn.mailFrom,
+          from: turn.from,
         },
-        { queued: true, queueId: turn.queueId }
+        { queued: true, queueId: turn.queueId, marks }
       )
     );
   }
@@ -1145,7 +1165,8 @@ export function withInterruptNote(prompt, kind, steered = false) {
   }
   if (text.includes(note)) return text;
   const marker = "\n\nUser:\n";
-  const at = text.lastIndexOf(marker);
+  // The first one is the server's. A message can hold the same words.
+  const at = text.indexOf(marker);
   if (at < 0) return `${text}\n\n${note}`;
   return `${text.slice(0, at)}\n\n${note}${text.slice(at)}`;
 }
@@ -1321,9 +1342,11 @@ export function formatVisibleTranscript(session, currentBubble, upTo) {
     const mailFrom =
       m?.role !== "assistant" && m?.mailFrom ? String(m.mailFrom).trim() : "";
     if (!text && !fences && !fileNote && !mailFrom) continue;
-    const who = m.role === "assistant" ? "Assistant" : "User";
+    const from = m.role === "assistant" ? null : m.from;
+    const who = m.role === "assistant" ? "Assistant" : from ? `User, ${from.agent ? "an agent working for " : ""}${senderLabel(from)}` : "User";
     lines.push(`${who}:`);
-    if (text) lines.push(text);
+    // Marked on each line, so the text cannot pass for the next speaker.
+    if (text) lines.push(from && !from.owner ? quoteLines(text) : text);
     if (mailFrom) lines.push(`Mail from session ${mailFrom}.`);
     if (fileNote) lines.push(fileNote);
     if (fences) lines.push(fences);
@@ -1763,7 +1786,7 @@ function noteStreamedAssistant(session, sid, text, at) {
  * @param {'user'|'assistant'} role
  * @param {string} content
  * @param {object[]} [widgets]
- * @param {{ endOfTurn?: boolean, files?: { name: string, mimeType: string }[], scratch?: boolean, mailFrom?: string, at?: string, resume?: ResumeMark }} [extra]
+ * @param {{ endOfTurn?: boolean, files?: { name: string, mimeType: string }[], scratch?: boolean, mailFrom?: string, from?: import("./message-sender.js").MessageSender, at?: string, resume?: ResumeMark }} [extra]
  */
 export function stampMessage(role, content, widgets, extra) {
   const text =
@@ -1784,6 +1807,7 @@ export function stampMessage(role, content, widgets, extra) {
     const mailFrom = String(extra.mailFrom).trim();
     if (mailFrom) row.mailFrom = mailFrom;
   }
+  if (role === "user" && extra?.from) row.from = extra.from;
   if (role === "assistant" && extra?.resume) row.resume = extra.resume;
   return row;
 }
@@ -2614,11 +2638,12 @@ function notifyScheduledThread(email, workspace, sessionId, status) {
 }
 
 /**
- * @param {string} sid
  * @param {Session} session
  */
 function askedByFromSession(session) {
-  const guest = session?.guestCaller;
+  const sender = session?.promptSender;
+  // Without a turn, the newest guest on file.
+  const guest = sender ? sender.guest : session?.guestCaller;
   const name = String(guest?.displayName || "").trim();
   if (!name) return null;
   const audience =
@@ -2665,10 +2690,15 @@ function futureAgentTools(sid, session) {
             description:
               "shown or hidden in the web and app chat list. Omit for shown, unless this thread is already hidden. Then omit and the next one stays hidden. Pass hidden only when the user asked for this thread to stay off the list. Pass shown when a hidden thread's next run should appear.",
           },
+          forYan: {
+            type: "boolean",
+            description:
+              "Only when the newest message is from someone else and this schedules the unfinished work Yan asked for or approved. Then pass true, and it runs as Yan's request. Leave it out for anything that person asked for.",
+          },
         },
         required: ["runAt", "prompt"],
       },
-      async execute({ runAt, prompt, context, repeatMinutes, history }) {
+      async execute({ runAt, prompt, context, repeatMinutes, history, forYan }) {
         if (!sessions.has(sid) || sessions.get(sid) !== session) {
           return "session gone";
         }
@@ -2679,18 +2709,27 @@ function futureAgentTools(sid, session) {
               history,
               session.futureAgentRecord?.listHidden === true
             ) === "hidden";
+          const actor = turnActor(session);
+          const owner = session.promptSender?.operator === true || (forYan === true && actor.operator);
+          const askedBy = owner ? null : askedByFromSession(session);
           const result = await scheduleFutureAgentLive({
             runAt,
             prompt,
             context,
             workspace: sessionWorkspace(session),
-            email: session.email,
+            // A shared chat keeps the account of whoever started it.
+            email:
+              sessionWorkspace(session) !== "jype" || !session.promptSender
+                ? session.email
+                : owner
+                  ? YAN_EMAIL
+                  : jypeEmailForSlug(askedBy?.slug) || session.promptSender.email || session.email,
             person: usagePerson(session),
             origin,
             ephemeral: shouldPersistChatEphemeral(session) === true,
             listHidden,
             repeatMinutes,
-            askedBy: askedByFromSession(session),
+            askedBy,
           });
           const replyChat =
             origin.chat || origin.chatId || origin.to || "";
@@ -2787,7 +2826,7 @@ function gradeWatchTools(sid, session) {
             assignment,
             course,
             messages,
-            requestedBy: session.email || "",
+            requestedBy: session.promptSender?.guest?.displayName || session.promptSender?.email || session.email || "",
           });
           return JSON.stringify(result);
         } catch (err) {
@@ -2827,8 +2866,11 @@ function gradeWatchTools(sid, session) {
  * @param {string} sessionId
  */
 function mailView(session, sessionId) {
+  const actor = turnActor(session);
   return {
     ...session,
+    // The person this turn is for decides, not whoever started the thread.
+    ...(session.promptSender ? { mailScope: actor.operator ? "open" : actor.guestCaller ? "family" : session.mailScope } : {}),
     sessionId,
     workspace: sessionWorkspace(session),
   };
@@ -3224,6 +3266,7 @@ export async function startDelegatedWatch(sessionId, email, prompt = "", takeCha
       ...cursorVoiceExtras(session),
     });
   }
+  restoreSender(session);
   session.agent = agent;
   session.cursorAgentId = String(agent?.agentId || threadId);
   if (typeof agent?.watch !== "function") return false;
@@ -3358,6 +3401,9 @@ async function resumeUnansweredNow(opts, lost) {
       ) {
         continue;
       }
+      // The message says who wrote it. The thread can have had other people since it began.
+      session.ownerWork = last.from?.duringOwnerWork === true;
+      const from = senderFromRecord(last.from, session.guestCaller);
       session.cursorAgentId = "";
       session.agent = null;
       session.replayUiTranscript = true;
@@ -3381,7 +3427,12 @@ async function resumeUnansweredNow(opts, lost) {
         [],
         { client: hit.kind, workspace: hit.workspace },
         false,
-        { reuseLastUser: true, charges, ...(appTurn ? { appTurn } : {}) }
+        {
+          reuseLastUser: true,
+          charges,
+          ...(appTurn ? { appTurn } : {}),
+          ...(from ? { from } : {}),
+        }
       );
       takeLostCharges(opts.charges, hit.sessionId, (charge) => charges.includes(charge));
       lost.delete(hit.sessionId);
@@ -3506,6 +3557,7 @@ async function followOpenTurn(sid, session, row, sent) {
   keepReplySoFar(session, sent);
   session.cursorAgentId = row.thread;
   session.workingLabel = WORKING_LABEL_DEFAULT;
+  restoreSender(session, sent);
   kickoffTurn(sid, session, {
     prompt: "",
     images: [],
@@ -3667,8 +3719,11 @@ export function routerRetryingSameMention(session, text) {
  * @param {string} routerSid
  * @param {Session} router
  * @param {string} text
+ * @param {import("./subagent-rules.js").PromptSender|null} [from] who sent the
+ *   mention. A newer one may already be on the router.
  */
-async function createThreadSession(routerSid, router, text) {
+async function createThreadSession(routerSid, router, text, from) {
+  const guest = from ? from.guest : router.guestCaller || null;
   const workspace = sessionWorkspace(router);
   const email = router.email;
   const pickingVoice =
@@ -3691,7 +3746,7 @@ async function createThreadSession(routerSid, router, text) {
     workspace,
     email,
     starter: router.starter,
-    guest: router.guestCaller,
+    guest,
   });
   const fromVoiceRouter =
     router.voiceMode === true ||
@@ -3719,7 +3774,7 @@ async function createThreadSession(routerSid, router, text) {
     tiktokDeliverFinal: Boolean(router.tiktokOrigin),
     instagramOrigin: router.instagramOrigin ? { ...router.instagramOrigin } : null,
     instagramDeliverFinal: Boolean(router.instagramOrigin),
-    guestCaller: router.guestCaller || null,
+    guestCaller: guest,
     ephemeralPinned: false,
     role: "thread",
     routerSessionId: routerSid,
@@ -3767,8 +3822,9 @@ async function createThreadSession(routerSid, router, text) {
  * @param {string} from who sent it, as TurnOpts.sender
  * @param {string} person the same, by the name their use counts under
  * @param {import("./brain-extraction.js").Speaker|null} speaker the same, as TurnOpts.speaker
+ * @param {import("./subagent-rules.js").PromptSender|null} [who] the same, for what they may do
  */
-async function deliverMentionForward(fromSid, targetSid, bubble, from, person, speaker) {
+async function deliverMentionForward(fromSid, targetSid, bubble, from, person, speaker, who) {
   /** @type {import("./chat-models.js").AppTurn|null} */
   let app = null;
   /** @type {MentionCharge|null} */
@@ -3840,6 +3896,7 @@ async function deliverMentionForward(fromSid, targetSid, bubble, from, person, s
         sender: from,
         speaker,
         person,
+        ...(who ? { from: who } : {}),
         ...(app ? { appTurn: app } : {}),
         ...(charge ? { charges: [charge] } : {}),
       }
@@ -3930,6 +3987,7 @@ async function routeMention(sid, session, choice) {
   const from = session.pendingSender || "";
   const person = session.pendingPerson || "";
   const speaker = session.pendingSpeaker || null;
+  const who = session.pendingFrom || null;
   let create = choice.create === true;
   if (!create) {
     const targetId = sanitizeSessionId(choice.targetId || "");
@@ -3946,14 +4004,15 @@ async function routeMention(sid, session, choice) {
   }
   try {
     if (create) {
-      const threadId = await createThreadSession(sid, session, mention);
+      const threadId = await createThreadSession(sid, session, mention, who);
       const sent = await deliverMentionForward(
         sid,
         threadId,
         withVoiceRecordingNote(mention, forward),
         from,
         person,
-        speaker
+        speaker,
+        who
       );
       if (!sent || sent.ok === false) {
         session.mentionRouted = false;
@@ -3962,7 +4021,7 @@ async function routeMention(sid, session, choice) {
       rememberVoiceRouterRoute(session);
       return threadId;
     }
-    const sent = await deliverMentionForward(sid, choice.targetId || "", forward, from, person, speaker);
+    const sent = await deliverMentionForward(sid, choice.targetId || "", forward, from, person, speaker, who);
     if (!sent || sent.ok === false) {
       session.mentionRouted = false;
       return String(sent?.error || "forward failed");
@@ -4121,10 +4180,84 @@ function sessionCustomTools(sid, session, turn) {
     ...(session.voiceHistory === "thread" ? keepVoiceChatTool(sid, session) : {}),
     ...(session.voiceHistory === "thread" ? voiceCardTool(sid, session) : {}),
     ...setChatListTool(sid, session),
-    ...(sessionMayUseBrowser(session) ? browserCustomTools(session) : {}),
+    ...(sessionMayUseBrowser(turnActor(session)) ? browserCustomTools(turnActor(session)) : {}),
     ...(session.origin === "write" ? writeCanvasTools(sid, session) : {}),
     ...(session.origin === "write" ? hideChatTool(sid, session) : {}),
   };
+}
+
+/**
+ * Who the limits in code are for: the Chrome tools, bank pages, the Mac app
+ * tools and which threads can get mail. It is the person whose message this
+ * turn answers. When someone writes while Yan's request is unfinished, it stays
+ * Yan, or the agent could not go on with that request. It ends with that work.
+ * So a guest gets Yan's tools only next to a message from Yan, never alone.
+ * @param {Session} session
+ * @returns {{ email: string, workspace?: string, guestCaller: object|null, operator: boolean }}
+ */
+export function turnActor(session) {
+  const { promptSender: sender, workspace } = session;
+  // Mail from a thread of Yan's gives a guest's thread nothing new.
+  const own = sender?.operator && !session.byMail;
+  if (session.ownerWork || own) return { email: YAN_EMAIL, workspace, guestCaller: null, operator: true };
+  if (!sender || sender.operator) {
+    const { email, guestCaller = null } = session;
+    return { email, workspace, guestCaller, operator: browserActorIsYan(session) };
+  }
+  return { email: sender.email || session.email, workspace, guestCaller: sender.guest, operator: false };
+}
+
+/** Yan's own request, typed or scheduled. Mail between threads is not one. */
+function startsOwnerWork(from) {
+  return from?.owner === true && from.via !== "mail";
+}
+
+/**
+ * A restart forgets who the turn is for. The chat file has it.
+ * @param {Session} session
+ * @param {ChatMessage} [row] the message it works on. The newest one, if left out.
+ */
+function restoreSender(session, row = session.messages?.findLast((m) => m?.role === "user")) {
+  if (session.promptSender || !row?.from) return;
+  session.promptSender = senderFromRecord(row.from, session.guestCaller) || undefined;
+  session.byMail = row.from.via === "mail";
+  session.ownerWork = startsOwnerWork(row.from) || row.from.duringOwnerWork === true;
+}
+
+/** The saved sender of a message that came in during Yan's work says so. */
+function midWorkRecord(session, from) {
+  return session.ownerWork && !from.owner ? { ...from, duringOwnerWork: true } : from;
+}
+
+/**
+ * The turn is over. Yan's request is too, unless subagents still work on it.
+ * @param {Session} session
+ */
+function endOwnerWork(session) {
+  session.ownerWork = session.ownerWork === true && session.subagentsLeft === true;
+}
+
+/**
+ * What the server says about senders in this turn's prompt. Written when the
+ * turn starts, because a message ahead of it in the queue counts too.
+ * @param {Session} session
+ * @param {TurnOpts} opts
+ */
+function senderSection(session, opts) {
+  if (!opts.from) return "";
+  const rows = [...(session.messages || [])];
+  let last = rows.length - 1;
+  while (last >= 0 && rows[last]?.role !== "user") last -= 1;
+  const earlier = rows.slice(0, Math.max(0, last));
+  const chat = senderChat(session);
+  const line = senderLine(opts.from, { ownerWork: session.ownerWork === true && !opts.from.owner });
+  if (!hasSeveralSenders([...earlier, { role: "user", from: opts.from }], chat)) return line;
+  return `${LEDGER_HEAD}\n${whoSaidWhat(earlier, { chat })}\n\n${line}`;
+}
+
+/** What messageSender needs to know about a chat for its older rows. */
+function senderChat(session) {
+  return { email: session.email, workspace: sessionWorkspace(session), channel: sessionHasChannel(session) };
 }
 
 /**
@@ -4724,7 +4857,7 @@ async function continueAgentSend(session, sid, text, model, opts) {
       releaseWhen: () => queuedTurnCount(session) > 0,
       local: {
         customTools: sessionCustomTools(sid, session),
-        allowCua: browserActorIsYan(session),
+        allowCua: browserActorIsYan(turnActor(session)),
       },
     });
     session.activeRun = run;
@@ -5272,6 +5405,7 @@ function appendPromotedUserMessage(session, turn) {
     scratch: turn?.scratch === true,
   };
   if (turn?.mailFrom) extra.mailFrom = turn.mailFrom;
+  if (turn?.from) extra.from = midWorkRecord(session, turn.from);
   const row = stampMessage("user", content, null, extra);
   session.messages.push(row);
   if (turn?.voiceUtteranceId) attachVoiceUserMessage(turn.voiceUtteranceId, row);
@@ -5512,6 +5646,7 @@ function messageFromHistory(m) {
   const files = normalizeChatFiles(m.files);
   if (files.length) row.files = files;
   if (row.role === "user" && m.mailFrom) row.mailFrom = String(m.mailFrom);
+  if (row.role === "user" && m.from) row.from = m.from;
   if (row.role === "assistant" && m.resume) row.resume = m.resume;
   return row;
 }
@@ -5661,6 +5796,7 @@ export function systemPrompt(email, opts = {}) {
         ".",
       THREAD_DOES_ITS_WORK,
       SUBAGENT_RULE,
+      WHO_SAID_RULE,
       REPLY_STYLE_BLOCK,
       updateRule,
       `Signed-in user: ${email} (${given}).`,
@@ -5702,6 +5838,7 @@ export function systemPrompt(email, opts = {}) {
     "You are the Personal Agent for yanylevin.com (iOS Chat tab person icon / /home chat) and Cursor Desktop on this Mac.",
     THREAD_DOES_ITS_WORK,
     SUBAGENT_RULE,
+    WHO_SAID_RULE,
     REPLY_STYLE_BLOCK,
     updateRule,
     "The /home website is still the school dashboard. You are a personal agent that can manage that dashboard when asked, plus mail, news, location, and anything else the user asks.",
@@ -5776,6 +5913,13 @@ export function systemPrompt(email, opts = {}) {
   ].join("\n");
 }
 
+/** The app a mention came from, by name. @param {Session} session */
+function guestPlace(session) {
+  if (session.teamsOrigin) return "Teams";
+  if (session.tiktokOrigin) return "TikTok";
+  return session.instagramOrigin ? "Instagram" : "iMessage";
+}
+
 /**
  * The lines in this turn's prompt that hold its sender back. A subagent gets
  * them too, because it does not see the prompt.
@@ -5794,15 +5938,8 @@ export function senderLimitLines(session, sender, email) {
   const own = systemPrompt(account, { workspace })
     .split("\n")
     .filter((line) => !open.has(line) && !/^(Signed-in user|Send to a person)/.test(line));
-  const platform = session.teamsOrigin
-    ? "Teams"
-    : session.tiktokOrigin
-      ? "TikTok"
-      : session.instagramOrigin
-        ? "Instagram"
-        : "iMessage";
   return [
-    ...guestCallerLines(guest, platform),
+    ...guestCallerLines(guest, guestPlace(session)),
     ...own,
     CURRENT_RANK_LINE,
     ...(session.teamsOrigin ? [TEAMS_EXTRA_RULES] : []),
@@ -6268,7 +6405,11 @@ export function liveContextSections(nowContext, uiContext, appendix = "") {
  *   channel: string,
  *   live: { clock: string, schedule: string, client: string, appendix: string },
  *   turn: string,
- * }} plan
+ *   rules?: string,
+ *   said?: string,
+ *   before?: string,
+ * }} plan rules: what holds the sender back, sent once to each agent. said: see senderSection.
+ *   before: goes above the turn
  * @param {{ agent: unknown, system: string, channel: string, live: Record<string, string> }|null} last
  * @param {unknown} agent
  * @returns {{ text: string, full: boolean, sent: { agent: unknown, system: string, channel: string, live: Record<string, string> } }}
@@ -6279,11 +6420,20 @@ export function composeTurnPrompt(plan, last, agent) {
     system: plan.system,
     channel: plan.channel,
     live: { ...plan.live },
+    rules: /** @type {string[]} */ ([]),
   };
   const full =
     !last || !agent || last.agent !== agent || last.system !== plan.system;
+  const channelSent = full || (!plan.verbatim && plan.channel !== last.channel);
+  if (!full) sent.rules.push(...(last.rules || []));
+  const newRules = plan.rules && !sent.rules.includes(plan.rules) ? plan.rules : "";
+  if (newRules) sent.rules.push(newRules);
+  // The Teams and iMessage blocks already hold them.
+  const rules = newRules && !(channelSent && plan.channel.includes(newRules)) ? `${newRules}\n\n` : "";
+  const before = plan.before ? `${plan.before}\n\n` : "";
+  const turn = `${rules}${before}${withSenderLines(plan.turn, plan.said)}`;
   if (plan.verbatim && !full) {
-    return { text: plan.turn, full: false, sent };
+    return { text: turn, full: false, sent };
   }
   if (full) {
     const parts = [plan.system, ""];
@@ -6294,7 +6444,7 @@ export function composeTurnPrompt(plan, last, agent) {
       if (part) block.push(part);
     }
     if (s.appendix) block.push("", s.appendix);
-    parts.push(block.join("\n"), "", plan.turn);
+    parts.push(block.join("\n"), "", turn);
     return { text: parts.join("\n"), full: true, sent };
   }
 
@@ -6327,7 +6477,7 @@ export function composeTurnPrompt(plan, last, agent) {
   const block = [head];
   if (plan.live.clock) block.push(plan.live.clock);
   for (const part of changed) block.push(part);
-  return { text: `${block.join("\n")}\n\n${plan.turn}`, full: false, sent };
+  return { text: `${block.join("\n")}\n\n${turn}`, full: false, sent };
 }
 
 /**
@@ -7024,6 +7174,8 @@ async function routeChannelMention(platform, message) {
   session.forceGrok = command === "agent+";
   const interrupt = session.status === "running";
   const speaker = guest?.displayName || "Yan";
+  // The poller checked the login or phone behind it. No guest means Yan sent it.
+  const from = promptSender({ email: YAN_EMAIL, guestCaller: guest, channel: true });
   return messageAgent(
     sid,
     session.email || startEmail,
@@ -7035,6 +7187,7 @@ async function routeChannelMention(platform, message) {
       sender: !guest && message?.fromMe === true ? YAN_EMAIL : "",
       speaker: mentionSpeaker({ guest, fromMe: message?.fromMe, platform: platformLabel(platform) }),
       person,
+      from,
       ...(message?.guestCharge ? { charges: [message.guestCharge] } : {}),
       mentionForwardText: formatGuestUserBubble({
         name: speaker,
@@ -7725,8 +7878,24 @@ async function executeAgentTurn(sid, session, opts) {
   } = opts;
 
   session.pendingNavigate = null;
-  if (opts.promptSender) session.promptSender = opts.promptSender;
   session.speaker = opts.speaker || null;
+  // A turn with no sender goes on with the work of the one before it.
+  if (opts.promptSender) {
+    session.promptSender = opts.promptSender;
+    session.ownerWork = session.ownerWork === true || startsOwnerWork(opts.from);
+    session.byMail = opts.from?.via === "mail";
+    if (opts.mention) session.guestCaller = opts.promptSender.guest;
+  }
+  session.subagentsLeft = false;
+  if (opts.promptPlan) opts.promptPlan.said = senderSection(session, opts);
+  const subagentLimits =
+    opts.promptSender &&
+    subagentLimitText({
+      sender: opts.promptSender,
+      limits: opts.subagentLimits,
+      said: { rows: session.messages || [], chat: senderChat(session) },
+      ownerWork: session.ownerWork === true,
+    });
   const usageStartedAt = new Date().toISOString();
   const turnId = mintNavigateId();
   session.activeTurnId = turnId;
@@ -7824,6 +7993,7 @@ async function executeAgentTurn(sid, session, opts) {
         throw err;
       }
       const ended = await run.wait();
+      session.subagentsLeft = run.released?.() === true;
       if (ended?.started || String(ended?.result || "").trim()) started = true;
       return ended;
     };
@@ -7918,11 +8088,11 @@ async function executeAgentTurn(sid, session, opts) {
           keepWaiting: canResume,
           person: usagePerson(session),
           job: usageKind(session, opts),
-          subagentLimits: opts.subagentLimits,
+          subagentLimits,
           releaseWhen: () => queuedTurnCount(session) > 0,
           local: {
             customTools: sessionCustomTools(sid, session, opts),
-            allowCua: browserActorIsYan(session),
+            allowCua: browserActorIsYan(turnActor(session)),
           },
         };
         if (opts.voiceUtteranceId && opts.promptPlan) {
@@ -7939,6 +8109,7 @@ async function executeAgentTurn(sid, session, opts) {
           const cut = opts.resume?.kind ? opts.resume : canResume && started ? { kind: "cut" } : null;
           const sent = opts.resume?.sent || (cut ? session.messages.findLast((m) => m.role === "user") : undefined);
           const history = fresh ? formatVisibleTranscript(session, opts.bubble, sent) : "";
+          const owner = opts.promptSender?.operator !== false;
           let turnPrompt = prompt;
           pendingSent = null;
           if (opts.promptPlan) {
@@ -7949,12 +8120,16 @@ async function executeAgentTurn(sid, session, opts) {
                 since,
                 threads: [...threads],
                 current: fresh ? "" : String(session.agent?.agentId || ""),
-                message: opts.bubble,
+                message: owner ? opts.bubble : quoteLines(opts.bubble),
                 partial: shownReply(session, sent),
               });
             const turn = !fresh && cut?.bareTurn ? cut.bareTurn : opts.promptPlan.turn;
             const composed = composeTurnPrompt(
-              note ? { ...opts.promptPlan, turn: `${turn}\n\n${note}` } : opts.promptPlan,
+              !note
+                ? opts.promptPlan
+                : owner
+                  ? { ...opts.promptPlan, turn: `${turn}\n\n${note}` }
+                  : { ...opts.promptPlan, turn, before: note.replace("the message above", "the message below") },
               session.lastSentContext || null,
               session.agent
             );
@@ -8120,6 +8295,7 @@ async function executeAgentTurn(sid, session, opts) {
         sessionAttachmentCount,
         nowContext: null,
       };
+      endOwnerWork(session);
       if (!Array.isArray(session.turnQueue)) session.turnQueue = [];
       if (session.turnQueue.length > 0) {
         const next = session.turnQueue.shift();
@@ -8252,6 +8428,7 @@ async function executeAgentTurn(sid, session, opts) {
     if (session.interrupting) return;
     if (!Array.isArray(session.turnQueue)) session.turnQueue = [];
     if (session.interrupting) return;
+    endOwnerWork(session);
     const voiceCard = claimVoiceThreadReply(session);
     if (session.turnQueue.length > 0) {
       const next = session.turnQueue.shift();
@@ -8343,6 +8520,7 @@ async function executeAgentTurn(sid, session, opts) {
     if (session.interrupting) return;
     if (!Array.isArray(session.turnQueue)) session.turnQueue = [];
     if (session.interrupting) return;
+    endOwnerWork(session);
     const voiceCard = claimVoiceThreadReply(session);
     if (session.turnQueue.length > 0) {
       const next = session.turnQueue.shift();
@@ -8774,6 +8952,21 @@ async function acceptMessage(
     String(session.messages[session.messages.length - 1].content || "").trim() === text;
   const mailEffects = incomingMailEffects(mail);
   const mailFrom = mail?.fromSessionId ? String(mail.fromSessionId) : "";
+  // Who sent it, from what the server checked. A caller that knows passes it.
+  // Mail is for whoever the thread that wrote it is working for.
+  const mailThread = sessions.get(mailFrom);
+  if (mailThread) restoreSender(mailThread);
+  const sentBy =
+    mailThread?.promptSender ||
+    opts?.from ||
+    promptSender({
+      email: normalized,
+      guestCaller: session.guestCaller,
+      fromApp: isUiChatClient(uiContext) || uiContext?.client === "voice",
+      appEmail: appTurn?.email,
+      channel: sessionHasChannel(session),
+    });
+  const from = senderRecord(sentBy, mailFrom ? { via: "mail", agent: true } : { via: String(uiContext?.client || "") });
   const person = opts?.person || senderName(session, { app: appTurn, fromApp: isUiChatClient(uiContext), email: normalized });
   session.person ||= person;
   if (session.role === "router" && mail) {
@@ -8789,6 +8982,7 @@ async function acceptMessage(
     session.pendingSender = sender;
     session.pendingSpeaker = speaker;
     session.pendingPerson = person;
+    session.pendingFrom = sentBy;
     const forwarded = String(opts?.mentionForwardText || "").trim();
     session.pendingForward = forwarded || text;
     session.mentionRouted = false;
@@ -8853,12 +9047,22 @@ async function acceptMessage(
   const sessionFiles = session.uploads;
   const hasSessionFiles = sessionFiles.length > 0;
   const hasNewAttachments = newFiles.length > 0;
-  const isOwner = normalized === "you@example.com";
+  const router = session.role === "router";
+  // A shared chat keeps the account of whoever started it. The prompt is for
+  // the person who wrote, or for Yan while Yan's request is unfinished.
+  const ownerBusy = interrupting && session.ownerWork === true && !sentBy.operator;
+  const account =
+    router || sessionWorkspace(session) !== "jype" || mailFrom
+      ? normalized
+      : sentBy.operator || ownerBusy
+        ? YAN_EMAIL
+        : sentBy.email || jypeEmailForSlug(sentBy.guest?.slug) || normalized;
+  const isOwner = account === YAN_EMAIL;
 
   let nowContext = null;
-  if (isHomeUser(normalized)) {
+  if (isHomeUser(account)) {
     try {
-      nowContext = await resolveNowScheduleContext(normalized);
+      nowContext = await resolveNowScheduleContext(account);
     } catch (err) {
       console.error("[personal-agent] nowContext", err);
     }
@@ -8879,10 +9083,9 @@ async function acceptMessage(
     console.log(writeTurnModelLog(model, sessionFiles.length));
   }
 
-  const router = session.role === "router";
   let promptSystem = router
     ? rolePrompt(session)
-    : systemPrompt(normalized, {
+    : systemPrompt(account, {
         workspace: sessionWorkspace(session),
         origin: isWriteSession(session) ? "write" : "",
         earlierUpdates: !updatesAreChosen(session),
@@ -8893,7 +9096,7 @@ async function acceptMessage(
   const live = liveContextSections(
     nowContext,
     router ? null : uiContext,
-    router ? "" : await buildYanLiveAppendix(normalized, nowContext?.timezone)
+    router ? "" : await buildYanLiveAppendix(account, nowContext?.timezone)
   );
   if (router) {
     live.schedule = "";
@@ -8969,7 +9172,7 @@ async function acceptMessage(
     ? ""
     : formatIMessageOriginBlock(session.imessageOrigin, {
     deliverFinal: Boolean(session.imessageDeliverFinal),
-    guestCaller: session.guestCaller,
+    guestCaller: sentBy.guest,
   });
   if (imessageBlock) {
     channelParts.push(imessageBlock);
@@ -8978,14 +9181,14 @@ async function acceptMessage(
     ? ""
     : formatTeamsOriginBlock(session.teamsOrigin, {
         deliverFinal: Boolean(session.teamsDeliverFinal),
-        guestCaller: session.guestCaller,
+        guestCaller: sentBy.guest,
       });
   if (teamsBlock) {
     channelParts.push(teamsBlock);
   }
   const tiktokBlock = router
     ? ""
-    : formatTikTokOriginBlock(session.tiktokOrigin, { guestCaller: session.guestCaller });
+    : formatTikTokOriginBlock(session.tiktokOrigin, { guestCaller: sentBy.guest });
   if (tiktokBlock) {
     channelParts.push(tiktokBlock);
     if (!session.tiktokDeliverFinal) channelParts.push(OWED_CHANNEL_LATER.tiktok);
@@ -8993,7 +9196,7 @@ async function acceptMessage(
   let instagramBlock = "";
   if (!router && session.instagramOrigin) {
     const { formatInstagramOriginBlock } = await import("./instagram-mention.js");
-    instagramBlock = formatInstagramOriginBlock(session.instagramOrigin, { guestCaller: session.guestCaller }) || "";
+    instagramBlock = formatInstagramOriginBlock(session.instagramOrigin, { guestCaller: sentBy.guest }) || "";
   }
   if (instagramBlock) {
     channelParts.push(instagramBlock);
@@ -9022,7 +9225,7 @@ async function acceptMessage(
       `This mention arrived while you were still routing. ${readThread}message_agent only when this mention continues that thread's job, and that thread's last work is less than 24 hours old. Do that even if the thread already finished. A shared word, a person's name, or this chat is not the same job. A different job is start_thread once, even when a thread is recent. If every match is older than 24 hours, start_thread once even when the topic is the same. If nothing recent matches, start_thread once. Do not answer it.`,
       ""
     );
-  } else if (interrupting && !mentionForward) {
+  } else if (interrupting && !mentionForward && !ownerBusy) {
     promptParts.push(interruptClarificationNote(session.channelReplyOwed, steered), "");
   }
   if (mail && !router) {
@@ -9044,19 +9247,10 @@ async function acceptMessage(
   ) {
     promptParts.push(VOICE_ROUTER_ROUTE_NOTE, "");
   }
-  // Mail is for whoever the thread that wrote it is working for.
-  const sentBy = sessions.get(mailFrom)?.promptSender || promptSender({
-    email: normalized,
-    guestCaller: session.guestCaller,
-    fromApp: isUiChatClient(uiContext),
-    appEmail: appTurn?.email,
-    channel: sessionHasChannel(session),
-  });
   if (!router) {
     promptParts.push(subagentTurnLine(sentBy, model), "");
   }
   const userPart = promptParts.length;
-  promptParts.push("User:", text || "(no text — see attachments)");
 
   if (hasSessionFiles) {
     promptParts.push(
@@ -9079,12 +9273,21 @@ async function acceptMessage(
     );
   }
 
+  // The server's own lines go above what someone else wrote.
+  const theirs = !router && (!sentBy.operator || Boolean(mailFrom));
+  const said = text || "(no text — see attachments)";
+  const userLines = ["User:", theirs ? quoteLines(said) : said];
+  const bareTurn = promptParts.join("\n");
+  if (!theirs) promptParts.splice(userPart, 0, ...userLines);
+  else promptParts.push(...(hasSessionFiles ? [""] : []), ...userLines);
+
   const promptPlan = {
     system: promptSystem,
     channel: channelParts.join("\n\n"),
     live,
     turn: promptParts.join("\n"),
     verbatim: mentionForward,
+    rules: router ? "" : guestCallerLines(sentBy.guest, guestPlace(session)).join("\n"),
   };
   const prompt = composeTurnPrompt(promptPlan, null, null).text;
 
@@ -9116,10 +9319,9 @@ async function acceptMessage(
     prompt,
     promptPlan,
     promptSender: sentBy,
-    subagentLimits: subagentLimitText({
-      sender: sentBy,
-      limits: senderLimitLines(session, sentBy, normalized),
-    }),
+    from,
+    ...(sessionHasChannel(session) && !isUiChatClient(uiContext) && !mailFrom && !appTurn ? { mention: true } : {}),
+    subagentLimits: senderLimitLines(session, sentBy, normalized),
     images,
     model,
     normalized,
@@ -9145,7 +9347,7 @@ async function acceptMessage(
             since: again.since,
             threads: again.threads,
             sent: again.sent,
-            bareTurn: promptParts.toSpliced(userPart, 2).join("\n"),
+            bareTurn,
           },
         }
       : {}),
@@ -9213,8 +9415,8 @@ async function acceptMessage(
     });
     releaseHeldTurn(session);
   } else {
-    /** @type {{ files: { name: string, mimeType: string }[], scratch?: boolean, mailFrom?: string }} */
-    const stamped = { files };
+    /** @type {{ files: { name: string, mimeType: string }[], scratch?: boolean, mailFrom?: string, from?: import("./message-sender.js").MessageSender }} */
+    const stamped = { files, from: midWorkRecord(session, from) };
     if (mailFrom) stamped.mailFrom = mailFrom;
     if (again) moveResumedToEnd(session, again.sent);
     else if (!reuseLastUser) {
@@ -9346,12 +9548,14 @@ export async function promoteQueuedTurn(sessionId, email, queueIdRaw, opts = {})
       session.interrupting = false;
     }
     const owed = session.channelReplyOwed || "";
+    // Someone else's message in the middle of Yan's work is not the new job.
+    const newJob = !session.ownerWork || turn.promptSender?.operator === true;
     turn.prompt = rewritePromptForOwedChannel(turn.prompt, owed);
-    turn.prompt = withInterruptNote(turn.prompt, owed, steered);
+    if (newJob) turn.prompt = withInterruptNote(turn.prompt, owed, steered);
     if (turn.promptPlan) {
       const plan = turn.promptPlan;
       plan.channel = rewritePromptForOwedChannel(plan.channel, owed);
-      plan.turn = withInterruptNote(`\n\n${plan.turn}`, owed, steered).replace(/^\n\n/, "");
+      if (newJob) plan.turn = withInterruptNote(`\n\n${plan.turn}`, owed, steered).replace(/^\n\n/, "");
     }
     if (owed) handOffOwedChannel(session, turn);
     turn.interrupted = true;
@@ -9804,7 +10008,10 @@ async function continueRepeatedFutureAgent(record) {
 /** `thread` is the T3 thread it was scheduled from. The run belongs to whoever that thread belongs to. */
 export async function scheduleFutureAgentLive({ thread, ...input }) {
   const person = (await personOfThread(thread).catch(() => "")) || input.person;
-  const result = await scheduleFutureAgent({ ...input, person });
+  // A shell command cannot say who asked, but the chat it ran in can.
+  const chat = thread && !input.askedBy ? [...sessions.values()].find((row) => row.cursorAgentId === thread) : null;
+  const askedBy = input.askedBy || (chat?.promptSender?.operator === false ? askedByFromSession(chat) : null);
+  const result = await scheduleFutureAgent({ ...input, person, askedBy });
   futureAgents.arm(result.record);
   notifyScheduledThread(
     result.record.email,
@@ -9914,12 +10121,12 @@ async function scheduledTurnPrompt(session, record, kickoff) {
     );
   }
   const sentBy = promptSender({ email, guestCaller: askedGuest });
-  parts.push("", subagentTurnLine(sentBy, model));
-  const subagentLimits = subagentLimitText({
-    sender: sentBy,
-    limits: senderLimitLines(session, sentBy, email),
-  });
-  return { prompt: parts.join("\n"), nowContext, model, promptSender: sentBy, subagentLimits };
+  const from = senderRecord(sentBy, { via: "schedule", agent: true });
+  // The other channel blocks carry these for a guest.
+  if (askedGuest && !imessageBlock && !teamsBlock) parts.push("", ...guestCallerLines(askedGuest, guestPlace(session)));
+  parts.push("", subagentTurnLine(sentBy, model), "", senderLine(from));
+  const subagentLimits = senderLimitLines(session, sentBy, email);
+  return { prompt: parts.join("\n"), nowContext, model, promptSender: sentBy, from, subagentLimits };
 }
 
 /**
@@ -10011,6 +10218,7 @@ async function startScheduledTurn(record, claim) {
   const turnOpts = {
     prompt: built.prompt,
     promptSender: built.promptSender,
+    from: built.from,
     subagentLimits: built.subagentLimits,
     images: [],
     model,

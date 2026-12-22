@@ -79,7 +79,7 @@ The generic Ardia line that says leave passwords alone does not apply to this si
 
 Do not buy, pay, or delete unless this turn said to. A login is not a payment.
 
-Other guests do not get Ardia. The saved passwords are Yan's. Banks, brokerages, PayPal/Venmo, crypto, Apple ID, and password managers stay blocked for anyone who is not Yan.
+Other guests do not get Ardia. The saved passwords are Yan's. Banks, brokerages, PayPal/Venmo, crypto, Apple ID, and password managers stay blocked for anyone who is not Yan, unless Yan approved that request in this thread (personal-agent skill, Who said what).
 
 If Ardia is closed, the error says what to ask. Ask in the normal chat bubble (web, iOS, Teams, iMessage). Never use T3's AskQuestion tool. A missing Ardia is not a reason to type his password into a different browser.
 

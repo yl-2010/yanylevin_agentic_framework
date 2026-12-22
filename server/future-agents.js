@@ -768,6 +768,19 @@ export function publicFutureAgentEntry(record) {
   };
 }
 
+/** Who the task is for. An agent wrote the text of it. */
+function scheduledSender({ askedBy, email }) {
+  const owner = !askedBy?.name && email === "you@example.com";
+  return {
+    name: askedBy?.name || (owner ? "Yan" : email),
+    owner,
+    ...(askedBy?.slug ? { slug: askedBy.slug } : {}),
+    ...(askedBy?.name ? {} : { email }),
+    via: "schedule",
+    agent: true,
+  };
+}
+
 /**
  * @param {{
  *   runAt: string,
@@ -839,7 +852,7 @@ export async function scheduleFutureAgent(input) {
     scheduled: true,
     scheduledRunAt: runAt,
     scheduledStatus: "pending",
-    messages: [{ role: "user", content: bubble, at: createdAt }],
+    messages: [{ role: "user", content: bubble, at: createdAt, from: scheduledSender(record) }],
   });
   await writeRecord(record, input?.root);
   // The agent is saved by now. A failed list must not report it as not

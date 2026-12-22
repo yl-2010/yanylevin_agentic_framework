@@ -369,7 +369,7 @@ describe("a reply that a crash cuts off", GUESTS, () => {
     assert.match(second.message, /First check what is done: files changed, commits, messages sent/);
     assert.match(second.message, /<already_shown>\nStep one is done\.\n<\/already_shown>/);
     // It is not asked the same thing again as if it were new.
-    assert.doesNotMatch(second.message, /User:\s*Do both steps/);
+    assert.doesNotMatch(second.message, /User:\s*(?:> )?Do both steps/);
     assert.equal(await used(), 1);
   });
 
@@ -390,7 +390,7 @@ describe("a reply that a crash cuts off", GUESTS, () => {
     await idle("cut-off-gone");
     const second = t3.sends.at(-1);
     assert.notEqual(second.thread, first.thread);
-    assert.match(second.message, /User:\s*Do both steps/);
+    assert.match(second.message, /User:\s*(?:> )?Do both steps/);
     assert.match(second.message, /An earlier agent was cut off by a crash/);
     assert.match(second.message, /<already_shown>\nStep one is done\./);
     assert.deepEqual(ran, ["touch step-two"]);
