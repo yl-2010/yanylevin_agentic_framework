@@ -22,6 +22,7 @@ export const AGENT_WORKER_METHODS = Object.freeze([
   "markAgentChatRead",
   "resolveChatUploadFile",
   "scheduleFutureAgentLive",
+  "updateFutureAgentLive",
   "cancelFutureAgentLive",
   "postVoiceRecording",
   "voiceState",

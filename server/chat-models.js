@@ -178,6 +178,45 @@ function storedChoice(raw) {
   return { model: row.model, effort: row.effort, fast: row.fast === true && hasFast(row.model) };
 }
 
+/** The models and levels a scheduled agent may use: all of them. For tool schemas and errors. */
+export const SCHEDULE_MODELS = [...MODEL_KEYS];
+export const SCHEDULE_EFFORTS = [...EFFORTS];
+
+/**
+ * The model of a scheduled agent, from whoever schedules or changes it. The
+ * agent picks, so no person's list or limit applies. null when none was named.
+ * @param {{ model?: unknown, effort?: unknown, fast?: unknown }|null|undefined} raw
+ * @param {ModelChoice} [base] what a missing model or effort means
+ * @returns {ModelChoice|null}
+ */
+export function scheduleChoice(raw, base = { model: "sonnet", effort: "medium", fast: false }) {
+  const name = String(raw?.model ?? "").trim().toLowerCase();
+  const level = String(raw?.effort ?? "").trim().toLowerCase();
+  const askedFast = raw?.fast === true || raw?.fast === "true";
+  if (!name && !level && raw?.fast == null) return null;
+  const bad = (message) => Object.assign(new Error(message), { status: 400 });
+  const model = name ? MODEL_KEYS.find((key) => key === name || MODELS[key].spec.id === name) : base.model;
+  if (!model) throw bad(`Unknown model "${name}". Use one of: ${MODEL_KEYS.join(", ")}.`);
+  const effort =
+    level || (model === base.model ? base.effort : claudeEffortFromParams(MODELS[model].spec.params));
+  if (!EFFORTS.includes(effort)) throw bad(`Unknown effort "${level}". Use one of: ${EFFORTS.join(", ")}.`);
+  if (askedFast && !hasFast(model)) throw bad(`Fast is not available on ${fullName(model)}.`);
+  const fast = raw?.fast == null ? base.fast && hasFast(model) : askedFast;
+  return { model, effort, fast };
+}
+
+/** A choice as the one line a scheduled agent and its chat file keep, such as "haiku:low". @param {ModelChoice} choice */
+export function choiceToLock(choice) {
+  return `${choice.model}:${choice.effort}${choice.fast ? ":fast" : ""}`;
+}
+
+/** @param {unknown} lock @returns {ModelChoice|null} null when it is not such a line */
+export function choiceFromLock(lock) {
+  const [model, effort, fast, ...rest] = String(lock || "").split(":");
+  if (rest.length || (fast != null && fast !== "fast")) return null;
+  return storedChoice({ model, effort, fast: fast === "fast" });
+}
+
 /** @param {string} message */
 function notAllowed(message) {
   return Object.assign(new Error(message), { status: 403, code: "model_not_allowed" });

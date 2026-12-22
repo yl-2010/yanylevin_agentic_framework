@@ -192,7 +192,7 @@ A client that shares one stream among several screens must move all of them at o
 
 A bad `rev` or cursor is never an error. It gets the full reply.
 
-A worker restart does not end a turn that was sent from the web or the app. The chat reads as `running` again, and the rest of the reply comes as usual. If the model's run was lost too, the chat ends with an error that has `resume`.
+A worker restart does not end a turn that was sent from the web or the app, or one in the thread of an `@agent` mention. The chat reads as `running` again, and the rest of the reply comes as usual. If the model's run was lost too, the chat ends with an error that has `resume`. A mention's thread has no `resume`. When its agent had not begun, the message is sent to it again.
 
 An API restart does not end a turn. The stream closes, `rev` still works, and the list comes back in full once.
 

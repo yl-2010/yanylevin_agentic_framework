@@ -1,10 +1,12 @@
 /**
- * One-time future agents. A personal or JYPE agent schedules a full
- * Sonnet 5.6 medium run for later. The chat thread is written immediately.
+ * One-time and repeating future agents. A personal or JYPE agent schedules a
+ * full run for later, on Sonnet 5.6 medium unless it names another model or
+ * effort. The chat thread is written immediately.
  * The JSON file is what the timer and the dashboard rail read.
  *
  * CLI (no live chat session):
- *   node server/future-agents.js schedule --at <ISO> --prompt "..." --context "..." --workspace personal --email you@example.com --teams-chat <id> [--history shown|hidden]
+ *   node server/future-agents.js schedule --at <ISO> --prompt "..." --context "..." --workspace personal --email you@example.com --teams-chat <id> [--history shown|hidden] [--model haiku] [--effort low] [--repeat 5]
+ *   node server/future-agents.js update --session <id> [--model haiku] [--effort low] [--repeat 5]
  *   node server/future-agents.js list
  *   node server/future-agents.js cancel --session <id>
  * The CLI talks to the running server on the local socket. If that
@@ -26,6 +28,7 @@ import {
   replaceFile,
   withScheduledTitlePrefix,
 } from "./home-chat-history.js";
+import { choiceFromLock, choiceLabel, choiceToLock, scheduleChoice } from "./chat-models.js";
 import { canonicalizeEmail, isJypeAccessEmail } from "./identity.js";
 import { LOCAL_SOCK } from "./local-ipc.js";
 import { normalizeJypeWorkspace } from "./jype.js";
@@ -246,8 +249,7 @@ export function formatScheduledSystemBlock(record, opts = {}) {
   if (record?.listHidden === true) {
     lines.push(
       "",
-      "This thread is off the web and app chat history list. Leave it there. Do not call set_chat_list to show it.",
-      "If you schedule another future agent, pass history hidden. That agent is told the same thing, and so is every agent after it."
+      "This thread started off the web and app chat list. Leave the list as it is unless the person asks."
     );
   }
   if (kickoff) lines.push("", QUIET_CHECK_LINE);
@@ -341,41 +343,72 @@ export function cleanRepeatMinutes(value) {
  * @param {unknown} raw
  */
 /**
- * A stored Composer lock becomes Sonnet. grok and grok-fast become Opus.
- * Anything else means no pin.
+ * The stored model of a scheduled agent. "haiku:low" is a model and an effort.
+ * "opus" and "sonnet" are older records at that model's usual effort. A stored
+ * Composer lock becomes Sonnet. grok and grok-fast become Opus. Empty means no
+ * pin. An unknown one is kept as it is, so the run fails and names it.
  * @param {unknown} value
- * @returns {'opus'|'sonnet'|''}
+ * @returns {string}
  */
 export function cleanModelLock(value) {
   const s = String(value || "").trim();
   if (s === "grok" || s === "grok-fast") return "opus";
   if (s === "composer") return "sonnet";
-  if (s === "opus" || s === "sonnet") return s;
-  return "";
+  return s.slice(0, 80);
+}
+
+/**
+ * The model and effort a record runs on. Throws on a stored one that is unknown.
+ * @param {object|null|undefined} record
+ */
+export function futureAgentChoice(record) {
+  const lock = cleanModelLock(record?.modelLock);
+  const choice = choiceFromLock(lock) || scheduleChoice({ model: lock || "sonnet" });
+  return /** @type {import("./chat-models.js").ModelChoice} */ (choice);
+}
+
+/**
+ * The lock for a new record. A named model or effort wins over a copied lock.
+ * @param {{ model?: unknown, effort?: unknown, fast?: unknown, modelLock?: unknown }|null|undefined} input
+ */
+function lockFromInput(input) {
+  const choice = scheduleChoice(input);
+  return choice ? choiceToLock(choice) : cleanModelLock(input?.modelLock);
+}
+
+/** @param {object} record */
+function futureAgentModelLabel(record) {
+  try {
+    return choiceLabel(futureAgentChoice(record));
+  } catch {
+    return `unknown: ${record.modelLock}`;
+  }
 }
 
 /**
  * shown or hidden in the web and app chat list. An explicit value wins.
- * Omitted stays shown unless the scheduling thread is already hidden.
+ * Omitted takes the default.
  * @param {unknown} history
- * @param {boolean} [parentHidden]
+ * @param {boolean} [hiddenByDefault]
  * @returns {'shown'|'hidden'}
  */
-export function resolveScheduleHistory(history, parentHidden = false) {
+export function resolveScheduleHistory(history, hiddenByDefault = false) {
   const raw = String(history ?? "").trim().toLowerCase();
   if (raw === "hidden" || raw === "shown") return raw;
-  return parentHidden === true ? "hidden" : "shown";
+  return hiddenByDefault === true ? "hidden" : "shown";
 }
 
 /**
- * Job flag. `history` wins when it is shown or hidden. Otherwise the boolean.
+ * Job flag. `history` wins when it is shown or hidden, then the boolean.
+ * With neither, a personal chat is hidden and a JYPE chat is listed.
  * @param {object|null|undefined} input
  */
 export function scheduleListHidden(input) {
   const raw = String(input?.history ?? "").trim().toLowerCase();
   if (raw === "hidden") return true;
   if (raw === "shown") return false;
-  return input?.listHidden === true;
+  if (typeof input?.listHidden === "boolean") return input.listHidden;
+  return normalizeJypeWorkspace(input?.workspace) !== "jype";
 }
 
 /**
@@ -590,44 +623,6 @@ async function writeStatus(record, status, root) {
 }
 
 /**
- * Personal channel schedules follow the @agent hide. JYPE stays listed.
- * A second user message means someone continued the thread in the app.
- * @param {object|null|undefined} record
- * @param {{ ephemeral?: boolean, visibility?: string, messages?: { role?: string }[] }|null|undefined} loaded
- */
-export function scheduledThreadShouldInheritHide(record, loaded) {
-  if (!record || record.ephemeral === true) return false;
-  if (normalizeJypeWorkspace(record.workspace) === "jype") return false;
-  if (record.status === "canceled") return false;
-  const kind = String(record.origin?.kind || "");
-  if (
-    kind !== "imessage" &&
-    kind !== "teams" &&
-    kind !== "tiktok" &&
-    kind !== "instagram"
-  ) {
-    return false;
-  }
-  if (!loaded || loaded.ephemeral || loaded.visibility === "hidden") return false;
-  const userTurns = (loaded.messages || []).filter((m) => m?.role === "user").length;
-  return userTurns <= 1;
-}
-
-/**
- * @param {string} sessionId
- * @param {{ root?: string }} [opts]
- */
-export async function markFutureAgentEphemeral(sessionId, opts = {}) {
-  return withRecord(sessionId, opts.root, async () => {
-    const record = await readFutureAgent(sessionId, opts);
-    if (!record || record.ephemeral) return record;
-    record.ephemeral = true;
-    await writeRecord(record, opts.root);
-    return record;
-  });
-}
-
-/**
  * The record is there, but its text did not come back whole. `retry` tells
  * the scheduler to ask again.
  */
@@ -757,6 +752,8 @@ export function publicFutureAgentEntry(record) {
     runAt: record.runAt,
     when: formatFutureAgentWhen(record.runAt),
     status: record.status,
+    model: futureAgentModelLabel(record),
+    repeatMinutes: record.repeatMinutes,
     workspace: jype ? "jype" : "personal",
     workspaceLabel: jype ? "JYPE" : "Personal",
     prompt: prompt.length > 180 ? `${prompt.slice(0, 177).trim()}...` : prompt,
@@ -787,14 +784,17 @@ function scheduledSender({ askedBy, email }) {
  *   email: string,
  *   person?: string,
  *   origin?: object,
- *   ephemeral?: boolean,
  *   listHidden?: boolean,
  *   history?: string,
  *   root?: string,
  *   now?: number,
  *   sessionId?: string,
+ *   model?: string,
+ *   effort?: string,
+ *   fast?: boolean,
  *   modelLock?: string,
  * }} input
+ * modelLock is a stored lock, which a repeat hands to its next run.
  */
 export async function scheduleFutureAgent(input) {
   const email = canonicalizeEmail(input?.email);
@@ -811,12 +811,10 @@ export async function scheduleFutureAgent(input) {
   const context = String(input?.context || "").trim();
   if (context.length > CONTEXT_MAX) throw httpError("context is too long", 400);
   const runAt = assertRunAtSchedulable(parseRunAt(input?.runAt), input?.now ?? Date.now());
+  const modelLock = lockFromInput(input);
   const sessionId = String(input?.sessionId || "").trim() || randomUUID();
   const title = scheduledChatTitle(prompt);
   const createdAt = new Date().toISOString();
-  // JYPE chats stay listed for the 10-minute channel hide. Personal chats
-  // inherit that rule. listHidden is separate and drops the thread now.
-  const ephemeral = input?.ephemeral === true && workspace !== "jype";
   const listHidden = scheduleListHidden(input);
   const record = {
     sessionId,
@@ -830,11 +828,10 @@ export async function scheduleFutureAgent(input) {
     origin: cleanOrigin(input?.origin),
     title,
     createdAt,
-    ephemeral,
     listHidden,
     repeatMinutes: cleanRepeatMinutes(input?.repeatMinutes),
     askedBy: cleanAskedBy(input?.askedBy),
-    modelLock: cleanModelLock(input?.modelLock),
+    modelLock,
   };
   const bubble = formatScheduledUserBubble(runAt, prompt);
   await persistChatHistory({
@@ -844,7 +841,6 @@ export async function scheduleFutureAgent(input) {
     root: input?.root,
     title,
     person: record.person,
-    ephemeral,
     visibility: listHidden ? "hidden" : "showing",
     scheduled: true,
     scheduledRunAt: runAt,
@@ -867,13 +863,60 @@ export async function scheduleFutureAgent(input) {
     runAtLocal: formatPacificScheduleLabel(runAt),
     history: workspace === "jype" ? "jype" : "personal",
     title,
+    model: futureAgentModelLabel(record),
     pending: pending.map((row) => ({
       sessionId: row.sessionId,
       runAtLocal: formatPacificScheduleLabel(row.runAt),
       prompt: row.prompt,
+      model: futureAgentModelLabel(row),
+      repeatMinutes: row.repeatMinutes,
     })),
     record,
   };
+}
+
+/**
+ * Change the model, the effort, or the repeat of an agent that has not finished.
+ * The next run it starts has the change. A run already under way keeps its
+ * model, and hands the change to the one after it.
+ * @param {string} sessionId
+ * @param {{ model?: string, effort?: string, fast?: boolean, repeatMinutes?: number }} changes
+ *   repeatMinutes 0 ends the repeat after the next run.
+ * @param {{ root?: string }} [opts]
+ */
+export async function updateFutureAgent(sessionId, changes, opts = {}) {
+  return withRecord(sessionId, opts.root, async () => {
+    const record = await readFutureAgent(sessionId, opts);
+    if (!record) throw httpError("scheduled agent not found", 404);
+    if (record.status !== "pending" && record.status !== "running") {
+      throw httpError(`cannot change a ${record.status} agent`, 400);
+    }
+    // An unknown stored model must not block the change that repairs it.
+    let base;
+    try {
+      base = futureAgentChoice(record);
+    } catch {
+      base = undefined;
+    }
+    const choice = scheduleChoice(changes, base);
+    const repeat = changes?.repeatMinutes;
+    if (!choice && repeat == null) throw httpError("nothing to change", 400);
+    if (repeat != null) {
+      const minutes = cleanRepeatMinutes(repeat);
+      if (!minutes && Number(repeat) !== 0) throw httpError("repeatMinutes must be 0, or 5 to 10080", 400);
+      record.repeatMinutes = minutes;
+    }
+    if (choice) record.modelLock = choiceToLock(choice);
+    await writeRecord(record, opts.root);
+    return {
+      ok: true,
+      sessionId: record.sessionId,
+      status: record.status,
+      runAtLocal: formatPacificScheduleLabel(record.runAt),
+      model: futureAgentModelLabel(record),
+      repeatMinutes: record.repeatMinutes,
+    };
+  });
 }
 
 /**
@@ -1007,6 +1050,19 @@ async function cliMain() {
     process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
     return;
   }
+  const model = argValue("--model");
+  const effort = argValue("--effort");
+  const repeat = argValue("--repeat");
+  const picked = {
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
+    ...(repeat ? { repeatMinutes: Number(repeat) } : {}),
+  };
+  if (cmd === "update") {
+    const data = await ipcJson("POST", "/future-agents/update", { sessionId: argValue("--session"), ...picked });
+    process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
+    return;
+  }
   if (cmd === "schedule") {
     const teamsChat = argValue("--teams-chat");
     const imessageTo = argValue("--imessage-to");
@@ -1031,12 +1087,13 @@ async function cliMain() {
       // T3 sets this in every command an agent runs, so the run counts as the use of whoever that agent works for.
       thread: process.env.T3CODE_THREAD_ID || "",
       origin,
+      ...picked,
       ...(history === "hidden" || history === "shown" ? { history } : {}),
     });
     process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
     return;
   }
-  throw new Error("usage: future-agents.js schedule|list|cancel");
+  throw new Error("usage: future-agents.js schedule|update|list|cancel");
 }
 
 function isDirectRun() {

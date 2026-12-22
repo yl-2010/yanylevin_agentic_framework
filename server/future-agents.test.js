@@ -1,13 +1,15 @@
 import "./fake-senders.js";
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { OFFER_FAST, SCHEDULE_EFFORTS, SCHEDULE_MODELS, specForChoice } from "./chat-models.js";
 import { parseChatHistoryMeta } from "./home-chat-history.js";
 import {
   cancelFutureAgent,
   formatPacificScheduleLabel,
+  futureAgentChoice,
   futureAgentsDir,
   cleanModelLock,
   cleanRepeatMinutes,
@@ -24,10 +26,11 @@ import {
   resolveScheduleHistory,
   scheduleFutureAgent,
   scheduleListHidden,
-  scheduledThreadShouldInheritHide,
   selectDueFutureAgents,
+  updateFutureAgent,
 } from "./future-agents.js";
-import { listChatHistory, patchChatHistoryEphemeral } from "./home-chat-history.js";
+import { guestTurnModelSpec, scheduledAgentModelSpec } from "./personal-agent.js";
+import { listChatHistory } from "./home-chat-history.js";
 
 const YAN = "you@example.com";
 const FRIEND = "friend@example.com";
@@ -243,7 +246,7 @@ describe("future agent schedule", () => {
     }
   });
 
-  it("keeps a shown schedule listed and drops a hidden one immediately", async () => {
+  it("hides a personal schedule from the start unless it was asked to be shown", async () => {
     const root = await mkdtemp(join(tmpdir(), "future-agents-list-hidden-"));
     try {
       const shown = await scheduleFutureAgent({
@@ -253,6 +256,7 @@ describe("future agent schedule", () => {
         prompt: "Remind me to mail the form.",
         workspace: "personal",
         email: YAN,
+        history: "shown",
       });
       const shownMeta = parseChatHistoryMeta(
         await readFile(
@@ -281,7 +285,6 @@ describe("future agent schedule", () => {
         prompt: "Check the kicker and stay off the chat list.",
         workspace: "personal",
         email: YAN,
-        history: "hidden",
         repeatMinutes: 5,
       });
       const hiddenMeta = parseChatHistoryMeta(
@@ -306,11 +309,10 @@ describe("future agent schedule", () => {
         false
       );
       const block = formatScheduledSystemBlock(hiddenStored, { kickoff: true });
-      assert.match(block, /pass history hidden/);
-      assert.match(block, /Do not call set_chat_list/);
+      assert.match(block, /started off the web and app chat list/);
       assert.doesNotMatch(
         formatScheduledSystemBlock(shownStored, { kickoff: true }),
-        /pass history hidden/
+        /chat list/
       );
 
       const jypeHidden = await scheduleFutureAgent({
@@ -342,15 +344,16 @@ describe("future agent schedule", () => {
       assert.equal(inheritListHidden({}, {}), false);
       assert.equal(scheduleListHidden({ history: "shown", listHidden: true }), false);
       assert.equal(scheduleListHidden({ listHidden: true }), true);
-      assert.equal(scheduleListHidden({}), false);
+      assert.equal(scheduleListHidden({}), true);
+      assert.equal(scheduleListHidden({ workspace: "personal", listHidden: false }), false);
+      assert.equal(scheduleListHidden({ workspace: "jype" }), false);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
   });
 
-  it("inherits the parent chat hide and keeps JYPE listed", async () => {
+  it("hides a schedule from a personal mention with no 10-minute window, and keeps JYPE listed", async () => {
     const root = await mkdtemp(join(tmpdir(), "future-agents-hide-"));
-    const finished = "2026-10-11T08:00:00.000Z";
     try {
       const hidden = await scheduleFutureAgent({
         root,
@@ -359,41 +362,24 @@ describe("future agent schedule", () => {
         prompt: "Text me when class ends.",
         workspace: "personal",
         email: YAN,
-        ephemeral: true,
         origin: { kind: "imessage", to: "+15551212" },
       });
-      const hiddenPath = join(
+      const shown = await scheduleFutureAgent({
         root,
-        "home",
-        YAN,
-        ".chat-history",
-        `${hidden.sessionId}.md`
-      );
-      const hiddenText = await readFile(hiddenPath, "utf8");
-      assert.match(hiddenText, /^ephemeral: true$/m);
-      const hiddenRecord = await readFutureAgent(hidden.sessionId, { root });
-      assert.equal(hiddenRecord?.ephemeral, true);
-      await writeFile(
-        hiddenPath,
-        hiddenText.replace(/^updated: .+$/m, `updated: ${finished}`),
-        "utf8"
-      );
-      const stillFresh = await listChatHistory({
-        root,
+        now: NOW,
+        runAt: "2026-10-14T15:00:00-07:00",
+        prompt: "Text me when class ends, and keep it on my list.",
+        workspace: "personal",
         email: YAN,
-        now: new Date("2026-10-11T08:09:00.000Z"),
+        history: "shown",
+        origin: { kind: "imessage", to: "+15551212" },
       });
-      assert.ok(stillFresh.some((row) => row.sessionId === hidden.sessionId));
-      const expired = await listChatHistory({
-        root,
-        email: YAN,
-        now: new Date("2026-10-11T08:11:00.000Z"),
-      });
-      assert.equal(
-        expired.some((row) => row.sessionId === hidden.sessionId),
-        false
-      );
-
+      const listedIds = async (now) =>
+        (await listChatHistory({ root, email: YAN, now, workingIds: [hidden.sessionId] })).map(
+          (row) => row.sessionId
+        );
+      assert.deepEqual(await listedIds(new Date()), [shown.sessionId]);
+      assert.deepEqual(await listedIds(new Date(Date.now() + 60 * 60 * 1000)), [shown.sessionId]);
       const jype = await scheduleFutureAgent({
         root,
         now: NOW,
@@ -401,7 +387,6 @@ describe("future agent schedule", () => {
         prompt: "Send the link in Teams.",
         workspace: "jype",
         email: YAN,
-        ephemeral: true,
         origin: { kind: "teams", chatId: "19:abc@thread.v2" },
       });
       const jypeText = await readFile(
@@ -409,8 +394,6 @@ describe("future agent schedule", () => {
         "utf8"
       );
       assert.doesNotMatch(jypeText, /^ephemeral:/m);
-      const jypeRecord = await readFutureAgent(jype.sessionId, { root });
-      assert.equal(jypeRecord?.ephemeral, false);
       const jypeListed = await listChatHistory({
         root,
         email: YAN,
@@ -418,56 +401,6 @@ describe("future agent schedule", () => {
         now: new Date("2026-10-11T09:00:00.000Z"),
       });
       assert.ok(jypeListed.some((row) => row.sessionId === jype.sessionId));
-
-      const kept = await scheduleFutureAgent({
-        root,
-        now: NOW,
-        runAt: "2026-10-14T15:00:00-07:00",
-        prompt: "Leave this one listed.",
-        workspace: "personal",
-        email: YAN,
-      });
-      const keptPath = join(
-        root,
-        "home",
-        YAN,
-        ".chat-history",
-        `${kept.sessionId}.md`
-      );
-      const before = await readFile(keptPath, "utf8");
-      const updated = before.match(/^updated: (\S+)/m)?.[1] || "";
-      assert.equal(
-        scheduledThreadShouldInheritHide(
-          { workspace: "", origin: { kind: "teams" }, status: "done" },
-          { visibility: "showing", messages: [{ role: "user" }] }
-        ),
-        true
-      );
-      assert.equal(
-        scheduledThreadShouldInheritHide(
-          { workspace: "jype", origin: { kind: "teams" }, status: "done" },
-          { visibility: "showing", messages: [{ role: "user" }] }
-        ),
-        false
-      );
-      assert.equal(
-        scheduledThreadShouldInheritHide(
-          { workspace: "", origin: { kind: "teams" }, status: "done" },
-          {
-            visibility: "showing",
-            messages: [{ role: "user" }, { role: "user" }],
-          }
-        ),
-        false
-      );
-      assert.equal(await patchChatHistoryEphemeral({
-        root,
-        email: YAN,
-        sessionId: kept.sessionId,
-      }), true);
-      const after = await readFile(keptPath, "utf8");
-      assert.match(after, /^ephemeral: true$/m);
-      assert.match(after, new RegExp(`^updated: ${updated}$`, "m"));
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -577,16 +510,86 @@ describe("instagram schedule origin", () => {
         "quiet"
       );
       assert.equal((await deliverScheduledInstagram({}, "hi")).skipped, "no-target");
-      assert.equal(
-        scheduledThreadShouldInheritHide(
-          { workspace: "", origin: { kind: "instagram" }, status: "done" },
-          { visibility: "showing", messages: [{ role: "user" }] }
-        ),
-        true
-      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("the model of a scheduled agent", () => {
+  /** @type {string} */
+  let root;
+  before(async () => {
+    root = await mkdtemp(join(tmpdir(), "future-agents-model-"));
+  });
+  after(() => rm(root, { recursive: true, force: true }));
+  const add = (more) => scheduleFutureAgent({ root, now: NOW, runAt: RUN_AT, prompt: "check", email: YAN, ...more });
+  const stored = (sid) => readFutureAgent(sid, { root });
+  const effortOf = (spec) => spec.params.find((p) => p.id === "effort").value;
+
+  it("takes every model at every effort, and keeps both in the record and the chat file", async () => {
+    assert.deepEqual(SCHEDULE_MODELS, ["haiku", "sonnet", "opus", "fable"]);
+    for (const model of SCHEDULE_MODELS) {
+      for (const effort of SCHEDULE_EFFORTS) {
+        const { sessionId } = await add({ model, effort });
+        const record = await stored(sessionId);
+        assert.deepEqual(futureAgentChoice(record), { model, effort, fast: false });
+        const spec = scheduledAgentModelSpec(record);
+        assert.match(spec.id, new RegExp(`^claude-${model}-`));
+        assert.equal(effortOf(spec), effort);
+        // A later message in that chat stays on it, also after a restart.
+        assert.deepEqual(guestTurnModelSpec({ modelLock: parseChatHistoryMeta(`# x\n\nmodelLock: ${record.modelLock}\n`).modelLock }, false), spec);
+      }
+    }
+  });
+
+  it("stays on Sonnet medium when nobody names one, and reads older records", async () => {
+    const plain = await add({});
+    assert.equal(plain.record.modelLock, "");
+    assert.match(plain.model, /^Sonnet .*, Medium$/);
+    const choice = (modelLock) => futureAgentChoice({ modelLock });
+    assert.deepEqual(choice(""), { model: "sonnet", effort: "medium", fast: false });
+    assert.deepEqual(choice("sonnet"), { model: "sonnet", effort: "medium", fast: false });
+    assert.deepEqual(choice("opus"), { model: "opus", effort: "high", fast: false });
+    assert.deepEqual(futureAgentChoice((await add({ effort: "low" })).record), { model: "sonnet", effort: "low", fast: false });
+    assert.deepEqual(futureAgentChoice((await add({ model: "opus" })).record), { model: "opus", effort: "high", fast: false });
+    const full = specForChoice({ model: "haiku", effort: "low", fast: false }).id;
+    assert.equal((await add({ model: full, effort: "low" })).record.modelLock, "haiku:low");
+  });
+
+  it("refuses an unknown model or effort by name, and never runs another one for it", async () => {
+    await assert.rejects(add({ model: "gpt" }), /Unknown model "gpt"\. Use one of: haiku, sonnet, opus, fable/);
+    await assert.rejects(add({ model: "claude-haiku-4-5" }), /Unknown model/);
+    await assert.rejects(add({ model: "haiku", effort: "tiny" }), /Unknown effort "tiny"/);
+    await assert.rejects(add({ model: "haiku", fast: true }), /Fast is not available/);
+    if (!OFFER_FAST) await assert.rejects(add({ model: "fable", fast: true }), /Fast is not available/);
+    assert.throws(() => scheduledAgentModelSpec({ modelLock: "gpt:low" }), /Unknown model "gpt:low"/);
+  });
+
+  it("changes the model, the effort, or the repeat of one that has not finished", async () => {
+    const { sessionId } = await add({ modelLock: "sonnet", context: "keep me", origin: { kind: "teams", chatId: "19:dm@thread.v2" }, repeatMinutes: 30 });
+    const before = await stored(sessionId);
+    const result = await updateFutureAgent(sessionId, { model: "haiku", effort: "low", repeatMinutes: 5 }, { root });
+    assert.match(result.model, /^Haiku .*, Low$/);
+    assert.deepEqual(await stored(sessionId), { ...before, modelLock: "haiku:low", repeatMinutes: 5 });
+    await updateFutureAgent(sessionId, { effort: "max" }, { root });
+    assert.equal((await stored(sessionId)).modelLock, "haiku:max");
+    await updateFutureAgent(sessionId, { model: "fable" }, { root });
+    assert.equal((await stored(sessionId)).modelLock, "fable:high");
+    await updateFutureAgent(sessionId, { repeatMinutes: 0 }, { root });
+    assert.equal((await stored(sessionId)).repeatMinutes, 0);
+
+    await assert.rejects(updateFutureAgent(sessionId, { repeatMinutes: 2 }, { root }), /5 to 10080/);
+    await assert.rejects(updateFutureAgent(sessionId, {}, { root }), /nothing to change/);
+    await assert.rejects(updateFutureAgent("missing", { model: "haiku" }, { root }), /not found/);
+    await markFutureAgentStatus(sessionId, "done", { root });
+    await assert.rejects(updateFutureAgent(sessionId, { model: "haiku" }, { root }), /cannot change a done agent/);
+  });
+
+  it("hands the stored model to the next run of a repeat", async () => {
+    const first = await add({ model: "haiku", effort: "low", repeatMinutes: 5 });
+    const next = await add({ modelLock: (await stored(first.sessionId)).modelLock, repeatMinutes: 5 });
+    assert.equal((await stored(next.sessionId)).modelLock, "haiku:low");
   });
 });
 

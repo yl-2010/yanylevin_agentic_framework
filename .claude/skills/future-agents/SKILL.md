@@ -19,11 +19,14 @@ Call `schedule_future_agent`:
 - `prompt`: the task in plain words. It is shown as the first message in the new thread.
 - `context`: what the later agent cannot work out alone, such as the live URL, who asked, which chat, and what you finished. It is not shown.
 - `repeatMinutes`: only for a repeat. 30 is every half hour. The later run calls `cancel_future_agent` when the updates should stop.
-- `history`: leave it out. Pass `hidden` only when they asked to keep the thread out of the chat list. If you are a hidden scheduled agent and you schedule another, pass `hidden` again.
+- `model` and `effort`: leave them out for Sonnet at medium. Any Claude model works, `haiku`, `sonnet`, `opus`, or `fable`, at `low`, `medium`, `high`, `xhigh`, or `max`. Use what they ask for. Otherwise pick a cheaper one for a simple check that repeats often, and a stronger one only when the task needs it. Each run of a repeat keeps the choice.
+- `history`: leave it out. A personal thread is then hidden from the chat list, and a JYPE thread is listed. Pass `shown` only when they asked to see the thread in the list, and `hidden` only when they asked to keep a JYPE one out.
 
 The tool copies this session's Teams or iMessage chat, so do not pass a chat id. Do not run the CLI from a live turn, and do not schedule a second copy into another chat.
 
-It returns `runAtLocal`, `replyChat` (where the later run answers), and `pending`. If `pending` has another job for the same task, cancel that one. Tell them the clock time, not "at the end of the period". The thread is in the chat list right away, titled `Scheduled: …`. One scheduled from an `@agent` mention leaves the list 10 minutes after it goes idle. Do not mention that or the list unless they ask.
+To change the model, the effort, or the repeat of one that has not finished, call `update_future_agent` with its `sessionId` and only what changes. Do not cancel it and schedule a copy for that. A new time or prompt does need a cancel and a new one. A repeat gets a new `sessionId` for each run, so take the current one from `pending`, or your own session if you are the run.
+
+It returns `runAtLocal`, `replyChat` (where the later run answers), and `pending`. If `pending` has another job for the same task, cancel that one. Tell them the clock time, not "at the end of the period". A personal thread stays out of the chat list, also while it runs, until the person writes in it from the web or iOS. A JYPE thread is in the JYPE list right away, titled `Scheduled: …`. Do not mention the list unless they ask.
 
 ## In T3 Code
 
@@ -32,10 +35,11 @@ There is no tool, so run this from the repo root:
 ```bash
 node server/future-agents.js schedule --at "2026-10-13T09:35:00-07:00" --prompt "Send the link in this Teams chat." --context "URL https://yanylevin.com/example/. Yan asked in this Teams chat." --workspace personal --email you@example.com --teams-chat "19:example-chat@thread.v2"
 node server/future-agents.js list
+node server/future-agents.js update --session <id> --model haiku --effort low --repeat 5
 node server/future-agents.js cancel --session <id>
 ```
 
-`--workspace` is `jype` or `personal`, and `--email` is the signed-in user. Pass `--teams-chat` or `--imessage-to` only for the chat that asked. That id is an example, not a real chat. `--history hidden` works as above. If it says the local socket is down, say so. Nothing was scheduled.
+`--workspace` is `jype` or `personal`, and `--email` is the signed-in user. Pass `--teams-chat` or `--imessage-to` only for the chat that asked. That id is an example, not a real chat. `--history shown`, `--model`, `--effort`, and `--repeat` work as above, and `list` shows the model and repeat of each. If it says the local socket is down, say so. Nothing was scheduled.
 
 ## What time
 

@@ -18,7 +18,7 @@ Each file header has two list lines, and each is `showing` or `hidden`:
 - `visibility` is the Chat tab's list.
 - `writeVisibility` is the Write tab's list. If the line is missing, the file is old. Leave it alone unless Yan asks to change that thread.
 
-Change one with `set_chat_list` (`list` is `main` or `write`), and leave the other as it is. A new Write tab chat starts out hidden from the Chat list, and a chat from anywhere else starts out hidden from the Write list.
+Change one with `set_chat_list` (`list` is `main` or `write`), and leave the other as it is. A new Write tab chat starts out hidden from the Chat list, and a chat from anywhere else starts out hidden from the Write list. A personal scheduled chat starts out hidden from both, and comes back to the Chat list when the person writes in it from the web or iOS.
 
 - Hide from the Chat list now: `set_chat_list` with `list` main and `visibility` hidden.
 - Hide from the Write list now: `hide_chat`, or `set_chat_list` with `list` write.

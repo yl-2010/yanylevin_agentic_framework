@@ -16,7 +16,7 @@ Code: `server/chat-models.js` (who may pick what, limits, refunds), `server/pers
 
 A capped account has its own list, `CAPPED_POLICY` in `server/chat-models.js`, and its messages count against its @agent limits.
 
-"Chat about Yan" (`api/chat.js`), Write chats, and mentions on other platforms do not use the selector.
+"Chat about Yan" (`api/chat.js`), Write chats, scheduled agents, and mentions on other platforms do not use the selector.
 
 ## Reading the options
 
@@ -62,6 +62,15 @@ To bring Fast back:
 1. Turn on extra usage for the Claude account.
 2. Set `OFFER_FAST` to `true`. People with full access get Fast on Fable again. The tests follow the setting.
 3. Run `npm run agent-worker:restart-when-idle`. No web deploy or app install is needed.
+
+## Scheduled agents
+
+A scheduled agent runs on any model in `MODELS` in `server/chat-models.js` at any level in `EFFORTS`, whoever it is for, so a new model there is open to it too. With none named it runs on Sonnet, medium.
+
+- `schedule_future_agent` and `update_future_agent` take `model` and `effort`. The command line has `--model`, `--effort`, and `--repeat`. See the future-agents skill.
+- The record keeps the choice in `modelLock`, such as `haiku:low`. A repeat hands it to its next run, and the chat file keeps it for a later message in that chat. An old `opus` or `sonnet` means that model at its usual level.
+- An unknown model or level is refused with the list of valid ones. If somebody writes one into a record by hand, the run is marked failed and nothing else runs in its place.
+- Fast follows `OFFER_FAST`. T3's `ultrathink` and `ultracode` are not in the selector, so they are not offered here either.
 
 ## Limits
 
