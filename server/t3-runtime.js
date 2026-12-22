@@ -1577,7 +1577,9 @@ function createHandle(opts) {
       const hasTools = tools && Object.keys(tools).length > 0;
       const ticket = hasTools || allowCua ? openToolTurn({ tools, allowCua }) : "";
       let text = typeof payload === "string" ? payload : String(payload?.text || "");
-      if (sendOpts.replyStyle !== false) text = ensureReplyStyle(text);
+      if (sendOpts.replyStyle !== false) {
+        text = ensureReplyStyle(text, { role: sendOpts.role, known: sendOpts.styleKnown === true });
+      }
       if (ticket) {
         const names = toolNamesForTicket(ticket);
         text = [

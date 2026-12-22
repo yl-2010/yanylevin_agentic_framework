@@ -7,9 +7,11 @@
 import {
   guestCallerLines,
   messageMentionsAgent,
-  POSTED_TEXT_LINE,
+  replyReaderLine,
   textHasAgentSentFooter,
 } from "./imessage-mention.js";
+import { appTurnLine, mentionReplyLines } from "./prompt-rules.js";
+import { PHONE_REPLY_LINE } from "./tiktok-mention.js";
 
 const THREAD_PREVIEW_MAX = 40;
 
@@ -78,17 +80,15 @@ function quoteArg(value) {
 }
 
 /**
- * Prompt for a reply that has to land in this Instagram chat.
+ * The Instagram chat this thread was started from, and how to answer there.
  * A guest gets the same caller rules as on iMessage and Teams.
  * @param {object|null|undefined} origin
- * @param {{ guestCaller?: object|null }} [opts]
+ * @param {{ deliverFinal?: boolean, guestCaller?: object|null }} [opts]
  */
 export function formatInstagramOriginBlock(origin, opts = {}) {
   if (!origin || typeof origin !== "object") return "";
-  const chatId = String(origin.chatId || "").trim();
   const threadId = String(origin.to || origin.key || "").trim();
   const group = String(origin.group || "") === "1";
-  const room = group ? "that group" : "that DM";
   const command = [
     "node server/instagram-send.js",
     "--thread",
@@ -97,26 +97,27 @@ export function formatInstagramOriginBlock(origin, opts = {}) {
     quoteArg("<reply>"),
   ].join(" ");
   const guestLines = guestCallerLines(opts.guestCaller, "Instagram");
+  const preview = String(origin.threadPreview || "").trim();
   return [
-    ...guestLines,
-    ...(guestLines.length ? [POSTED_TEXT_LINE] : []),
-    `Your reply is one Instagram message in ${room}.`,
-    `Chat id: ${chatId}`,
-    `Thread id: ${threadId}`,
-    `Send with ${command}`,
-    "Footer is added by send.",
-    "Plain text.",
-    "Do not open instagram.com/direct.",
-    "Do not mark the chat seen.",
-    "Do not open a view-once photo.",
-    "A Video, Photo post, or Photo line is media someone sent. The item id is in brackets. When the ask depends on that reel or picture, run node server/instagram-watch.js --item <id>. A Photo line with no item id is a picture sent in the chat. Watch that one with node server/instagram-watch.js --message <message id>. Read the image files it prints. A one-line preview is not a substitute for watching.",
-    "View once stays a note.",
-    "This chat stays very short. One or two short sentences. A list is a few short lines. The whole message fits on a phone screen without scrolling. A long explanation, an essay, or a study guide goes on a page. This chat gets the link and one line.",
-    "A short question is one message. Send another only when it says something new.",
-    "When someone says tell the person, and that person is already in this chat, say it in this same chat. If that person is not in this chat, reach them on another thread. If the ask names the place, use that place. This only picks the thread. Yan is a person in the chat too. \"Tell Yan\" in a chat Yan is already in means say it in that same chat. Do not text Yan on iMessage, or on any other app, unless the ask names that place. The same is true for anyone else who is already in the chat. Name iMessage only when the ask names iMessage.",
-    "When someone says slime a person out for something, keep that in the chat it was said in, unless they name another place. Sliming out is a joke. If that person is in the thread, they see the slime-out in that same thread. If they are not in the thread, the slime-out is an inside joke for the people in the thread. Do not message that person in another chat to say they were slimed out. Text a person outside this chat only when you were directly told to tell that person. A funny line between the people in the chat stays in this chat. A mention, a complaint, or a joke about someone stays in this chat. A direct tell still follows the same-chat rule.",
-    "On a long job, one short line in that chat before the work, then the answer. Send that line with send_chat_message, to \"origin\" or \"both\", or with the send command and --starting, because it is not the answer yet. Another update goes here only for a key change. The answer itself stays that short.",
-    "The answer goes out with the send command, not as an update.",
+    ...(guestLines.length ? guestLines : ["Called from Instagram by Yan's own @agent."]),
+    `- ${group ? "Instagram group" : "Instagram DM"}: ${String(origin.chat || origin.handle || "").trim() || "?"}`,
+    `- Send there with: ${command} (add --starting when it is not the answer yet)`,
+    preview
+      ? `Recent messages, oldest first. The last line is the newest. A line with Sent by Yan's Personal Agent is yours, not Yan's.\n${preview}`
+      : "The recent messages could not be loaded. If you need them to answer, say so.",
+    "A Video, Photo post, or Photo line is media someone sent. When the ask depends on it, look at it, because the one-line preview is not enough: node server/instagram-watch.js --item <id from the brackets>, or --message <message id> when there is no item id. Read the image files it prints. A View once line stays a note. Do not open a view-once photo.",
+    "Do not open instagram.com/direct, and do not mark the chat seen.",
+    ...(opts.deliverFinal === false
+      ? [appTurnLine("instagram")]
+      : [
+          "",
+          ...mentionReplyLines({
+            where: "Instagram",
+            reader: replyReaderLine(opts.guestCaller, "Instagram", group ? "that group" : "that DM"),
+            length: PHONE_REPLY_LINE,
+            format: "Plain words, no markdown. Do not write the footer. The command adds it.",
+          }),
+        ]),
   ].join("\n");
 }
 

@@ -10,9 +10,14 @@ import {
   guestCallerLines,
   messageForcesGrok,
   messageMentionsAgent,
-  POSTED_TEXT_LINE,
+  replyReaderLine,
   textHasAgentSentFooter,
 } from "./imessage-mention.js";
+import { appTurnLine, mentionReplyLines } from "./prompt-rules.js";
+
+/** TikTok and Instagram are read on a phone. */
+export const PHONE_REPLY_LINE =
+  "This chat stays very short: one or two short sentences, or a list of a few short lines. The whole message fits on a phone screen without scrolling. Anything longer goes on a page, and this chat gets the link and one line. A short question is one message. Send another only when it says something new.";
 
 const THREAD_PREVIEW_MAX = 40;
 
@@ -81,17 +86,16 @@ function quoteArg(value) {
 }
 
 /**
- * Prompt for a reply that has to land in this TikTok chat.
+ * The TikTok chat this thread was started from, and how to answer there.
  * A guest gets the same caller rules as on iMessage and Teams.
  * @param {object|null|undefined} origin
- * @param {{ guestCaller?: object|null }} [opts]
+ * @param {{ deliverFinal?: boolean, guestCaller?: object|null }} [opts]
  */
 export function formatTikTokOriginBlock(origin, opts = {}) {
   if (!origin || typeof origin !== "object") return "";
   const chatId = String(origin.chatId || origin.to || "").trim();
   const sourceId = String(origin.key || "").trim();
   const group = String(origin.group || "") === "1";
-  const room = group ? "that group" : "that DM";
   const command = [
     "node server/tiktok-send.js",
     "--chat",
@@ -105,24 +109,28 @@ export function formatTikTokOriginBlock(origin, opts = {}) {
     .filter(Boolean)
     .join(" ");
   const guestLines = guestCallerLines(opts.guestCaller, "TikTok");
+  const preview = String(origin.threadPreview || "").trim();
+  const place = group ? "TikTok group" : "TikTok DM";
   return [
-    ...guestLines,
-    ...(guestLines.length ? [POSTED_TEXT_LINE] : []),
-    `Your reply is one TikTok message in ${room}.`,
-    `Chat id: ${chatId}`,
-    `Source id: ${sourceId}`,
-    `Send with ${command}`,
-    "The send command adds the footer.",
-    "Plain words, no markdown.",
-    "This chat stays very short. One or two short sentences. A list is a few short lines. The whole message fits on a phone screen without scrolling. A long explanation, an essay, or a study guide goes on a page. This chat gets the link and one line.",
-    "A short question is one message. Send another only when it says something new.",
-    "When someone says tell the person, and that person is already in this chat, say it in this same chat. If that person is not in this chat, reach them on another thread. If the ask names the place, use that place. This only picks the thread. Yan is a person in the chat too. \"Tell Yan\" in a chat Yan is already in means say it in that same chat. Do not text Yan on iMessage, or on any other app, unless the ask names that place. The same is true for anyone else who is already in the chat. Name iMessage only when the ask names iMessage.",
-    "When someone says slime a person out for something, keep that in the chat it was said in, unless they name another place. Sliming out is a joke. If that person is in the thread, they see the slime-out in that same thread. If they are not in the thread, the slime-out is an inside joke for the people in the thread. Do not message that person in another chat to say they were slimed out. Text a person outside this chat only when you were directly told to tell that person. A funny line between the people in the chat stays in this chat. A mention, a complaint, or a joke about someone stays in this chat. A direct tell still follows the same-chat rule.",
-    "Do not open tiktok.com/messages.",
-    "Do not mark the chat read.",
-    "On a long job, one short line in that chat before the work, then the answer. Send that line with send_chat_message, to \"origin\" or \"both\", or with the send command and --starting, because it is not the answer yet. Another update goes here only for a key change. The answer itself stays that short.",
-    "A Video, Photo post, or Photo line is media someone sent. The item id is in brackets. To see the frames or the pictures, run node server/tiktok-watch.js --item <id>. A Photo line with no item id is a picture sent in the chat. Watch that one with node server/tiktok-watch.js --message <message id>. Read the image files it prints.",
-    "The answer goes out with the send command, not as an update.",
+    ...(guestLines.length ? guestLines : ["Called from TikTok by Yan's own @agent."]),
+    `- ${place}: ${String(origin.chat || origin.handle || "").trim() || "?"}`,
+    `- Send there with: ${command} (add --starting when it is not the answer yet)`,
+    preview
+      ? `Recent messages, oldest first. The last line is the newest. A line with Sent by Yan's Personal Agent is yours, not Yan's.\n${preview}`
+      : "The recent messages could not be loaded. If you need them to answer, say so.",
+    "A Video, Photo post, or Photo line is media someone sent. When the ask is about it, look at it: node server/tiktok-watch.js --item <id from the brackets>, or --message <message id> when there is no item id. Read the image files it prints.",
+    "Do not open tiktok.com/messages, and do not mark the chat read.",
+    ...(opts.deliverFinal === false
+      ? [appTurnLine("tiktok")]
+      : [
+          "",
+          ...mentionReplyLines({
+            where: "TikTok",
+            reader: replyReaderLine(opts.guestCaller, "TikTok", group ? "that group" : "that DM"),
+            length: PHONE_REPLY_LINE,
+            format: "Plain words, no markdown. Do not write the footer. The command adds it.",
+          }),
+        ]),
   ].join("\n");
 }
 
