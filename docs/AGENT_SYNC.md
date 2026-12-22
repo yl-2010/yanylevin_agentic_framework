@@ -164,7 +164,7 @@ As before, plus `paths`: every file name in the burst. `path` is still the newes
 
 **When someone starts typing.** If the `resume` or `active` reply said `cold: true`, the chat's agent has not started, which takes about two seconds. Send `POST /api/home/agent/warm` `{ sessionId }` once, with the first letter typed, so that time passes before Send. The reply is 202. It changes nothing in the chat, and a failure needs no handling, because the first message starts the agent either way. Do not send it when a chat is only opened or read. An older server never says `cold`.
 
-**During a turn.** Apply `chat` events. Do not poll fast. Draw your own bubble at once, and drop it when the send reply comes, because that reply holds the message.
+**During a turn.** Apply `chat` events. Do not poll fast. An event can be lost, so when nothing has come for about 10 seconds, read the chat with `rev`. Draw your own bubble at once, and drop it when the send reply comes, because that reply holds the message.
 
 **While idle.** Read the open chat with `rev` every 45 to 60 seconds. A reply that lands after its turn is found by these reads, and then arrives as a `chat` event. The list needs no timer while the stream is up.
 

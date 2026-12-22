@@ -138,6 +138,11 @@
    */
   const SAFE_POLL_MS = 15_000;
   /**
+   * While the open chat runs, for a finish whose event was lost. Every event
+   * puts it off, and it costs about 100 bytes.
+   */
+  const RUN_POLL_MS = 10_000;
+  /**
    * A sync stream carries the changes themselves. This read finds a reply that
    * landed after its turn, and costs about 100 bytes.
    */
@@ -347,6 +352,7 @@
   function showCopy() {
     const copy = sessionId ? chatCopies.get(sessionId) : null;
     if (!copy) return;
+    settleLostSend(copy.rows);
     applyServerMessages(copy.rows);
     if (copy.status === "running") {
       setBusy(true);
@@ -498,7 +504,11 @@
   /** Signed out, or another account signed in, since this page loaded. */
   function savedAccountGone() {
     try {
-      return !savedAccount || localStorage.getItem(SAVED_ACCOUNT_KEY) !== savedAccount;
+      return (
+        !savedAccount ||
+        window.YanMacApi?.onlyAccount?.(savedAccount) === false ||
+        localStorage.getItem(SAVED_ACCOUNT_KEY) !== savedAccount
+      );
     } catch {
       return true;
     }
@@ -3028,8 +3038,7 @@
         launcherTimer = 0;
         // Hidden tabs skip it; resyncChat runs when the tab comes back.
         if (document.visibilityState === "hidden") return;
-        const gap = syncLive() ? SYNC_POLL_MS : streamHealthy() ? SAFE_POLL_MS : 0;
-        if (Date.now() - lastListAt < gap) {
+        if (streamHealthy() && Date.now() - lastListAt < SAFE_POLL_MS) {
           syncBeams();
           return;
         }
@@ -3970,7 +3979,9 @@
     else if (opts.pending) msg.pending = true;
     if (opts.unsent) {
       msg.unsent = true;
-      msg.serverBase = Number(opts.serverBase) || 0;
+      msg.serverBase = opts.serverBase ?? null;
+      msg.sentAt = opts.sentAt;
+      if (opts.ahead) msg.ahead = true;
     }
     const locals = (opts.localFiles || []).filter((f) => f instanceof File);
     if (locals.length) pendingLocalFiles.set(msg, locals);
@@ -4056,7 +4067,7 @@
     pollTimer = setInterval(() => {
       // resyncChat asks again when the tab comes back.
       if (document.visibilityState === "hidden") return;
-      const gap = syncLive() ? SYNC_POLL_MS : streamHealthy() ? SAFE_POLL_MS : 0;
+      const gap = syncLive() ? RUN_POLL_MS : streamHealthy() ? SAFE_POLL_MS : 0;
       if (Date.now() - lastStateAt < gap) return;
       pollState().catch(() => {});
     }, POLL_MS);
@@ -4072,6 +4083,7 @@
           role: String(m.role),
           content: String(m.content || ""),
         };
+        if (m.at) out.at = String(m.at);
         if (m.queued) out.queued = true;
         if (m.queued && m.queueId) out.queueId = String(m.queueId);
         if (Array.isArray(m.widgets) && m.widgets.length) out.widgets = m.widgets;
@@ -4084,14 +4096,22 @@
       });
   }
 
+  // landed-start: server/web-chat-sync.test.js runs this block on its own.
+  /** A server clock and this one may differ by this much. */
+  const CLOCK_SLACK_MS = 5000;
+
   /**
-   * Where the server's list already holds a message sent from here.
+   * Where the server's list already holds a message sent from here. When this
+   * page had no copy of the chat at the time, only a row as new as the send
+   * counts. The same words from last week are another message.
    * @param {object[]} list
-   * @param {{ content?: string, serverBase?: number }} msg
+   * @param {{ content?: string, serverBase?: number|null, sentAt?: number, ahead?: boolean }} msg
+   *   ahead: it goes in front of the queue, so a queued row is not it
    * @param {Set<number>} [claimed]
    */
   function landedAt(list, msg, claimed) {
     const base = Number(msg.serverBase) || 0;
+    const since = msg.serverBase == null ? (Number(msg.sentAt) || 0) - CLOCK_SLACK_MS : 0;
     const text = String(msg.content || "").trim();
     return list.findIndex(
       (m, i) =>
@@ -4099,9 +4119,12 @@
         !claimed?.has(i) &&
         m.role === "user" &&
         !agentMailId(m) &&
+        !(msg.ahead && m.queued) &&
+        (!since || m.queued || Date.parse(m.at) >= since) &&
         String(m.content || "").trim() === text
     );
   }
+  // landed-end
 
   /**
    * @param {{ role?: string, content?: string, queued?: boolean }[]} list
@@ -4247,13 +4270,55 @@
     }
   }
 
+  /**
+   * The chat shows the lost send after all. Take back its error and the text
+   * that went back in the box, so the same words sent next are a new message.
+   */
+  function settleLostSend(rows) {
+    const lost = lostSend;
+    if (!lost || lost.sid !== sessionId || landedAt(rows, lost.msg) < 0) return;
+    lostSend = null;
+    messages = messages.filter((m) => m && !m.notice);
+    for (const composer of composers) {
+      if (String(composer.input?.value || "").trim() !== lost.text) continue;
+      if (composer.pendingFiles.map((f) => f.name).join("\n") !== lost.files) continue;
+      const id = composer.draftId;
+      unbindComposerDraft(composer);
+      clearComposerUi(composer);
+      if (id) saveDraft(id, { text: "" });
+    }
+    renderMessagesDom();
+  }
+
+  /**
+   * A send failed after its chat was left, where nobody would see its error.
+   * Its text becomes a draft in the list, tried until the Mac takes it.
+   * @param {string} id
+   * @param {string} text
+   * @param {string} sid the chat it was for, or "" for a new one
+   * @param {string} was when that draft was last saved, at the time of the send
+   */
+  async function keepUnsent(id, text, sid, was) {
+    for (let tries = 0; tries < 40 && !draftsApiMissing; tries += 1) {
+      // Something newer is being written there. This one gets its own row.
+      const now = listCopy.drafts.find((d) => d?.id === id);
+      if (!id || composers.some((c) => c.draftId === id) || (now && now.updated !== was)) {
+        id = newDraftId();
+        sid = "";
+      }
+      await saveDraft(id, { text, ...(sid ? { sessionId: sid } : {}) });
+      if (listCopy.drafts.some((d) => d?.id === id)) return;
+      await new Promise((r) => window.setTimeout(r, 15_000));
+    }
+  }
+
   /** Sends whose answer has not come yet, so leaving and reopening the chat keeps their bubble. */
   /** @type {Set<{ sid: string, msg: object }>} */
   const liveSends = new Set();
   /**
    * The last send that got no answer. The Mac may have run it, so the same
    * text sent again to the same chat is that send, not a new one.
-   * @type {{ sid: string, fresh: boolean, text: string, files: string, clientId: string, base: number, rev: string, at: number }|null}
+   * @type {{ sid: string, fresh: boolean, text: string, files: string, clientId: string, msg: object, rev: string, at: number }|null}
    */
   let lostSend = null;
   const LOST_SEND_MS = 10 * 60_000;
@@ -4265,7 +4330,7 @@
    * again only when that cannot run it twice.
    * @param {string} sid
    * @param {Record<string, unknown>} body
-   * @param {{ content: string, serverBase: number }} msg
+   * @param {{ content: string, serverBase: number|null, sentAt: number }} msg
    * @param {{ firstRev: string, retry: boolean }} opts retry: an earlier tap of this send got no answer
    * @returns {Promise<{ ok: boolean, status: number, data: any, sentRev: string }>}
    */
@@ -4352,6 +4417,7 @@
     const draftId = composer.draftId;
     const draftSessionId = composer.draftSessionId;
     const saveInFlight = draftId ? draftSaves.get(draftId) : null;
+    const draftWas = listCopy.drafts.find((d) => d?.id === draftId)?.updated || "";
     // Read before the view changes. A pick after this is for the next message.
     const choice = choiceToSend(composer.role);
     closeModelBoards();
@@ -4401,14 +4467,23 @@
     // Idle chat: show the turn faded until the server accepts it. No orb or
     // beam yet. A busy chat keeps the queued / interrupt path.
     const usePending = !sending;
-    const serverBase = again
-      ? again.base
-      : localMessages(chatCopies.get(sessionId)?.rows || []).length;
+    const held = localMessages(chatCopies.get(sessionId)?.rows || []);
+    /** Where to look for it in the server's list. null: that list is not here yet. */
+    const place = again
+      ? { serverBase: again.msg.serverBase, sentAt: again.msg.sentAt, ahead: again.msg.ahead }
+      : {
+          serverBase:
+            sessionId && !chatCopies.has(sessionId)
+              ? null
+              : held.filter((m) => !interrupt || !m.queued).length,
+          sentAt: Date.now(),
+          ahead: interrupt,
+        };
     const localMsg = appendBubble("user", text, {
       queued: willQueue,
       pending: usePending,
       unsent: true,
-      serverBase,
+      ...place,
       files: items.map((f) => ({ name: f.name, mimeType: f.mimeType || "" })),
       localFiles: items.map((f) => f.file).filter((f) => f instanceof File),
     });
@@ -4479,7 +4554,8 @@
     const noteLost = () => {
       if (!live.sid) return;
       const rev = firstRev;
-      lostSend = { sid: live.sid, fresh, text, files: fileNames, clientId, base: serverBase, rev, at: Date.now() };
+      const msg = { content: text, ...place };
+      lostSend = { sid: live.sid, fresh, text, files: fileNames, clientId, msg, rev, at: Date.now() };
     };
     let firstRev = again ? again.rev : "";
     try {
@@ -4548,6 +4624,7 @@
         if (res.lost || res.status === 0) noteLost();
         noteModelRefusal(data, sid, choice);
         if (stale) {
+          if (text) keepUnsent(draftId || "", text, draftSessionId || "", draftWas);
           refreshChats().catch(() => {});
           return;
         }
@@ -4556,7 +4633,7 @@
         if (!willQueue && !usePending) setBusy(false);
         else renderMessagesDom();
         restoreComposer();
-        if (newChat && res.status === 404) {
+        if ((newChat || again?.fresh) && res.status === 404) {
           // The worker restarted before it saved the new chat. The next send starts one.
           dropCopy(sid);
           rescuePick(sid);
@@ -4628,6 +4705,7 @@
       const refusal = /** @type {any} */ (err)?.refusal;
       if (refusal) noteModelRefusal(refusal, null, choice);
       if (live.sid ? sessionId !== live.sid : sendGen !== viewGen) {
+        if (text) keepUnsent(draftId || "", text, draftSessionId || "", draftWas);
         refreshChats().catch(() => {});
         return;
       }

@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { canonicalizeEmail, OWNER_EMAIL as YAN_EMAIL } from "./identity.js";
 import { jypeEmailForSlug, isJypeMember, normalizeJypeWorkspace } from "./jype.js";
 
+export { YAN_EMAIL };
 export const LOGIN_WAIT_MS = 10 * 60_000;
 export const IDLE_MS = 2 * 60_000;
 export const SNAPSHOT_MAX = 300;

@@ -470,12 +470,12 @@
 
   function loadOwnerChat() {
     const sources = [
-      ["/js/mac-api.js?v=par-1", ""],
+      ["/js/mac-api.js?v=acct-1", ""],
       ["/js/chat-send-flight.js?v=1", ""],
       ["https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/katex.min.js", ""],
       ["/home/markdown.js?v=katex-2", ""],
       ["/js/chat-orb.js?v=2", "module"],
-      ["/home/chatbot.js?v=sync-1", ""],
+      ["/home/chatbot.js?v=sync-2", ""],
     ];
     if (!document.querySelector("link[href*='katex.min.css']")) {
       const link = document.createElement("link");

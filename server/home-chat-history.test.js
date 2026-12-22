@@ -1425,9 +1425,9 @@ describe("titles", () => {
     assert.equal(sanitizeChatTitle("Hello — world"), "Hello - world");
     assert.equal(
       sanitizeChatTitle(
-        "assuming charlie's gone until saturday, is there a day before school starts"
+        "assuming the train is late on saturday, is there a bus before the show starts"
       ),
-      "assuming charlie's gone until saturday,"
+      "assuming the train is late on saturday,"
     );
   });
 

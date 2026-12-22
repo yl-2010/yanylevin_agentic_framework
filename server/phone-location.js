@@ -12,6 +12,7 @@ import { dirname, join } from "node:path";
 import { canonicalizeEmail, OWNER_EMAIL as YAN_EMAIL } from "./identity.js";
 import { YAN_HOME_DIR } from "./onedrive-projects.js";
 
+export { YAN_EMAIL };
 export const LOCATION_HISTORY_DIRNAME = "location";
 export const LOCATION_REL = join(YAN_HOME_DIR, ".location.json");
 export const LOCATION_HISTORY_REL = join(YAN_HOME_DIR, LOCATION_HISTORY_DIRNAME);

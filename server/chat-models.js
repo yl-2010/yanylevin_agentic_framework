@@ -74,6 +74,13 @@ const EFFORT_NAMES = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra
 
 const PLATFORM = "jype";
 
+/**
+ * Whether the selector offers Fast. Off because Claude ignores Fast while extra
+ * usage is off on the account, and runs at normal speed. Set this to true once
+ * extra usage is on. See "Fast" in docs/CHAT_MODELS.md.
+ */
+export const OFFER_FAST = false;
+
 /** @type {ChatPolicy} */
 const FULL_POLICY = {
   capped: false,
@@ -84,11 +91,8 @@ const FULL_POLICY = {
 };
 /** @type {ChatPolicy} */
 const CAPPED_POLICY = {
+  ...FULL_POLICY,
   capped: true,
-  models: MODEL_KEYS,
-  efforts: ["low", "medium", "high"],
-  fast: false,
-  start: { model: "sonnet", effort: "medium", fast: false },
 };
 
 /**
@@ -135,9 +139,9 @@ export function senderKey(email) {
   return createHash("sha256").update(canonicalizeEmail(email)).digest("hex").slice(0, 12);
 }
 
-/** @param {ModelKey} key */
+/** Every choice read or received passes here, so an old Fast is dropped too. @param {ModelKey} key */
 function hasFast(key) {
-  return claudeHasFastParam(MODELS[key].spec.id);
+  return OFFER_FAST && claudeHasFastParam(MODELS[key].spec.id);
 }
 
 /** The setting names each model accepts. @param {ModelChoice} choice */
@@ -159,7 +163,7 @@ export function choiceFromSpec(spec) {
   if (!key) return null;
   const params = now?.params || [];
   const effort = claudeEffortFromParams(params) || claudeEffortFromParams(MODELS[key].spec.params);
-  return { model: key, effort, fast: params.some((p) => p.id === "fast" && p.value === "true") };
+  return { model: key, effort, fast: hasFast(key) && params.some((p) => p.id === "fast" && p.value === "true") };
 }
 
 /** @param {unknown} raw @returns {ModelChoice|null} */
@@ -194,7 +198,7 @@ function requestedChoice(raw, policy, models) {
   if (!policy.efforts.includes(effort)) {
     throw notAllowed("That reasoning level is not available to you.");
   }
-  // A model without Fast has nothing to turn on, so a leftover true is dropped.
+  // Where Fast is not offered there is nothing to turn on, so a leftover true is dropped.
   const fast = row.fast === true && hasFast(model);
   if (fast && !policy.fast) throw notAllowed("Fast is not available to you.");
   return { model, effort, fast };

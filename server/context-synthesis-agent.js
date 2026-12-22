@@ -58,6 +58,7 @@ import { OWNER_EMAIL as YAN_EMAIL } from "./identity.js";
 
 export { LIFE_STATE_CONTEXT_PATH };
 
+export { YAN_EMAIL };
 export const BRAIN_REL = BRAIN_DIR;
 
 /** User data lives on OneDrive. Nightly commits only ship code fixes. */

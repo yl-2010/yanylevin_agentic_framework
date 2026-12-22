@@ -19,6 +19,7 @@ import { gitAddCommitPush } from "./git-publish.js";
 import { canonicalizeEmail, OWNER_EMAIL as YAN_EMAIL } from "./identity.js";
 import { YAN_HOME_DIR } from "./onedrive-projects.js";
 
+export { YAN_EMAIL };
 export const HEALTH_DIRNAME = "health";
 export const HEALTH_REL = join(YAN_HOME_DIR, HEALTH_DIRNAME);
 /** Standing Health display zone. History stays on the home clock, not the travel briefing clock. */
