@@ -55,7 +55,7 @@ Something changed:
 
 **The apply rule.** Keep the first `keep` messages of your copy, drop the rest, and add `messages` after them. Replace every other field. A field that is missing now has no value. `keep: 0` is the whole transcript.
 
-- Messages have the same shape as before. A queued message has `queued` and `queueId`, and comes back changed when its turn starts.
+- Messages have the same shape as before. A queued message has `queued` and `queueId`, and comes back changed when its turn starts. An error a person can retry has `retry` (`docs/CHAT_MODELS.md`), and goes away when they do.
 - `navigate` appears as before. Write chats also carry `origin`, `workspace`, `modelLock`, `writePage`, `writeBatch`, `notebookId` and `sectionId`.
 - The old `content` field is not sent. It repeated the last message.
 - Send and interrupt replies are never "unchanged". They add `queued`, and a send adds `attachmentCount`.
@@ -162,6 +162,8 @@ As before, plus `paths`: every file name in the burst. `path` is still the newes
 
 **Opening a chat from the list.** Draw the saved copy if there is one, then `resume` with `rev`.
 
+**When someone starts typing.** If the `resume` or `active` reply said `cold: true`, the chat's agent has not started, which takes about two seconds. Send `POST /api/home/agent/warm` `{ sessionId }` once, with the first letter typed, so that time passes before Send. The reply is 202. It changes nothing in the chat, and a failure needs no handling, because the first message starts the agent either way. Do not send it when a chat is only opened or read. An older server never says `cold`.
+
 **During a turn.** Apply `chat` events. Do not poll fast. Draw your own bubble at once, and drop it when the send reply comes, because that reply holds the message.
 
 **While idle.** Read the open chat with `rev` every 45 to 60 seconds. A reply that lands after its turn is found by these reads, and then arrives as a `chat` event. The list needs no timer while the stream is up.
@@ -192,7 +194,7 @@ An API restart does not end a turn. The stream closes, `rev` still works, and th
 
 ## Page data
 
-`GET /api/home/data` has an `ETag`, and a browser script can now read it. Send it back as `If-None-Match` from any page. When nothing changed, the reply is 304 with no body, on every page URL, because the tag depends on the data and not on the query. `widget=1` is a different body with its own tag.
+`GET /api/home/data` has an `ETag`, and a browser script can now read it. Send it back as `If-None-Match` from any page, together with `Cache-Control: max-age=0`. Without that second header Safari adds `no-cache`, and the server then sends the whole body. When nothing changed, the reply is 304 with no body, on every page URL, because the tag depends on the data and not on the query. `widget=1` is a different body with its own tag.
 
 ## Where it lives
 

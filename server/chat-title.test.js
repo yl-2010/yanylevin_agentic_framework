@@ -65,7 +65,7 @@ describe("titleFromAgentReply", () => {
     assert.doesNotMatch(TITLE_PROMPT, /24-36 characters/);
     assert.doesNotMatch(TITLE_PROMPT, /Keep the person's name/);
     assert.doesNotMatch(TITLE_PROMPT, /durable subject/);
-    assert.equal(TITLE_MODEL, "openai/gpt-oss-20b");
+    assert.equal(TITLE_MODEL, "claude-haiku-5-5");
   });
 });
 

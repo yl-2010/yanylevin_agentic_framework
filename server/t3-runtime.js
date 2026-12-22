@@ -4,13 +4,9 @@
  * Never the desktop home ~/.t3 on port 3773.
  * Calls are async HTTP. The worker keeps serving custom tools while a turn runs.
  *
- * Mention routers stay on T3 only while activity items name a shell
- * (command_execution) and t3_thread_interrupt can kill that turn. If the
- * client cannot see those events, orchestrators stay on the SDK so a
- * router never keeps a shell. Their custom tools are still only
- * message_agent, list_agent_threads, and start_subagent.
- *
- * AP packets stay on the SDK when the cursor catalog has no 300k context.
+ * Live product turns run on the T3 Claude provider. Cursor is not a
+ * fallback runner. Mention routers stay on T3 while activity items name a
+ * shell (command_execution) and t3_thread_interrupt can kill that turn.
  */
 
 import { spawn } from "node:child_process";
@@ -30,20 +26,21 @@ import {
   startAgentToolsServer,
   toolNamesForTicket,
 } from "./t3-agent-tools.js";
-import { normalizeClaudeModelSpec } from "./claude-models.js";
-import { isModelRejection } from "./model-rejection.js";
+import { HAIKU_MEDIUM_SPEC, normalizeClaudeModelSpec } from "./claude-models.js";
+import { isModelRejection, isModelUnavailable } from "./model-rejection.js";
 
 export const T3_AGENT_HOME = process.env.T3_AGENT_HOME || "/Users/you/.t3-agent";
 export const T3_AGENT_ORIGIN = process.env.T3_AGENT_ORIGIN || "http://127.0.0.1:4773";
-export const T3_PROVIDER_ID = "cursor";
+export const T3_PROVIDER_ID = "claudeAgent";
 
 const OPTION_TO_T3 = {
-  context: "contextWindow",
+  reasoning_effort: "effort",
+  effort: "effort",
   fast: "fastMode",
 };
 
-/** SDK-only params. The T3 cursor provider rejects them ("Unknown option cyber"). */
-const SDK_ONLY_PARAMS = new Set(["cyber"]);
+/** Cursor/SDK params the Claude provider does not accept. */
+const SDK_ONLY_PARAMS = new Set(["cyber", "context", "contextWindow"]);
 
 /** T3 cuts each item at 500 chars unless the read asks for more. Max is 20000. */
 const T3_READ_CHARS = 20000;
@@ -119,7 +116,7 @@ export function setT3CatalogLookupForTests(fn) {
 
 /**
  * Live activity includes command_execution. A test client can say it cannot
- * see tool calls. Orchestrators then stay on the SDK.
+ * see tool calls. Live product turns still stay on T3 Claude.
  */
 export function t3OrchestratorShellGate() {
   if (testClient && testClient.seesToolCalls === false) return false;
@@ -137,8 +134,6 @@ export function t3OrchestratorShellGate() {
 export function selectAgentRuntime(opts = {}) {
   if (opts.runtime === "sdk" || opts.forceSdk) return "sdk";
   if (agentRuntime() !== "t3") return "sdk";
-  const gate = opts.shellGate == null ? t3OrchestratorShellGate() : opts.shellGate;
-  if (opts.role === "orchestrator" && gate === false) return "sdk";
   return "t3";
 }
 
@@ -151,38 +146,19 @@ export function modelAsksForOpus300k(model) {
 }
 
 /**
- * The agent-home cursor catalog. Missing or failed lookup means no 300k.
+ * Claude on T3 does not take a context-window option. A test lookup can
+ * still answer. Live turns stay on T3 Claude either way.
  * @param {string} modelId
  * @param {string} contextValue
  */
 export async function agentHomeCatalogHasContext(modelId, contextValue) {
   if (catalogLookup) return catalogLookup(modelId, contextValue);
-  try {
-    const key = String(process.env.CURSOR_API_KEY || "").trim();
-    if (!key) return false;
-    const { Cursor } = await import("@cursor/sdk");
-    const models = await Cursor.models.list({ apiKey: key });
-    const listed = (models || []).find((m) => m?.id === modelId);
-    const variants = listed?.variants || [];
-    return variants.some((variant) =>
-      (variant?.params || []).some(
-        (p) =>
-          (p.id === "context" || p.id === "contextWindow") &&
-          String(p.value) === contextValue
-      )
-    );
-  } catch (err) {
-    console.warn(
-      "[cursor-sdk] agent-home cursor catalog lookup failed",
-      err instanceof Error ? err.message : err
-    );
-    return false;
-  }
+  return true;
 }
 
 /**
- * Same ModelSelection the SDK already uses. Option ids are the T3 names
- * for those params. Model ids are unchanged.
+ * ModelSelection for the T3 Claude provider. Option ids are the names
+ * that provider accepts. Model ids are unchanged.
  * @param {{ id: string, params?: { id: string, value: string }[] }} model
  */
 export function t3ModelSelection(model) {
@@ -197,7 +173,7 @@ export function t3ModelSelection(model) {
   }
   return {
     instanceId: T3_PROVIDER_ID,
-    model: String(spec?.id || model?.id || "auto"),
+    model: String(spec?.id || model?.id || "claude-haiku-5-5"),
     options,
   };
 }
@@ -610,6 +586,21 @@ export function finalTextAfterProjection(current, events) {
   return have;
 }
 
+/** Rows a run writes before the model has said or done anything. */
+const IDLE_ITEMS = new Set(["user_message", "error", "checkpoint", "reasoning", "notification"]);
+
+/**
+ * True once the run answered or used a tool. An unknown row counts, so a turn
+ * that may have acted is never offered again as if it had not.
+ * @param {any[]} items the rows of one run
+ */
+export function runDidWork(items) {
+  return (items || []).some((item) => {
+    if (!item?.type || IDLE_ITEMS.has(item.type)) return false;
+    return item.type !== "assistant_message" || Boolean(String(item.text || "").trim());
+  });
+}
+
 /**
  * @param {any} waitResult
  * @param {any[]} items
@@ -618,11 +609,21 @@ export function finalTextAfterProjection(current, events) {
  */
 function settleTurnResult(waitResult, items, cancelled, threadId, strictModel = false) {
   const result = resultFromT3(waitResult, items, cancelled);
-  if (strictModel && result.t3Status === "failed") {
-    // T3 takes any setting when it is configured. A bad one fails the run.
-    const said = (items || []).findLast((item) => item?.type === "error")?.text;
-    if (isModelRejection(said)) {
-      return { status: "error", t3Status: "model_rejected", result: "", error: String(said) };
+  if (strictModel && result.status === "error") {
+    if (runDidWork(items)) result.started = true;
+    if (result.t3Status === "failed") {
+      // T3 takes any setting when it is configured. A bad one fails the run.
+      // The wait only says "failed", so the reason is read from the thread.
+      const errors = (items || []).filter((item) => item?.type === "error");
+      const last = errors.findLast((item) => item.status === "failed") || errors.at(-1);
+      const said = String(last?.text || "");
+      if (isModelRejection(said)) {
+        return { ...result, t3Status: "model_rejected", result: "", error: said };
+      }
+      // T3 puts this title on a usage or rate limit it recognized.
+      if (last?.title === "Usage limit reached" || isModelUnavailable(said)) {
+        return { ...result, t3Status: "capacity", error: said };
+      }
     }
   }
   if (cancelled || result.status !== "finished") return result;
@@ -1501,6 +1502,34 @@ export async function t3OneShotPrompt(prompt, opts) {
     },
   });
   return settleTurnResult(waited, items, false, threadId);
+}
+
+/** @type {((prompt: string, opts: { model: { id: string, params?: { id: string, value: string }[] }, cwd?: string }) => Promise<{ status: string, result: string }>)|null} */
+let oneShotForTests = null;
+
+/**
+ * @param {typeof oneShotForTests} fn
+ */
+export function setT3OneShotForTests(fn) {
+  oneShotForTests = fn;
+}
+
+/**
+ * Short product jobs: Haiku 5.5 medium on the T3 Claude provider.
+ * @param {string} prompt
+ * @param {{ model?: { id: string, params?: { id: string, value: string }[] }, cwd?: string }} [opts]
+ */
+export async function t3ClaudeText(prompt, opts = {}) {
+  const model = opts.model || HAIKU_MEDIUM_SPEC;
+  const run = oneShotForTests || t3OneShotPrompt;
+  const outcome = await run(String(prompt || ""), {
+    model,
+    cwd: opts.cwd || join(dirname(fileURLToPath(import.meta.url)), ".."),
+  });
+  if (String(outcome?.status || "") !== "finished") {
+    throw new Error(outcome?.result || "T3 Claude turn failed");
+  }
+  return String(outcome?.result || "");
 }
 
 /**

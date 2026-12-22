@@ -10,7 +10,6 @@ import { canonicalizeEmail } from "./identity.js";
 import { logSdkResult, personFromEmail } from "./usage-log.js";
 import { FITNESS_DIR } from "./onedrive-projects.js";
 import {
-  AUTO_MODEL_SELECTION,
   INTERACTIVE_FALLBACK_DELAYS_MS,
   INTERACTIVE_MODEL_DELAYS_MS,
   createLocalCursorAgent,
@@ -69,6 +68,9 @@ function modelSelection(spec) {
  */
 async function resolveModelSelection(apiKey, spec) {
   const fallback = modelSelection(spec);
+  if (String(process.env.AGENT_RUNTIME || "").trim().toLowerCase() === "t3") {
+    return fallback;
+  }
   try {
     const { Cursor } = await import("@cursor/sdk");
     const models = await Cursor.models.list({ apiKey });
@@ -103,13 +105,7 @@ async function resolveModelSelection(apiKey, spec) {
 }
 
 function requireKey() {
-  const key = process.env.CURSOR_API_KEY || "";
-  if (!key) {
-    const err = new Error("CURSOR_API_KEY not configured");
-    err.status = 503;
-    throw err;
-  }
-  return key;
+  return requireCursorApiKey();
 }
 
 function minifyReply(text) {
@@ -221,7 +217,7 @@ export async function startFitnessAgent(email) {
     prefix: "fitness-agent-create",
     preferredModel: model,
     delaysMs: INTERACTIVE_MODEL_DELAYS_MS,
-    fallbackModel: AUTO_MODEL_SELECTION,
+    fallbackModel: null,
     fallbackDelaysMs: INTERACTIVE_FALLBACK_DELAYS_MS,
     laterDelaysMs: [],
     run: async (currentModel) => {
@@ -302,7 +298,7 @@ export async function messageFitnessAgent(sessionId, email, message, ctx = {}) {
     prefix: "fitness-agent",
     preferredModel: model,
     delaysMs: INTERACTIVE_MODEL_DELAYS_MS,
-    fallbackModel: AUTO_MODEL_SELECTION,
+    fallbackModel: null,
     fallbackDelaysMs: INTERACTIVE_FALLBACK_DELAYS_MS,
     laterDelaysMs: [],
     onBeforeAttempt: async ({ model: nextModel, recreate }) => {

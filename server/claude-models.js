@@ -1,7 +1,7 @@
 /**
- * Claude model specs used by the personal agent and the Cursor SDK.
- * Fable 5.2 keeps effort, context 300k, Fast off.
- * Haiku 5.5, Sonnet 5.6, and Opus 5.6 use reasoning_effort and have no Fast.
+ * Claude model specs used by the personal agent on the T3 Claude provider.
+ * Every current Claude id uses effort. Fable 5.2 also has Fast, kept off.
+ * Haiku 5.5, Sonnet 5.6, and Opus 5.6 have no Fast.
  * A stored Grok or Composer id is remapped on read so a live path does
  * not request those models. An older Claude id moves to the current version
  * of its family the same way.
@@ -36,18 +36,19 @@ export function currentClaudeModelId(id) {
   return older ? `claude-${m.groups.family}-${current.join("-")}` : raw;
 }
 
-/** Catalog ids whose effort setting is reasoning_effort, with no Fast flag. */
-const REASONING_EFFORT_IDS = new Set([
+/** Catalog ids with no Fast flag on the T3 Claude provider. */
+const NO_FAST_IDS = new Set([
   "claude-haiku-5-5",
   "claude-sonnet-5-6",
   "claude-opus-5-6",
 ]);
 
 /**
+ * Cursor's old name for the same setting. Live Claude turns send effort.
  * @param {unknown} id
  */
 export function claudeUsesReasoningEffort(id) {
-  return REASONING_EFFORT_IDS.has(String(id || "").trim());
+  return false;
 }
 
 /**
@@ -56,7 +57,7 @@ export function claudeUsesReasoningEffort(id) {
 export function claudeHasFastParam(id) {
   const s = String(id || "").trim();
   if (!s.startsWith("claude-")) return true;
-  return !claudeUsesReasoningEffort(s);
+  return !NO_FAST_IDS.has(s);
 }
 
 /**
@@ -78,12 +79,12 @@ export function claudeEffortFromParams(params) {
 export function claudeModelSpec(id, effort) {
   const modelId = String(id);
   const value = String(effort);
-  if (claudeUsesReasoningEffort(modelId)) {
+  if (!claudeHasFastParam(modelId)) {
     return {
       id: modelId,
       params: [
         { id: "context", value: "300k" },
-        { id: "reasoning_effort", value },
+        { id: "effort", value },
       ],
     };
   }

@@ -42,8 +42,25 @@ enum APIConfig {
     }
 }
 
+/// A 4xx that says why in `code`. The agent routes send these for a send they refuse.
+struct APIRefusal: Decodable, Equatable {
+    static let codes: Set<String> = ["model_limit", "model_not_allowed", "queue_full"]
+
+    let code: String
+    let error: String?
+    let model: String?
+    let resetAt: String?
+
+    init?(_ data: Data) {
+        guard let value = try? JSONDecoder().decode(APIRefusal.self, from: data),
+              Self.codes.contains(value.code) else { return nil }
+        self = value
+    }
+}
+
 enum APIError: LocalizedError {
     case http(Int, String)
+    case refused(APIRefusal)
     case decoding
     case offline(String)
     case unauthorized
@@ -51,6 +68,7 @@ enum APIError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .http(let code, let msg): return "HTTP \(code): \(msg)"
+        case .refused(let refusal): return refusal.error ?? "The Mac did not take that message."
         case .decoding: return "Could not read server response."
         case .offline(let msg): return msg
         case .unauthorized: return "Please sign in again."
@@ -107,6 +125,7 @@ struct APIClient {
             if http.statusCode >= 500 {
                 throw APIError.offline("Yan’s Mac is offline or the API failed. (\(http.statusCode))")
             }
+            if let refusal = APIRefusal(data) { throw APIError.refused(refusal) }
             throw APIError.http(http.statusCode, msg.prefix(240).description)
         }
         do {

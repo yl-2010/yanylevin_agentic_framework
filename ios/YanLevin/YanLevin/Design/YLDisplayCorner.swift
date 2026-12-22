@@ -24,14 +24,10 @@ enum YLDisplayCorner {
     }
 
     /// Unknown (newer) models: assume the latest shape for the family.
+    /// Do not ask a window here. That runs a layout, which reads `radius` again
+    /// while `cached` is still being made, and the app stops.
     private static func fallback(for id: String) -> CGFloat {
         let major = Int(id.drop { !$0.isNumber }.prefix { $0.isNumber }) ?? 0
-        // Home-button devices have square display corners and no bottom inset.
-        let window = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
-            .first
-        if (window?.safeAreaInsets.bottom ?? 0) == 0 { return 0 }
         if UIDevice.current.userInterfaceIdiom == .pad {
             return major >= 16 ? 30 : 18
         }
@@ -41,6 +37,9 @@ enum YLDisplayCorner {
     private static let table: [String: CGFloat] = {
         var t: [String: CGFloat] = [:]
         func set(_ ids: [String], _ r: CGFloat) { for id in ids { t[id] = r } }
+        // Home button, square display
+        set(["iPhone12,8", "iPhone14,6", "iPad7,11", "iPad7,12", "iPad11,1", "iPad11,2",
+             "iPad11,6", "iPad11,7", "iPad12,1", "iPad12,2"], 0)
         // iPhone
         set(["iPhone10,3", "iPhone10,6", "iPhone11,2", "iPhone11,4", "iPhone11,6",
              "iPhone12,3", "iPhone12,5"], 39)

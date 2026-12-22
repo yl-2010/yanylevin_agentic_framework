@@ -8,11 +8,9 @@
  * transcript. They skip a full evict while a scheduled Agent.prompt job
  * holds the lease, so a 3am chat retry does not kill nightly actions.
  *
- * App/web: first Grok send, then reconnect Grok twice (executor evict),
- * then Auto twice (assume Grok high demand). If Auto also fails, surface
- * the usual error so the user can resend. Nightly Grok jobs: try Grok
- * eight times, then Auto twice. If Auto is still overloaded, wait 5 min
- * three times, then back off (10 / 20 / 40 / 60) until the load clears.
+ * App/web: first preferred-model send, then reconnect twice. A live T3
+ * turn stays on the Claude model it started with. It does not fall back
+ * to Cursor Auto, Grok, or Composer.
  *
  * AGENT_RUNTIME=t3 runs those same calls as top-level threads on the
  * agent-home server (127.0.0.1:4773). sdk stays the default.
@@ -23,11 +21,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { kindFromPrefix, logSdkResult } from "./usage-log.js";
 import {
-  agentHomeCatalogHasContext,
   agentRuntime,
   createT3LocalAgent,
   interruptT3Thread,
-  modelAsksForOpus300k,
   resumeT3LocalAgent,
   selectAgentRuntime,
   t3OneShotPrompt,
@@ -59,7 +55,7 @@ export const NIGHTLY_GROK_DELAYS_MS = [
   0, 3000, 8000, 15000, 30000, 60000, 120000, 180000,
 ];
 
-/** After preferred-model attempts are exhausted, try Auto. */
+/** After preferred-model attempts are exhausted, try Auto. Live T3 turns pass null. */
 export const AUTO_MODEL_SELECTION = { id: "auto", params: [] };
 
 export const INTERACTIVE_FALLBACK_DELAYS_MS = [0, 2000];
@@ -395,6 +391,7 @@ export async function reloadCursorApiKeyFromEnv(envPath = DEFAULT_ENV_PATH) {
 }
 
 export function requireCursorApiKey() {
+  if (agentRuntime() === "t3") return "";
   const apiKey = String(process.env.CURSOR_API_KEY || "").trim();
   if (!apiKey) {
     const err = new Error("CURSOR_API_KEY missing");
@@ -402,6 +399,21 @@ export function requireCursorApiKey() {
     throw err;
   }
   return apiKey;
+}
+
+/**
+ * Catalog lookup is a Cursor SDK call. Live T3 turns keep the explicit spec.
+ * @param {{ id: string, params?: { id: string, value: string }[] }} spec
+ */
+export function liveModelSelection(spec) {
+  const normalized = normalizeClaudeModelSpec(spec) || spec;
+  return {
+    id: String(normalized?.id || ""),
+    params: (normalized?.params || []).map((p) => ({
+      id: String(p.id),
+      value: String(p.value),
+    })),
+  };
 }
 
 export function sleep(ms) {
@@ -428,8 +440,8 @@ export async function sleepAbortable(ms, shouldAbort) {
 }
 
 /**
- * Try `preferredModel` with `delaysMs`, then `fallbackModel` (Auto) twice.
- * If Auto is also overloaded, wait 5 min three times, then 10 / 20 / 40 / 60.
+ * Try `preferredModel` with `delaysMs`, then `fallbackModel` if one is set.
+ * Live product turns pass no Auto fallback.
  *
  * @param {object} opts
  * @param {string} opts.prefix
@@ -438,6 +450,8 @@ export async function sleepAbortable(ms, shouldAbort) {
  * @param {{ id: string, params?: { id: string, value: string }[] }|null} [opts.fallbackModel]
  * @param {number[]} [opts.fallbackDelaysMs]
  * @param {number[]} [opts.laterDelaysMs]
+ * @param {(seen: { capacityFailed: boolean }) => boolean} [opts.mayFallBack] asked once, before the
+ *   fallback model is tried. False ends here, and the outcome has no answer.
  * @param {(ctx: { model: { id: string, params?: { id: string, value: string }[] }, attempt: number, isFallback: boolean, recreate: boolean }) => Promise<void>} [opts.onBeforeAttempt]
  * @param {(ctx: { waitMs: number, round: number, total: number }) => Promise<void>} [opts.onLaterWait]
  * @param {() => boolean} [opts.shouldAbort]
@@ -447,9 +461,10 @@ export async function runWithModelFallback({
   prefix,
   preferredModel,
   delaysMs,
-  fallbackModel = AUTO_MODEL_SELECTION,
+  fallbackModel = null,
   fallbackDelaysMs = INTERACTIVE_FALLBACK_DELAYS_MS,
   laterDelaysMs = CAPACITY_LATER_RETRY_MS,
+  mayFallBack,
   onBeforeAttempt,
   onLaterWait,
   shouldAbort,
@@ -583,6 +598,9 @@ export async function runWithModelFallback({
   for (let s = 0; s < stages.length; s++) {
     const stage = stages[s];
     const moreStages = s < stages.length - 1;
+    if (stage.fallback && mayFallBack && !mayFallBack({ capacityFailed })) {
+      return { ...aborted(), aborted: false };
+    }
     for (let i = 0; i < stage.delays.length; i++) {
       if (shouldAbort?.()) return aborted();
       if (stage.fallback && i === 0) {
@@ -632,8 +650,11 @@ export async function runWithModelFallback({
     }
   }
 
+  const laterIsFallback = Boolean(
+    fallbackModel && String(fallbackModel.id) !== String(preferredModel?.id || "")
+  );
   if (capacityFailed && laterDelaysMs.length && laterModel) {
-    usedFallback = true;
+    if (laterIsFallback) usedFallback = true;
     for (let r = 0; r < laterDelaysMs.length; r++) {
       const waitMs = laterDelaysMs[r];
       console.warn(
@@ -650,7 +671,7 @@ export async function runWithModelFallback({
       for (let i = 0; i < laterAttemptDelays.length; i++) {
         model = laterModel;
         const outcome = await tryOnce(laterModel, {
-          isFallback: true,
+          isFallback: laterIsFallback,
           recreate: true,
           attempt: i + 1,
           delayMs: i > 0 ? laterAttemptDelays[i] : 0,
@@ -664,7 +685,7 @@ export async function runWithModelFallback({
             capacityFailed: false,
             transientFailed: false,
             elapsedMs,
-            usedFallback: true,
+            usedFallback: laterIsFallback,
             model: laterModel,
             aborted: false,
           };
@@ -694,8 +715,8 @@ export async function runWithModelFallback({
 }
 
 /**
- * Agent.prompt with scheduled-job retries, then Auto if the preferred model dies.
- * Reloads CURSOR_API_KEY from server/.env between attempts. Does not restart Express.
+ * Agent.prompt with scheduled-job retries. Live T3 jobs stay on the preferred
+ * Claude model. Reloads CURSOR_API_KEY from server/.env between SDK attempts.
  *
  * @param {object} opts
  * @param {string} opts.prefix
@@ -736,9 +757,8 @@ export async function promptWithAuthRetry({
   const startedAt = new Date().toISOString();
   const preferred = withoutComposerModel(model || AUTO_MODEL_SELECTION);
   const preferredDelays = delaysMs ?? scheduledPreferredDelaysMs(preferred);
-  const fbModel = withoutComposerModel(
-    fallbackModel === undefined ? AUTO_MODEL_SELECTION : fallbackModel
-  );
+  const fbModel =
+    fallbackModel == null ? null : withoutComposerModel(fallbackModel);
   const fbDelays =
     fallbackDelaysMs ??
     (isGrokModel(preferred)
@@ -746,15 +766,6 @@ export async function promptWithAuthRetry({
       : INTERACTIVE_FALLBACK_DELAYS_MS);
 
   let useT3 = runtime !== "sdk" && agentRuntime() === "t3";
-  if (useT3 && modelAsksForOpus300k(preferred)) {
-    const has300k = await agentHomeCatalogHasContext(preferred.id, "300k");
-    if (!has300k) {
-      useT3 = false;
-      console.warn(
-        `[cursor-sdk] AP packets stay on the SDK. The agent-home cursor catalog has no 300k context for ${preferred.id}.`
-      );
-    }
-  }
 
   let runPrompt = promptFn;
   if (useT3) {
@@ -794,7 +805,7 @@ export async function promptWithAuthRetry({
         }
       },
       run: async (currentModel) =>
-        runPrompt(requireCursorApiKey(), currentModel),
+        runPrompt(useT3 ? "" : requireCursorApiKey(), currentModel),
     });
     if (usage !== false && prefix !== "test") {
       try {
@@ -1109,11 +1120,6 @@ export async function createLocalCursorAgent({ model, cwd, agents, role, runtime
     role,
     shellGate: t3OrchestratorShellGate(),
   });
-  if (choice === "sdk" && role === "orchestrator" && agentRuntime() === "t3") {
-    console.warn(
-      "[cursor-sdk] orchestrators stay on the SDK. T3 activity did not expose a shell tool to interrupt."
-    );
-  }
   if (choice === "t3") {
     const agent = await createT3LocalAgent({ model, cwd, role });
     liveLocalAgents.add(agent);

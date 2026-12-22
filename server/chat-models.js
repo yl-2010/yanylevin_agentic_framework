@@ -9,7 +9,7 @@
  * command per model, under the platform name "jype".
  */
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   claudeEffortFromParams,
   claudeHasFastParam,
@@ -125,6 +125,14 @@ function fullName(key) {
 /** "Opus 5.6, High" @param {ModelChoice} choice */
 export function choiceLabel(choice) {
   return `${fullName(choice.model)}, ${EFFORT_NAMES[choice.effort] || choice.effort}${choice.fast ? ", Fast" : ""}`;
+}
+
+/**
+ * A person as a short id that is safe to send to everyone in a shared chat.
+ * @param {string} email
+ */
+export function senderKey(email) {
+  return createHash("sha256").update(canonicalizeEmail(email)).digest("hex").slice(0, 12);
 }
 
 /** @param {ModelKey} key */
@@ -304,14 +312,16 @@ function limitStatus(state, email, key, now) {
  *   pinned: this chat has one fixed model, so there is nothing to pick.
  */
 export async function modelOptions({ email, saved, ownSpec, pinned, now = new Date(), statePath = GUEST_LIMITS_PATH }) {
+  const me = senderKey(email);
   const found = resolveChoice({ email, saved: pinned ? null : saved, ownSpec });
   if (!found || pinned) {
     const only = choiceFromSpec(ownSpec) || FULL_POLICY.start;
-    return { models: [], default: only, current: only };
+    return { me, models: [], default: only, current: only };
   }
   const { policy, models, current } = found;
   const state = policy.capped ? await withLimitState(statePath, () => loadLimitState(statePath)) : null;
   return {
+    me,
     models: models.map((key) => {
       const { limited, resetAt } = state
         ? limitStatus(state, email, key, now)
@@ -468,6 +478,15 @@ export async function lostAppTurns(statePath = GUEST_LIMITS_PATH) {
     });
   }
   return out;
+}
+
+/**
+ * What the chat says when the picked model could not take the message.
+ * @param {AppTurn} turn
+ * @param {{ id?: string }|null} [ran] the model of the turn, when nobody picked
+ */
+export function unavailableReply(turn, ran) {
+  return `${fullName(choiceFromSpec(ran)?.model || turn.choice.model)} isn't available right now.`;
 }
 
 /** @param {AppTurn} turn */

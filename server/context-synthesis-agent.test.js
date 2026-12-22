@@ -61,7 +61,7 @@ const META = {
 describe("context synthesis model", () => {
   it("uses Claude Opus 5.6 high with no Fast setting", () => {
     assert.equal(CONTEXT_SYNTHESIS_MODEL_SPEC.id, "claude-opus-5-6");
-    assert.equal(contextSynthesisModelSpec().params.find((p) => p.id === "reasoning_effort")?.value, "high");
+    assert.equal(contextSynthesisModelSpec().params.find((p) => p.id === "effort")?.value, "high");
     assert.equal(contextSynthesisModelSpec().params.find((p) => p.id === "fast"), undefined);
   });
 });
@@ -69,7 +69,7 @@ describe("context synthesis model", () => {
 describe("people enrich model", () => {
   it("uses claude-sonnet-5-6 medium", () => {
     assert.equal(PEOPLE_ENRICH_MODEL_SPEC.id, "claude-sonnet-5-6");
-    assert.equal(peopleEnrichModelSpec().params.find((p) => p.id === "reasoning_effort")?.value, "medium");
+    assert.equal(peopleEnrichModelSpec().params.find((p) => p.id === "effort")?.value, "medium");
     assert.equal(peopleEnrichModelSpec().params.find((p) => p.id === "fast"), undefined);
   });
 });
@@ -306,12 +306,12 @@ describe("nightly phase prompts", () => {
 
   it("uses claude-sonnet-5-6 for the actions phase", () => {
     assert.equal(NIGHTLY_ACTIONS_MODEL_SPEC.id, "claude-sonnet-5-6");
-    assert.equal(NIGHTLY_ACTIONS_MODEL_SPEC.params.find((p) => p.id === "reasoning_effort")?.value, "medium");
+    assert.equal(NIGHTLY_ACTIONS_MODEL_SPEC.params.find((p) => p.id === "effort")?.value, "medium");
   });
 
   it("uses claude-haiku-5-5 for the lint phase", () => {
     assert.equal(NIGHTLY_LINT_MODEL_SPEC.id, "claude-haiku-5-5");
-    assert.equal(NIGHTLY_LINT_MODEL_SPEC.params.find((p) => p.id === "reasoning_effort")?.value, "medium");
+    assert.equal(NIGHTLY_LINT_MODEL_SPEC.params.find((p) => p.id === "effort")?.value, "medium");
   });
 });
 

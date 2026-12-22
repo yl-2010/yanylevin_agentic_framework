@@ -106,6 +106,7 @@ export const getActiveAgent = proxy("getActiveAgent");
 export const getRunningAgents = proxy("getRunningAgents");
 export const listAgentChats = proxy("listAgentChats");
 export const resumeAgent = proxy("resumeAgent");
+export const warmAgent = proxy("warmAgent");
 export const markAgentChatRead = proxy("markAgentChatRead");
 export const resolveChatUploadFile = proxy("resolveChatUploadFile");
 export const scheduleFutureAgentLive = proxy("scheduleFutureAgentLive");

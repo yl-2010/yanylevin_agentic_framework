@@ -60,7 +60,7 @@ describe("isoOnDateKey", () => {
 describe("briefing model specs", () => {
   it("news uses Claude Opus 5.6 high", () => {
     assert.equal(BRIEFING_NEWS_MODEL_SPEC.id, "claude-opus-5-6");
-    assert.equal(BRIEFING_NEWS_MODEL_SPEC.params.find((p) => p.id === "reasoning_effort")?.value, "high");
+    assert.equal(BRIEFING_NEWS_MODEL_SPEC.params.find((p) => p.id === "effort")?.value, "high");
     assert.equal(BRIEFING_NEWS_MODEL_SPEC.params.find((p) => p.id === "fast"), undefined);
   });
 
@@ -68,7 +68,7 @@ describe("briefing model specs", () => {
     assert.equal(AGENT_RECAP_MODEL_SPEC.id, "claude-sonnet-5-6");
     assert.deepEqual(AGENT_RECAP_MODEL_SPEC.params, [
       { id: "context", value: "300k" },
-      { id: "reasoning_effort", value: "medium" },
+      { id: "effort", value: "medium" },
     ]);
   });
 
@@ -76,7 +76,7 @@ describe("briefing model specs", () => {
     assert.equal(BRIEFING_UNSLOP_MODEL_SPEC.id, "claude-haiku-5-5");
     assert.deepEqual(BRIEFING_UNSLOP_MODEL_SPEC.params, [
       { id: "context", value: "300k" },
-      { id: "reasoning_effort", value: "medium" },
+      { id: "effort", value: "medium" },
     ]);
   });
 });

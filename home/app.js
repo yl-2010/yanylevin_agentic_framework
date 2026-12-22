@@ -270,6 +270,8 @@
   /** Response text of the tree on screen, to skip no-op SSE/poll refreshes. */
   let treeText = "";
   let treeKey = "";
+  /** ETag of treeText. The same data has the same tag on every page. */
+  let treeTag = "";
   /** This page changed `tree` itself, so the same text again still needs a merge. */
   let treeTouched = false;
   /** Recent local checkoffs win over a slower Canvas overlay. */
@@ -3611,7 +3613,7 @@
     });
   }
 
-  /** @returns {Promise<{ at: number, text: string }|null>} */
+  /** @returns {Promise<{ at: number, text: string, tag?: string }|null>} */
   function readSavedTree(email) {
     const read = treeDb("readonly", (store) => store.get(`${API}|${email}`))
       .then((saved) =>
@@ -3643,7 +3645,7 @@
     if (!email || !treeText || treeText === savedText || lastAccount() !== email) return;
     savedText = treeText;
     savedAt = Date.now();
-    const entry = { at: savedAt, text: treeText };
+    const entry = { at: savedAt, text: treeText, tag: treeTag };
     treeDb("readwrite", (store) => {
       const keys = store.getAllKeys();
       keys.onsuccess = () => {
@@ -3693,6 +3695,7 @@
       if (stale) delete tree.todayKey;
       if (treeHasRoute()) {
         treeText = saved.text;
+        treeTag = String(saved.tag || "");
         savedText = saved.text;
         treeKey = treeTextKey(saved.text);
         treeTouched = Boolean(stale);
@@ -3704,6 +3707,7 @@
     }
     tree = null;
     treeText = "";
+    treeTag = "";
     treeKey = "";
     return false;
   }
@@ -3982,7 +3986,13 @@
     return data;
   }
 
-  async function fetchTreeText({ live = false } = {}) {
+  /**
+   * Names the copy held here, so the same data on another page is 304 with no
+   * body. An older API does not show its tag, and then nothing is named.
+   * @param {{ live?: boolean, held?: { text: string, tag?: string }|null }} [opts]
+   * @returns {Promise<{ text: string, tag: string }>}
+   */
+  async function fetchTreeText({ live = false, held = null } = {}) {
     const mac = window.YanMacApi;
     if (!mac) throw new Error("YanMacApi missing");
     const r = parseRoute();
@@ -3997,9 +4007,16 @@
     if (r.projectId) qs.set("projectId", r.projectId);
     const q = qs.toString();
     const path = q ? `${API}/data?${q}` : `${API}/data`;
+    const had = held || { text: treeText, tag: treeTag };
     const res = await mac.macFetch(path, {
       timeoutMs: live ? 45_000 : 30_000,
+      // Without a Cache-Control of its own, Safari adds no-cache to a request
+      // that names a tag, and the server then sends everything again.
+      ...(had.text && had.tag
+        ? { headers: { "If-None-Match": had.tag, "Cache-Control": "max-age=0" } }
+        : {}),
     });
+    if (res.status === 304) return { text: had.text, tag: String(had.tag) };
     const text = await res.text();
     if (!res.ok) {
       let message = "";
@@ -4010,14 +4027,18 @@
       }
       throw new Error(message || `data ${res.status}`);
     }
-    return text;
+    return { text, tag: res.headers.get("ETag") || "" };
   }
 
-  /** @param {{ live?: boolean, started?: Promise<string>|null }} [opts] */
+  /** @param {{ live?: boolean, started?: ReturnType<typeof fetchTreeText>|null }} [opts] */
   async function fetchData({ live = false, started = null } = {}) {
-    const text = await (started || fetchTreeText({ live }));
+    const { text, tag } = await (started || fetchTreeText({ live }));
     const key = treeTextKey(text);
-    if (tree && !treeTouched && key === treeKey) return;
+    if (tree && !treeTouched && key === treeKey) {
+      // Only the clock inside it can differ, which the tag leaves out.
+      treeTag = tag;
+      return;
+    }
     // Rebuilding the page mid-fade would cut the entrance short.
     const fade = entranceEnds - performance.now();
     if (fade > 0) await new Promise((resolve) => window.setTimeout(resolve, fade));
@@ -4026,6 +4047,7 @@
     applyLocalVoteLocks(data);
     tree = data;
     treeText = text;
+    treeTag = tag;
     treeKey = key;
     treeTouched = localDoneLocks.size > 0 || localVoteLocks.size > 0;
     saveTreeSoon();
@@ -4521,27 +4543,49 @@
   function subscribeEvents() {
     const mac = window.YanMacApi;
     if (!mac) return;
-    const stream = mac.subscribeEvents(`${API}/events`, {
-      onEvent: (name, data) => {
-        if (name !== "change") return;
-        try {
-          const parsed = JSON.parse(data || "{}");
-          if (parsed?.navigate) applyHomeNavigate(parsed.navigate);
-        } catch {
-          /* ignore bad SSE JSON */
-        }
-      },
-      onChange: (payload) => {
-        if (!chatOnlyChange(payload)) scheduleFetchData();
-        // Same SSE path refreshes the floating home chat (agent reply / status).
-        try {
-          window.__homeChatRefresh?.(payload);
-        } catch (err) {
-          console.warn("[edu chat refresh]", err);
-        }
-      },
-      onError: (err) => console.warn("[edu sse]", err),
-    });
+    // The chat script can take chat changes as events of their own
+    // (docs/AGENT_SYNC.md). It runs before this, because boot waits for the page.
+    const chat = window.__homeChatSync;
+    let stream = null;
+    let opened = 0;
+    const open = () => {
+      stream?.close();
+      const again = opened > 0;
+      const mine = (opened += 1);
+      stream = mac.subscribeEvents(`${API}/events${chat?.wanted() ? "?sync=1" : ""}`, {
+        onEvent: (name, data) => {
+          if (mine !== opened) return;
+          let parsed = null;
+          try {
+            parsed = JSON.parse(data || "{}");
+          } catch {
+            return;
+          }
+          if (name === "change" && parsed?.navigate) applyHomeNavigate(parsed.navigate);
+          // Files may have changed between the two streams.
+          if (name === "ready" && again) scheduleFetchData();
+          try {
+            chat?.event(name, parsed);
+          } catch (err) {
+            console.warn("[edu chat event]", err);
+          }
+        },
+        onChange: (payload) => {
+          if (mine !== opened) return;
+          if (!chatOnlyChange(payload)) scheduleFetchData();
+          // Same SSE path refreshes the floating home chat (agent reply / status).
+          try {
+            window.__homeChatRefresh?.(payload);
+          } catch (err) {
+            console.warn("[edu chat refresh]", err);
+          }
+        },
+        onError: (err) => console.warn("[edu sse]", err),
+      });
+    };
+    open();
+    /** The chat asks for the other kind of stream. */
+    window.__homeStreamRestart = open;
     // The chat polls less often while live events are arriving.
     window.__homeStreamHealthy = () => Boolean(stream?.healthy?.());
     // Polling fallback while page is open (hits Mac, not Vercel)
@@ -4587,7 +4631,12 @@
       let saved = null;
       if (guess) {
         saved = readSavedTree(guess);
-        started = fetchTreeText();
+        window.YanMacApi?.getMacToken?.().catch(() => {});
+        // Reading the copy takes a few ms. A slow disk must not hold the request.
+        started = Promise.race([
+          saved,
+          new Promise((resolve) => window.setTimeout(resolve, 150, null)),
+        ]).then((held) => fetchTreeText({ held }));
         started.catch(() => {});
       }
       const { ok, data } = await pageSession();

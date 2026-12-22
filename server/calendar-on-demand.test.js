@@ -46,7 +46,7 @@ describe("calendar signal", () => {
     assert.equal(calendarSignalYes({ noul: 0.34 }), false);
     assert.equal(calendarSignalYes({ probability: 0.9 }), true);
     assert.equal(CALENDAR_ON_DEMAND_MODEL_SPEC.id, "claude-sonnet-5-6");
-    assert.equal(CALENDAR_ON_DEMAND_MODEL_SPEC.params.find((p) => p.id === "reasoning_effort")?.value, "medium");
+    assert.equal(CALENDAR_ON_DEMAND_MODEL_SPEC.params.find((p) => p.id === "effort")?.value, "medium");
   });
 
   it("skips tapbacks, empty text, and the agent footer", () => {

@@ -23,11 +23,11 @@ struct AgentMessageBody: Encodable {
     var interrupt: Bool? = nil
     /// Server draft whose uploaded files ride along; the server deletes it.
     var draftId: String? = nil
-    /// Personal chat model. Write leaves this nil.
-    var model: PersonalChatModel? = nil
+    /// The chat's model, level and Fast. Nil lets the server use its own.
+    var modelChoice: AgentModelChoice? = nil
 
     enum CodingKeys: String, CodingKey {
-        case sessionId, message, attachments, uiContext, interrupt, draftId, model
+        case sessionId, message, attachments, uiContext, interrupt, draftId, modelChoice
     }
 
     func encode(to encoder: Encoder) throws {
@@ -42,7 +42,7 @@ struct AgentMessageBody: Encodable {
         if let draftId, !draftId.isEmpty {
             try c.encode(draftId, forKey: .draftId)
         }
-        try c.encodeIfPresent(model, forKey: .model)
+        try c.encodeIfPresent(modelChoice, forKey: .modelChoice)
     }
 }
 
@@ -793,6 +793,8 @@ struct AgentSendTicket {
     let draftId: String?
     let sessionId: String?
     let viewGen: Int
+    /// What the bar showed when Send was tapped.
+    var modelChoice: AgentModelChoice? = nil
 }
 
 @MainActor

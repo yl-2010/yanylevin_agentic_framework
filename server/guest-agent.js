@@ -56,6 +56,10 @@ export const AGENT_PLUS_HOURLY_LIMIT = 5;
 export const AGENTG_DAILY_LIMIT = 5;
 /** Middle-band @agent! turns per Pacific day, per platform. */
 export const AGENT_BANG_DAILY_LIMIT = 1;
+/** tier-jype-3 @agent! turns per Pacific day, per platform. */
+export const AGENT_BANG_JYPE3_DAILY_LIMIT = 3;
+/** tier-jype-3 @agent$ turns per Pacific day, per platform. */
+export const AGENT_DOLLAR_DAILY_LIMIT = 1;
 export const CONTACTS_TTL_MS = 60_000;
 export const PEOPLE_TTL_MS = 60_000;
 
@@ -230,7 +234,7 @@ export function copyModelSpec(spec) {
   };
 }
 
-/** Fast off, keep other params (reasoning_effort, context, etc.). */
+/** Fast off, keep other params (effort, context, etc.). */
 export function withoutFast(spec) {
   const next = copyModelSpec(spec);
   next.params = next.params.filter((p) => p.id !== "fast" && p.id !== "fastMode");
@@ -360,6 +364,10 @@ export function formatAgentBangDeniedMessage() {
 
 export function formatAgentDollarDeniedMessage() {
   return "@agent$ is not available.";
+}
+
+export function formatAgentDollarDailyLimitMessage() {
+  return "Your daily @agent$ limit has been reached. Try again tomorrow.";
 }
 
 /**
@@ -609,6 +617,8 @@ export function parseLimitState(raw) {
         plusDayCount: Math.max(0, Number(rec.plusDayCount) || 0),
         bangDayKey: String(rec.bangDayKey || ""),
         bangDayCount: Math.max(0, Number(rec.bangDayCount) || 0),
+        dollarDayKey: String(rec.dollarDayKey || ""),
+        dollarDayCount: Math.max(0, Number(rec.dollarDayCount) || 0),
       };
     }
     out[platform] = next;
@@ -712,6 +722,8 @@ function emptyPlatformRow() {
     plusDayCount: 0,
     bangDayKey: "",
     bangDayCount: 0,
+    dollarDayKey: "",
+    dollarDayCount: 0,
   };
 }
 
@@ -791,6 +803,10 @@ export async function takeGuestSlotNow(opts) {
     row.bangDayKey = day;
     row.bangDayCount = 0;
   }
+  if (row.dollarDayKey !== day) {
+    row.dollarDayKey = day;
+    row.dollarDayCount = 0;
+  }
   if (row.dayKey !== day) {
     row.dayKey = day;
     row.grokCount = 0;
@@ -827,7 +843,12 @@ export async function takeGuestSlotNow(opts) {
     };
   }
 
-  const dayCount = command === "agent!" ? row.bangDayCount : row.plusDayCount;
+  const dayCount =
+    command === "agent!"
+      ? row.bangDayCount
+      : command === "agent$"
+        ? row.dollarDayCount
+        : row.plusDayCount;
   if (dayCount >= limit.n) {
     bag[personKey] = row;
     await saveLimitState(state, path);
@@ -841,6 +862,7 @@ export async function takeGuestSlotNow(opts) {
     };
   }
   if (command === "agent!") row.bangDayCount += 1;
+  else if (command === "agent$") row.dollarDayCount += 1;
   else row.plusDayCount += 1;
   bag[personKey] = row;
   await saveLimitState(state, path);
@@ -849,7 +871,12 @@ export async function takeGuestSlotNow(opts) {
     overHourly: false,
     overDaily: false,
     useGrok: countPlus,
-    count: command === "agent!" ? row.bangDayCount : row.plusDayCount,
+    count:
+      command === "agent!"
+        ? row.bangDayCount
+        : command === "agent$"
+          ? row.dollarDayCount
+          : row.plusDayCount,
     agentgCount: countPlus ? row.plusDayCount : undefined,
   };
 }
@@ -1154,31 +1181,6 @@ export async function evaluateGuestMention(opts) {
   const rankSlug = rankSlugForQuota(slug, personKey);
   const jypeWorkspace = messageIsJypeThread(message) ? { workspace: "jype" } : {};
 
-  if (command === "agent$") {
-    if (mentionLimitBand(rankSlug) !== "top") {
-      return {
-        action: "rate-limit",
-        platform,
-        text: formatAgentDollarDeniedMessage(),
-      };
-    }
-    return {
-      action: "start",
-      platform,
-      caller: {
-        displayName,
-        slug,
-        platform,
-        handle,
-        inContacts,
-        audience: describeGuestAudience(platform, message),
-        model: mentionModelSpec(command),
-        mentionCommand: command,
-        ...jypeWorkspace,
-      },
-    };
-  }
-
   const slot = await takeGuestSlot({
     platform,
     personKey,
@@ -1212,7 +1214,27 @@ export async function evaluateGuestMention(opts) {
       text:
         command === "agent!"
           ? formatAgentBangDailyLimitMessage()
-          : formatAgentgDailyLimitMessage(),
+          : command === "agent$"
+            ? formatAgentDollarDailyLimitMessage()
+            : formatAgentgDailyLimitMessage(),
+    };
+  }
+
+  if (command === "agent$") {
+    return {
+      action: "start",
+      platform,
+      caller: {
+        displayName,
+        slug,
+        platform,
+        handle,
+        inContacts,
+        audience: describeGuestAudience(platform, message),
+        model: mentionModelSpec(command),
+        mentionCommand: command,
+        ...jypeWorkspace,
+      },
     };
   }
 

@@ -10,7 +10,9 @@ import cors from "cors";
 import { authConfigured, requireAuth, getAuthConfig } from "./auth.js";
 import { cloudBackupPreferred } from "./cloud-storage-io.js";
 import { createBrainSnapshotHandler } from "./brain-site.js";
-import { probeLmStudio, chatCompletions, getLmStudioConfig } from "./lmstudio.js";
+import { probeLmStudio, getLmStudioConfig } from "./lmstudio.js";
+import { t3ClaudeText } from "./t3-runtime.js";
+import { HAIKU_MEDIUM_SPEC } from "./claude-models.js";
 import {
   buildYanSystemPrompt,
   invalidateYanMarkdownCache,
@@ -91,6 +93,7 @@ import {
   getRunningAgents,
   listAgentChats,
   resumeAgent,
+  warmAgent,
   markAgentChatRead,
   resolveChatUploadFile,
   postVoiceRecording,
@@ -320,13 +323,15 @@ app.post("/api/chat", requireAuth, async (req, res) => {
       ...conversation,
     ];
 
-    const result = await chatCompletions({
-      messages: grounded,
-      temperature:
-        typeof req.body?.temperature === "number" ? req.body.temperature : 0.4,
-      maxTokens:
-        typeof req.body?.maxTokens === "number" ? req.body.maxTokens : 2048,
-    });
+    const prompt = grounded
+      .map((m) => `${m.role}: ${m.content}`)
+      .join("\n\n");
+    const content = await t3ClaudeText(prompt, { model: HAIKU_MEDIUM_SPEC });
+    const result = {
+      content,
+      model: HAIKU_MEDIUM_SPEC.id,
+      usage: null,
+    };
 
     // Theme updates only when the model emits [[set_theme:…]] (or compatible JSON).
     const applied = finalizeChatTheme(result.content);
@@ -771,6 +776,7 @@ async function postAgentMessage(req, workspace = "") {
     {
       files: draft.files,
       clientId: req.body?.clientId,
+      retry: req.body?.retry,
       app: true,
       modelChoice: req.body?.modelChoice,
       ...syncOpts(req.body),
@@ -1400,6 +1406,15 @@ app.get("/api/home/agent/chats", requireHomeUser, async (req, res) => {
   }
 });
 
+app.post("/api/home/agent/warm", requireHomeUser, async (req, res) => {
+  try {
+    res.setHeader("Cache-Control", "no-store");
+    res.status(202).json(await warmAgent(req.body?.sessionId, req.user.email));
+  } catch (err) {
+    res.status(err.status || 500).json({ ok: false, error: err.message || "agent warm failed" });
+  }
+});
+
 app.post("/api/home/agent/resume", requireHomeUser, async (req, res) => {
   try {
     const result = await resumeAgent(
@@ -1778,6 +1793,15 @@ app.get("/api/jype/agent/chats", requireJypeUser, async (req, res) => {
       ok: false,
       error: err.message || "agent chats failed",
     });
+  }
+});
+
+app.post("/api/jype/agent/warm", requireJypeUser, async (req, res) => {
+  try {
+    res.setHeader("Cache-Control", "no-store");
+    res.status(202).json(await warmAgent(req.body?.sessionId, req.user.email));
+  } catch (err) {
+    res.status(err.status || 500).json({ ok: false, error: err.message || "agent warm failed" });
   }
 });
 

@@ -969,6 +969,27 @@ function takeMailFrom(raw) {
 }
 
 /**
+ * An answer that never came because the model was unavailable. `id` names the
+ * failed message for a retry, and `by` is the sender (senderKey).
+ * @param {unknown} raw
+ * @returns {{ id: string, by: string }|null}
+ */
+export function sanitizeRetry(raw) {
+  const id = String(/** @type {any} */ (raw)?.id || "");
+  const by = String(/** @type {any} */ (raw)?.by || "");
+  return /^[\w-]{8,80}$/.test(id) && /^[a-f0-9]{12}$/.test(by) ? { id, by } : null;
+}
+
+/**
+ * retry sits on the line under an Assistant heading.
+ * @param {string} body
+ */
+function takeRetry(body) {
+  const m = body.match(/^retry: ([\w-]{8,80}) ([a-f0-9]{12})[ \t]*(?:\r?\n)+/);
+  return m ? { retry: { id: m[1], by: m[2] }, body: body.slice(m[0].length) } : { retry: null, body };
+}
+
+/**
  * Voice, iMessage, and Teams orchestrators stay on disk and stay off
  * the web and app chat list. A subagent stays listed. A stale list
  * index can omit role and voice, so the orchestrator title prefixes
@@ -1146,6 +1167,10 @@ export function formatChatHistoryMarkdown(opts) {
       lines.push(`mail-from: ${mailFrom}`);
       lines.push("");
     }
+    const retry = who === "Assistant" ? sanitizeRetry(m.retry) : null;
+    if (retry) lines.push(`retry: ${retry.id} ${retry.by}`, "");
+    // A reply that opens with such a line starts one row lower, where it is text.
+    else if (who === "Assistant" && takeRetry(String(m.content || "").trimStart()).retry) lines.push("");
     lines.push(messageBody(m.content));
     const fileFence = m.role === "user" ? formatChatFilesFence(m.files) : "";
     if (fileFence) {
@@ -1274,10 +1299,11 @@ export function parseChatHistoryMessages(markdown) {
     const rawBody = text.slice(start, end).replace(/^\r?\n/, "");
     const role = who === "Assistant" ? "assistant" : "user";
     const mailed = role === "user" ? takeMailFrom(rawBody) : { mailFrom: "", body: rawBody };
-    const body = mailed.body.trim();
+    const failed = role === "assistant" ? takeRetry(mailed.body) : { retry: null, body: mailed.body };
+    const body = failed.body.trim();
     if (role === "assistant") {
       const parsed = parseAgentReply(body);
-      /** @type {{ role: 'user'|'assistant', content: string, at: string, widgets?: object[] }} */
+      /** @type {{ role: 'user'|'assistant', content: string, at: string, widgets?: object[], retry?: { id: string, by: string } }} */
       const row = {
         role,
         content: stripVoiceRecordingNote(
@@ -1288,6 +1314,7 @@ export function parseChatHistoryMessages(markdown) {
         at,
       };
       if (parsed.widgets.length) row.widgets = parsed.widgets;
+      if (failed.retry) row.retry = failed.retry;
       messages.push(row);
     } else {
       const shown = splitChatMessageFiles(body);

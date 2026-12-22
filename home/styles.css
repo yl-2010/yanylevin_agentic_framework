@@ -2326,11 +2326,12 @@ html[data-resolved-theme="light"] .yan-chat-attach-tile {
   border-radius: 50%; display: grid; place-items: center; background: transparent;
   color: var(--fg); isolation: isolate; cursor: pointer;
   box-shadow: 0 4px var(--lg-outer-shadow-blur) var(--lg-outer-shadow);
-  transition: opacity 0.2s, box-shadow 0.3s var(--ease), filter 0.25s var(--ease), transform 0.25s var(--ease), margin-bottom 0.22s var(--ease);
+  transition: opacity 0.2s, box-shadow 0.3s var(--ease), transform 0.25s var(--ease), margin-bottom 0.22s var(--ease);
   touch-action: manipulation;
   -webkit-touch-callout: none;
   user-select: none;
 }
+.yan-chat-send::before { transition: background-color 0.25s var(--ease); }
 @media (prefers-color-scheme: dark) {
   html:not([data-resolved-theme="light"]) .yan-chat-send { --lg-tint-opacity: 0.4; }
 }
@@ -2339,17 +2340,19 @@ html[data-resolved-theme="dark"] .yan-chat-send { --lg-tint-opacity: 0.4; }
   width: 42%; height: 42%; display: block;
   transition: transform 0.25s var(--chat-spring);
 }
+/* Tint, not `filter`: a filter here cuts the ::after off from what is behind the
+   button, and the frost goes. The extra class outranks the dark tint above. */
+.yan-chat .yan-chat-column .yan-chat-send:hover:enabled { --lg-tint-opacity: 0.54; }
 .yan-chat-send:hover {
-  filter: brightness(1.08);
   box-shadow: 0 6px calc(var(--lg-outer-shadow-blur) + 4px) var(--lg-outer-shadow);
 }
 .yan-chat-send:hover svg { transform: translateY(-1px) scale(1.06); }
-.yan-chat-send:disabled { opacity: 0.45; cursor: wait; filter: none; }
+.yan-chat-send:disabled { opacity: 0.45; cursor: wait; }
 .yan-chat-send:disabled svg { transform: none; }
 .yan-chat-send:focus-visible { outline: 2px solid var(--chat-orange); outline-offset: 2px; }
-.yan-chat-send.is-interrupt-armed {
+.yan-chat .yan-chat-column .yan-chat-send.is-interrupt-armed {
+  --lg-tint-opacity: 0.66;
   transform: scale(1.1);
-  filter: brightness(1.18);
 }
 .yan-chat-send.is-interrupt-armed svg { transform: translateY(-1px) scale(1.08); }
 

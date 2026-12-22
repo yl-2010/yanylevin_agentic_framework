@@ -17,6 +17,7 @@ import {
   resumeAgent,
   stampMessage,
   stopAgent,
+  warmAgent,
 } from "./personal-agent.js";
 
 const [OWNER, OTHER] = [...FULL_ACCESS_EMAILS];
@@ -167,6 +168,66 @@ describe("opening a cold chat", () => {
         (err) => err.status === 404
       );
     }
+  });
+});
+
+describe("starting an agent while someone types", () => {
+  it("starts one, once, and the first message takes it", async () => {
+    const agents = fakeAgents();
+    agents.hold = true;
+    const sid = await savedChat();
+    const opened = await resumeAgent(sid, OWNER, { root, sync: { rev: "" } });
+    assert.equal(opened.cold, true);
+    assert.equal(agents.made, 0);
+    assert.deepEqual(await warmAgent(sid, OWNER), { ok: true, warming: true });
+    assert.deepEqual(await warmAgent(sid, OWNER), { ok: true, warming: true });
+    await until(() => agents.open.length === 1);
+    const same = await getAgentState(sid, OWNER, { root, sync: { rev: opened.rev } });
+    assert.equal(same.unchanged, true);
+    await messageAgent(sid, OWNER, "second question", null, null, false, {});
+    agents.open.shift()();
+    await until(() => agents.sends.length === 1);
+    assert.equal(agents.made, 1);
+    assert.match(agents.sends[0], /first answer/);
+    const again = await resumeAgent(sid, OWNER, { root, sync: { rev: "" } });
+    assert.equal(again.cold, undefined);
+    assert.deepEqual(await warmAgent(sid, OWNER), { ok: true, warming: false });
+    assert.equal(agents.made, 1);
+    await stopAgent(sid, OWNER);
+  });
+
+  it("falls back to a start with the message when the early one failed", async () => {
+    let tries = 0;
+    const sends = [];
+    setLocalSdkFactoryForTests(async () => {
+      tries += 1;
+      if (tries === 1) throw new Error("no agent yet");
+      return {
+        agentId: "fake-agent-late",
+        async send(payload) {
+          sends.push(payload);
+          return { cancel: async () => {}, wait: async () => ({ status: "finished", result: "done" }) };
+        },
+        close() {},
+        async [Symbol.asyncDispose]() {},
+      };
+    });
+    const sid = await savedChat();
+    await resumeAgent(sid, OWNER, { root });
+    await warmAgent(sid, OWNER);
+    await messageAgent(sid, OWNER, "still there?", null, null, false, {});
+    await until(() => sends.length === 1);
+    await stopAgent(sid, OWNER);
+  });
+
+  it("refuses someone else's chat, and does nothing for one that is not open", async () => {
+    const agents = fakeAgents();
+    const sid = await savedChat();
+    assert.deepEqual(await warmAgent(sid, OWNER), { ok: true, warming: false });
+    await resumeAgent(sid, OWNER, { root });
+    await assert.rejects(warmAgent(sid, "stranger@example.com"), (err) => err.status === 403);
+    assert.equal(agents.made, 0);
+    discardAgentSessionForTests(sid);
   });
 });
 

@@ -24,7 +24,6 @@ import {
   loadT3ChatSendEvents,
   resumeT3LocalAgent,
   setT3DelegateHoldHook,
-  t3OrchestratorShellGate,
   t3ThreadHasLiveRun,
   transcriptAlreadyHasLine,
 } from "./t3-runtime.js";
@@ -184,8 +183,10 @@ import {
   rejectedReply,
   requireModelLeft,
   resolveChoice,
+  senderKey,
   settleAppTurn,
   specForChoice,
+  unavailableReply,
 } from "./chat-models.js";
 import { isModelRejection } from "./model-rejection.js";
 import {
@@ -210,7 +211,6 @@ import {
 import { callingThreadKeys, registerCallingThread } from "./calling-thread.js";
 import { channelHadSend } from "./channel-send-log.js";
 import {
-  AUTO_MODEL_SELECTION,
   INTERACTIVE_FALLBACK_DELAYS_MS,
   INTERACTIVE_MODEL_DELAYS_MS,
   WORKING_LABEL_DEFAULT,
@@ -225,6 +225,7 @@ import {
   runWithModelFallback,
   workingLabelForAttempt,
   isAgentBusyError,
+  isCursorCapacityFailure,
   sendLocalAgentTurn,
 } from "./cursor-sdk-auth.js";
 
@@ -232,7 +233,7 @@ const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PA_ERROR_REPLY =
   "The personal agent hit an error. Try again or use Cursor Desktop with the personal-agent skill.";
 
-/** @typedef {{ role: 'user'|'assistant', content: string, queued?: boolean, queueId?: string, widgets?: object[], files?: { name: string, mimeType: string }[], at?: string, endOfTurn?: boolean, scratch?: boolean, mailFrom?: string }} ChatMessage */
+/** @typedef {{ role: 'user'|'assistant', content: string, queued?: boolean, queueId?: string, widgets?: object[], files?: { name: string, mimeType: string }[], at?: string, endOfTurn?: boolean, scratch?: boolean, mailFrom?: string, retry?: { id: string, by: string } }} ChatMessage */
 
 /**
  * Prepared agent turn (active or waiting in turnQueue).
@@ -301,11 +302,13 @@ const PA_ERROR_REPLY =
  *   projectedTailSynced?: boolean,
  *   tailCheckedAt?: number,
  *   freshAgent?: boolean,
+ *   warming?: Promise<any>|null,
  *   parentSessionId?: string,
  *   mailScope?: ''|'family'|'open',
  *   modelLock?: ''|'composer'|'grok'|'grok-fast',
  *   modelChoices?: Record<string, import("./chat-models.js").ModelChoice>,
  *   pendingApp?: import("./chat-models.js").AppTurn|null,
+ *   retrying?: Set<string>, failed messages being sent again right now
  *   origin?: ''|'write',
  *   writePage?: string,
  *   writeBatch?: string,
@@ -539,6 +542,23 @@ function syncedState(sid, session, sync, opts = {}) {
   return { ok: true, sessionId: sid, rev, ...state.meta, keep, messages: state.rows.slice(keep) };
 }
 
+/**
+ * True for an open chat whose agent has not started, so a client may ask for
+ * it early. The first message starts it either way.
+ * @param {Session} session
+ */
+function agentIsCold(session) {
+  return Boolean(
+    session.freshAgent &&
+      !session.agent &&
+      !session.warming &&
+      session.status !== "running" &&
+      !queuedTurnCount(session) &&
+      session.role !== "orchestrator" &&
+      !session.voiceMode
+  );
+}
+
 /** An idle chat's late reply is looked for at most this often. */
 const TAIL_CHECK_GAP_MS = 10_000;
 
@@ -724,6 +744,9 @@ function modelSelection(spec) {
  */
 async function resolveModelSelection(apiKey, spec) {
   const fallback = modelSelection(spec);
+  if (String(process.env.AGENT_RUNTIME || "").trim().toLowerCase() === "t3") {
+    return fallback;
+  }
   try {
     const { Cursor } = await import("@cursor/sdk");
     const models = await Cursor.models.list({ apiKey });
@@ -816,6 +839,7 @@ function wireMessage(m, extra) {
     const mailFrom = sanitizeSessionId(m.mailFrom);
     if (mailFrom) row.mailFrom = mailFrom;
   }
+  if (!isUser && m?.retry) row.retry = m.retry;
   return row;
 }
 
@@ -1070,6 +1094,10 @@ function queuedTurnCount(session) {
 
 export const TRANSCRIPT_REPLAY_MAX = 20;
 
+/** Stands in the transcript for the answer an unavailable model never gave. */
+const UNANSWERED_NOTE =
+  "(No answer to the message above. Its model was unavailable, and the person can retry it. Leave it alone unless the current message asks for it.)";
+
 /**
  * Visible thread for a recreated Cursor agent.
  * Last 20 messages. The new Agent has an empty cache, so the model only sees what we put here.
@@ -1091,6 +1119,11 @@ export function formatVisibleTranscript(session, currentBubble) {
   const lines = [];
   for (let i = start; i < end; i++) {
     const m = msgs[i];
+    if (m?.retry) {
+      // Not a reply. Without a word here, the model answers the old message.
+      lines.push(UNANSWERED_NOTE, "");
+      continue;
+    }
     const shown = splitChatMessageFiles(m?.content || "");
     const text = shown.content.trim();
     const names = (
@@ -1552,7 +1585,7 @@ function noteStreamedAssistant(session, sid, text, at) {
  * @param {'user'|'assistant'} role
  * @param {string} content
  * @param {object[]} [widgets]
- * @param {{ endOfTurn?: boolean, files?: { name: string, mimeType: string }[], scratch?: boolean, mailFrom?: string, at?: string }} [extra]
+ * @param {{ endOfTurn?: boolean, files?: { name: string, mimeType: string }[], scratch?: boolean, mailFrom?: string, at?: string, retry?: { id: string, by: string } }} [extra]
  */
 export function stampMessage(role, content, widgets, extra) {
   const text =
@@ -1573,6 +1606,7 @@ export function stampMessage(role, content, widgets, extra) {
     const mailFrom = String(extra.mailFrom).trim();
     if (mailFrom) row.mailFrom = mailFrom;
   }
+  if (role === "assistant" && extra?.retry) row.retry = extra.retry;
   return row;
 }
 
@@ -4696,6 +4730,7 @@ async function disposeSession(id) {
     activeByEmail.delete(focusKey(s.email, s.workspace));
   }
   await disposeCursorAgent(s?.agent);
+  if (s?.warming) await disposeCursorAgent(await s.warming);
   await closeAgentBrowser().catch(() => {});
 }
 
@@ -4708,7 +4743,6 @@ function requireKey() {
  * @param {ModelSelection} model
  */
 function cursorRuntimeFor(session) {
-  if (session?.role === "orchestrator" && !t3OrchestratorShellGate()) return "sdk";
   return undefined;
 }
 
@@ -4772,13 +4806,18 @@ async function ensureCursorAgent(session, model) {
       session.cursorAgentId = "";
     }
   }
-  const created = await createLocalCursorAgent({
-    model,
-    cwd: REPO_ROOT,
-    role: session.role,
-    runtime,
-    ...extras,
-  });
+  // Take the one that started while the person typed. The turn names its model.
+  const warmed = await session.warming;
+  session.warming = null;
+  const created =
+    warmed ||
+    (await createLocalCursorAgent({
+      model,
+      cwd: REPO_ROOT,
+      role: session.role,
+      runtime,
+      ...extras,
+    }));
   session.agent = created;
   session.freshAgent = false;
   session.cursorAgentId = created?.agentId || "";
@@ -4872,7 +4911,7 @@ function chatUploadDir(email, workspace, id) {
 }
 
 /**
- * @param {{ role?: string, content?: string, at?: string, widgets?: object[], files?: { name: string, mimeType: string }[] }} m
+ * @param {{ role?: string, content?: string, at?: string, widgets?: object[], files?: { name: string, mimeType: string }[], retry?: { id: string, by: string } }} m
  * @returns {ChatMessage}
  */
 function messageFromHistory(m) {
@@ -4886,6 +4925,7 @@ function messageFromHistory(m) {
   const files = normalizeChatFiles(m.files);
   if (files.length) row.files = files;
   if (row.role === "user" && m.mailFrom) row.mailFrom = String(m.mailFrom);
+  if (row.role === "assistant" && m.retry) row.retry = m.retry;
   return row;
 }
 
@@ -6704,7 +6744,7 @@ export async function resumeAgent(sessionId, email, opts = {}) {
     });
     if (opts.sync) {
       checkTailSoon(sid, live);
-      return syncedState(sid, live, opts.sync);
+      return { ...syncedState(sid, live, opts.sync), ...(agentIsCold(live) ? { cold: true } : {}) };
     }
     return {
       ok: true,
@@ -6854,7 +6894,7 @@ export async function resumeAgent(sessionId, email, opts = {}) {
   if (!opened) return resumeAgent(sessionId, email, opts);
   if (opts.sync) {
     checkTailSoon(sid, opened);
-    return syncedState(sid, opened, opts.sync);
+    return { ...syncedState(sid, opened, opts.sync), ...(agentIsCold(opened) ? { cold: true } : {}) };
   }
   return {
     ok: true,
@@ -6901,6 +6941,24 @@ function turnErrorReply(opts, t3Status, said) {
 }
 
 /**
+ * True when nobody else may answer this message: it was sent with the model
+ * selector, and its reply is only read in the chat. Router threads, voice
+ * calls, and a reply that is owed to Teams or iMessage keep the fallback.
+ * @param {Session} session
+ * @param {TurnOpts} opts
+ */
+function keepsPickedModel(session, opts) {
+  return Boolean(
+    opts.app &&
+      session.role !== "orchestrator" &&
+      !channelProgressKind(opts) &&
+      !session.voiceMode &&
+      !opts.voiceUtteranceId &&
+      !(session.voiceHistory && opts.promptPlan?.verbatim)
+  );
+}
+
+/**
  * Run Cursor send/wait in the background; mutate session when done.
  * @param {string} sid
  * @param {Session} session
@@ -6935,6 +6993,9 @@ async function executeAgentTurn(sid, session, opts) {
 
   /** @type {ReturnType<typeof composeTurnPrompt>["sent"]|null} */
   let pendingSent = null;
+  const pickedOnly = keepsPickedModel(session, opts);
+  // Any attempt that said or did something. A retry could then do it twice.
+  let started = false;
   try {
     /** @type {string[]} */
     const chunks = [];
@@ -6945,6 +7006,7 @@ async function executeAgentTurn(sid, session, opts) {
       fallbackModel: guestTurnFallback(session),
       fallbackDelaysMs: INTERACTIVE_FALLBACK_DELAYS_MS,
       laterDelaysMs: [],
+      mayFallBack: ({ capacityFailed }) => !(pickedOnly && capacityFailed && !started),
       shouldAbort: () =>
         !sessions.has(sid) ||
         sessions.get(sid) !== session ||
@@ -7070,10 +7132,12 @@ async function executeAgentTurn(sid, session, opts) {
                   break;
                 }
               }
+              if (event?.type === "tool_call") started = true;
               if (event?.type === "assistant" && event.message?.content) {
                 for (const block of event.message.content) {
                   if (block?.type === "text" && typeof block.text === "string") {
                     chunks.push(block.text);
+                    if (block.text.trim()) started = true;
                     if (opts.app && !opts.app.onFallback && block.text.trim()) opts.app.heard = true;
                     noteStreamedAssistant(session, sid, block.text, event.startedAt);
                   }
@@ -7090,7 +7154,9 @@ async function executeAgentTurn(sid, session, opts) {
           const err = new Error("interrupted");
           throw err;
         }
-        return run.wait();
+        const ended = await run.wait();
+        if (ended?.started || String(ended?.result || "").trim()) started = true;
+        return ended;
       },
     });
     if (outcome.aborted || session.interrupting) {
@@ -7107,6 +7173,15 @@ async function executeAgentTurn(sid, session, opts) {
     }
     if (!sessions.has(sid) || sessions.get(sid) !== session) return;
     const result = outcome.result;
+    if (
+      pickedOnly &&
+      outcome.capacityFailed &&
+      !started &&
+      result?.t3Status !== "model_rejected" &&
+      result?.t3Status !== "needs_input"
+    ) {
+      throw Object.assign(new Error(result?.error || "model unavailable"), { t3Status: "capacity" });
+    }
     // Before the turn is announced as over, so a client that asks for its
     // limits then sees the final count.
     if (session.role !== "orchestrator") {
@@ -7346,14 +7421,29 @@ async function executeAgentTurn(sid, session, opts) {
         console.error("[future-agents] status", statusErr);
       });
     }
+    const unavailable = pickedOnly && !started && isCursorCapacityFailure(err);
+    if (unavailable) {
+      // This agent still holds the message it never answered. The next turn
+      // starts a new one from the transcript, which says so.
+      await disposeCursorAgent(session.agent).catch(() => {});
+      session.agent = null;
+      session.cursorAgentId = "";
+      session.replayUiTranscript = true;
+    }
     const fallback =
-      session.voiceRouteReply || turnErrorReply(opts, err?.t3Status, err?.message);
+      session.voiceRouteReply ||
+      (unavailable
+        ? unavailableReply(opts.app, model)
+        : turnErrorReply(opts, err?.t3Status, err?.message));
     if (session.voiceRouteReply) {
       applyVoiceOrchestratorHistoryReply(session);
     } else {
       session.messages.push(
         stampMessage("assistant", fallback, undefined, {
           endOfTurn: true,
+          ...(unavailable
+            ? { retry: { id: randomUUID(), by: senderKey(opts.app.email) } }
+            : {}),
         })
       );
     }
@@ -7434,9 +7524,11 @@ async function executeAgentTurn(sid, session, opts) {
  *   app?: boolean,
  *   modelChoice?: unknown,
  *   appTurn?: import("./chat-models.js").AppTurn|null,
+ *   retry?: unknown,
  * }} [opts] files: pre-uploaded draft files on disk. mail skips focus, pin, and channel delivery.
  *   app: the API sets this for a signed-in web or app send, and only those use
  *   the selector and its limits. appTurn: an app send already charged.
+ *   retry: send a failed message again, by the id on its error. Only with app.
  */
 export async function messageAgent(
   sessionId,
@@ -7449,6 +7541,18 @@ export async function messageAgent(
 ) {
   const sid = String(sessionId || "").trim();
   const send = async () => {
+    if (!opts.app || !opts.retry) return charged({ ...opts, retry: undefined });
+    const again = await claimRetry(sid, email, opts.retry, uiContextRaw);
+    try {
+      message = again.text;
+      attachmentsRaw = [];
+      interruptRaw = false;
+      return await charged({ ...opts, files: [], retry: again });
+    } finally {
+      again.release();
+    }
+  };
+  const charged = async (opts) => {
     const appTurn = opts.app
       ? await openSessionAppTurn(sid, email, uiContextRaw, interruptRaw, opts.modelChoice)
       : opts.appTurn;
@@ -7556,6 +7660,121 @@ async function openSessionAppTurn(sid, email, uiContextRaw, interruptRaw, asked)
   });
 }
 
+/**
+ * Start an open chat's agent before its first message, because someone began
+ * to type one. Opening a chat never does this. Nothing in the chat changes: no
+ * status, no saved file, no event. An agent nobody uses goes away with the
+ * idle session.
+ * @param {string} sessionId
+ * @param {string} email
+ */
+export async function warmAgent(sessionId, email) {
+  const session = sessions.get(String(sessionId || "").trim());
+  if (!session) return { ok: true, warming: false };
+  if (!canAccessSession(session, canonicalizeEmail(email))) {
+    const err = new Error("forbidden");
+    err.status = 403;
+    throw err;
+  }
+  if (!agentIsCold(session)) return { ok: true, warming: Boolean(session.warming) };
+  session.lastUsedAt = Date.now();
+  session.warming = (async () => {
+    try {
+      return await createLocalCursorAgent({
+        model: await resolveModelSelection(requireKey(), guestTurnModelSpec(session, false)),
+        cwd: REPO_ROOT,
+        role: session.role,
+        runtime: cursorRuntimeFor(session),
+        ...cursorVoiceExtras(session),
+      });
+    } catch (err) {
+      // The first message starts one as usual, and reports what is wrong.
+      console.warn("[personal-agent] early start", err instanceof Error ? err.message : err);
+      return null;
+    }
+  })();
+  return { ok: true, warming: true };
+}
+
+/** @param {number} status @param {string} code @param {string} message */
+function retryError(status, code, message) {
+  return Object.assign(new Error(message), { status, code });
+}
+
+/**
+ * Find a failed message and hold it, so a second tap cannot send it twice.
+ * The rows stay in the chat until the message is accepted.
+ * @param {string} sid
+ * @param {string} email the verified sender
+ * @param {unknown} idRaw
+ * @param {unknown} uiContextRaw
+ * @returns {Promise<{ id: string, text: string, files: StagedFile[], release: () => void }>}
+ */
+async function claimRetry(sid, email, idRaw, uiContextRaw) {
+  const normalized = canonicalizeEmail(email);
+  const id = String(idRaw);
+  const session =
+    sessions.get(sid) ||
+    (await hydrateAgentSession(sid, normalized, {
+      workspace: focusWorkspace(normalizeUiContext(uiContextRaw)?.workspace),
+    }));
+  if (!session) throw Object.assign(new Error("session not found"), { status: 404 });
+  if (!canAccessSession(session, normalized)) {
+    throw Object.assign(new Error("forbidden"), { status: 403 });
+  }
+  await hydrateUploads(session);
+  const found = findRetry(session, id);
+  if (!found || session.retrying?.has(id)) {
+    throw retryError(409, "retry_gone", "That message was already sent again.");
+  }
+  if (found.failed.retry.by !== senderKey(normalized)) {
+    throw retryError(403, "retry_not_yours", "Only the person who sent this can retry it.");
+  }
+  const files = normalizeChatFiles(found.sent.files).map((f) =>
+    (session.uploads || []).find((u) => u.name.toLowerCase() === f.name.toLowerCase())
+  );
+  if (files.some((f) => !f)) {
+    throw retryError(
+      409,
+      "retry_files_gone",
+      "A file on that message is gone, so it can't be retried. Attach it and send again."
+    );
+  }
+  const held = (session.retrying ||= new Set());
+  held.add(id);
+  const text = String(found.sent.content || "").trim();
+  return {
+    id,
+    text: text === "(attachment)" ? "" : text,
+    files,
+    release: () => held.delete(id),
+  };
+}
+
+/**
+ * The error row a retry names, and the message above it.
+ * @param {Session} session
+ * @param {string} id
+ */
+function findRetry(session, id) {
+  const rows = session.messages || [];
+  const failed = rows.findIndex((m) => m?.retry?.id === id);
+  if (failed < 0) return null;
+  const sent = rows.slice(0, failed).findLastIndex((m) => m?.role === "user");
+  return sent < 0 ? null : { failed: rows[failed], sent: rows[sent] };
+}
+
+/**
+ * The message moves to where it is sent again, so it is never there twice.
+ * @param {Session} session
+ * @param {string} id
+ */
+function takeRetriedRows(session, id) {
+  const found = findRetry(session, id);
+  if (!found) return;
+  for (const row of [found.failed, found.sent]) session.messages.splice(session.messages.indexOf(row), 1);
+}
+
 /** Sends this process accepted, by the id the client made for each. */
 /** @type {Map<string, Promise<any>>} */
 const acceptedSends = new Map();
@@ -7576,7 +7795,8 @@ async function acceptMessage(
   const attachments = normalizeAttachments(attachmentsRaw, opts?.files);
   const uiContext = normalizeUiContext(uiContextRaw);
   const wantInterrupt = isTruthyFlag(interruptRaw);
-  if (!sid || (!text && !attachments.length)) {
+  const again = opts?.retry || null;
+  if (!sid || (!text && !attachments.length && !again?.files.length)) {
     const err = new Error("sessionId and message or attachments required");
     err.status = 400;
     throw err;
@@ -7676,7 +7896,7 @@ async function acceptMessage(
   let newFiles;
   try {
     await hydrateUploads(session);
-    newFiles = await stageAttachments(session, sid, attachments);
+    newFiles = again ? again.files : await stageAttachments(session, sid, attachments);
   } catch (err) {
     if (claimedIdleSlot || interrupting) session.status = "idle";
     throw err;
@@ -7955,7 +8175,14 @@ async function acceptMessage(
   }
 
   if (interrupting) session.status = "running";
+  // The run it was going to wait behind can end while this message is being
+  // prepared. Nothing would start a turn queued after that.
+  if (willQueue && session.status !== "running" && !queuedTurnCount(session)) {
+    session.status = "running";
+    willQueue = false;
+  }
 
+  if (again) takeRetriedRows(session, again.id);
   if (willQueue) {
     // Keep queued user bubbles out of session.messages until their turn
     // starts, so assistant replies stay interleaved (u1,a1,u2,a2,…).
@@ -8354,7 +8581,7 @@ export function getActiveAgent(email, opts = {}) {
   session.lastUsedAt = Date.now();
   if (opts.sync) {
     checkTailSoon(sid, session);
-    return syncedState(sid, session, opts.sync);
+    return { ...syncedState(sid, session, opts.sync), ...(agentIsCold(session) ? { cold: true } : {}) };
   }
   /** @type {Record<string, unknown>} */
   const out = {
