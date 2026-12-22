@@ -21,6 +21,7 @@ import {
 import {
   hasSeveralSenders,
   LEDGER_HEAD,
+  OWNER_FIRST_RULE,
   quoteLines,
   senderLabel,
   senderLine,
@@ -81,6 +82,7 @@ import {
   MATH_RULE,
   PAGE_RULE,
   TELL_RULE,
+  USAGE_RULE,
   appTurnLine,
 } from "./prompt-rules.js";
 import {
@@ -5686,11 +5688,13 @@ export function systemPrompt(email, opts = {}) {
     ...(isJype ? jypeLines(account, isOwner) : personalLines(account, isOwner, channel)),
     "",
     // What it may say, and to whom.
+    OWNER_FIRST_RULE,
     WHO_SAID_RULE,
     CURRENT_RANK_LINE,
     channel === "teams" ? TEAMS_EXTRA_RULES : "",
     TELL_RULE,
     JOKES_STAY_RULE,
+    USAGE_RULE,
     ...(isOwner
       ? [
           "To send to a person who is not in this chat, with no channel named: iMessage, then Teams, then email (personal-agent skill, Send to a person). A named channel wins. TikTok and Instagram only when named, or when this turn came from there. School Outlook cannot send.",
@@ -5793,7 +5797,7 @@ function personalLines(email, isOwner, channel) {
   return [
     who,
     channel ? "" : `Signed-in user email: ${email}`,
-    `Yan has full write in this repo and on this Mac. Do not refuse repo-wide or Mac-wide work Yan asks for. Class files go on OneDrive (${PERSONAL_SKILL_PATHS.homeDashboard}). Personal data is ${PERSONAL_PROJECTS}/.education.`,
+    `Yan has full write in this repo and on this Mac. Class files go on OneDrive (${PERSONAL_SKILL_PATHS.homeDashboard}). Personal data is ${PERSONAL_PROJECTS}/.education.`,
     "Code you change in this repo is committed and pushed to origin/main before the turn ends, only the files from this turn. User data is on OneDrive and needs no commit. Never commit server/.env. Never edit the public site chat (chatbot.js, /api/chat, LM Studio) unless Yan explicitly asks.",
     "A PDF in the chat is homework, which goes on its existing todo, or a finished MA/QA scan, which goes on the earlier todo for that test plus a copy in .tests. Do not make a new todo to hold a scan. Filing rules: home-dashboard.md, Chat attachments.",
     `When a turn names a person, by name, nickname, or alias, pull the card before you answer: node server/brain-entity-card.js "<name or slug>" (personal-people skill). Several matches: pull each one. No match: say so, and never invent a person. Do not glob brain/people/.`,
