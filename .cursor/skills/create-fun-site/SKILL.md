@@ -3,12 +3,13 @@ name: create-fun-site
 description: >-
   Build a public page on yanylevin.com for a joke, a gag, something
   for fun, or any topic that is not serious. The default is a full 3D
-  site, one WebGL world built for that topic. The page gets its own
-  theme, type, and layout, with none of the yanylevin or JYPE chrome.
-  Use for a fun site, a joke page, a bit, a celebration, a done-with
-  page, or a secret page to open after an event. A professional,
-  serious, or important topic uses yanylevin-webpage-create, which
-  already picks the personal or JYPE theme from the chat.
+  site, one WebGL world built for that topic, as great as possible on
+  a computer and still good on a phone. The page gets its own theme,
+  type, and layout, with none of the yanylevin or JYPE chrome. Use for
+  a fun site, a joke page, a bit, a celebration, a done-with page, or
+  a secret page to open after an event. A professional, serious, or
+  important topic uses yanylevin-webpage-create, which already picks
+  the personal or JYPE theme from the chat.
 ---
 
 # Fun site
@@ -57,13 +58,31 @@ Every fun site is a full-screen, real-time 3D world unless they ask for somethin
 **The code.** Plain ES modules, no build step. Three.js and its addons are files in this repo, loaded through an import map. Load nothing from a CDN. Import a shared stage for a scroll story, and write your own loop for a game or anything you steer. Bump `?v=` when a module changes.
 
 
-Words stay in HTML over the canvas, short and large, with enough shade behind them to read over a bright scene. If WebGL fails, that HTML is still a page that makes sense.
+Words stay in HTML over the canvas, short and large, with enough shade behind them to read over a bright scene. If WebGL fails, that HTML is still a page that makes sense. It is also what shows when the build throws halfway or the WebGL context is lost. Put the whole build inside the `try`, not only the renderer, and listen for `webglcontextlost`. Hide a heading or a quote from the HTML only once the first frame has drawn its 3D version.
 
-Graphics come first. Do not cut detail, counts, or effects to hit a frame rate. On a narrow screen, move the camera back so the subject fits.
+**On a computer.** This is the version to make as great as you can. Use everything the machine has. Do not cut detail, counts, or effects to hit a frame rate, and never lower a desktop value because a phone cannot take it.
+
+**On a phone.** The same world and the same scenes, lighter where they have to be. Plan it when you plan the scenes. Phone values sit next to the desktop ones and never replace them.
+
+- Settings. Decide once at the start, `const phone = Math.min(innerWidth, innerHeight) < 600`, and write both values where they are used, like `phone ? 2600 : 6200`. A narrow window on a computer keeps the desktop set. Cut background scatter and particles to about half, shadow maps to 1024, and the pixel ratio to 1.75 at most. The thing the scene is about keeps its detail
+- First frame. Draw the first scene before you prepare the rest. Building every mesh and compiling every shader up front freezes the page, and a phone is far slower at both than this Mac. Do the later scenes in small steps, with a pause between them and `renderer.compileAsync` for the shaders. Until the world is up, show the words
+- Framing. Portrait is its own shot, picked by `width / height < 0.9` and read again on resize. Set the camera distance scene by scene, from about the same to almost three times as far back. Drop the sideways slide that makes room for the words, and lift the subject 15 to 20 percent of the screen with `setViewOffset`. Shrink a wide title or break it into two lines. Start the fog farther out to match, and clear anything that now stands between the camera and the subject
+- Words. The world fills the whole screen, behind the words too. Keep them short and low, with shade only as big as the text. A solid panel across the bottom half leaves half a scene
+- Touch. Scroll is the browser's own scroll. Tap does what click does. Sway follows a mouse only, so the scene needs its own motion. Anything on hover also has a tap or a button at least 44px tall. Something you steer gets a drag or on-screen controls, with `touch-action: none` on that area only. Size the panels in `svh` and keep buttons out of the safe areas
+
 
 With `prefers-reduced-motion`, keep the world and drop the drift, the shake, and the long camera flights.
 
 **Look at it.** Take a headless Chrome screenshot of every scene at 1440x900 and at 390x844, and open each one. Pass `--use-angle=metal` and leave out `--disable-gpu`, or WebGL will not draw. Check for console errors, type that is hard to read, a subject cut off by the edge, and a scene that looks empty. Fix the weakest scene, then shoot it again. The first version that renders is a draft.
+
+**Then on a phone.** A phone-sized Chrome screenshot checks the framing and nothing else. It runs on this Mac's GPU and can look perfect while the page barely renders on a real phone. Open the page in Safari in an iPhone simulator and go through all of it, the way a person would:
+
+- From load to the first frame, the page is never blank or stuck
+- Scroll from the first scene to the last and back. Every scene draws, and the subject is whole and not under the words
+- Tap every toy and button, and turn the phone sideways once
+- Load it again in Chrome with the CPU slowed 6x. Fix a single freeze of more than a second or two
+
+The simulator uses the Mac's GPU too, so it will not show a phone running slow or running out of memory. Use a real phone when one is connected. If you could not do one of these checks, say which one in the reply. Do both the computer and the phone check before the deploy, and again after a change to the world. If a phone fix changes a shared value, look at the computer version again.
 
 ## Look
 
@@ -152,7 +171,9 @@ After a held-link deploy, the curl is for you. The reply still omits the URL.
 - [ ] Serious topic went to yanylevin-webpage-create instead
 - [ ] Full 3D world by default, flat only because they asked
 - [ ] Every scene opened as a screenshot, desktop and phone, and the weakest one redone
-- [ ] Page still makes sense without WebGL
+- [ ] Desktop has the full counts and effects, with separate phone values beside them
+- [ ] Whole page scrolled and tapped in iPhone Safari, first frame to last scene
+- [ ] Page still makes sense without WebGL, or when the build throws
 - [ ] House CSS, fonts, orbs, and glass left off
 - [ ] One finished front page. A couple of extra pages only if they earn it
 - [ ] Look differs from the last detached site
