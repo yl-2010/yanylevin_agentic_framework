@@ -326,7 +326,7 @@ app.post("/api/chat", requireAuth, async (req, res) => {
     const prompt = grounded
       .map((m) => `${m.role}: ${m.content}`)
       .join("\n\n");
-    const content = await t3ClaudeText(prompt, { model: HAIKU_MEDIUM_SPEC, person: personFromEmail(req.user?.email) });
+    const content = await t3ClaudeText(prompt, { model: HAIKU_MEDIUM_SPEC, person: personFromEmail(req.user?.email), job: "site-chat" });
     const result = {
       content,
       model: HAIKU_MEDIUM_SPEC.id,

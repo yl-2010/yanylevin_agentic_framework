@@ -53,6 +53,9 @@ let testClient = null;
 let sendEventsForTests = null;
 /** How long to wait before asking again whether delegated tasks are still running. */
 let delegatePollMs = 2000;
+/** T3 out of reach for this long while only subagents are left. They run inside T3. */
+const T3_LOST_MS = 5 * 60 * 1000;
+let t3LostMs = T3_LOST_MS;
 /** @type {((threadId: string) => void)|null} */
 let delegateHoldHook = null;
 /** @type {((modelId: string, contextValue: string) => Promise<boolean>)|null} */
@@ -100,8 +103,13 @@ export function setT3DelegatePollForTests(ms) {
   delegatePollMs = ms == null ? 2000 : ms;
 }
 
+/** @param {number|null|undefined} ms */
+export function setT3LostForTests(ms) {
+  t3LostMs = ms == null ? T3_LOST_MS : ms;
+}
+
 /**
- * Fired when a turn is still holding because a delegate has not finished.
+ * Fired when a turn is still holding because a subagent has not finished.
  * The worker uses it to remember the session across a restart.
  * @param {((threadId: string) => void)|null} fn
  */
@@ -396,6 +404,9 @@ function turnFinished(waited) {
     status === "error" ||
     status === "cancelled" ||
     status === "canceled" ||
+    // Stopped from T3 itself, or cut off when T3 restarted.
+    status === "interrupted" ||
+    status === "rolled_back" ||
     status === "needs_input"
   );
 }
@@ -553,10 +564,36 @@ function pendingInput(read) {
  */
 function runIsLive(read) {
   const runs = read?.recentRuns || read?.runs || [];
-  return runs.some((run) => {
-    const status = String(run?.status || "").toLowerCase();
-    return status === "running" || status === "in_progress";
-  });
+  return runs.some((run) => LIVE_RUN.has(String(run?.status || "").toLowerCase()));
+}
+
+/** A run T3 starts by itself when a subagent reports is "starting" for a moment. */
+const LIVE_RUN = new Set(["queued", "preparing", "starting", "running", "in_progress"]);
+
+/**
+ * Subagents T3 still has at work on this thread: its delegates, Claude's own
+ * background ones, and the ones those started. A background shell command is
+ * not one, because a dev server never ends.
+ * @param {any} read
+ */
+function subagentsRunning(read) {
+  const tasks = read?.thread?.pendingBackgroundTasks || read?.pendingBackgroundTasks || [];
+  return tasks.some((task) => task?.kind === "subagent");
+}
+
+/**
+ * The live run is T3 handing a subagent's result to the main agent. Nobody
+ * sent a message for it.
+ * @param {any} read
+ */
+function liveRunIsWake(read) {
+  const runs = read?.recentRuns || read?.runs || [];
+  const live = runs.find((run) => LIVE_RUN.has(String(run?.status || "").toLowerCase()));
+  const own = (read?.items || []).filter((item) => live?.runId && item?.runId === live.runId);
+  return (
+    own.some((item) => item.type === "notification") &&
+    !own.some((item) => activityRole(item) === "user")
+  );
 }
 
 /**
@@ -873,6 +910,8 @@ function mapActivityItem(item) {
 }
 
 /**
+ * Stop the run and every subagent under the thread, and wait until T3 says
+ * they are gone.
  * @param {string} threadId
  * @param {T3Client} t3
  */
@@ -882,16 +921,25 @@ async function interruptAndWait(threadId, t3) {
     stop: true,
     reason: "worker queue",
   });
+  let read;
   for (let i = 0; i < 30; i++) {
-    const read = await threadRead(t3, {
+    read = await threadRead(t3, {
       threadId,
       view: "activity",
       limit: 5,
       runLimit: 1,
     });
-    if (!runIsLive(read)) return 1;
+    if (!runIsLive(read)) {
+      if (!subagentsRunning(read)) return 1;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      continue;
+    }
     const waited = await t3.call("t3_thread_wait", { threadId, timeoutMs: 1000 });
-    if (!waited?.timedOut && !runIsLive({ recentRuns: [waited] })) return 1;
+    if (!waited?.timedOut && !runIsLive({ recentRuns: [waited] }) && !subagentsRunning(read)) return 1;
+  }
+  if (!runIsLive(read)) {
+    console.warn("[t3] subagents still running after a stop", threadId);
+    return 1;
   }
   throw new Error(`thread ${threadId} still running after interrupt`);
 }
@@ -1105,6 +1153,7 @@ function noteDelegateHold(threadId) {
  */
 async function archiveWhenIdle(threadId, t3, hooks = {}) {
   let announced = false;
+  let quiet = true;
   const prompted = new Set();
   while (!hooks.stopped?.()) {
     let read;
@@ -1147,11 +1196,27 @@ async function archiveWhenIdle(threadId, t3, hooks = {}) {
     }
     const promptedKind = await promptForDelegate(threadId, t3, read, prompted);
     if (promptedKind === "prompted" || promptedKind === "live") continue;
-    const kind = await archive(threadId, t3);
+    // Archiving kills Claude's own background subagents without a word.
+    const working = subagentsRunning(read);
+    if (!working && !quiet) {
+      quiet = true;
+      await new Promise((resolve) => setTimeout(resolve, delegatePollMs));
+      continue;
+    }
+    if (!working && announced && hooks.onWait) {
+      // The run a report started may have ended between two reads.
+      const last = await t3
+        .call("t3_thread_wait", { threadId, timeoutMs: 1000 })
+        .catch(() => null);
+      if (last && !turnFinished(last)) continue;
+      if (last) hooks.onWait(last);
+    }
+    const kind = working ? "children" : await archive(threadId, t3);
     if (kind !== "children") return kind === "ok" ? "ok" : "other";
+    quiet = false;
     noteDelegateHold(threadId);
     if (!announced) {
-      console.warn("[t3] archive refused, delegated tasks still running", threadId);
+      console.warn("[t3] subagents still running", threadId);
       announced = true;
     }
     await new Promise((resolve) => setTimeout(resolve, delegatePollMs));
@@ -1169,6 +1234,8 @@ async function archiveWhenIdle(threadId, t3, hooks = {}) {
  */
 function createHandle(opts) {
   const { threadId, client: t3, cwd } = opts;
+  /** Custom tool tickets of turns that ended with subagents still at work. */
+  const heldTickets = new Set();
   const handle = {
     agentId: threadId,
     runtime: "t3",
@@ -1182,9 +1249,11 @@ function createHandle(opts) {
      *   local?: { customTools?: Record<string, object>, allowCua?: boolean },
      *   subagentLimits?: string,
      *   person?: string,
-     * }} [sendOpts] strictModel: a person picked this model. A turn that cannot
-     *   be put on it fails and is not tried again. person: whose turn it is, for
-     *   the usage page.
+     *   job?: string,
+     *   releaseWhen?: () => boolean,
+     * }} [sendOpts] releaseWhen: see createRun. strictModel: a person picked this model. A turn that cannot
+     *   be put on it fails and is not tried again. person: whose turn it is, and
+     *   job: what kind of run, both for the usage page.
      */
     async send(payload, sendOpts = {}) {
       const read = await threadRead(t3, {
@@ -1202,7 +1271,11 @@ function createHandle(opts) {
           `resume failed for ${threadId}: provider ${t3ThreadProviderId(read)}`
         );
       }
-      if (runIsLive(read)) await interruptAndWait(threadId, t3);
+      // A subagent reported just now, and the main agent is answering it. An
+      // interrupt would also stop the subagents that are left, so this message
+      // goes in behind it.
+      const wake = runIsLive(read) && liveRunIsWake(read);
+      if (runIsLive(read) && !wake) await interruptAndWait(threadId, t3);
       await unarchive(threadId, t3);
       if (sendOpts.model?.id) {
         try {
@@ -1246,11 +1319,11 @@ function createHandle(opts) {
 
       const role = String(sendOpts.role || "");
       const sentAt = Date.now();
-      await noteTurn({ thread: threadId, person: sendOpts.person, at: sentAt });
+      await noteTurn({ thread: threadId, person: sendOpts.person, job: sendOpts.job, at: sentAt });
       await t3.call("t3_thread_send", {
         threadId,
         message: text,
-        mode: "auto",
+        mode: wake ? "queue" : "auto",
         clientRequestId: randomUUID(),
       });
 
@@ -1266,14 +1339,35 @@ function createHandle(opts) {
         priorIds,
         sentAt,
         strictModel: sendOpts.strictModel === true,
+        releaseWhen: sendOpts.releaseWhen,
+        heldTickets,
       });
     },
     /**
-     * Attach to a thread that already has delegates. Does not send first,
+     * Attach to a thread that already has subagents. Does not send first,
      * and does not interrupt a run that is already going.
+     * @param {{ releaseWhen?: () => boolean }} [watchOpts]
      */
-    async watch() {
-      return createRun({ threadId, client: t3, role: "", ticket: "", watchOnly: true });
+    async watch(watchOpts = {}) {
+      // Lines from the runs before the latest one were shown already.
+      const lines = (read) =>
+        (read?.items || []).filter((item) => item?.type === "assistant_message").map(activityItemId);
+      const [all, latest] = await Promise.all(
+        [FOLLOW_RUNS, 1].map((runLimit) =>
+          threadRead(t3, { threadId, view: "activity", limit: 200, runLimit })
+        )
+      );
+      const own = new Set(lines(latest));
+      return createRun({
+        threadId,
+        client: t3,
+        role: "",
+        ticket: "",
+        watchOnly: true,
+        priorIds: lines(all).filter((id) => id && !own.has(id)),
+        releaseWhen: watchOpts.releaseWhen,
+        heldTickets,
+      });
     },
     async close() {
       await archiveOrWarn(threadId, t3);
@@ -1285,11 +1379,30 @@ function createHandle(opts) {
   return handle;
 }
 
+/** Two subagents can report between two reads, and each report is a run. */
+const FOLLOW_RUNS = 3;
+
 /**
- * @param {{ threadId: string, client: T3Client, role: string, ticket: string, watchOnly?: boolean, priorIds?: string[], sentAt?: number, strictModel?: boolean }} opts
+ * One turn. It is over when the main agent and every subagent under the thread
+ * are done. When only subagents are left it is "held": the caller can end it
+ * early with release(), or with releaseWhen, to send the next message. The
+ * subagents go on, and the next turn on this thread waits for them.
+ * @param {{
+ *   threadId: string,
+ *   client: T3Client,
+ *   role: string,
+ *   ticket: string,
+ *   watchOnly?: boolean,
+ *   priorIds?: string[],
+ *   sentAt?: number,
+ *   strictModel?: boolean,
+ *   releaseWhen?: () => boolean,
+ *   heldTickets?: Set<string>,
+ * }} opts releaseWhen: asked while held. True when a message is waiting.
  */
 function createRun(opts) {
   const { threadId, client: t3, role, ticket } = opts;
+  const heldTickets = opts.heldTickets || new Set();
   const watchOnly = opts.watchOnly === true;
   const priorIds = Array.isArray(opts.priorIds) ? opts.priorIds : [];
   /** @type {any[]} */
@@ -1304,6 +1417,37 @@ function createRun(opts) {
   /** An error line in the chat's own voice. Shown only if the run goes on. @type {any} */
   let heldLine = null;
   const seen = new Set(priorIds);
+  /** Only subagents are left. */
+  let held = false;
+  /** This turn has waited for a subagent. */
+  let everHeld = false;
+  /** Nothing was running on the last read either. */
+  let quiet = false;
+  let released = false;
+  let endPause = () => {};
+
+  /** Wait before asking T3 again. A release or a stop ends it. */
+  function pause() {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, delegatePollMs);
+      endPause = () => {
+        clearTimeout(timer);
+        resolve(undefined);
+      };
+    });
+  }
+
+  function release() {
+    if (!held || released) return released;
+    released = true;
+    endPause();
+    return true;
+  }
+
+  function closeTickets() {
+    for (const id of [ticket, ...heldTickets]) if (id) closeToolTurn(id);
+    heldTickets.clear();
+  }
 
   function wake() {
     const fn = notify;
@@ -1358,13 +1502,20 @@ function createRun(opts) {
       threadId,
       view: "activity",
       limit: 200,
-      runLimit: 1,
+      runLimit: everHeld ? FOLLOW_RUNS : 1,
     });
   }
 
+  /** The run that has the thread's last word, when T3 started it by itself. */
+  async function takeLatestResult() {
+    const waited = await t3.call("t3_thread_wait", { threadId, timeoutMs: 1000 });
+    if (turnFinished(waited)) finalWait = waited;
+  }
+
   /**
-   * After the parent run returns, stay until no delegate is still active.
-   * An unanswered delegate result starts another model turn on this thread.
+   * After the parent run returns, stay until no subagent is still active.
+   * T3 starts a run by itself when one reports. An unanswered delegate result
+   * starts another model turn on this thread.
    * @returns {Promise<"stop"|"done"|"live"|"prompted"|"children">}
    */
   async function considerDelegates() {
@@ -1374,16 +1525,55 @@ function createRun(opts) {
       finalWait = { ...(finalWait || {}), status: "needs_input" };
       return "done";
     }
-    if (runIsLive(read)) return "live";
+    if (runIsLive(read)) {
+      held = false;
+      return "live";
+    }
     const promptedKind = await promptForDelegate(threadId, t3, read, prompted);
-    if (promptedKind === "prompted") return "prompted";
-    if (promptedKind === "live") return "live";
-    const kind = await archive(threadId, t3);
-    if (kind === "children") {
-      noteDelegateHold(threadId);
+    if (promptedKind === "prompted" || promptedKind === "live") {
+      held = false;
+      return promptedKind;
+    }
+    // Archiving kills Claude's own background subagents without a word. T3
+    // only refuses for its delegates.
+    if (subagentsRunning(read)) return hold();
+    // The run that carries a subagent's report starts just after the subagent
+    // is gone from the list, so look once more.
+    if (held && !quiet) {
+      quiet = true;
       return "children";
     }
+    if (everHeld || !finalWait) await takeLatestResult();
+    const kind = await archive(threadId, t3);
+    if (kind === "children") return hold();
     return "done";
+  }
+
+  function hold() {
+    if (!held) noteDelegateHold(threadId);
+    quiet = false;
+    held = true;
+    everHeld = true;
+    return "children";
+  }
+
+  /**
+   * T3 can be out of reach for a moment, such as while it restarts. The reply
+   * is already in the chat, so that is not a failed turn.
+   */
+  let lostSince = 0;
+  async function considerOrRetry() {
+    try {
+      const next = await considerDelegates();
+      lostSince = 0;
+      return next;
+    } catch (err) {
+      if (!everHeld && !watchOnly) throw err;
+      if (closed) return "done";
+      lostSince ||= Date.now();
+      console.warn("[t3] waiting on subagents", err instanceof Error ? err.message : err);
+      return Date.now() - lostSince >= t3LostMs ? "done" : "children";
+    }
   }
 
   const pump = (async () => {
@@ -1391,15 +1581,22 @@ function createRun(opts) {
       let follow = watchOnly;
       while (!closed) {
         if (follow) {
-          const next = await considerDelegates();
-          if (next === "stop") return;
+          const next = await considerOrRetry();
+          if (closed || next === "stop") return;
+          // A message is waiting. It does not have to wait for subagents.
+          if (held && next === "children" && (released || opts.releaseWhen?.())) {
+            released = true;
+            closed = true;
+            wake();
+            return;
+          }
           if (next === "done") {
             closed = true;
             wake();
             return;
           }
           if (next === "children") {
-            await new Promise((resolve) => setTimeout(resolve, delegatePollMs));
+            await pause();
             continue;
           }
           follow = false;
@@ -1449,18 +1646,30 @@ function createRun(opts) {
     },
     async wait() {
       await pump;
-      if (ticket) closeToolTurn(ticket);
+      if (released && !cancelled) {
+        // A subagent, or the run that reads its report, may still use it.
+        if (ticket) heldTickets.add(ticket);
+      } else {
+        closeTickets();
+      }
+      if (!finalWait && !cancelled && (everHeld || watchOnly)) finalWait = { status: "completed" };
       if (cancelled || finalWait?.status === "failed") await archiveOrWarn(threadId, t3);
       return settleTurnResult(finalWait, lastItems, cancelled, threadId, opts.strictModel, opts.sentAt);
     },
+    /** Stops the main agent and its subagents. */
     async cancel() {
       cancelled = true;
       closed = true;
       notify();
+      endPause();
       await interruptAndWait(threadId, t3).catch(() => {});
-      if (ticket) closeToolTurn(ticket);
+      closeTickets();
       await archiveOrWarn(threadId, t3);
     },
+    /** True while only subagents are left, and once such a turn is let go. */
+    held: () => held || released,
+    /** End a held turn now. Its subagents go on. False when it is not held. */
+    release,
   };
 }
 
@@ -1540,7 +1749,7 @@ export async function resumeT3LocalAgent({ agentId, model, cwd }) {
 /**
  * One-shot prompt. No custom tools. Archive when the turn ends.
  * @param {string} prompt
- * @param {{ model: { id: string, params?: { id: string, value: string }[] }, cwd?: string, person?: string }} opts
+ * @param {{ model: { id: string, params?: { id: string, value: string }[] }, cwd?: string, person?: string, job?: string }} opts
  */
 export async function t3OneShotPrompt(prompt, opts) {
   const t3 = client();
@@ -1558,7 +1767,7 @@ export async function t3OneShotPrompt(prompt, opts) {
   });
   const threadId = threadIdFromLaunch(launched);
   if (!threadId) throw new Error("t3 launch returned no thread id");
-  await noteTurn({ thread: threadId, person: opts.person, at: sentAt });
+  await noteTurn({ thread: threadId, person: opts.person, job: opts.job, at: sentAt });
   /** @type {any[]} */
   let items = [];
   /** @type {any} */
@@ -1615,7 +1824,7 @@ export function setT3OneShotForTests(fn) {
 /**
  * Short product jobs: Haiku 5.5 medium on the T3 Claude provider.
  * @param {string} prompt
- * @param {{ model?: { id: string, params?: { id: string, value: string }[] }, cwd?: string, person?: string }} [opts]
+ * @param {{ model?: { id: string, params?: { id: string, value: string }[] }, cwd?: string, person?: string, job?: string }} [opts]
  */
 export async function t3ClaudeText(prompt, opts = {}) {
   const model = opts.model || HAIKU_MEDIUM_SPEC;
@@ -1624,6 +1833,7 @@ export async function t3ClaudeText(prompt, opts = {}) {
     model,
     cwd: opts.cwd || join(dirname(fileURLToPath(import.meta.url)), ".."),
     ...(opts.person ? { person: opts.person } : {}),
+    ...(opts.job ? { job: opts.job } : {}),
   });
   if (String(outcome?.status || "") !== "finished") {
     throw new Error(outcome?.result || "T3 Claude turn failed");

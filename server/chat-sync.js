@@ -36,11 +36,13 @@ const revisions = new WeakMap();
  * Everything a client can see, by reference. Strings and arrays here are
  * replaced, never edited in place.
  * @param {any} session
+ * @param {string} [status] what the client is shown. It can be "running" for
+ *   a chat that is only waiting on its subagents.
  */
-function sessionInputs(session) {
+function sessionInputs(session, status = session.status) {
   /** @type {unknown[]} */
   const out = [
-    session.status,
+    status,
     session.workingLabel,
     session.navigate,
     session.origin,
@@ -77,12 +79,13 @@ function link(before, row) {
  * The chat's current revision. Raises it when something visible changed since
  * the last look.
  * @param {any} session
- * @param {{ messages: (session: any) => object[], meta: (session: any) => Record<string, unknown> }} read
+ * @param {{ messages: (session: any) => object[], meta: (session: any) => Record<string, unknown>, status?: (session: any) => string }} read
  * @returns {ChatRevision}
  */
 export function chatRevision(session, read) {
   let state = revisions.get(session);
-  if (state && sameInputs(state.inputs, sessionInputs(session))) return state;
+  const inputs = () => sessionInputs(session, read.status?.(session));
+  if (state && sameInputs(state.inputs, inputs())) return state;
   const rows = read.messages(session);
   const json = rows.map((row) => JSON.stringify(row));
   const meta = read.meta(session);
@@ -120,7 +123,7 @@ export function chatRevision(session, read) {
     state.metaJson = metaJson;
   }
   // Reading the messages can put them in send order, so take the inputs after.
-  state.inputs = sessionInputs(session);
+  state.inputs = inputs();
   return state;
 }
 

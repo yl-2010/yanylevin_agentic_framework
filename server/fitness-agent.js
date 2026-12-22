@@ -328,7 +328,7 @@ export async function messageFitnessAgent(sessionId, email, message, ctx = {}) {
         });
       }
       chunks.length = 0;
-      const run = await session.agent.send(prompt, { model: nextModel });
+      const run = await session.agent.send(prompt, { model: nextModel, person: personFromEmail(normalized), job: "fitness-agent" });
       try {
         if (typeof run.stream === "function") {
           for await (const event of run.stream()) {

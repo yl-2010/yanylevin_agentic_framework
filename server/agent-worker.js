@@ -209,6 +209,10 @@ async function main() {
       `[agent-worker] listening on http://${AGENT_WORKER_HOST}:${AGENT_WORKER_PORT} pid=${process.pid}`
     );
     if (!schedulers) return;
+    // First, so a chat whose subagents are still at work shows it right away.
+    agent.resumeDelegatedWatches().catch((err) => {
+      console.error("[agent-worker] delegate watch", err);
+    });
     const [
       { startIMessageAgentMentionScheduler },
       { startTikTokAgentMentionScheduler },
@@ -229,9 +233,6 @@ async function main() {
     // marked seen. The poller will not ask again.
     agent.resumeUnansweredChannelWorkers({ lost }).catch((err) => {
       console.error("[agent-worker] resume unanswered", err);
-    });
-    agent.resumeDelegatedWatches().catch((err) => {
-      console.error("[agent-worker] delegate watch", err);
     });
     import("./t3-runtime.js")
       .then((t3) => t3.hostAgentTools())
