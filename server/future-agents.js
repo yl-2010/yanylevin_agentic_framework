@@ -1014,6 +1014,8 @@ async function cliMain() {
       workspace: argValue("--workspace") || "personal",
       email: argValue("--email"),
       person: argValue("--person"),
+      // T3 sets this in every command an agent runs, so the run counts as the use of whoever that agent works for.
+      thread: process.env.T3CODE_THREAD_ID || "",
       origin,
       ...(history === "hidden" || history === "shown" ? { history } : {}),
     });

@@ -63,7 +63,7 @@ import { startContextSynthesisScheduler } from "./context-synthesis-agent.js";
 import { startChatTitleRefreshScheduler } from "./chat-title-refresh-agent.js";
 import { startLifeStateCleanupScheduler } from "./life-state-cleanup-agent.js";
 import { startCanvasSyncScheduler, seedLiveCanvasTodoDone, syncCanvasTodoDone, YAN_EMAIL } from "./canvas-sync.js";
-import { canonicalizeEmail, isFullAccessEmail, isJypeAccessEmail } from "./identity.js";
+import { canonicalizeEmail, isFullAccessEmail, isJypeAccessEmail, VISITOR_EMAIL } from "./identity.js";
 import { mountClaudeUsage } from "./claude-usage.js";
 import { ingestTokenOk, personFromEmail } from "./usage-log.js";
 import {
@@ -326,7 +326,7 @@ app.post("/api/chat", requireAuth, async (req, res) => {
     const prompt = grounded
       .map((m) => `${m.role}: ${m.content}`)
       .join("\n\n");
-    const content = await t3ClaudeText(prompt, { model: HAIKU_MEDIUM_SPEC, person: personFromEmail(req.user?.email), job: "site-chat" });
+    const content = await t3ClaudeText(prompt, { model: HAIKU_MEDIUM_SPEC, person: personFromEmail(req.user?.email || VISITOR_EMAIL), job: "site-chat" });
     const result = {
       content,
       model: HAIKU_MEDIUM_SPEC.id,

@@ -23,6 +23,9 @@ export const OWNER_EMAIL = loadOwnerEmail();
 /** Compat alias used by nightly jobs. */
 export const YAN_EMAIL = OWNER_EMAIL;
 
+/** The account behind the public site's chat. It is everyone who asks something there. */
+export const VISITOR_EMAIL = "visitor@yanylevin.com";
+
 export const FULL_ACCESS_EMAILS = new Set([OWNER_EMAIL]);
 export const EMAIL_ALIASES = loadAliases();
 

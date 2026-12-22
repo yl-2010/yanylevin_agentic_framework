@@ -25,11 +25,16 @@ import { REPORT_LINE } from "./subagent-limits.js";
  *   guest: set when the prompt came from a mention by someone who is not the operator
  */
 
+/** The app has no Stop button. The person sends a message, and the agent does the stopping. */
+const STOP_RULE =
+  "When told to stop, end every running subagent and background command (TaskStop, task_cancel), do no more work, and confirm in one line. Told to stop part of it, stop only that part.";
+
 /** In the system prompt of every thread that does its own work, so not of a router. */
 export const SUBAGENT_RULE = [
   "You can start subagents with the Agent tool. Use one when parts of the job can run side by side, or when a long search would fill this thread. Pass run_in_background false, and start independent ones in the same message.",
   "A subagent sees only its prompt. Give it the goal, the paths, and what to report. It has the same limits you have. It reports to you, and you send the reply.",
   "Leave model and effort out, and it runs on this thread's model, effort, and speed. That is the default. The Agent tool says to set them only when instructions allow it. These instructions do. The line above each user message says who it is from and what you may pick.",
+  STOP_RULE,
 ].join(" ");
 
 /**

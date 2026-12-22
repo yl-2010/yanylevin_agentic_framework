@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { createClaudeUsage, limitKey } from "./claude-usage.js";
 import { subagentHookOutput } from "./subagent-limits.js";
-import { personFromEmail } from "./usage-log.js";
+import { personFromEmail, VISITORS } from "./usage-log.js";
 
 let dir = "";
 beforeEach(async () => (dir = await mkdtemp(join(tmpdir(), "claude-usage-"))));
@@ -226,13 +226,13 @@ test("threads that point at each other still end", async () => {
 
 test("people add up to the whole in every range, and keep one order", async () => {
   const usage = createClaudeUsage(dir);
-  const rows = [thread("s1"), turn("t-s1", 24 * 25, "Zed"), turn("t-s1", 24 * 5, "Ana"), turn("t-s1", 24, "Other")];
+  const rows = [thread("s1"), turn("t-s1", 24 * 25, "Zed"), turn("t-s1", 24 * 5, "Ana"), turn("t-s1", 24, VISITORS)];
   for (let i = 0; i < 60; i++) rows.push(call(`m${i}`, { session: i % 7 ? "s1" : "gone", prompt: `p${i}`, app: "t3-code", out: i + 1, at: ago(i * 10) }));
   rows.push(call("mine", { session: "x", prompt: "x", out: 1000 }));
   await usage.ingest({ machine: "studio", rows });
   for (const from of [undefined, ago(24 * 20), ago(24 * 60)]) {
     const index = await usage.index({ now: NOW, from });
-    assert.deepEqual(index.names.person, [OWNER, "Zed", "Ana", "Other"]);
+    assert.deepEqual(index.names.person, [OWNER, "Zed", "Ana", VISITORS]);
     const inRange = rows.filter((row) => row.t === "call" && Date.parse(row.at) >= Date.parse(index.loadedFrom));
     const sums = byPerson(index);
     assert.equal(Object.values(sums).reduce((a, b) => a + b, 0), inRange.reduce((sum, row) => sum + row.out, 0));

@@ -20,7 +20,8 @@ import {
 import { chatRevision, compareRevision, createChatPublisher, revisionToken } from "./chat-sync.js";
 import { canonicalizeEmail, isJypeAccessEmail, isFullAccessEmail, OWNER_EMAIL as YAN_EMAIL } from "./identity.js";
 import { usageCreditTools } from "./usage-credit-tools.js";
-import { logSdkResult, personFromEmail } from "./usage-log.js";
+import { logSdkResult, personFromEmail, personFromGuest } from "./usage-log.js";
+import { personOfThread, senderInBubble } from "./usage-people.js";
 import { rememberToolSchemas } from "./t3-agent-tools.js";
 import {
   browserActorIsYan,
@@ -276,11 +277,13 @@ const PA_ERROR_REPLY =
  *   promptSender?: import("./subagent-rules.js").PromptSender,
  *   subagentLimits?: string,
  *   sender?: string,
+ *   person?: string,
  *   creditsGiven?: Set<string>,
  * }} TurnOpts
  *
  * sender: verified email of the person whose message this turn answers. Empty
  * when the server did not see one, such as mail, a wake or a restart.
+ * person: the name the turn's use counts under, see turnPerson.
  * app: a person typed this in the web or app chat, with their model choice.
  * charges: what the mentions this turn answers were charged. Emptied when they
  * are settled or passed on. See closeTurnCharges.
@@ -305,6 +308,8 @@ const PA_ERROR_REPLY =
  *   replayUiTranscript?: boolean,
  *   activeRun?: any,
  *   interrupting?: boolean,
+ *   steered?: boolean, the live turn stepped aside and its subagents go on
+ *   steering?: boolean, interrupting for a new message, so subagents may go on
  *   pendingNavigate?: Omit<HomeNavigate, 'id'>|null,
  *   navigate?: HomeNavigate|null,
  *   imessageOrigin?: object|null,
@@ -331,6 +336,8 @@ const PA_ERROR_REPLY =
  *   modelChoices?: Record<string, import("./chat-models.js").ModelChoice>,
  *   pendingApp?: import("./chat-models.js").AppTurn|null,
  *   pendingSender?: string, who sent pendingMention, as TurnOpts.sender
+ *   pendingPerson?: string, the same, as TurnOpts.person
+ *   person?: string, who the newest turn is for, as TurnOpts.person
  *   pendingCharge?: MentionCharge|null, what pendingMention was charged
  *   owedCharges?: MentionCharge[], mentions whose turn ended before their answer. The next turn takes them
  *   promptSender?: import("./subagent-rules.js").PromptSender, who sent the prompt it is working on
@@ -426,15 +433,33 @@ export function isWriteSession(session) {
 }
 
 /**
+ * Whose use this is. A turn says who sent it. Without a turn it is whoever the
+ * newest one was for, so what an agent schedules or sends belongs to them.
  * @param {object|null|undefined} session
- * @param {TurnOpts|null} [opts] an app message belongs to whoever sent it
+ * @param {TurnOpts|null} [opts]
  */
 export function usagePerson(session, opts) {
   if (opts?.app?.person) return opts.app.person;
-  if (session?.usagePerson) return String(session.usagePerson).trim();
-  const guest = session?.guestCaller?.displayName;
-  if (guest) return String(guest).trim();
+  if (opts?.person) return opts.person;
+  if (session?.usagePerson && (opts?.scheduledKickoff || !session.person)) return String(session.usagePerson).trim();
+  if (session?.person) return session.person;
+  if (session?.guestCaller) return personFromGuest(session.guestCaller);
   return personFromEmail(session?.email);
+}
+
+/**
+ * Who sent a message, by the name its use counts under. A chat can have several
+ * people, so this is asked once for each message, when it arrives.
+ * @param {object} session
+ * @param {{ app?: import("./chat-models.js").AppTurn|null, mailFrom?: string, fromApp?: boolean, email?: string }} message
+ */
+export function turnPerson(session, { app, mailFrom, fromApp, email }) {
+  if (app?.person) return app.person;
+  // Mail is for whoever the thread that wrote it is working for.
+  if (mailFrom && sessions.has(mailFrom)) return usagePerson(sessions.get(mailFrom));
+  if (!fromApp && session.guestCaller) return personFromGuest(session.guestCaller);
+  // A mention with no guest on it is the owner's own message.
+  return personFromEmail(!fromApp && sessionHasChannel(session) ? "" : email);
 }
 
 /** Channel and person come from the poller that started the turn, not from the prompt text. */
@@ -688,12 +713,17 @@ export const MAX_QUEUED_TURNS = 8;
 export const INTERRUPT_NOTE =
   "The user interrupted your previous work with a new message. Treat this as the current request. Disk changes from the cancelled turn may already be partial. Do not redo completed work unless asked.";
 
+/** The same, when the turn goes on because subagents are at work. */
+export const STEER_NOTE =
+  "This message came while you were working. It is the current request. Your subagents are still running. Stop the ones it asks you to stop, and leave the others.";
+
 /**
  * Interrupt of an @agent whose chat reply has not gone out yet.
  * Default is a clarification, so the final bubble still goes to that chat.
  * @param {string} [kind]
+ * @param {boolean} [steered] its subagents go on
  */
-export function interruptClarificationNote(kind) {
+export function interruptClarificationNote(kind, steered = false) {
   const where =
     kind === "teams"
       ? "Teams"
@@ -704,7 +734,8 @@ export function interruptClarificationNote(kind) {
             : kind === "instagram"
               ? "Instagram"
               : "";
-  if (!where) return INTERRUPT_NOTE;
+  if (!where) return steered ? STEER_NOTE : INTERRUPT_NOTE;
+  if (steered) return `${STEER_NOTE} It is a clarification of the unfinished @agent, so treat it as extra instructions for that same job. The final reply still goes to that ${where} chat unless this message says not to.`;
   return `The user interrupted the unfinished @agent with a clarification. Treat this message as extra instructions for that same job. Disk changes from the cancelled turn may already be partial. Do not redo completed work unless this message asks. The final reply still goes to that ${where} chat unless this message says not to.`;
 }
 
@@ -1067,11 +1098,11 @@ export function snapshotMessages(session) {
  * @param {string} prompt
  * @returns {string}
  */
-export function withInterruptNote(prompt, kind) {
-  const note = interruptClarificationNote(kind);
+export function withInterruptNote(prompt, kind, steered = false) {
+  const note = interruptClarificationNote(kind, steered);
   let text = String(prompt || "");
   if (!text) return text;
-  if (note !== INTERRUPT_NOTE && text.includes(INTERRUPT_NOTE)) {
+  if (!note.includes(INTERRUPT_NOTE) && text.includes(INTERRUPT_NOTE)) {
     text = text.replace(INTERRUPT_NOTE, note);
   }
   if (text.includes(note)) return text;
@@ -3151,6 +3182,8 @@ export async function startDelegatedWatch(sessionId, email, prompt = "", takeCha
       ...cursorVoiceExtras(session),
     });
   }
+  // A restart forgets who the turn was for. Its note is still on disk.
+  if (!session.person) session.person = await personOfThread(threadId).catch(() => "");
   session.agent = agent;
   session.cursorAgentId = String(agent?.agentId || threadId);
   if (typeof agent?.watch !== "function") return false;
@@ -3276,6 +3309,8 @@ async function resumeUnansweredNow(opts, lost) {
       if (!last || last.role !== "user") continue;
       const text = String(last.content || "").trim();
       if (!text) continue;
+      // The message says who wrote it. The thread can have had other people since it began.
+      const person = senderInBubble(text) || (await personOfThread(session.cursorAgentId).catch(() => ""));
       session.cursorAgentId = "";
       session.agent = null;
       session.replayUiTranscript = true;
@@ -3299,7 +3334,7 @@ async function resumeUnansweredNow(opts, lost) {
         [],
         { client: hit.kind, workspace: hit.workspace },
         false,
-        { reuseLastUser: true, charges, ...(appTurn ? { appTurn } : {}) }
+        { reuseLastUser: true, charges, ...(appTurn ? { appTurn } : { person }) }
       );
       takeLostCharges(opts.charges, hit.sessionId, (charge) => charges.includes(charge));
       lost.delete(hit.sessionId);
@@ -3520,8 +3555,9 @@ async function createThreadSession(routerSid, router, text) {
  * @param {string} targetSid
  * @param {string} bubble
  * @param {string} from who sent it, as TurnOpts.sender
+ * @param {string} [person] the same, as TurnOpts.person
  */
-async function deliverMentionForward(fromSid, targetSid, bubble, from) {
+async function deliverMentionForward(fromSid, targetSid, bubble, from, person) {
   /** @type {import("./chat-models.js").AppTurn|null} */
   let app = null;
   /** @type {MentionCharge|null} */
@@ -3591,6 +3627,7 @@ async function deliverMentionForward(fromSid, targetSid, bubble, from) {
       {
         mentionForward: true,
         sender: from,
+        person,
         ...(app ? { appTurn: app } : {}),
         ...(charge ? { charges: [charge] } : {}),
       }
@@ -3679,6 +3716,7 @@ async function routeMention(sid, session, choice) {
   session.mentionRouted = true;
   const forward = String(session.pendingForward || mention).trim() || mention;
   const from = session.pendingSender || "";
+  const person = session.pendingPerson || "";
   let create = choice.create === true;
   if (!create) {
     const targetId = sanitizeSessionId(choice.targetId || "");
@@ -3700,7 +3738,8 @@ async function routeMention(sid, session, choice) {
         sid,
         threadId,
         withVoiceRecordingNote(mention, forward),
-        from
+        from,
+        person
       );
       if (!sent || sent.ok === false) {
         session.mentionRouted = false;
@@ -3709,7 +3748,7 @@ async function routeMention(sid, session, choice) {
       rememberVoiceRouterRoute(session);
       return threadId;
     }
-    const sent = await deliverMentionForward(sid, choice.targetId || "", forward, from);
+    const sent = await deliverMentionForward(sid, choice.targetId || "", forward, from, person);
     if (!sent || sent.ok === false) {
       session.mentionRouted = false;
       return String(sent?.error || "forward failed");
@@ -3974,6 +4013,37 @@ async function cancelActiveRun(session) {
   if (session.runPromise) {
     await session.runPromise.catch(() => {});
   }
+}
+
+/**
+ * End the live turn so a new message can go now. With subagents at work the
+ * message goes to the running agent, because a cancel ends every one of them
+ * before the agent has read what the person wants stopped.
+ * @param {Session} session
+ * @returns {Promise<boolean>} true when the subagents go on
+ */
+async function endTurnForMessage(session) {
+  session.steering = true;
+  session.steered = false;
+  try {
+    await letGoOfRun(session, session.activeRun);
+    if (session.runPromise) await session.runPromise.catch(() => {});
+    return session.steered === true;
+  } finally {
+    session.steering = false;
+  }
+}
+
+/**
+ * @param {Session} session
+ * @param {any} run
+ */
+async function letGoOfRun(session, run) {
+  if (session.steering && (await run?.stepAside?.().catch(() => false))) {
+    session.steered = true;
+    return;
+  }
+  if (typeof run?.cancel === "function") await run.cancel().catch(() => {});
 }
 
 function voiceListTitle(session, snap) {
@@ -4389,8 +4459,8 @@ async function continueAgentSend(session, sid, text, model, opts) {
       },
     });
     session.activeRun = run;
-    if (session.interrupting && typeof run.cancel === "function") {
-      await run.cancel().catch(() => {});
+    if (session.interrupting) {
+      await letGoOfRun(session, run);
       return "";
     }
     if (typeof run.stream === "function") {
@@ -6668,6 +6738,7 @@ async function routeChannelMention(platform, message) {
     });
   }
   session.guestCaller = guest;
+  const person = guest ? personFromGuest(guest) : personFromEmail("");
   session.forceGrok = command === "agent+";
   const interrupt = session.status === "running";
   const speaker = guest?.displayName || "Yan";
@@ -6680,6 +6751,7 @@ async function routeChannelMention(platform, message) {
     interrupt,
     {
       sender: !guest && message?.fromMe === true ? YAN_EMAIL : "",
+      person,
       ...(message?.guestCharge ? { charges: [message.guestCharge] } : {}),
       mentionForwardText: formatGuestUserBubble({
         name: speaker,
@@ -7323,6 +7395,7 @@ async function executeAgentTurn(sid, session, opts) {
 
   session.pendingNavigate = null;
   if (opts.promptSender) session.promptSender = opts.promptSender;
+  session.person = usagePerson(session, opts);
   const usageStartedAt = new Date().toISOString();
   const turnId = mintNavigateId();
   session.activeTurnId = turnId;
@@ -7473,9 +7546,7 @@ async function executeAgentTurn(sid, session, opts) {
         session.activeRun = run;
         // Interrupted or stopped while the run was starting, so nothing cancelled it.
         const stopped = session.interrupting || sessions.get(sid) !== session;
-        if (stopped && typeof run.cancel === "function") {
-          await run.cancel().catch(() => {});
-        }
+        if (stopped) await letGoOfRun(session, run);
         try {
           if (typeof run.stream === "function") {
             for await (const event of run.stream()) {
@@ -7734,6 +7805,7 @@ async function executeAgentTurn(sid, session, opts) {
         sessionId: sid,
         userText: opts.bubble,
         assistantText: content,
+        person: usagePerson(session, opts),
       });
     }
 
@@ -8207,6 +8279,8 @@ async function acceptMessage(
     String(session.messages[session.messages.length - 1].content || "").trim() === text;
   const mailEffects = incomingMailEffects(mail);
   const mailFrom = mail?.fromSessionId ? String(mail.fromSessionId) : "";
+  const person =
+    opts?.person || turnPerson(session, { app: appTurn, mailFrom, fromApp: isUiChatClient(uiContext), email: normalized });
   if (session.role === "router" && mail) {
     session.pendingMention = "";
     session.mentionRouted = true;
@@ -8218,6 +8292,7 @@ async function acceptMessage(
     session.pendingApp = appTurn;
     session.pendingCharge = charges[0] || null;
     session.pendingSender = sender;
+    session.pendingPerson = person;
     const forwarded = String(opts?.mentionForwardText || "").trim();
     session.pendingForward = forwarded || text;
     session.mentionRouted = false;
@@ -8241,6 +8316,7 @@ async function acceptMessage(
   let willQueue = false;
   let claimedIdleSlot = false;
   let interrupting = false;
+  let steered = false;
   // With only subagents left there is no reply to interrupt, and a cancel
   // would stop them. The message goes in the queue and that turn is let go.
   const mode = resolveIncomingTurnMode(
@@ -8261,7 +8337,7 @@ async function acceptMessage(
   if (interrupting) {
     session.interrupting = true;
     try {
-      await cancelActiveRun(session);
+      steered = await endTurnForMessage(session);
     } finally {
       session.interrupting = false;
     }
@@ -8448,7 +8524,7 @@ async function acceptMessage(
       ""
     );
   } else if (interrupting && !mentionForward) {
-    promptParts.push(interruptClarificationNote(session.channelReplyOwed), "");
+    promptParts.push(interruptClarificationNote(session.channelReplyOwed, steered), "");
   }
   if (mail && !router) {
     promptParts.push(mailTurnNote(mail.fromSessionId), "");
@@ -8560,6 +8636,7 @@ async function acceptMessage(
     ...(appTurn ? { app: appTurn } : {}),
     ...(charges.length ? { charges: [...charges] } : {}),
     ...(sender ? { sender } : {}),
+    person,
   };
   // Before the transcript is saved. A restart matches the two by chat.
   if (charges.length) await noteMentionCharges(charges, { sessionId: sid });
@@ -8723,18 +8800,19 @@ export async function promoteQueuedTurn(sessionId, email, queueIdRaw, opts = {})
   }
 
   if (wasRunning) {
+    let steered = false;
     try {
-      await cancelActiveRun(session);
+      steered = await endTurnForMessage(session);
     } finally {
       session.interrupting = false;
     }
     const owed = session.channelReplyOwed || "";
     turn.prompt = rewritePromptForOwedChannel(turn.prompt, owed);
-    turn.prompt = withInterruptNote(turn.prompt, owed);
+    turn.prompt = withInterruptNote(turn.prompt, owed, steered);
     if (turn.promptPlan) {
       const plan = turn.promptPlan;
       plan.channel = rewritePromptForOwedChannel(plan.channel, owed);
-      plan.turn = withInterruptNote(`\n\n${plan.turn}`, owed).replace(/^\n\n/, "");
+      plan.turn = withInterruptNote(`\n\n${plan.turn}`, owed, steered).replace(/^\n\n/, "");
     }
     if (owed) handOffOwedChannel(session, turn);
     turn.interrupted = true;
@@ -9183,8 +9261,10 @@ async function continueRepeatedFutureAgent(record) {
   return futureAgents.scheduleNext(next, scheduleFutureAgentLive);
 }
 
-export async function scheduleFutureAgentLive(input) {
-  const result = await scheduleFutureAgent(input);
+/** `thread` is the T3 thread it was scheduled from, for a caller that cannot say which person asked. */
+export async function scheduleFutureAgentLive({ thread, ...input }) {
+  const person = input.person || (await personOfThread(thread).catch(() => ""));
+  const result = await scheduleFutureAgent({ ...input, person });
   futureAgents.arm(result.record);
   notifyScheduledThread(
     result.record.email,

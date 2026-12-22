@@ -54,23 +54,29 @@ export function buildExtractionPrompt({ userText, assistantText }) {
   ].join("\n");
 }
 
+/** The run, as promptWithAuthRetry takes it. It counts as the use of whoever sent the turn. */
+export function extractionRun({ userText, assistantText, person }) {
+  return {
+    prefix: "brain-extraction",
+    prompt: buildExtractionPrompt({ userText, assistantText }),
+    model: EXTRACTION_MODEL,
+    cwd: REPO_ROOT,
+    laterDelaysMs: [],
+    usage: { person },
+  };
+}
+
 /**
  * Fire-and-forget. Never throws into the caller.
- * @param {{ email: string, sessionId: string, userText: string, assistantText: string }} opts
+ * @param {{ email: string, sessionId: string, userText: string, assistantText: string, person?: string }} opts person is whoever sent the turn
  */
-export function enqueueBrainExtraction({ email, sessionId, userText, assistantText }) {
+export function enqueueBrainExtraction({ email, sessionId, userText, assistantText, person }) {
   if (String(email || "").toLowerCase() !== YAN) return;
   if (!String(userText || "").trim()) return;
   queue = queue
     .then(async () => {
       const t0 = Date.now();
-      const { result, transientFailed } = await promptWithAuthRetry({
-        prefix: "brain-extraction",
-        prompt: buildExtractionPrompt({ userText, assistantText }),
-        model: EXTRACTION_MODEL,
-        cwd: REPO_ROOT,
-        laterDelaysMs: [],
-      });
+      const { result, transientFailed } = await promptWithAuthRetry(extractionRun({ userText, assistantText, person }));
       const secs = Math.round((Date.now() - t0) / 1000);
       if (transientFailed) {
         console.warn(`[brain-extraction] ${sessionId} failed in ${secs}s (skipped; nightly covers it)`);

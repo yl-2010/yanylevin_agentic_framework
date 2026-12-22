@@ -11,7 +11,8 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import { appendFile, mkdir, readdir } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { canonicalizeEmail } from "./identity.js";
+import { listEntities } from "./brain-lib.js";
+import { canonicalizeEmail, VISITOR_EMAIL } from "./identity.js";
 import { createJsonlTail } from "./jsonl-tail.js";
 import { USAGE_DIR as ONEDRIVE_USAGE_DIR } from "./onedrive-projects.js";
 
@@ -30,9 +31,13 @@ export const USAGE_LIVE_DIR =
     : join(homedir(), "Library/Application Support/yanylevin/usage"));
 
 const PROMPT_STORE_MAX = 80_000;
-/** Display name for each account email. Any other email is "Other". */
+const OWNER = "Yan";
+/** Visitors of the public site. They have no names, and are not one person. */
+export const VISITORS = "Site visitors";
+/** Display names that are not the first name on a person's card. Any other account finds its own, see personFromEmail. */
 const PERSON_BY_EMAIL = {
-  "you@example.com": "Yan",
+  "you@example.com": OWNER,
+  [VISITOR_EMAIL]: VISITORS,
 };
 
 /** @type {Promise<void>} */
@@ -43,13 +48,52 @@ let writeChain = Promise.resolve();
 const rowIds = new Set();
 const rowsTail = createJsonlTail(() => usageRowFiles());
 
+/** Reading every card takes a second, so an account with no card is looked up again only this often. */
+const CARD_AGAIN_MS = 60 * 60 * 1000;
+/** @type {Map<string, { name: string, at: number }>} */
+const cardNames = new Map();
+
+/** The first name on the one people card with this email, or "". */
+function nameOnCard(email) {
+  const kept = cardNames.get(email);
+  if (kept && (kept.name || Date.now() - kept.at < CARD_AGAIN_MS)) return kept.name;
+  let name = "";
+  try {
+    const cards = listEntities().entities.filter(
+      (card) => card.kind === "person" && Array.isArray(card.fields?.emails) && card.fields.emails.some((one) => canonicalizeEmail(String(one)) === email)
+    );
+    if (cards.length === 1) name = String(cards[0].name || "").trim().split(/\s+/)[0];
+  } catch (err) {
+    console.error("[usage] people cards", err instanceof Error ? err.message : err);
+  }
+  cardNames.set(email, { name, at: Date.now() });
+  return name;
+}
+
 /**
+ * The name an account's use counts under. No email means the owner. An account
+ * nobody gave a name here is never the owner and never nobody: it goes by the
+ * name on its card, or by its email.
  * @param {string|null|undefined} email
  */
 export function personFromEmail(email) {
   const canonical = canonicalizeEmail(email);
-  if (!canonical) return "Yan";
-  return PERSON_BY_EMAIL[canonical] || "Other";
+  if (!canonical) return OWNER;
+  if (PERSON_BY_EMAIL[canonical]) return PERSON_BY_EMAIL[canonical];
+  const name = nameOnCard(canonical);
+  return name && name !== OWNER ? name : canonical;
+}
+
+/**
+ * The name a chat app guest's use counts under. Someone we cannot name goes by
+ * the best thing we know, so it never counts as the owner's.
+ * @param {{ displayName?: string, slug?: string, handle?: string }} guest
+ */
+export function personFromGuest(guest) {
+  const name = String(guest?.displayName || "").trim();
+  const known = String(guest?.handle || guest?.slug || "").trim();
+  if (!name || name === "someone") return known || "Unknown sender";
+  return name === OWNER ? `${name} (${known || "guest"})` : name;
 }
 
 export function kindFromPrefix(prefix) {
