@@ -65,7 +65,7 @@ import { startLifeStateCleanupScheduler } from "./life-state-cleanup-agent.js";
 import { startCanvasSyncScheduler, seedLiveCanvasTodoDone, syncCanvasTodoDone, YAN_EMAIL } from "./canvas-sync.js";
 import { canonicalizeEmail, isFullAccessEmail, isJypeAccessEmail } from "./identity.js";
 import { mountClaudeUsage } from "./claude-usage.js";
-import { ingestTokenOk } from "./usage-log.js";
+import { ingestTokenOk, personFromEmail } from "./usage-log.js";
 import {
   revealOpenHomeObject,
   syncOnedriveObjectVisibility,
@@ -326,7 +326,7 @@ app.post("/api/chat", requireAuth, async (req, res) => {
     const prompt = grounded
       .map((m) => `${m.role}: ${m.content}`)
       .join("\n\n");
-    const content = await t3ClaudeText(prompt, { model: HAIKU_MEDIUM_SPEC });
+    const content = await t3ClaudeText(prompt, { model: HAIKU_MEDIUM_SPEC, person: personFromEmail(req.user?.email) });
     const result = {
       content,
       model: HAIKU_MEDIUM_SPEC.id,

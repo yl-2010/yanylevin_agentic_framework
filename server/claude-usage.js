@@ -1,7 +1,8 @@
 /**
  * Usage of the Claude plan, for /usage. claude-usage-collect.js posts what it
  * reads and this keeps it, because Claude Code deletes its logs after a month:
- *   rows/<day>.jsonl  one row per API message, prompt and chat title
+ *   rows/<day>.jsonl  one row per API message, prompt and chat title, and
+ *                     whose turn it was, see usage-people.js
  *   limits.jsonl      the plan's limits, a line when a number moves
  *   status.json       the newest reading and when each Mac last checked in
  * The files are next to the other busy usage files, so the hourly copy to
@@ -13,8 +14,7 @@ import { join } from "node:path";
 import { claudeCost, claudeModelName } from "./claude-rates.js";
 import { createJsonlTail } from "./jsonl-tail.js";
 import { USAGE_LIVE_DIR } from "./usage-log.js";
-
-export const CLAUDE_USAGE_DIR = process.env.CLAUDE_USAGE_DIR || join(USAGE_LIVE_DIR, "claude");
+import { claudeUsageDir, createPeople, peopleInOrder } from "./usage-people.js";
 
 const HOUR = 60 * 60 * 1000;
 const WEEK = 7 * 24 * HOUR;
@@ -37,8 +37,9 @@ const APPS = {
 
 /**
  * Who ran a call. A scheduled job gets its own name here, so it is not counted
- * as a chat, and its use goes to `project` whatever folder it ran in. `text` is
- * part of the job's prompt, and `model` keeps out a chat that only quotes it.
+ * as a chat, and its use goes to `project` whatever folder it ran in, and to
+ * the Mac's owner. `text` is part of the job's prompt, and `model` keeps out a
+ * chat that only quotes it.
  * @type {{ name: string, project: string, model: RegExp, text: string }[]}
  */
 const JOBS = [
@@ -50,8 +51,11 @@ const appName = (raw) => APPS[raw] || raw || "Claude Code";
 export const limitKey = (limit) => (limit.scope ? `${limit.kind}:${limit.scope}` : limit.kind);
 const signature = (row) => JSON.stringify({ ...row, machine: undefined });
 
-/** @param {string} [dir] */
-export function createClaudeUsage(dir = CLAUDE_USAGE_DIR) {
+/**
+ * @param {string} [dir]
+ * @param {string} [turnLogDir] the agents' own log of finished turns, one file per day
+ */
+export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir, "turn-log")) {
   const statusPath = join(dir, "status.json");
   const limitsPath = join(dir, "limits.jsonl");
   /** @type {Map<string, object>} */
@@ -62,16 +66,21 @@ export function createClaudeUsage(dir = CLAUDE_USAGE_DIR) {
   let titles = new Map();
   /** @type {object[]} */
   let readings = [];
+  /** When each prompt was sent, as far as its rows say. @type {Map<string, number>} */
+  let sentAt = new Map();
+  const people = createPeople();
   /** @type {Promise<unknown>} */
   let chain = Promise.resolve();
 
-  const rowsTail = createJsonlTail(async () => {
-    const names = await readdir(join(dir, "rows")).catch((err) => {
+  const dayFiles = (folder) => async () => {
+    const names = await readdir(folder).catch((err) => {
       if (err?.code === "ENOENT") return [];
       throw err;
     });
-    return names.filter((name) => /^\d{4}-\d\d-\d\d\.jsonl$/.test(name)).sort().map((name) => join(dir, "rows", name));
-  });
+    return names.filter((name) => /^\d{4}-\d\d-\d\d\.jsonl$/.test(name)).sort().map((name) => join(folder, name));
+  };
+  const rowsTail = createJsonlTail(dayFiles(join(dir, "rows")));
+  const turnsTail = createJsonlTail(dayFiles(turnLogDir));
   const limitsTail = createJsonlTail(() => [limitsPath]);
 
   function parse(line) {
@@ -84,22 +93,41 @@ export function createClaudeUsage(dir = CLAUDE_USAGE_DIR) {
 
   function keep(row) {
     if (row?.t === "session") titles.set(row.id, row.title);
-    else if (row?.t === "prompt") prompts.set(row.id, prompts.get(row.id) || row);
-    else if (row?.t === "call") {
+    else if (row?.t === "thread") people.addThread(row);
+    else if (row?.t === "turn") people.addTurn(row.thread, row.at, row.person);
+    else if (row?.t === "prompt") {
+      prompts.set(row.id, prompts.get(row.id) || row);
+      sent(row.id, row.at);
+    } else if (row?.t === "call") {
       // A resumed chat copies old messages into a new log. They belong to the first one.
       const first = calls.get(row.id);
       calls.set(row.id, first ? { ...row, session: first.session, prompt: first.prompt, at: first.at } : row);
+      if (!first && row.prompt) sent(row.prompt, row.at);
     }
+  }
+
+  function sent(prompt, at) {
+    const time = Date.parse(at);
+    if (!(sentAt.get(prompt) <= time)) sentAt.set(prompt, time);
   }
 
   async function load() {
     await rowsTail.read({
+      // Reading a thread or a turn twice changes nothing, so `people` stays.
       onReset: () => {
         calls = new Map();
         prompts = new Map();
         titles = new Map();
+        sentAt = new Map();
       },
       onLine: (line) => keep(parse(line)),
+    });
+    // A finished turn says when it began and who it was for.
+    await turnsTail.read({
+      onLine: (line) => {
+        const row = line.includes('"source":"sdk"') ? parse(line) : null;
+        if (row?.source === "sdk") people.addTurn(row.conversationId, row.startedAt, row.person);
+      },
     });
     await limitsTail.read({
       onReset: () => (readings = []),
@@ -110,13 +138,14 @@ export function createClaudeUsage(dir = CLAUDE_USAGE_DIR) {
     });
   }
 
-  /** @returns {{ lane: number, project: string }} lane is a place in LANES */
+  /** @returns {{ lane: number, project: string, person: string }} lane is a place in LANES */
   function runBy(row) {
     const project = row.project || "Other";
-    if (row.sub) return { lane: 1, project };
+    const person = people.personOf(row, sentAt.get(row.prompt) ?? Date.parse(row.at));
+    if (row.sub) return { lane: 1, project, person };
     const text = prompts.get(row.prompt)?.text || "";
     const at = JOBS.findIndex((job) => job.model.test(row.model) && text.includes(job.text));
-    return at < 0 ? { lane: 0, project } : { lane: at + 2, project: JOBS[at].project };
+    return at < 0 ? { lane: 0, project, person } : { lane: at + 2, project: JOBS[at].project, person: people.owner() };
   }
 
   async function readStatus() {
@@ -130,6 +159,8 @@ export function createClaudeUsage(dir = CLAUDE_USAGE_DIR) {
   function known(row) {
     if (row.t === "session") return titles.get(row.id) === row.title;
     if (row.t === "prompt") return prompts.has(row.id);
+    if (row.t === "thread") return people.hasThread(row);
+    if (row.t === "turn") return people.hasTurn(row);
     const have = calls.get(row.id);
     return !!have && signature({ ...row, session: have.session, prompt: have.prompt, at: have.at }) === signature(have);
   }
@@ -139,7 +170,7 @@ export function createClaudeUsage(dir = CLAUDE_USAGE_DIR) {
     await load();
     const now = new Date();
     const fresh = (Array.isArray(body.rows) ? body.rows : []).filter(
-      (row) => row && row.id && ["call", "prompt", "session"].includes(row.t) && !known(row)
+      (row) => row && row.id && ["call", "prompt", "session", "thread", "turn"].includes(row.t) && !known(row)
     );
     if (fresh.length) {
       await mkdir(join(dir, "rows"), { recursive: true });
@@ -204,12 +235,15 @@ export function createClaudeUsage(dir = CLAUDE_USAGE_DIR) {
     };
     const slots = new Map();
     let firstAt = Infinity;
+    /** Everyone with any use, not only in this window, so someone without any here can still be picked. */
+    const firstUse = new Map();
     for (const row of calls.values()) {
       const at = Date.parse(row.at);
       if (!Number.isFinite(at)) continue;
       if (at < firstAt) firstAt = at;
+      const { lane, project, person } = runBy(row);
+      if (!(firstUse.get(person) <= at)) firstUse.set(person, at);
       if (at < start || at > now + HOUR) continue;
-      const { lane, project } = runBy(row);
       const who = [
         place("session", row.session),
         place("model", claudeModelName(row.model)),
@@ -217,8 +251,8 @@ export function createClaudeUsage(dir = CLAUDE_USAGE_DIR) {
         place("app", appName(row.app)),
         lane,
       ];
-      const key = `${Math.floor(at / SLOT)}|${who.join("|")}`;
-      const slot = slots.get(key) || [at, ...who, 0, 0, 0, 0, 0, 0, 0];
+      const key = `${Math.floor(at / SLOT)}|${who.join("|")}|${person}`;
+      const slot = slots.get(key) || [at, ...who, 0, 0, 0, 0, 0, 0, 0, person];
       const cost = claudeCost(row.model, use(row));
       slot[0] = Math.max(slot[0], at);
       slot[6] += row.in;
@@ -230,6 +264,8 @@ export function createClaudeUsage(dir = CLAUDE_USAGE_DIR) {
       slot[12] += 1;
       slots.set(key, slot);
     }
+    const everyone = peopleInOrder(firstUse);
+    for (const slot of slots.values()) slot[13] = everyone.indexOf(slot[13]);
     const shown = new Set(names.session);
     /** @type {Record<string, string>} */
     const labels = {};
@@ -248,7 +284,7 @@ export function createClaudeUsage(dir = CLAUDE_USAGE_DIR) {
       machines: status.machines || {},
       loadedFrom: new Date(start).toISOString(),
       firstAt: Number.isFinite(firstAt) ? new Date(firstAt).toISOString() : "",
-      names: { ...names, lane: LANES },
+      names: { ...names, lane: LANES, person: everyone },
       titles: labels,
       events: [...slots.values()].map((slot) => ((slot[10] = Math.round(slot[10] * 1e6) / 1e6), slot)).sort((a, b) => a[0] - b[0]),
     };
@@ -269,10 +305,10 @@ export function createClaudeUsage(dir = CLAUDE_USAGE_DIR) {
         groups.set(row.prompt, group);
       }
       const model = claudeModelName(row.model);
-      const { lane, project } = runBy(row);
-      const key = [model, row.effort, project, row.app, lane].join("|");
+      const { lane, project, person } = runBy(row);
+      const key = [model, row.effort, project, row.app, lane, person].join("|");
       const part = group.parts.get(key) || {
-        model, effort: row.effort || "", project, app: appName(row.app), sub: !!row.sub, lane: LANES[lane],
+        model, effort: row.effort || "", project, app: appName(row.app), sub: !!row.sub, lane: LANES[lane], person,
         calls: 0, cost: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       };
       part.calls += 1;
@@ -297,7 +333,7 @@ export function createClaudeUsage(dir = CLAUDE_USAGE_DIR) {
  * @param {{ reader: import("express").RequestHandler, tokenOk: (header: string) => boolean }} gate
  */
 export function mountClaudeUsage(app, { reader, tokenOk }) {
-  const usage = createClaudeUsage();
+  const usage = createClaudeUsage(claudeUsageDir(), join(USAGE_LIVE_DIR, "rows"));
   const answer = (work) => async (req, res) => {
     try {
       const body = await work(req);

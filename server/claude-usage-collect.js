@@ -10,6 +10,7 @@ import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { readClaudeAccount, readClaudeLimits } from "./claude-limits.js";
 import { readNewUsage } from "./claude-logs.js";
+import { readT3Threads } from "./usage-people.js";
 
 const STATE_DIR = process.env.CLAUDE_USAGE_STATE_DIR || join(homedir(), "Library/Application Support/yanylevin");
 const STATE_PATH = join(STATE_DIR, "claude-usage-marks.json");
@@ -59,6 +60,16 @@ async function sendLogs() {
   if (skipped) console.log(`[claude-usage] left out ${skipped} lines that did not run on the plan`);
 }
 
+/** Thread rows the server has. It keeps them, so a restart only sends them once more. */
+const threadsSent = new Set();
+
+async function sendThreads() {
+  const fresh = readT3Threads().filter((row) => !threadsSent.has(JSON.stringify(row)));
+  if (!fresh.length) return;
+  await sendRows(fresh);
+  for (const row of fresh) threadsSent.add(JSON.stringify(row));
+}
+
 let limitsWait = LIMITS_EVERY_MS;
 let limitsNext = 0;
 
@@ -83,6 +94,7 @@ for (;;) {
     process.exit(1);
   }, TICK_LIMIT_MS);
   if (studio) await sendLimits();
+  await sendThreads().catch((err) => console.error("[claude-usage] threads", reason(err)));
   await sendLogs().catch((err) => console.error("[claude-usage] logs", reason(err)));
   await post({}).catch((err) => console.error("[claude-usage]", reason(err)));
   clearTimeout(watchdog);
