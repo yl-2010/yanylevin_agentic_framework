@@ -1,7 +1,7 @@
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,16 @@ import { promisify } from "node:util";
 
 const run = promisify(execFile);
 const here = fileURLToPath(new URL(".", import.meta.url));
+
+/** Each run writes over 20 MB here, so the folders go when the tests end. */
+const homes = [];
+after(() => Promise.all(homes.map((dir) => rm(dir, { recursive: true, force: true }))));
+
+async function tempHome(prefix) {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  homes.push(dir);
+  return dir;
+}
 
 /** Runs in its own process, because the folders are fixed when the modules load. */
 async function inHome(home, code) {
@@ -28,7 +38,7 @@ describe("usage files outside OneDrive", () => {
   });
 
   it("keeps every line whole when two processes write at once", async () => {
-    const home = await mkdtemp(join(tmpdir(), "usage-two-"));
+    const home = await tempHome("usage-two-");
     await mkdir(join(home, "drive"), { recursive: true });
     const log = (who, runs, size) => `import { logSdkResult } from "./usage-log.js";
       for (let i = 0; i < ${runs}; i++) await logSdkResult({ kind: "agent", prompt: "x".repeat(${size}), always: true, result: { id: "${who}" + i, usage: { inputTokens: 1 } } });
@@ -48,7 +58,7 @@ describe("usage files outside OneDrive", () => {
   });
 
   it("reads what OneDrive has, and writes only to the live folder", async () => {
-    const home = await mkdtemp(join(tmpdir(), "usage-live-"));
+    const home = await tempHome("usage-live-");
     const drive = join(home, "drive");
     const live = join(home, "live");
     await mkdir(join(drive, "rows"), { recursive: true });
