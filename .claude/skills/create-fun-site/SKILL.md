@@ -2,7 +2,8 @@
 name: create-fun-site
 description: >-
   Build a public page on yanylevin.com for a joke, a gag, something
-  for fun, or any topic that is not serious. The page gets its own
+  for fun, or any topic that is not serious. The default is a full 3D
+  site, one WebGL world built for that topic. The page gets its own
   theme, type, and layout, with none of the yanylevin or JYPE chrome.
   Use for a fun site, a joke page, a bit, a celebration, a done-with
   page, or a secret page to open after an event. A professional,
@@ -12,7 +13,7 @@ description: >-
 
 # Fun site
 
-A public static site that does not look like the rest of yanylevin.com.
+A public static site that does not look like the rest of yanylevin.com. By default it is a full 3D world.
 
 
 HTML on a todo, date, project, or class is `.claude/skills/object-html/SKILL.md`. This skill is a public site.
@@ -33,7 +34,44 @@ One site. The front page carries the idea. Real copy about this specific thing, 
 
 Add a couple of extra pages only when the idea needs them. A page for a joke, a reading, or something you can play with is enough. Do not pad the folder to match an older site. Extra pages are finished the same way, and they link back to the front.
 
-Do not copy the last fun site's type, palette, or layout. Do not match its page count.
+Do not copy the last fun site's world, type, palette, or layout. Do not match its page count.
+
+## 3D by default
+
+Every fun site is a full-screen, real-time 3D world unless they ask for something flat or simple. Nobody has to say 3D. A flat page with one spinning model in the header does not count, and neither does a particle background behind normal sections.
+
+
+**The idea.** Pick the world from the topic first, then the objects in it. The joke is an object you can see or hit. A number is that many things: 300 missed alarms are 300 clocks falling from the sky. Write down the scenes and what the camera does between them before you write code.
+
+**The scenes.** Plan five or more moments in one continuous world. Scroll, drag, or steering moves the camera through it. A game or a single toy can stay in one scene if that scene keeps changing as you play. Every scene has something moving when nobody touches it, and the main ones react to a click or a tap.
+
+**The graphics.** Use all of these unless the look rules one out:
+
+- Physical materials with an environment map, ACES tone mapping, and a key, fill, and rim light. Real shadows when things stand on a ground
+- Bloom plus a grade pass with light grain and vignette
+- At least one custom shader that carries the look, such as a sky, water, lava, or a morphing point cloud
+- Modeled objects with bevels and detail, built in code. No bare boxes and spheres standing in for a thing, and no stock model
+- Depth in every shot. Something near, something far, and fog or haze between
+- Eased camera moves with a little pointer sway, and tens of thousands of instances or points where the idea calls for a crowd
+
+**The code.** Plain ES modules, no build step. Three.js and its addons are files in this repo, loaded through an import map. Load nothing from a CDN. Import a shared stage for a scroll story, and write your own loop for a game or anything you steer. Bump `?v=` when a module changes.
+
+
+Words stay in HTML over the canvas, short and large, with enough shade behind them to read over a bright scene. If WebGL fails, that HTML is still a page that makes sense.
+
+**Speed.** It has to run smoothly on a school laptop and a phone.
+
+- Aim for 60 fps on a laptop and never under 30 on a phone
+- Cap the pixel ratio at 1.5, and drop it again when frames run long.
+- Draw repeated things with `InstancedMesh` or one `Points`. Keep a scene under about 150 draw calls. The composer resets the counter on each pass, so set `renderer.info.autoReset = false` and reset it once a frame to read the real number
+- Hide a scene's objects when the camera is not near it, and stop rendering when the tab is hidden
+- One shadow light, a 2048 map at most, 1024 on a phone. Bloom at half size if the frame is slow
+- Allocate vectors, materials, and geometry once, outside the frame loop
+- On a narrow screen, cut the counts and move the camera back so the subject fits
+
+With `prefers-reduced-motion`, keep the world and drop the drift, the shake, and the long camera flights.
+
+**Look at it.** Take a headless Chrome screenshot of every scene at 1440x900 and at 390x844, and open each one. Pass `--use-angle=metal` and leave out `--disable-gpu`, or WebGL will not draw. Check for console errors, type that is hard to read, a subject cut off by the edge, and a scene that looks empty. Fix the weakest scene, then shoot it again. Then measure frame time while the page scrolls. The first version that renders is a draft.
 
 ## Look
 
@@ -120,6 +158,10 @@ After a held-link deploy, the curl is for you. The reply still omits the URL.
 ## Checklist
 
 - [ ] Serious topic went to yanylevin-webpage-create instead
+- [ ] Full 3D world by default, flat only because they asked
+- [ ] Every scene opened as a screenshot, desktop and phone, and the weakest one redone
+- [ ] Frame time measured while scrolling. Pixel ratio capped, repeats instanced, far scenes hidden
+- [ ] Page still makes sense without WebGL
 - [ ] House CSS, fonts, orbs, and glass left off
 - [ ] One finished front page. A couple of extra pages only if they earn it
 - [ ] Look differs from the last detached site
