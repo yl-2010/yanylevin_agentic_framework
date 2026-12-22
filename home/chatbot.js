@@ -729,6 +729,9 @@
   const pendingRows = new Map();
   /** @type {Map<string, Promise<void>>} */
   const draftSaves = new Map();
+  /** What the newest of those saves holds. */
+  /** @type {Map<string, { text: string, sessionId?: string }>} */
+  const savingDrafts = new Map();
   /**
    * Draft ids whose server copy must not refill a composer. Set when a send
    * starts, because the box is cleared before the server deletes the draft.
@@ -1944,6 +1947,7 @@
    */
   function saveDraft(id, body) {
     const prev = draftSaves.get(id) || Promise.resolve();
+    savingDrafts.set(id, body);
     const run = prev
       .catch(() => {})
       .then(async () => {
@@ -1981,7 +1985,9 @@
       });
     draftSaves.set(id, run);
     run.finally(() => {
-      if (draftSaves.get(id) === run) draftSaves.delete(id);
+      if (draftSaves.get(id) !== run) return;
+      draftSaves.delete(id);
+      savingDrafts.delete(id);
     });
     return run;
   }
@@ -4299,9 +4305,22 @@
    * @param {string} was when that draft was last saved, at the time of the send
    */
   async function keepUnsent(id, text, sid, was) {
+    // The account change already put it away.
+    if (accountLeft) return;
+    const item = { id, text, sid, was };
+    keeping.add(item);
+    try {
+      await saveUnsent(id, text, sid, was);
+    } finally {
+      keeping.delete(item);
+    }
+  }
+
+  async function saveUnsent(id, text, sid, was) {
     for (let tries = 0; tries < 40 && !draftsApiMissing; tries += 1) {
       // Something newer is being written there. This one gets its own row.
       const now = listCopy.drafts.find((d) => d?.id === id);
+      if (now && now.text === text) return;
       if (!id || composers.some((c) => c.draftId === id) || (now && now.updated !== was)) {
         id = newDraftId();
         sid = "";
@@ -4312,9 +4331,113 @@
     }
   }
 
+  /** Texts keepUnsent has not saved yet. */
+  /** @type {Set<{ id: string, text: string, sid: string, was: string }>} */
+  const keeping = new Set();
   /** Sends whose answer has not come yet, so leaving and reopening the chat keeps their bubble. */
-  /** @type {Set<{ sid: string, msg: object }>} */
+  /** @type {Set<{ sid: string, msg: object, draft: { id: string, text: string, sid: string, was: string } }>} */
   const liveSends = new Set();
+
+  /*
+   * Another account signed in, and this page is about to reload as them
+   * (js/mac-api.js). What was typed here and is not on the Mac yet waits in
+   * this browser under the account that typed it. Only that account's own page
+   * reads it, and turns it into drafts.
+   */
+  let accountLeft = false;
+  const unsentKey = (email) => `yl-chat-unsent-v1:${API}|${email}`;
+
+  function readUnsent(email) {
+    try {
+      const items = JSON.parse(localStorage.getItem(unsentKey(email)) || "[]");
+      return Array.isArray(items) ? items.filter((x) => x && typeof x.text === "string") : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function putAwayUnsent(email, items) {
+    if (!email || !items.length) return;
+    try {
+      const all = [...readUnsent(email), ...items];
+      localStorage.setItem(unsentKey(email), JSON.stringify(all));
+    } catch {
+      /* private mode, or full */
+    }
+  }
+
+  window.YanMacApi?.onAccountLeave?.((email) => {
+    /** One entry per draft. A send is newer than the save that was on its way. */
+    const byDraft = new Map();
+    const add = (item) => {
+      if (String(item.text || "").trim()) byDraft.set(item.id || newDraftId(), item);
+    };
+    const stamp = (id) => String(listCopy.drafts.find((d) => d?.id === id)?.updated || "");
+    for (const [id, body] of savingDrafts) {
+      add({ id, text: body.text, sid: body.sessionId || "", was: stamp(id) });
+    }
+    for (const item of [...keeping, ...restoring]) add(item);
+    for (const send of liveSends) add({ ...send.draft, chat: send.sid, sentAt: send.msg.sentAt });
+    for (const composer of composers) {
+      const id = composer.draftId || "";
+      const saved = id && !composer.dirty && !savingDrafts.has(id) && !draftsApiMissing;
+      const text = String(composer.input?.value || "");
+      if (id && !saved) byDraft.delete(id);
+      if (!saved) add({ id, text, sid: composer.draftSessionId || "", was: stamp(id) });
+      unbindComposerDraft(composer);
+      clearComposerUi(composer);
+    }
+    putAwayUnsent(email, [...byDraft.values()]);
+    accountLeft = true;
+  });
+
+  /** Whether a send that was on its way when the page left did arrive. */
+  async function arrived({ chat, text, sentAt }) {
+    if (!chat) return false;
+    try {
+      const res = await window.YanMacApi.macFetch(
+        `${API}/agent/state?sessionId=${encodeURIComponent(chat)}&rev=`,
+        { method: "GET", timeoutMs: 15_000 }
+      );
+      const rows = localMessages((await res.json()).messages || []);
+      return landedAt(rows, { content: text, serverBase: null, sentAt }) >= 0;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Before any draft goes in a box, so the boxes get the restored text. */
+  async function restoreUnsent(email) {
+    const items = email ? readUnsent(email) : [];
+    if (!items.length) return;
+    // Taken first, so a second tab does not save them too.
+    try {
+      localStorage.removeItem(unsentKey(email));
+    } catch {
+      return;
+    }
+    restoringFor = email;
+    for (const x of items) restoring.add(x);
+    // What the Mac has now, so newer text there is not replaced.
+    const saved = refreshChats()
+      .catch(() => {})
+      .then(() =>
+        Promise.all(
+          items.map(async (x) => {
+            if (!(await arrived(x))) await keepUnsent(x.id, x.text, x.sid, x.was);
+            if (!accountLeft) restoring.delete(x);
+          })
+        )
+      );
+    await Promise.race([saved, new Promise((r) => window.setTimeout(r, 6000))]);
+  }
+
+  let restoringFor = "";
+  /** Taken out of the browser and not on the Mac yet. */
+  const restoring = new Set();
+  window.addEventListener("pagehide", () => {
+    if (!accountLeft) putAwayUnsent(restoringFor, [...restoring]);
+  });
   /**
    * The last send that got no answer. The Mac may have run it, so the same
    * text sent again to the same chat is that send, not a new one.
@@ -4549,7 +4672,11 @@
 
     let accepted = false;
     const clientId = again ? again.clientId : newDraftId();
-    const live = { sid: sessionId || "", msg: localMsg };
+    const live = {
+      sid: sessionId || "",
+      msg: localMsg,
+      draft: { id: draftId || "", text, sid: draftSessionId || "", was: draftWas },
+    };
     liveSends.add(live);
     const noteLost = () => {
       if (!live.sid) return;
@@ -5691,6 +5818,9 @@
     const session = await Promise.resolve(window.__ylSession).catch(() => null);
     if (session?.ok && session.data?.authenticated === false) return;
     await savedReady;
+    if (session?.ok && session.data?.authenticated) {
+      await restoreUnsent(String(session.data.email || "").trim().toLowerCase());
+    }
     resumeKick();
   };
   if (document.readyState === "complete") {

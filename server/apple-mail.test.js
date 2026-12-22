@@ -50,7 +50,7 @@ describe("apple-mail MIME extract", () => {
       rfc822({
         from: "Maria Rivera <maria@example.com>",
         to: "you@example.com",
-        subject: "EPS orientation",
+        subject: "school orientation",
         contentType: "text/html; charset=utf-8",
         body: "<html><body><p>Orientation is Tuesday in the gym. Bring forms.</p></body></html>",
       })

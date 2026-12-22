@@ -31,10 +31,10 @@ Add an event he is actually showing up for. A hangout, meal, appointment, reserv
 Skip these even when they name a day:
 
 - College spam. Recruitment and marketing from colleges, Scoir blasts, apply-now mail, and info sessions he did not register for. A date in the email is not an event.
-- The weekly EPS college-visit list. School sends one about once a week. Do not add each visit. Only a visit Yan said he signed up for, or a form receipt for that visit. The announcement is not a signup.
+- The weekly school college-visit list. School sends one about once a week. Do not add each visit. Only a visit Yan said he signed up for, or a form receipt for that visit. The announcement is not a signup.
 - Home todos, homework, Canvas, due dates, and other dashboard items. Those stay on the home dashboard. The calendar is events.
-- The EPS bell schedule, and "we should hang out" with no day.
-- EPS Ventures unless there is a signup confirmation.
+- The school bell schedule, and "we should hang out" with no day.
+- Optional school outings unless there is a signup confirmation.
 - A task he has to do, with no event he is attending. That is a todo, below.
 
 ## Todo
@@ -56,8 +56,8 @@ Skip these, even when they sound useful:
 - A question that is not asked of him.
 - A task for someone else.
 - Homework, Canvas, and due dates that already live on the home dashboard. Canvas sync already makes those todos.
-- College spam, and the weekly EPS college-visit list, unless he signed up.
-- A survey, poll, or form a student sent to his school email. Stats projects, classmate blasts, and Student News. A form a teacher or the school assigned him is not this. Canvas already files those.
+- College spam, and the weekly school college-visit list, unless he signed up.
+- A survey, poll, or form a student sent to his school email. Stats projects, classmate blasts, and the student newsletter. A form a teacher or the school assigned him is not this. Canvas already files those.
 
 Do not invent a follow-up. Someone writing to him is not "reply" unless they asked him a question or told him to reply. "This might matter" is not a todo.
 

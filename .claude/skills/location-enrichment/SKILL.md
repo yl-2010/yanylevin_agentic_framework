@@ -36,7 +36,7 @@ Live last-known fix: `home/you@example.com/.location.json` (do not treat as hist
 
 A stay is still vague if it is only a street address, a neighborhood, or a pin with no business/building name. After you finish, each stay should say **where** (business, building, campus, home, someone's house, airport, park, or "unknown street" if you truly cannot tell) plus arrive/leave/dwell.
 
-Do **not** add what happened inside that address: rooms (bedroom, office, bathroom, kitchen), apps, class periods, gym machines, shower/sleep, ping lists, who he texted. That is life-state. One home stay stays one home stay. One EPS stay stays one EPS stay. GPS identity notes are fine ("GPS named the shop next door; Yan was at the cafe").
+Do **not** add what happened inside that address: rooms (bedroom, office, bathroom, kitchen), apps, class periods, gym machines, shower/sleep, ping lists, who he texted. That is life-state. One home stay stays one home stay. One school stay stays one school stay. GPS identity notes are fine ("GPS named the shop next door; Yan was at the cafe").
 
 The 02:30 context-synthesis job may rewrite these files later when it infers more (whose house, gym not street, robotaxi not car). Leave those name/mode corrections in place on the next 01:00 run. Do not revert a specific name back to a street. Do not fill the stay with life-state.
 
@@ -64,14 +64,14 @@ Look as far as you need. Yan only. Do not dump full threads into the markdown.
 - **Mail.app:** ride receipts, reservations, tickets. Required for every `car` trip. Details below.
 - **Contacts:** resolve names from numbers (`.claude/skills/personal-contacts/SKILL.md`)
 - **Chat history (required):** Grep and Read `home/you@example.com/.chat-history/` for stay addresses, business/building names, and trip modes. Same rank as Calendar and iMessage. Do not skip because mail or GPS already named something. Do not paste transcripts or indoor activity into `places.md` / `trips.md`. `.claude/skills/past-chats/SKILL.md`
-- **Life state (required):** `/tmp/yanylevin-context-life-state.json` or `node server/life-state.js day <date>`. Use it to name the place (home vs still at EPS, gym vs street). Do **not** copy kinds, rooms, apps, class periods, or gym sets into `places.md`. Fan-only is not a shower. `.cursor/skills/life-state/SKILL.md`
+- **Life state (required):** `/tmp/yanylevin-context-life-state.json` or `node server/life-state.js day <date>`. Use it to name the place (home vs still at school, gym vs street). Do **not** copy kinds, rooms, apps, class periods, or gym sets into `places.md`. Fan-only is not a shower. `.cursor/skills/life-state/SKILL.md`
 - **Web search:** street address → business/building. Prefer a real name over leaving the street number.
 
 ## Trip pass: Mail.app ride receipts
 
 Do this **after** (or in parallel with) places. One needle per command, against Mail's Envelope Index. Never iterate the inbox in AppleScript. `whose date received` on Exchange stalls.
 
-**Where the receipts actually are:** Tesla Robotaxi and Uber Family receipts land in **Exchange** `Inbox` (`you@example.com`), sender `tesla.com` / `uber.com`. They are usually **not** in Gmail. The command below already searches Exchange, Gmail, and iCloud.
+**Where the receipts actually are:** The command below already searches Exchange, Gmail, and iCloud.
 
 Tesla subjects look like `Robotaxi Ride Receipt on January 15, 2026`. Uber subjects look like `Your Saturday afternoon trip with Uber` (sometimes prefixed `[Family]`).
 

@@ -547,7 +547,7 @@ final class EducationFocusStore: ObservableObject {
     }
 }
 
-struct AgentChatWireMessage: Decodable {
+struct AgentChatWireMessage: Codable {
     let role: String?
     let content: String?
     let queued: Bool?
@@ -556,6 +556,8 @@ struct AgentChatWireMessage: Decodable {
     let files: [ChatMessageFile]?
     let mailFrom: String?
     var retry: ChatRetry? = nil
+    /// When it was sent. A queued row has none until its turn starts.
+    var at: String? = nil
 }
 
 struct AgentInterruptQueuedBody: Encodable {
@@ -585,34 +587,6 @@ struct AgentEducationNavigate: Decodable, Equatable {
     }
 }
 
-struct AgentMessageResponse: Decodable {
-    let ok: Bool?
-    let reply: String?
-    let message: String?
-    let content: String?
-    let status: String?
-    let sessionId: String?
-    let messages: [AgentChatWireMessage]?
-    let queued: Bool?
-    let queueLength: Int?
-    let error: String?
-    let workingLabel: String?
-
-    var text: String? { reply ?? message ?? content }
-}
-
-struct AgentStateResponse: Decodable {
-    let ok: Bool?
-    let sessionId: String?
-    let status: String?
-    let messages: [AgentChatWireMessage]?
-    let content: String?
-    let queueLength: Int?
-    let error: String?
-    let workingLabel: String?
-    let navigate: AgentEducationNavigate?
-}
-
 struct AgentStopBody: Encodable {
     let sessionId: String
 }
@@ -629,7 +603,7 @@ struct AgentReadResponse: Decodable {
     let ok: Bool?
 }
 
-struct AgentChatListItem: Decodable, Identifiable, Equatable {
+struct AgentChatListItem: Codable, Identifiable, Equatable {
     let sessionId: String
     let title: String?
     let updated: String
@@ -668,26 +642,6 @@ struct AgentChatListItem: Decodable, Identifiable, Equatable {
         let page = try c.decodeIfPresent(String.self, forKey: .writePage)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         writePage = (page?.isEmpty == false) ? page : nil
-    }
-}
-
-struct AgentChatListResponse: Decodable {
-    let ok: Bool?
-    let sessionId: String?
-    let chats: [AgentChatListItem]?
-    /// Older servers omit this.
-    let drafts: [ChatDraft]?
-
-    enum CodingKeys: String, CodingKey {
-        case ok, sessionId, chats, drafts
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        ok = try c.decodeIfPresent(Bool.self, forKey: .ok)
-        sessionId = try c.decodeIfPresent(String.self, forKey: .sessionId)
-        chats = try c.decodeIfPresent([AgentChatListItem].self, forKey: .chats)
-        drafts = try? c.decodeIfPresent([ChatDraft].self, forKey: .drafts)
     }
 }
 
@@ -802,6 +756,7 @@ struct AgentSendTicket {
     let viewGen: Int
     /// What the bar showed when Send was tapped.
     var modelChoice: AgentModelChoice? = nil
+    let place: SentPlace
 }
 
 @MainActor
@@ -942,6 +897,7 @@ final class EducationStore: ObservableObject {
         sse.start(path: api("events"), bearer: token) { [weak self] event in
             self?.handle(event)
         }
+        thread.followEvents(true)
     }
 
     func stopLiveUpdates() {
@@ -951,6 +907,7 @@ final class EducationStore: ObservableObject {
         treeSettleTask = nil
         sse.stop()
         liveToken = nil
+        thread.followEvents(false)
         thread.noteLiveToken(nil)
     }
 
@@ -959,9 +916,17 @@ final class EducationStore: ObservableObject {
         switch event {
         case .write(let data):
             WriteLiveEvents.ingest(data)
+        case .ready:
+            thread.catchUp()
         case .resync:
             scheduleTreeReload()
             thread.resync()
+        case .chat(let event):
+            thread.handle(event)
+            // A finished turn may have edited the pages.
+            if event.ended == true { scheduleTreeReload() }
+        case .chats(let event):
+            thread.handle(event)
         case .change(let change):
             // A page jump belongs to the thread that asked for it. Another
             // chat's jump must not move this screen.

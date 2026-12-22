@@ -376,6 +376,12 @@ final class PhoneLocationReporter: NSObject, CLLocationManagerDelegate, @uncheck
         }
     }
 
+    /// The timer ticks every 5 minutes, and a post is noted when its answer arrives.
+    /// Without the slack the next tick comes a moment too early and is lost.
+    static func heartbeatDue(lastPost: Date, now: Date) -> Bool {
+        now.timeIntervalSince(lastPost) >= heartbeatInterval - 30
+    }
+
     private func shouldPost(_ fix: AgentPhoneLocation) -> Bool {
         if fix.visitKind != nil { return true }
         if sceneActive {
@@ -385,9 +391,7 @@ final class PhoneLocationReporter: NSObject, CLLocationManagerDelegate, @uncheck
             return true
         }
         if lastPostAt == nil { return true }
-        if let lastPostAt, Date().timeIntervalSince(lastPostAt) >= Self.heartbeatInterval {
-            return true
-        }
+        if let lastPostAt, Self.heartbeatDue(lastPost: lastPostAt, now: Date()) { return true }
         if let lastPostedCoordinate {
             let from = CLLocation(latitude: lastPostedCoordinate.latitude, longitude: lastPostedCoordinate.longitude)
             let to = CLLocation(latitude: fix.latitude, longitude: fix.longitude)

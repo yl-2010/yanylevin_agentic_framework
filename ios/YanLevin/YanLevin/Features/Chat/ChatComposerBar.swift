@@ -54,6 +54,8 @@ struct ChatComposerBar: View {
     let placeholder: String
     let isBusy: Bool
     let isQueueFull: Bool
+    /// Another chat was picked and is still loading.
+    var isOpeningChat = false
     let canAttach: Bool
     let colorScheme: ColorScheme
     let palette: YLPalette
@@ -90,7 +92,7 @@ struct ChatComposerBar: View {
         guard hasText || hasFiles else { return false }
         if agent {
             // Queue-full still allows hold-to-interrupt (not a queue slot).
-            return true
+            return !isOpeningChat
         }
         return !isBusy
     }

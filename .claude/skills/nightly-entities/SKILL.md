@@ -78,7 +78,7 @@ for people; you are where person facts land.
   paste `02:15` as 2:15 AM PT. Convert weekday words with the job date helper
   in the prompt (`Thursday this week` is a date, not a vibe).
 - Place/activity from the digest: `/tmp/yanylevin-context-life-state.json`
-  has yesterday's 5-minute kinds if a stay is thin (at_friends vs EPS vs gym).
+  has yesterday's 5-minute kinds if a stay is thin (at_friends vs school vs gym).
   Read it; do not write that log.
 
 ## Anti-patterns

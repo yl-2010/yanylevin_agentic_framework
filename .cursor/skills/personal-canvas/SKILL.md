@@ -1,7 +1,7 @@
 ---
 name: personal-canvas
 description: >-
-  Sync Yan's EPS Canvas into the home dashboard (assignments, syllabus
+  Sync Yan's school Canvas into the home dashboard (assignments, syllabus
   dates, canvasLink), submit file/text/URL when Yan asks, pull teacher
   attachments into OneDrive todos. Nightly also dumps comments, pages,
   modules, and course files for agent context. Teacher comments also show
@@ -12,7 +12,7 @@ description: >-
 
 **Gate:** signed-in / default user is `you@example.com`. For any other user, skip this whole skill.
 
-EPS Canvas is `https://canvas.instructure.com`. A student API token lives in `server/.env` (`CANVAS_ACCESS_TOKEN`). Never print or commit the token.
+school Canvas is `https://canvas.instructure.com`. A student API token lives in `server/.env` (`CANVAS_ACCESS_TOKEN`). Never print or commit the token.
 
 This is an **agent sync**, not a hardcoded mapper. Read the snapshot, decide how dashboard classes line up with Canvas courses, then write home todos/dates. Nightly model: **Sonnet 5.6 medium**. Express polls Canvas about every 30 seconds and creates a new todo in code. That poll does not start a model. A new assignment then starts **Sonnet 5.6 medium** and reads `.cursor/skills/personal-canvas/new-assignment.md` only, to attach OneNote pages and files for that assignment.
 
@@ -145,7 +145,7 @@ Turn in and save are different jobs.
 1. Identify the assignment. Prefer Live context (open todo/class). Then filename vs todo names, due-soon Canvas rows, the class he is in. Ask only if two assignments are equally plausible.
 2. Look at snapshot `types` (or live assignment). File, text, and URL are different submits.
 3. **File:** rename junk upload names (`Scanned Document 17.pdf`) to the Canvas assignment title, or the todo name if there is no Canvas title. Do not use the header printed on the sheet. Illegal filename characters (`/ : " ? *`) become spaces. Keep `#`, hyphens, and the extension. Store in that todo's OneDrive folder (`canvas-files.js store` or `submit --file`, which stores first). Then submit.
-4. **Text:** `submit --text '…'` or `--text-file` when the assignment allows `online_text_entry` (History paragraphs, some Data Sci). Do not wrap it in a fake PDF if text is allowed.
+4. **Text:** `submit --text '…'` or `--text-file` when the assignment allows `online_text_entry`. Do not wrap it in a fake PDF if text is allowed.
 5. **URL:** `submit --url https://…` when the assignment allows `online_url`.
 
 ```bash
@@ -210,7 +210,7 @@ Pass 2, todos. Take every todo created tonight, and every todo whose `dueDate` i
 - Yan's page. `name` is the assignment name. `oneNote` is `personal`.
 - Teacher page. `name` is `Content Library: ` plus the page title. `oneNote` is `content-library`.
 
-Copy `url` from the page `webUrl` (https) and `clientUrl` from the page (`onenote:`). Store `pageId` from the page `id`. The same page can sit on every todo it applies to. Do not cap how many OneNote sites a todo has. Skip a `pageId` already on that todo. Do not remove an existing OneNote site because this pass did not mention it. Keep every site whose `oneNote` is not `personal` or `content-library`. Do not put these URLs in `description`. A path in the description is not the link. When the Canvas description names a Content Library page, that page applies. Spanish writes that as Biblioteca de contenido, then the section, then the page title (`Pruebas / MA #1: ESCRITO - GUÍA DE ESTUDIO`). After both passes, rewrite `onenote-seen.json` from the pages you listed. The new-assignment pass does not do this.
+Copy `url` from the page `webUrl` (https) and `clientUrl` from the page (`onenote:`). Store `pageId` from the page `id`. The same page can sit on every todo it applies to. Do not cap how many OneNote sites a todo has. Skip a `pageId` already on that todo. Do not remove an existing OneNote site because this pass did not mention it. Keep every site whose `oneNote` is not `personal` or `content-library`. Do not put these URLs in `description`. A path in the description is not the link. When the Canvas description names a Content Library page, that page applies. After both passes, rewrite `onenote-seen.json` from the pages you listed. The new-assignment pass does not do this.
 
 
 Exactly one OneNote site on that todo has `"main": true`. That page stays open in the file list. The other OneNote pages stay linked and sit collapsed under it. Omit `main` on the rest. Do not put `main` on a site that is not OneNote. Pick the page Yan would open first. A title close to the todo name is a hint. So is the dominant page in the section. Page listings include `level`. Level 0 is the parent. A higher level is indented under the page above it. Those subpages stay linked, and they are not the main page. If the todo has one OneNote site, that site is main. When a new page is a better fit, move `main` to it and clear it on the previous one. Do not remove the other sites.

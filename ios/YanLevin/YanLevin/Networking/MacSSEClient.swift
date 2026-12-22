@@ -87,8 +87,14 @@ enum MacLiveEvent: Equatable, Sendable {
     case change(LiveChange)
     /// A Write notebook event (`write`). Raw JSON, for `WriteLiveEvents`.
     case write(String)
-    /// The stream is back after a gap. Events may have been missed, so refresh.
+    /// The stream is up for the first time. Anything read before now may already be old.
+    case ready
+    /// The stream is back after a gap, or the server lost events. Refresh.
     case resync
+    /// One chat changed. Only a sync stream sends this and `chats` (docs/AGENT_SYNC.md).
+    case chat(ChatSyncReply)
+    /// The chat list or the drafts changed.
+    case chats(ChatListReply)
 }
 
 /// The part of a `change` payload that says what changed.
@@ -97,6 +103,8 @@ struct LiveChange: Equatable, Sendable {
     var status = ""
     var sessionId = ""
     var path = ""
+    /// Every file in the burst. Nil from an older server, or when it could not name them all.
+    var paths: [String]?
     var draftId = ""
     var workingLabel: String?
     var navigate: AgentEducationNavigate?
@@ -106,6 +114,7 @@ struct LiveChange: Equatable, Sendable {
         status: String = "",
         sessionId: String = "",
         path: String = "",
+        paths: [String]? = nil,
         draftId: String = "",
         workingLabel: String? = nil,
         navigate: AgentEducationNavigate? = nil
@@ -114,6 +123,7 @@ struct LiveChange: Equatable, Sendable {
         self.status = status
         self.sessionId = sessionId
         self.path = path
+        self.paths = paths
         self.draftId = draftId
         self.workingLabel = workingLabel
         self.navigate = navigate
@@ -126,6 +136,7 @@ struct LiveChange: Equatable, Sendable {
         status = wire.status ?? ""
         sessionId = wire.sessionId ?? ""
         path = wire.path ?? ""
+        paths = wire.paths
         draftId = wire.draftId ?? ""
         workingLabel = wire.workingLabel
         navigate = wire.navigate
@@ -136,25 +147,40 @@ struct LiveChange: Equatable, Sendable {
         let status: String?
         let sessionId: String?
         let path: String?
+        let paths: [String]?
         let draftId: String?
         let workingLabel: String?
         let navigate: AgentEducationNavigate?
     }
 
     var isAgent: Bool { source == "agent" }
-    var isDraft: Bool { source == "drafts" || cleanPath.hasPrefix(".chat-drafts") }
+    var isDraft: Bool { source == "drafts" || Self.clean(path).hasPrefix(".chat-drafts") }
     /// A transcript file was written. The agent event names the chat; this does not.
-    var isTranscriptFile: Bool { cleanPath.hasPrefix(".chat-history") }
+    var isTranscriptFile: Bool { Self.clean(path).hasPrefix(".chat-history") }
 
     /// Same rule as `chatOnlyChange` in `home/app.js`. Transcripts, drafts, and a
     /// running turn are not in the Home payload. A finished turn may have edited it.
     var touchesHomeTree: Bool {
-        if isDraft || isTranscriptFile { return false }
         if isAgent { return status == "idle" }
-        return true
+        if source == "drafts" { return false }
+        if let paths, !paths.isEmpty { return paths.contains(where: Self.isInHomeTree) }
+        return !isDraft && !isTranscriptFile
     }
 
-    private var cleanPath: String {
+    /// Folders the Home payload never reads: `HOME_IGNORED` in server/home-tree-cache.js.
+    /// The phone's own location post writes one of them.
+    private static let unread: Set<String> = [
+        ".location-history", ".location.json", "calendar", "daily-briefing", "health",
+        "life-state", "location", "quiz-attempts", "seen-comment-ids.json",
+        ".chat-history", ".chat-drafts", ".chat-uploads",
+    ]
+
+    private static func isInHomeTree(_ path: String) -> Bool {
+        let top = clean(path).split(separator: "/", maxSplits: 1).first.map(String.init) ?? ""
+        return !unread.contains(top)
+    }
+
+    private static func clean(_ path: String) -> String {
         var p = Substring(path)
         if p.hasPrefix(".") , p.dropFirst().hasPrefix("/") { p = p.dropFirst(2) }
         if p.hasPrefix("/") { p = p.dropFirst() }
@@ -188,6 +214,19 @@ final class MacSSEClient {
     static func isLive(path: String) -> Bool {
         MacSSEConnection.isLive(path: path)
     }
+
+    /// True while the stream is up and brings chat changes themselves (`chat` and
+    /// `chats`). False on an older server, whose stream only says a chat moved.
+    static func carriesChats(path: String) -> Bool {
+        MacSSEConnection.carriesChats(path: path)
+    }
+
+    /// Every chat reply reports whether it had a revision. The API and the agent
+    /// worker update apart. A new API with an old worker offers chat events that
+    /// never come, so the stream goes back to the old ones until a revision shows up.
+    static func noteChatReply(path: String, hasRevision: Bool) {
+        MacSSEConnection.noteChatReply(path: path, hasRevision: hasRevision)
+    }
 }
 
 @MainActor
@@ -198,6 +237,8 @@ private final class MacSSEConnection {
     }
 
     private static var open: [Key: MacSSEConnection] = [:]
+    /// Nil until a chat reply shows which kind the agent worker is.
+    private static var workerHasRevisions: Bool?
     /// Pings come every 25s. One missed ping plus slack means the stream is quiet.
     private nonisolated static let quietLimit: TimeInterval = 40
     /// A stream that lasted this long earns a fresh backoff.
@@ -218,11 +259,35 @@ private final class MacSSEConnection {
         open.contains { $0.key.path == path && $0.value.isLive }
     }
 
+    static func carriesChats(path: String) -> Bool {
+        workerHasRevisions == true
+            && open.contains { $0.key.path == path && $0.value.isLive && $0.value.pulse.isSync }
+    }
+
+    static func noteChatReply(path: String, hasRevision: Bool) {
+        // An older API drops the revision itself. Its stream says so, and says nothing
+        // about the worker.
+        let offered = open.contains { $0.key.path == path && $0.value.pulse.isSync }
+        guard hasRevision != workerHasRevisions, hasRevision || offered else { return }
+        let asked = asksForSync
+        workerHasRevisions = hasRevision
+        guard asksForSync != asked else { return }
+        for connection in open.values where connection.isChatPath { connection.restart() }
+    }
+
+    private static var asksForSync: Bool { workerHasRevisions != false }
+
+    /// Fitness has its own stream, with no chats in it.
+    private var isChatPath: Bool { key.path == "api/home/events" || key.path == "api/jype/events" }
+
     private let key: Key
-    private let pulse = SSEPulse()
+    /// One per run, so a run that was replaced cannot speak for the new one.
+    private var pulse = SSEPulse()
     private var subscribers: [UUID: @MainActor (MacLiveEvent) -> Void] = [:]
     private var task: Task<Void, Never>?
     private var closeTask: Task<Void, Never>?
+    /// The server said `ready` on this connection.
+    private var isReady = false
 
     private init(key: Key) {
         self.key = key
@@ -235,7 +300,12 @@ private final class MacSSEConnection {
         closeTask = nil
         let id = UUID()
         subscribers[id] = handler
-        if task == nil { run() }
+        if task == nil {
+            run()
+        } else if isReady {
+            // This one missed `ready`. What its screen read before joining can be old.
+            Task { [weak self] in self?.subscribers[id]?(.ready) }
+        }
         return id
     }
 
@@ -254,29 +324,44 @@ private final class MacSSEConnection {
         task?.cancel()
         task = nil
         closeTask = nil
+        isReady = false
         pulse.down()
         if Self.open[key] === self { Self.open[key] = nil }
     }
 
-    private func deliver(_ event: MacLiveEvent) {
+    /// Connect again at once, asking for the other kind of stream.
+    private func restart() {
+        guard let task else { return }
+        task.cancel()
+        pulse.down()
+        run(connectedBefore: isReady)
+    }
+
+    private func deliver(_ event: MacLiveEvent, from pulse: SSEPulse) {
+        // A connection that was just replaced can still have an event on its way.
+        guard pulse === self.pulse else { return }
+        if event == .ready || event == .resync { isReady = true }
         for handler in Array(subscribers.values) { handler(event) }
     }
 
-    private func run() {
-        let key = self.key
+    private func run(connectedBefore: Bool = false) {
+        let path = key.path
+        let sync = isChatPath && Self.asksForSync
+        let bearer = key.bearer
+        pulse = SSEPulse()
         let pulse = self.pulse
         task = Task.detached { [weak self] in
             var attempt = 0
-            var connectedBefore = false
+            var connectedBefore = connectedBefore
             while !Task.isCancelled {
                 var openedAt: Date?
                 do {
-                    try await Self.stream(path: key.path, bearer: key.bearer, pulse: pulse) {
+                    try await Self.stream(path: path, sync: sync, bearer: bearer, pulse: pulse) {
                         openedAt = Date()
-                        if connectedBefore { await self?.deliver(.resync) }
+                        await self?.deliver(connectedBefore ? .resync : .ready, from: pulse)
                         connectedBefore = true
                     } onEvent: { event in
-                        await self?.deliver(event)
+                        await self?.deliver(event, from: pulse)
                     }
                 } catch {}
                 pulse.down()
@@ -295,12 +380,14 @@ private final class MacSSEConnection {
 
     private nonisolated static func stream(
         path: String,
+        sync: Bool,
         bearer: String,
         pulse: SSEPulse,
-        onOpen: () async -> Void,
+        onReady: () async -> Void,
         onEvent: (MacLiveEvent) async -> Void
     ) async throws {
-        guard let url = APIClient.makeURL(path: path) else { throw APIError.offline("Bad URL") }
+        let query = sync ? [URLQueryItem(name: "sync", value: "1")] : []
+        guard let url = APIClient.makeURL(path: path, query: query) else { throw APIError.offline("Bad URL") }
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
@@ -314,7 +401,6 @@ private final class MacSSEConnection {
             throw APIError.offline("SSE failed")
         }
         pulse.beat()
-        await onOpen()
 
         var parser = SSEParser()
         for try await byte in bytes {
@@ -323,6 +409,16 @@ private final class MacSSEConnection {
             guard let event = parser.feed(byte) else { continue }
             if Task.isCancelled { throw CancellationError() }
             switch event.name {
+            // Always first. The server has this stream in its list by now, so
+            // whoever reads after this misses nothing.
+            case "ready":
+                pulse.opened(sync: SSEReady.isSync(event.data))
+                await onReady()
+            case "resync": await onEvent(.resync)
+            case "chat":
+                // An unreadable one still says that something was missed.
+                await onEvent(ChatSyncReply.event(event.data).map { .chat($0) } ?? .resync)
+            case "chats": await onEvent(ChatListReply.event(event.data).map { .chats($0) } ?? .resync)
             case "change": await onEvent(.change(LiveChange(json: event.data)))
             case "write": await onEvent(.write(event.data))
             default: break
@@ -331,10 +427,30 @@ private final class MacSSEConnection {
     }
 }
 
+private enum SSEReady {
+    static func isSync(_ json: String) -> Bool {
+        struct Wire: Decodable { let sync: Int? }
+        return (try? JSONDecoder().decode(Wire.self, from: Data(json.utf8)))?.sync == 1
+    }
+}
+
 /// When the stream last sent a line. Written off the main actor.
 private final class SSEPulse: @unchecked Sendable {
     private let lock = NSLock()
     private var last: Date?
+    private var sync = false
+
+    var isSync: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return sync
+    }
+
+    func opened(sync value: Bool) {
+        lock.lock()
+        sync = value
+        lock.unlock()
+    }
 
     func beat() {
         lock.lock()

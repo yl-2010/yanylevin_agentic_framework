@@ -45,7 +45,7 @@ only phase that reads every source. You write nothing to the brain.
   Exchange for every hit, and the call stalls. The 2:30 job then leaves
   `mailSince` where it is, so the next night retries the same stall.
   A single message body, if you need one, is still `content` of that one
-  message. EPS / school mail is School Outlook, not this.
+  message. School mail is School Outlook, not this.
 - **School Outlook**: `/tmp/yanylevin-context-school-mail.json`
   (`owner@school.example`, since `schoolMailSince`). Prefetch dump first.
   If it is thin or `ok=false`, follow
@@ -87,7 +87,7 @@ only phase that reads every source. You write nothing to the brain.
   (yesterday's collapsed 5-minute kinds: sleeping, showering, in_class,
   at_gym, driving, …). Use it in the digest for what he was doing, not only
   where GPS sat. Fan-only bathroom is not a shower. `in_class` only counts
-  if GPS was at EPS. Do not dump every sample into the digest; summarize the
+  if GPS was at school. Do not dump every sample into the digest; summarize the
   day. Do not copy rooms/apps/classes into `places.md`.
   CLI: `node server/life-state.js day <yesterday>`. Skill:
   `.cursor/skills/life-state/SKILL.md`.
@@ -138,7 +138,7 @@ Sends Yan asked for, home todo/project writes, repo work. Each with its
 evidence quote. Do not put calendar plans or big dates here; they have their
 own sections. "None" if none. A calendar plan is still fine when Yan is
 showing up. A survey, poll, or form a student sent to his school email is not
-a todo. Do not suggest one. Stats projects, classmate blasts, and Student News
+a todo. Do not suggest one. Stats projects, classmate blasts, and the student newsletter
 count. A form a teacher or the school assigned him does not.
 
 ## Calendar plans
@@ -153,7 +153,7 @@ earlier event). Do not write all-day as a stand-in. "None" if none. Homework, Ca
 and other dashboard items do not belong. The calendar is events.
 College spam does not belong. Recruitment mail, Scoir, apply-now, and info
 sessions Yan did not register for stay out even when they name a day.
-The weekly EPS college-visit email does not belong as a list of events. Only
+The weekly school college-visit email does not belong as a list of events. Only
 a visit Yan said he signed up for, or a form receipt for that visit.
 If it matches a deleted calendar fingerprint (similar title and the same start,
 end, location, and link), omit it. A new time, place, or link is a new plan.

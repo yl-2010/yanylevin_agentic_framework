@@ -2,8 +2,8 @@
 name: personal-browser
 description: >-
   Drive a browser for login, JS pages, and clicking. Default is Ardia for
-  Yan and for JYPE, including JYPE @agent. Other browsers only with a
-  reason the reply names. Never for other guests. Never for static articles.
+  Yan. Other browsers only with a
+  reason the reply names. Never for guests. Never for static articles.
 ---
 
 # Browsers on the Studio
@@ -12,11 +12,11 @@ Static pages stay on curl, fetch, or search. This skill is for a login wall, a J
 
 ## Default, Ardia
 
-Yan's own turns and JYPE, including JYPE @agent, start in Ardia. Read `~/.cursor/skills/ardia/SKILL.md` and drive it with `ardia browse`, `ardia repl`, or `ardia call`. Yan's cookies and saved logins are in that browser. JYPE uses that same browser. Agent tabs go in the `For agents` profile, which is the next section.
+Yan's own turns start in Ardia. Read `~/.cursor/skills/ardia/SKILL.md` and drive it with `ardia browse`, `ardia repl`, or `ardia call`. Yan's cookies and saved logins are in that browser. Agent tabs go in the `For agents` profile, which is the next section.
 
 ## Which profile
 
-Every agent opens its own tabs in the `For agents` profile. That covers Yan's turns, JYPE, `@agent`, scheduled jobs, and Cursor, Claude Code, or T3 sessions on this Mac.
+Every agent opens its own tabs in the `For agents` profile. That covers Yan's turns, `@agent`, scheduled jobs, and Cursor, Claude Code, or T3 sessions on this Mac.
 
 Profiles are how his tabs stay sorted. Logins, cookies, and saved passwords are shared across every profile, so a site he is signed in to is signed in there too. `For agents` is not a separate login and it does not isolate anything. It keeps agent tabs out of the sidebar in the profiles Yan uses. Do not skip it because a site needs his login.
 
@@ -79,13 +79,13 @@ The generic Ardia line that says leave passwords alone does not apply to this si
 
 Do not buy, pay, or delete unless this turn said to. A login is not a payment.
 
-Other guests do not get Ardia. JYPE does. The saved passwords are Yan's. Banks, brokerages, PayPal/Venmo, crypto, Apple ID, and password managers stay blocked for anyone who is not Yan.
+Other guests do not get Ardia. The saved passwords are Yan's. Banks, brokerages, PayPal/Venmo, crypto, Apple ID, and password managers stay blocked for anyone who is not Yan.
 
 If Ardia is closed, the error says what to ask. Ask in the normal chat bubble (web, iOS, Teams, iMessage). Never use T3's AskQuestion tool. A missing Ardia is not a reason to type his password into a different browser.
 
 ## Other browsers, when there is a reason
 
-Name the reason in the reply, then switch. Another browser is for one of these. Ardia is closed. The session must stay out of Ardia's tabs and cookies. A local page screenshot, which is headless Chrome. Ardia failed the page, and dedicated Chrome is the next try. JYPE membership is not a reason.
+Name the reason in the reply, then switch. Another browser is for one of these. Ardia is closed. The session must stay out of Ardia's tabs and cookies. A local page screenshot, which is headless Chrome. Ardia failed the page, and dedicated Chrome is the next try.
 
 **Dedicated Chrome.** `node server/agent-browser.js` and the `browser_*` tools. Profile `~/.yanylevin/agent-browser/`. Cookies there persist. The window quits at the end of the turn. Use it when the session must stay out of Ardia, or after Ardia failed the page. Not the school Outlook Chrome profile. Not Yan's daily Chrome. Do not `killall Google Chrome`.
 
@@ -103,7 +103,7 @@ Do not call `cursor-ide-browser`. It hangs the turn.
 
 ## Who
 
-Ardia is the default for Yan and for JYPE, including JYPE @agent. Dedicated Chrome is the named-reason fallback for those turns. Other guests do not get a browser.
+Ardia is the default for Yan. Dedicated Chrome is the named-reason fallback for those turns. Other guests do not get a browser.
 
 ## When to skip
 
@@ -123,7 +123,7 @@ iPhone cannot see the window. Summarize. Screenshot only if they need to see it.
 
 ## Hard stops
 
-Anyone who is not Yan: no Fidelity, brokerage, banks, PayPal/Venmo, crypto, Apple ID, or password managers. JYPE is in the browser that holds Yan's saved logins. Those sites stay blocked for JYPE and for every other guest.
+Anyone who is not Yan: no Fidelity, brokerage, banks, PayPal/Venmo, crypto, Apple ID, or password managers.
 
 Yan: a saved or autofilled Ardia password is enough to sign in, including those sites, when the task needs the site. Do not open one just to look around.
 

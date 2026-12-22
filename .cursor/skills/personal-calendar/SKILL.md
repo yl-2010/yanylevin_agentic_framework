@@ -56,7 +56,7 @@ Each of iCloud, Exchange, and Google has Personal, School/Work, and Family. New 
 Category, in this order:
 
 - Family if a family member is part of it. Family wins even when the topic is also school.
-- School/Work for school, EPS, work, college prep, ExampleCo, debate, and college visits. A hangout with friends is not school.
+- School/Work for school, work, college prep, ExampleCo, debate, and college visits. A hangout with friends is not school.
 - Personal otherwise. Friends are Personal. Unclear is Personal.
 
 Pass both flags. The calendars are named with the account so three Family calendars are not the same title. Exchange Personal is still titled Calendar, because that is the Outlook default invites land on.
@@ -69,7 +69,7 @@ Pass both flags. The calendars are named with the account so three Family calend
 - Inviting someone, school or work: `--calendar "Outlook School/Work" --source Exchange --attendees email`
 - Inviting someone, family: `--calendar "Outlook Family" --source Exchange --attendees email`
 
-Use the address on their people card. `--attendees` is a comma-separated list. Do not ask which calendar. Nightly actions uses the same rules and does not ask. College spam, the weekly EPS college-visit list, and dashboard todos stay off. Do not invent a day that nobody named.
+Use the address on their people card. `--attendees` is a comma-separated list. Do not ask which calendar. Nightly actions uses the same rules and does not ask. College spam, the weekly school college-visit list, and dashboard todos stay off. Do not invent a day that nobody named.
 
 Do not move an existing event to another calendar. That resends invites, including a move on the same account. Pick Personal, School/Work, or Family when you create the event. New events go on iCloud unless you are inviting someone else, then Exchange.
 
@@ -92,7 +92,7 @@ If `yl-calendar` returns Calendar access denied, Calendar.app osascript still wo
 - Appointments, family, travel, timed events → Apple Calendar
 - If Yan says to put a specific homework item or todo on the calendar, write the Calendar event **and** keep the home todo
 
-Do not duplicate the EPS bell schedule (`schedule.json`) as Calendar events unless asked.
+Do not duplicate the school bell schedule (`schedule.json`) as Calendar events unless asked.
 
 ## What stays off
 
@@ -101,11 +101,11 @@ The calendar is events he is showing up for. Appointments, meetings, hangouts, m
 Leave these off unless Yan explicitly asked for that item on the calendar:
 
 - College spam. Recruitment and marketing from colleges, Scoir blasts, apply-now mail, and info sessions he did not register for. A date in the email is not an event.
-- The weekly EPS college-visit list. School sends one about once a week. Do not add each visit. Only a visit Yan said he signed up for, or a form receipt for that visit. The announcement is not a signup.
+- The weekly school college-visit list. School sends one about once a week. Do not add each visit. Only a visit Yan said he signed up for, or a form receipt for that visit. The announcement is not a signup.
 - Home todos, homework, Canvas assignments, and other dashboard items. Those stay on the home dashboard.
 
-EPS Ventures stays off unless there is a signup confirmation, a form receipt or Yan said he signed up. A Student News or Weekly News announcement is not enough.
+An optional school outing stays off unless there is a signup confirmation, a form receipt or Yan said he signed up. A school newsletter announcement is not enough.
 
-Before creating, list overlapping events that day. The CLI also refuses the create when a similar title is already at that start, or when `calendar/deleted-events.jsonl` (and older `deleted.md` calendar rows) describe the same title, start, end, location, and link. Similar means the same event: lowercase, strip year tokens (`2026`, `2026-27`), treat advisor/advisory as one word, singular/plural on the last word. If the JSON says `skipped: deleted-identical` or `skipped: already-on-calendar`, stop. Do not retry with `--force` unless Yan explicitly asked for that exact event back. A different time, place, or link is a new event: update the live one if it is still there, or create it if the old one was only a tombstone. Nightly actions uses this same rule, and leaves an event the realtime agent already filed. College spam, the weekly EPS college-visit list, and dashboard todos stay off, per What stays off above. EPS Ventures stays off unless there is a signup confirmation.
+Before creating, list overlapping events that day. The CLI also refuses the create when a similar title is already at that start, or when `calendar/deleted-events.jsonl` (and older `deleted.md` calendar rows) describe the same title, start, end, location, and link. Similar means the same event: lowercase, strip year tokens (`2026`, `2026-27`), treat advisor/advisory as one word, singular/plural on the last word. If the JSON says `skipped: deleted-identical` or `skipped: already-on-calendar`, stop. Do not retry with `--force` unless Yan explicitly asked for that exact event back. A different time, place, or link is a new event: update the live one if it is still there, or create it if the old one was only a tombstone. Nightly actions uses this same rule, and leaves an event the realtime agent already filed. College spam, the weekly school college-visit list, and dashboard todos stay off, per What stays off above. An optional school outing stays off unless there is a signup confirmation.
 
 Express live context already lists today + tomorrow. Open this skill when you need other days, or to create/change events.

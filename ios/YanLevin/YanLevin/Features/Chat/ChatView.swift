@@ -156,7 +156,7 @@ struct ChatView: View {
         guard hasText || hasFiles else { return false }
         if usesEducation {
             // Queue-full still allows hold-to-interrupt (not a queue slot).
-            return true
+            return !educationStore.thread.isOpeningChat
         }
         return !isBusy
     }
@@ -361,6 +361,7 @@ struct ChatView: View {
             .onChange(of: draft) { _, text in
                 syncDraftText(text)
             }
+            .onReceive(educationStore.thread.lateSends) { clearLateSend($0) }
             .onChange(of: draftStore.drafts) { _, _ in
                 restoreActiveDraftIfIdle()
             }
@@ -434,6 +435,12 @@ struct ChatView: View {
             draftStore.workspace = ws
             bindComposer(toSession: nil, forceClear: true)
             liveSessionID += 1
+        }
+        .onChange(of: auth.session?.email) { old, _ in
+            guard old != nil else { return }
+            draftStore.reset()
+            draftStore.token = auth.session?.token
+            bindComposer(toSession: nil, forceClear: true)
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
@@ -1036,7 +1043,16 @@ struct ChatView: View {
             return
         }
         bindComposer(toSession: sessionId)
-        Task { await educationStore.resumePersistedChat(sessionId: sessionId, token: token) }
+        Task { await openChat(sessionId, token: token) }
+    }
+
+    /// The composer is already on `sessionId`. When that chat does not open, it goes
+    /// back to the one on screen, because that is where a message would go.
+    private func openChat(_ sessionId: String, token: String) async {
+        await educationStore.resumePersistedChat(sessionId: sessionId, token: token)
+        let open = educationStore.agentSessionId
+        guard open != sessionId, activeDraftSessionId == sessionId, !educationStore.thread.isOpeningChat else { return }
+        bindComposer(toSession: open)
     }
 
     /// Unsent new-chat draft: blank thread, composer refilled, files kept on the server.
@@ -1111,6 +1127,8 @@ struct ChatView: View {
         if text.isEmpty, draftStore.draft(id: id) == nil, pendingAttachments.isEmpty { return }
         draftStore.token = auth.session?.token
         draftStore.setText(text, draftId: id, sessionId: activeDraftSessionId)
+        // A restored draft returned above, so this text was typed.
+        if !text.isEmpty { educationStore.thread.typingBegan() }
     }
 
     /// A chat opened before the draft list arrived gets its saved draft once,
@@ -1252,6 +1270,7 @@ struct ChatView: View {
             placeholder: usesEducation ? "Ask your personal agent…" : "Message…",
             isBusy: isBusy,
             isQueueFull: educationStore.isQueueFull,
+            isOpeningChat: educationStore.thread.isOpeningChat,
             canAttach: canAttach,
             colorScheme: colorScheme,
             palette: palette,
@@ -1293,6 +1312,7 @@ struct ChatView: View {
         // Next keystroke opens a fresh draft (s-<sessionId>, or a new UUID).
         activeDraftId = nil
         let binding = composerBindingGeneration
+        let account = auth.session?.email
         prepareSendFlight(text: text)
         var transaction = Transaction()
         transaction.disablesAnimations = true
@@ -1310,9 +1330,11 @@ struct ChatView: View {
         Task {
             let ok = await send(text, attachments: files, interrupt: interrupt, draftId: sendDraftId)
             clearPendingSendFlightIfOrphaned(generation: generation)
+            guard auth.session?.email == account else { return }
             if let sendDraftId {
                 draftStore.endSend(sendDraftId, success: ok)
             }
+            if usesEducation, !ok { keepUnsent(text, draftId: sendDraftId, binding: binding) }
             guard usesEducation, binding == composerBindingGeneration else { return }
             if ok {
                 adoptSessionAfterSend()
@@ -1343,6 +1365,31 @@ struct ChatView: View {
         if !draft.isEmpty {
             draftStore.setText(draft, draftId: newId, sessionId: sid)
         }
+    }
+
+    /// A send failed, and its text cannot go back to the composer, because another
+    /// chat or newer text is there. Its draft keeps the text. When that draft holds
+    /// something newer too, the text gets a row of its own in the history.
+    private func keepUnsent(_ text: String, draftId: String?, binding: Int) {
+        if binding == composerBindingGeneration, draft.isEmpty, pendingAttachments.isEmpty { return }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              draftId.flatMap({ draftStore.draft(id: $0) })?.text != text
+        else { return }
+        draftStore.setText(text, draftId: UUID().uuidString, sessionId: nil)
+    }
+
+    /// The chat shows a message whose send was called failed. Its text is still in
+    /// the composer or in the chat's draft.
+    private func clearLateSend(_ sent: AgentThreadController.LateSend) {
+        let own = activeDraftSessionId == nil || activeDraftSessionId == sent.sessionId
+        guard usesEducation, own, pendingAttachments.map(\.name) == sent.files,
+              draft.trimmingCharacters(in: .whitespacesAndNewlines) == sent.text
+        else { return }
+        let id = activeDraftId
+        activeDraftId = nil
+        activeDraftSessionId = sent.sessionId
+        applyComposerContent(text: "", attachments: [])
+        if let id { draftStore.deleteDraft(id: id) }
     }
 
     private func prepareSendFlight(text: String) {
@@ -1469,7 +1516,7 @@ struct ChatView: View {
             if resumeSid != educationStore.agentSessionId {
                 bindComposer(toSession: resumeSid)
             }
-            Task { await educationStore.resumePersistedChat(sessionId: resumeSid, token: token) }
+            Task { await openChat(resumeSid, token: token) }
             return
         }
         if openExisting {

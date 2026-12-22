@@ -21,6 +21,8 @@ final class FitnessStore: ObservableObject {
     private var reloadAgain = false
     private var fetchTask: Task<Void, Never>?
     private var fetchAgain = false
+    /// Of the newest caller. Someone else may sign in while a request runs.
+    private var fetchToken: String?
     /// Fingerprint and ETag of the tree on screen. The same answer publishes nothing.
     private var lastFingerprint: Data?
     private var etag: String?
@@ -47,8 +49,10 @@ final class FitnessStore: ObservableObject {
     func startLiveUpdates(token: String) {
         liveToken = token
         sse.start(path: Self.eventsPath, bearer: token) { [weak self] event in
-            if case .write = event { return }
-            self?.scheduleReload()
+            switch event {
+            case .change, .resync: self?.scheduleReload()
+            case .ready, .write, .chat, .chats: break
+            }
         }
     }
 
@@ -79,6 +83,7 @@ final class FitnessStore: ObservableObject {
     /// One request at a time. A caller that arrives during one gets another after
     /// it, because its change may be newer than that answer.
     func load(token: String) async {
+        fetchToken = token
         if let running = fetchTask {
             fetchAgain = true
             await running.value
@@ -88,7 +93,7 @@ final class FitnessStore: ObservableObject {
         let task = Task { [weak self] in
             repeat {
                 self?.fetchAgain = false
-                await self?.fetch(token: token)
+                await self?.fetch(token: self?.fetchToken ?? token)
             } while self?.fetchAgain == true
             self?.fetchTask = nil
         }
@@ -96,8 +101,13 @@ final class FitnessStore: ObservableObject {
         await task.value
     }
 
+    private static var signedIn: String {
+        (AuthStore.shared.session?.email ?? AppGroupStore.email ?? "").lowercased()
+    }
+
     private func fetch(token: String) async {
-        let email = (AuthStore.shared.session?.email ?? AppGroupStore.email ?? "").lowercased()
+        guard ChatCopies.isCurrent(token: token) else { return }
+        let email = Self.signedIn
         if let account, account != email, tree != nil {
             tree = nil
             lastFingerprint = nil
@@ -144,7 +154,7 @@ final class FitnessStore: ObservableObject {
                 }
                 return .changed(res, print, tag)
             }.value
-            guard account == email else { return }
+            guard account == email, email == Self.signedIn else { return }
             // A weight logged while this was in flight already replaced the tree.
             guard lastFingerprint == known else {
                 fetchAgain = true

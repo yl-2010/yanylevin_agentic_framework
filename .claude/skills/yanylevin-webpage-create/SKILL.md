@@ -51,7 +51,7 @@ Prefer **folder + `index.html`**, never a lone `foo/bar.html` at the repo root.
 When someone asks for a study guide, large plan, or blueprint (not a simple homework question or a one-line clarification), do not dump it as Teams or iMessage text.
 
 1. Ship a public page with this skill.
-2. Nest it under the class or group folder (`french2/fall-qa-1`, `jype/what-to-do-with-particle`).
+2. Nest it under the class or group folder (`<class>/<page>`, `<group>/<page>`).
 3. Add a `sites[]` URL tile. JYPE Teams, the JYPE iMessage group, or the `/jype` site: `home/projects/jype/classes/<id>/class.json`. A 1:1 or any other chat does not use that file. Yan making the page for himself: OneDrive `.education/class.json` only. Do not copy a 1:1 page onto JYPE because the person is in JYPE. Yan can add the JYPE tile later by sending the URL into the JYPE group or to a JYPE member. Update that class's public index if one exists. The `/notes` hub can list the page, but do not create a Notes project.
 4. Breadcrumb every page: Home · Notes · Class.
 5. Theme follows the chat. The JYPE Teams group, the JYPE iMessage group, and pages for the JYPE site load `/jype/styles.css` after `/home/styles.css`. A 1:1, and any other group, loads `/home/styles.css` only, unless they asked for their own colors. Do not load `/jype/styles.css` for those. Yan, 2026-10-30. Yan, 2026-11-29.
@@ -193,7 +193,7 @@ If the user wants a copy on a project:
 {
   "name": "ExampleCo",
   "order": 2,
-  "hiddenFiles": ["linkedin-report-08-24-2026.html"]
+  "hiddenFiles": ["report.html"]
 }
 ```
 

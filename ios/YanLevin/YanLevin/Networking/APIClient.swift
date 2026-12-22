@@ -88,6 +88,13 @@ struct APIClient {
         let c = URLSessionConfiguration.default
         c.timeoutIntervalForRequest = 120
         c.timeoutIntervalForResource = 300
+        // Answers are private. The system would write them to a file that can be read
+        // while the phone is locked, and no request here ever reads that file.
+        c.urlCache = nil
+        if !UserDefaults.standard.bool(forKey: "yl.clearedURLCache") {
+            URLCache.shared.removeAllCachedResponses()
+            UserDefaults.standard.set(true, forKey: "yl.clearedURLCache")
+        }
         return URLSession(configuration: c)
     }()
 

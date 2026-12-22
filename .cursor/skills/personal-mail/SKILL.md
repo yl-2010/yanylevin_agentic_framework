@@ -4,7 +4,7 @@ description: >-
   Search Yan's personal inbox in Mail.app on the Mac Studio (Exchange
   Outlook, Gmail, iCloud) and send from those accounts. Lists come from
   `node server/apple-mail.js since`. Use when Yan asks about personal email,
-  inbox, or asks to send/reply/forward. School and EPS mail is the
+  inbox, or asks to send/reply/forward. School mail is the
   personal-school-mail skill, not this one. Yan only.
 ---
 
@@ -15,16 +15,16 @@ description: >-
 Yan’s personal mail is already in **Mail.app** on the Mac Studio. Accounts: **Exchange** `you@example.com` (personal Outlook), **Google** `you@example.com`, **iCloud** `you@icloud.com`. New mail and any date-bounded inbox list come from Mail's local Envelope Index. No Gmail API, no IMAP login, no browser.
 
 ```bash
-node server/apple-mail.js since --since 2026-10-22T09:30:08.350Z
-node server/apple-mail.js since --since 2026-10-22T09:30:08.350Z --subject Robotaxi
-node server/apple-mail.js since --since 2026-10-22T09:30:08.350Z --from tesla.com
+node server/apple-mail.js since --since 2026-01-15T08:00:00.000Z
+node server/apple-mail.js since --since 2026-01-15T08:00:00.000Z --subject Robotaxi
+node server/apple-mail.js since --since 2026-01-15T08:00:00.000Z --from tesla.com
 ```
 
-JSON on stdout: `account`, `folder`, `received`, `from`, `subject`. Inbox and junk, all three accounts. Do not pass a date filter to AppleScript. `whose date received` on Exchange asks the server about a 6,443-message inbox and stalls. The overnight job has been killing that call and leaving `mailSince` on October 22. A subject search with no date is the same stall if you loop several needles. One message body is still AppleScript, and only after the index already found that subject.
+JSON on stdout: `account`, `folder`, `received`, `from`, `subject`. Inbox and junk, all three accounts. Do not pass a date filter to AppleScript. `whose date received` on Exchange asks the server about the whole inbox and stalls, and the overnight job then leaves `mailSince` stuck. A subject search with no date is the same stall if you loop several needles. One message body is still AppleScript, and only after the index already found that subject.
 
 College-admissions spam, routine sign-in alerts, Sign in with Google or Apple data-sharing notices, and verification codes (2FA, OTP, one-time passcodes) are filed by `server/apple-mail-file.js` (Jev only) into iCloud mailboxes **Colleges** and **Security**, then marked read. Inbox/junk from every Mail.app account. Gmail stores those messages in All Mail and hangs INBOX on them as a label. The filer treats that label as the inbox. A move onto iCloud copies the Gmail message and leaves the label, so the script copies first and then deletes the Gmail message. That delete drops Inbox and leaves the Gmail copy in Trash. Do not rebuild that with a chat model.
 
-EPS / school mail lives in Microsoft 365 `owner@school.example`. Read that with `.cursor/skills/personal-school-mail/SKILL.md` (`node server/school-mail.js`). Do not hunt school notices in Mail.app. Do not add the school account here.
+School mail lives in Microsoft 365 `owner@school.example`. Read that with `.cursor/skills/personal-school-mail/SKILL.md` (`node server/school-mail.js`). Do not hunt school notices in Mail.app. Do not add the school account here.
 
 Use the `since` command above for a list. Do not iterate the inbox in AppleScript.
 
@@ -48,11 +48,11 @@ mailbox "INBOX" of account "Google"
 mailbox "INBOX" of account "iCloud"
 ```
 
-Prefer Exchange first; then Google; then iCloud. iCloud `you@icloud.com` is mostly newsletters, Apple Store, Strava. Tesla/Uber receipts are on Exchange. School mail is not.
+Prefer Exchange first; then Google; then iCloud.
 
 ## Ride receipts (location enrichment)
 
-Tesla Robotaxi and Uber Family receipts live on **Exchange**, not Gmail. Subjects: `Robotaxi Ride Receipt on <date>` (sender `tesla.com`), `Your … trip with Uber` (sender `uber.com`, often `[Family]`). Find them with `apple-mail.js since` and one `--subject` or `--from`. Do not add `date received` to an AppleScript `whose`. Extract pickup, dropoff, and times only. No fares. Full trip-matching steps: `.cursor/skills/location-enrichment/SKILL.md`.
+Subjects: `Robotaxi Ride Receipt on <date>` (sender `tesla.com`), `Your … trip with Uber` (sender `uber.com`, often `[Family]`). Find them with `apple-mail.js since` and one `--subject` or `--from`. Do not add `date received` to an AppleScript `whose`. Extract pickup, dropoff, and times only. No fares. Full trip-matching steps: `.cursor/skills/location-enrichment/SKILL.md`.
 
 ## Send
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Keep home user data folders in sync with origin/main,
- * and keep Personal + EPS OneDrive accounts running on Mac.
+ * and keep Personal + school OneDrive accounts running on Mac.
  *
  * Watches local changes → commit + push those paths.
  * Polls origin → fast-forward when local has no extra commits, else rebase onto origin/main.
@@ -235,7 +235,7 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-/** Personal + EPS each have a OneDrive GUI process. Relaunch if either is gone. */
+/** Personal + school each have a OneDrive GUI process. Relaunch if either is gone. */
 async function countOneDriveProcesses() {
   const listed = await execFileAsync("pgrep", ["-x", "OneDrive"], {
     maxBuffer: 64 * 1024,

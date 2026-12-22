@@ -33,7 +33,7 @@ Live last-known fix (do not use as history): `home/you@example.com/.location.jso
 Yesterday's collapsed 5-minute activity log:
 `/tmp/yanylevin-context-life-state.json` (written at 02:30; at 01:00 run
 `node server/life-state.js day <yesterday>` yourself). Use kinds to name
-the place (home vs still at EPS) and to avoid calling 8:20 `in_class` when
+the place (home vs still at school) and to avoid calling 8:20 `in_class` when
 GPS was still home. Do **not** split a long home stay into sleeping vs
 showering vs office. Do not copy rooms, apps, class periods, or gym sets
 into `places.md`. Do not rewrite that log. Skill:

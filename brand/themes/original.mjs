@@ -6,7 +6,7 @@
 //
 // Not covered, on purpose:
 // - The public homepage (index.html). It keeps its own inline colors.
-// - Unique-theme sites (celebrations, hell-week pages, mama-birthday-2026, ...). They pin
+// - Unique-theme sites (celebrations and other one-off pages). They pin
 //   their own hex and never follow the palette.
 // - Neutrals (page bg, text, muted, glass). Those live in education/styles.css.
 //

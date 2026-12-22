@@ -104,10 +104,17 @@ struct WritePanelSlot: View {
         }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active, let token = auth.session?.token else { return }
+            // The safety reads stop in the background.
+            thread.followEvents(true)
             Task {
                 await thread.resumeAgentChat(email: auth.session?.email, token: token)
                 await thread.loadChatList(token: token)
             }
+        }
+        .onChange(of: auth.session?.email) { old, _ in
+            guard old != nil else { return }
+            draft = ""
+            pendingAttachments = []
         }
         .onChange(of: context.historyProgress > 0.001) { _, showing in
             guard showing, let token = auth.session?.token else { return }
@@ -117,6 +124,16 @@ struct WritePanelSlot: View {
         .onChange(of: context.isPanelOpen) { _, open in
             if !open { composerFocused = false }
             agentHandoff.noteVisibleChat(panelOpen: open, sessionId: thread.sessionId)
+        }
+        .onReceive(thread.lateSends) { sent in
+            guard draft.trimmingCharacters(in: .whitespacesAndNewlines) == sent.text,
+                  pendingAttachments.map(\.name) == sent.files
+            else { return }
+            draft = ""
+            pendingAttachments = []
+        }
+        .onChange(of: draft) { _, text in
+            if !text.isEmpty { thread.typingBegan() }
         }
         .onChange(of: thread.sessionId) { _, _ in
             publishVisibleChat()
@@ -277,6 +294,7 @@ struct WritePanelSlot: View {
             placeholder: "Ask your personal agent…",
             isBusy: thread.busy,
             isQueueFull: thread.isQueueFull,
+            isOpeningChat: thread.isOpeningChat,
             canAttach: pendingAttachments.count < 16,
             colorScheme: colorScheme,
             palette: Self.palette,
@@ -310,6 +328,7 @@ struct WritePanelSlot: View {
         guard let token = auth.session?.token,
               let ticket = thread.stageAgentSend(text, attachments: files, interrupt: interrupt)
         else { return }
+        let account = auth.session?.email
         prepareSendFlight(text: text)
         var transaction = Transaction()
         transaction.disablesAnimations = true
@@ -330,9 +349,10 @@ struct WritePanelSlot: View {
         Task {
             let ok = await thread.deliverAgentSend(ticket, uiContext: ui, token: token)
             pendingSendFlights.removeAll { $0.generation == generation }
-            if !ok, draft.isEmpty, pendingAttachments.isEmpty {
-                draft = text
-                pendingAttachments = files
+            guard auth.session?.email == account else { return }
+            if !ok {
+                draft = draft.isEmpty ? text : "\(text)\n\n\(draft)"
+                pendingAttachments = files + pendingAttachments
             }
             await thread.loadChatList(token: token)
         }

@@ -5134,7 +5134,8 @@ export function systemPrompt(email, opts = {}) {
       `- Serious public page: ${PERSONAL_SKILL_PATHS.webpage}`,
       `- Fun public page: ${PERSONAL_SKILL_PATHS.funSite}`,
       `- Year wrapped: ${PERSONAL_SKILL_PATHS.yearWrapped}`,
-      `- Pages that need a login or a click: ardia browse, ardia repl, or ardia call. Open your own tabs in the For agents profile. Read ${PERSONAL_SKILL_PATHS.browser}. JYPE may use Ardia. Banks stay blocked unless this turn is Yan.`,
+      `- Pages that need a login or a click: ardia browse, ardia repl, or ardia call. Open your own tabs in the For agents profile. Read ${PERSONAL_SKILL_PATHS.browser}.` +
+        "",
       `- Mac apps: cua_snapshot, cua_click, cua_type, cua_key, cua_scroll. Read ${PERSONAL_SKILL_PATHS.computer}. Ask in the normal chat bubble. Do not raise a T3 question.`,
       ...(isOwner
         ? [
@@ -5176,7 +5177,8 @@ export function systemPrompt(email, opts = {}) {
     `- Past chats: ${PERSONAL_SKILL_PATHS.chats}`,
     `- Chat widgets (map / html / image fences): ${PERSONAL_SKILL_PATHS.widgets}`,
     isJypeAccessEmail(email)
-      ? `- Pages that need a login or a click: ardia browse, ardia repl, or ardia call. Open your own tabs in the For agents profile. Read ${PERSONAL_SKILL_PATHS.browser}. JYPE may use Ardia. Banks stay blocked unless this turn is Yan.`
+      ? `- Pages that need a login or a click: ardia browse, ardia repl, or ardia call. Open your own tabs in the For agents profile. Read ${PERSONAL_SKILL_PATHS.browser}.` +
+        ""
       : "",
     `- Mac apps: cua_snapshot, cua_click, cua_type, cua_key, cua_scroll. Read ${PERSONAL_SKILL_PATHS.computer}. Ask in the normal chat bubble. Do not raise a T3 question.`,
     ...(isOwner

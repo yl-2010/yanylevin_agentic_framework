@@ -127,6 +127,8 @@ final class AgentModelStore: ObservableObject {
     /// Only the sender may retry. The server refuses anyone else, so an unknown
     /// id still offers it.
     func mayRetry(_ retry: ChatRetry) -> Bool { me == nil || retry.by == me }
+    /// The open chat's models were asked for and did not arrive.
+    var lacksOptions: Bool { failed }
     var offersFast: Bool { models.contains(where: \.fast) }
 
     // MARK: which chat

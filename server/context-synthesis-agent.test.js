@@ -126,7 +126,7 @@ describe("nightly phase prompts", () => {
     assert.match(prompt, /Calendar plans/);
     assert.match(prompt, /biased to include/);
     assert.match(prompt, /College spam stays out/);
-    assert.match(prompt, /weekly EPS college-visit list stays out/);
+    assert.match(prompt, /weekly school college-visit list stays out/);
     assert.match(prompt, /home todos/);
     assert.match(prompt, /Big dates/);
     assert.match(prompt, /biased to omit/);
@@ -259,7 +259,7 @@ describe("nightly phase prompts", () => {
     assert.match(prompt, /biased to add/);
     assert.match(prompt, /@agent or @agentg never becomes a todo/);
     assert.match(prompt, /Skip college spam/);
-    assert.match(prompt, /weekly EPS college-visit list/);
+    assert.match(prompt, /weekly school college-visit list/);
     assert.match(prompt, /home todos/);
     assert.match(prompt, /biased to skip/);
     assert.match(prompt, /Do not need a Yan add-this quote/);
@@ -365,7 +365,7 @@ describe("digestHasActionWork", () => {
   it("runs when only a big date is listed", () => {
     const digest = quiet.replace(
       "## Big dates\nNone",
-      "## Big dates\nClass Picnic 2026-08-28 18:00 user-level. Evidence: EPS mail."
+      "## Big dates\nClass Picnic 2026-08-28 18:00 user-level. Evidence: school mail."
     );
     assert.equal(digestHasActionWork(digest), true);
   });
@@ -391,7 +391,7 @@ describe("people bootstrap prompt", () => {
     assert.match(prompt, /personal-people/);
     assert.match(prompt, /people\/index\.md/);
     assert.match(prompt, /Student Data Collection|school name index/);
-    assert.match(prompt, /Do not import the EPS roster/);
+    assert.match(prompt, /Do not import the school roster/);
     assert.equal(CONTACTS_PREFETCH_PATH, "/tmp/yanylevin-context-contacts.json");
     assert.equal(
       IMESSAGE_PEOPLE_PREFETCH_PATH,

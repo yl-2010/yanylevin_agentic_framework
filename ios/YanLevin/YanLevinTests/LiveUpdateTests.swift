@@ -74,6 +74,13 @@ final class LiveChangeTests: XCTestCase {
         XCTAssertFalse(LiveChange(json: #"{"path":"/.chat-history/a.md"}"#).touchesHomeTree)
     }
 
+    /// `path` is only the newest file of a burst.
+    func testOneHomeFileInABurstIsEnough() {
+        XCTAssertTrue(LiveChange(json: #"{"path":"location/a.jsonl","paths":["dates/x/date.json","location/a.jsonl"]}"#).touchesHomeTree)
+        XCTAssertFalse(LiveChange(json: #"{"path":"location/a.jsonl","paths":[".chat-history/b.md","location/a.jsonl"]}"#).touchesHomeTree)
+        XCTAssertTrue(LiveChange(json: #"{"path":"onedrive:x/a.pdf","paths":["onedrive"]}"#).touchesHomeTree)
+    }
+
     func testReadsNavigate() {
         let change = LiveChange(json: #"{"source":"agent","sessionId":"s","status":"idle","navigate":{"id":"n1","view":"home"}}"#)
         XCTAssertEqual(change.navigate?.view, "home")
@@ -209,11 +216,12 @@ final class LiveStreamTests: XCTestCase {
         await fulfillment(of: [resynced], timeout: 10)
         a.stop()
         b.stop()
-        XCTAssertEqual(Array(first.prefix(2)), [
+        XCTAssertEqual(Array(first.prefix(3)), [
+            .ready,
             .change(LiveChange(path: "a")),
             .write("{\"type\":\"tree\"}"),
         ])
-        XCTAssertEqual(Array(second.prefix(2)), Array(first.prefix(2)))
+        XCTAssertEqual(Array(second.prefix(3)), Array(first.prefix(3)))
         XCTAssertEqual(server.connections, 2, "one shared connection, then one reconnect")
     }
 }

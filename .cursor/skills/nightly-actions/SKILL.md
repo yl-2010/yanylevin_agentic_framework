@@ -27,7 +27,7 @@ and rare big dates on the home dashboard, even when Yan never said
 - Re-verify every item against its evidence before executing. Triage can be
   wrong; you are the second check. For Calendar, triage is often too shy:
   still create a real plan it left off the list. Do not create college spam,
-  the weekly EPS visit list, or a dashboard todo that triage left off. For home dates, triage
+  the weekly school visit list, or a dashboard todo that triage left off. For home dates, triage
   is often too eager: skip unless it clears the high bar below.
 - Allowed action classes: iMessage/Mail sends, home todo/date/project
   writes, Apple Calendar writes, repo/file work on this Mac.
@@ -72,14 +72,14 @@ in Gaps; re-verify against the iMessage, not the Gaps line.
 Skip these even when they name a day. For this list, unsure means skip:
 
 - College spam. Recruitment and marketing from colleges, Scoir, apply-now, and info sessions he did not register for. A date in the mail is not a plan.
-- The weekly EPS college-visit list. Do not add each campus visit. Only a visit Yan said he signed up for, or a form receipt for that visit. The announcement is not a signup.
+- The weekly school college-visit list. Do not add each campus visit. Only a visit Yan said he signed up for, or a form receipt for that visit. The announcement is not a signup.
 - Home todos, homework, Canvas assignments, due dates, and other dashboard items. Those stay on the home dashboard. The calendar is events.
-- The EPS bell schedule
+- The school bell schedule
 - "we should hang out" with no day named
 - A similar title already on that local day (duplicate check below). A realtime calendar agent may already have filed it. Leave it.
 - A task he has to do himself is a dashboard todo. Reply, form, send something, finish a task. The realtime agent files those when the message arrives. If an open user-level or College Prep todo already matches, leave it. Do not also put that task on Apple Calendar. A call to @agent, @agent+, @agent!, @agent$, or @agentg is not that task. Do not file a todo for it. Making a site or a page, including a get well site or a chem site, stays the agent's job.
 - An identical deleted calendar event (similar title and the same start, end, location, and link). A new time, place, or link is a new event.
-- EPS Ventures outings unless Yan has a signup confirmation, a form receipt or he said he signed up. Student News / Weekly News announcements are not enough
+- Optional school outings unless Yan has a signup confirmation, a form receipt or he said he signed up. School newsletter announcements are not enough
 
 Do not file a full-day timed block. Use the time you found, or `--all-day` when there is no clock. The personal-calendar skill has the start and end rule. The CLI refuses a timed event that lasts 20 hours or more.
 
@@ -158,7 +158,7 @@ Do not git commit; the Node wrapper does that.
   still fine when Yan is showing up. A call to @agent, @agent+, @agent!, @agent$, or @agentg never becomes
   a todo either. That work is already the agent's, including a site or a page.
   A survey, poll, or form a student sent to his school email never becomes a
-  todo. Stats projects, classmate blasts, and Student News. A form a teacher
+  todo. Stats projects, classmate blasts, and the student newsletter. A form a teacher
   or the school assigned him is not this skip. Canvas already files those.
 - **Repo/file work**: only what Yan asked for in the scanned context. Small
   and reversible at night; anything large or destructive gets a journal note
@@ -179,7 +179,7 @@ The dashboard Actions rail is for side effects Yan would not already see. Mail s
 - Acting on inference for sends, todos, or home dates. "He probably
   wants X" is a journal note, not an home date. Calendar is the
   exception: a named day for a real plan is enough, even if the plan is tentative.
-  College spam, the weekly EPS visit list, and todos are not that exception.
+  College spam, the weekly school visit list, and todos are not that exception.
   `timezoneAfter` and Airbnb checkout are not a flight confirmation. A travel
   `date.json` date is the itinerary fly day. If the digest says "no flight
   number in mail," search Mail.app (personal-mail skill) anyway. The
