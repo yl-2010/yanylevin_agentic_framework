@@ -98,7 +98,7 @@ test("sends this week and the last one, from the plan's own reset", async () => 
   assert.equal((await usage.index({ now: NOW, from: ago(24 * 30) })).names.session.length, 2);
 });
 
-test("a chat without a title takes its first prompt, and prompts carry what they used", async () => {
+test("a chat without a title takes its first prompt, and prompts carry what they and their subagents used", async () => {
   const usage = createClaudeUsage(dir);
   await usage.ingest({
     rows: [
@@ -111,7 +111,7 @@ test("a chat without a title takes its first prompt, and prompts carry what they
   assert.equal((await usage.index({ now: NOW })).titles.s1, "Page fix");
   const { total, prompts } = await usage.sessionPrompts({ session: "s1" });
   assert.equal(total, 1);
-  assert.deepEqual(prompts[0].parts.map((part) => [part.sub, part.calls, part.tokens.output]), [[false, 1, 1e6], [true, 1, 1e6]]);
+  assert.deepEqual(prompts[0].parts.map((part) => [part.calls, part.tokens.output]), [[2, 2e6]]);
 });
 
 
@@ -252,14 +252,15 @@ test("a finished turn in the agents' own log names its person, also for use from
 /** Output tokens by agent, from what the page is sent. */
 const byJob = ({ names, events }) => {
   const sums = {};
-  for (const event of events) sums[names.job[event[14]]] = (sums[names.job[event[14]]] || 0) + event[7];
+  for (const event of events) sums[names.job[event[5]]] = (sums[names.job[event[5]]] || 0) + event[7];
   return sums;
 };
 const total = (sums) => Object.values(sums).reduce((a, b) => a + b, 0);
 const NOTE = "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\n";
 
-test("every agent is listed before it has run", async () => {
+test("every agent is listed before it has run, and nothing sorts use by chat or subagent", async () => {
   const { names } = await createClaudeUsage(dir).index({ now: NOW });
+  assert.deepEqual(Object.keys(names).sort(), ["app", "job", "model", "person", "project", "session"]);
   for (const label of ["nightly synthesis", "daily briefing", "chat title refresh", "personal chat"]) assert.ok(names.job.includes(label), label);
   assert.equal(new Set(names.job).size, names.job.length);
 });
