@@ -75,6 +75,10 @@ struct ChatView: View {
     @State private var historyPanelWarming = false
     @State private var didWarmHistoryPanel = false
     @State private var chatRowsMemo = ChatRowsMemo()
+    /// The model button is up, in place of the chat title.
+    @State private var showsModels = false
+    /// The title slot in window space. The model button is drawn over it.
+    @State private var titleSlot: CGRect = .zero
     @State private var historyMemo = ChatHistoryMemo()
 
     private static let historyHideExtra: CGFloat = 64
@@ -104,13 +108,16 @@ struct ChatView: View {
         auth.hasFullAccess && backend == .educationAgent
     }
 
-    /// A named thread uses its list title. A new chat stays "Personal Agent"
-    /// or "JYPE" until the server writes one.
+    /// Personal and JYPE chats show their model here instead (`ModelSelector`).
+    /// Until the server has sent the models, a named thread uses its list title,
+    /// and a new chat says "Personal Agent" or "JYPE".
     private var chatNavigationTitle: String {
         if !usesEducation { return "Chat about Yan" }
         if let title = openChatListTitle { return title }
         return educationFocus.isJype ? "JYPE" : "Personal Agent"
     }
+
+    private var modelStore: AgentModelStore { educationStore.thread.modelStore }
 
     private var openChatListTitle: String? {
         guard let row = openChatRow else { return nil }
@@ -223,7 +230,7 @@ struct ChatView: View {
                         // Extra bottom clearance so the last bubble can scroll fully
                         // above the floating composer (safeAreaPadding alone is tight).
                         .padding(.bottom, isWide ? 72 : 64)
-                        .adaptiveReadableWidth(AdaptiveLayout.chatMaxWidth)
+                        .adaptiveReadableWidth(chatColumnWidth)
                         .animation(.spring(response: 0.38, dampingFraction: 0.86), value: isBusy)
                         .animation(.spring(response: 0.38, dampingFraction: 0.86), value: educationStore.agentWorkingLabel)
                         .animation(.spring(response: 0.38, dampingFraction: 0.86), value: queuedAnimationSignature)
@@ -245,6 +252,7 @@ struct ChatView: View {
                 // does not recompute a bound preference on every frame.
                 .environment(\.chatHistorySwipeBlocks, historySwipeBlocks)
                 .simultaneousGesture(historyOpenDragGesture)
+                .simultaneousGesture(TapGesture().onEnded { closeModelTray() })
                 .onGeometryChange(for: CGFloat.self) { proxy in
                     proxy.frame(in: .global).minY
                 } action: { y in
@@ -295,6 +303,14 @@ struct ChatView: View {
                         }
                     }
                 }
+                if usesEducation, showsModels {
+                    ToolbarItem(placement: .principal) {
+                        Color.clear
+                            .frame(width: 120, height: 36)
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { titleSlot = $0 }
+                            .accessibilityHidden(true)
+                    }
+                }
                 if auth.hasFullAccess {
                     ToolbarItem(placement: .topBarTrailing) {
                         backendToggle
@@ -324,6 +340,7 @@ struct ChatView: View {
                 consumeChatHandoff()
             }
             .onChange(of: usesEducation) { _, edu in
+                closeModelTray()
                 if !edu {
                     pendingAttachments = []
                     closeChatHistory(animated: false)
@@ -400,6 +417,7 @@ struct ChatView: View {
                     token: token
                 )
             }
+            educationStore.thread.reloadModelOptions()
             await educationStore.loadChatList(token: token)
             guard !Task.isCancelled else { return }
             // After the chat, which is what is on screen. Only page context reads it here.
@@ -436,6 +454,26 @@ struct ChatView: View {
                 composer(focus: focus)
             }
         }
+        .onReceive(modelStore.$shown) { shown in
+            if showsModels != shown { showsModels = shown }
+        }
+        .onReceive(modelStore.$trayOpen.removeDuplicates()) { open in
+            // A limit can start or end while the chat sits open.
+            if open { educationStore.thread.reloadModelOptions() }
+        }
+        .overlay(alignment: .topLeading) {
+            if usesEducation, padLandscape {
+                landscapeHistoryColumn
+                    .ignoresSafeArea(edges: .bottom)
+            }
+        }
+        // Above the landscape column, which the open tray can reach.
+        .overlay {
+            if usesEducation {
+                ModelSelector(store: modelStore, palette: palette, anchor: titleSlot)
+                    .equatable()
+            }
+        }
         .overlay {
             ZStack {
                 if let flight = sendFlight {
@@ -444,12 +482,6 @@ struct ChatView: View {
                 if usesEducation, !padLandscape {
                     chatHistoryOverlay
                 }
-            }
-        }
-        .overlay(alignment: .topLeading) {
-            if usesEducation, padLandscape {
-                landscapeHistoryColumn
-                    .ignoresSafeArea(edges: .bottom)
             }
         }
         .background {
@@ -528,6 +560,10 @@ struct ChatView: View {
         } catch {
             if !pending { chatFileError = "Couldn't open \(file.name)" }
         }
+    }
+
+    private func closeModelTray() {
+        if modelStore.trayOpen { modelStore.trayOpen = false }
     }
 
     private func scrollChatToEnd(proxy: ScrollViewProxy) {
@@ -833,6 +869,7 @@ struct ChatView: View {
                 guard YLEdgeDrawer.opens(.leading, dx: dx) else { return }
                 guard !historySwipeStartsOnChrome(value.startLocation) else { return }
             }
+            closeModelTray()
             historyDragging = true
             historyPanelMounted = true
             historyDragOrigin = YLEdgeDrawer.clamp(historyReveal)
@@ -943,6 +980,7 @@ struct ChatView: View {
     }
 
     private func selectHistoryChat(_ entry: ChatHistoryEntry) {
+        closeModelTray()
         switch entry.target {
         case .chat(let sessionId):
             selectHistorySession(sessionId)
@@ -1107,7 +1145,18 @@ struct ChatView: View {
         bindComposer(toSession: nil)
     }
 
-    /// Horizontal offset that recenters the 760pt column in the space beside
+    /// The chat column, narrowed when the landscape history panel leaves less
+    /// than 760pt beside it, as it does with the iPad sidebar open. It changes
+    /// once when the panel appears or goes, so a history drag never rewraps the
+    /// thread on every frame.
+    private var chatColumnWidth: CGFloat {
+        let full = AdaptiveLayout.chatMaxWidth
+        guard historyColumnShift, usesEducation, historyDragging || historyPanelMounted else { return full }
+        let panel = Self.historyLeadingInset + historyPanelWidth(max(historyContainerWidth, 1))
+        return min(full, max(320, historyContainerWidth - panel))
+    }
+
+    /// Horizontal offset that recenters the chat column in the space beside
     /// the landscape history panel. Zero when that column mode is off, and
     /// zero again once the panel has slid fully away.
     private var historyContentShift: CGFloat {
@@ -1199,6 +1248,8 @@ struct ChatView: View {
                 composerFieldGlobalFrame = frame
             }
         )
+        .frame(maxWidth: chatColumnWidth)
+        .frame(maxWidth: .infinity)
         .offset(x: historyContentShift)
         .animation(historyDragging ? nil : YLEdgeDrawer.spring, value: historyContentShift)
         .modifier(LandscapeHistoryDragModifier(enabled: padLandscape, gesture: historyOpenDragGesture))
@@ -1206,6 +1257,7 @@ struct ChatView: View {
 
     private func submitComposer(interrupt: Bool = false) {
         guard canSend else { return }
+        closeModelTray()
         if usesEducation, !interrupt, educationStore.isQueueFull { return }
         let text = draft
         let files = pendingAttachments

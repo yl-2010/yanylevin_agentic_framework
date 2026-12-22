@@ -92,6 +92,8 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     var mailFrom: String? = nil
     /// Local send the server has not accepted yet. Never persisted.
     var pending: Bool = false
+    /// Why the server refused the last send. Local, and stays until the next one.
+    var notice: Bool = false
 
     /// Another agent's mail. The person's own messages are the right-side bubbles.
     var isAgentMail: Bool {

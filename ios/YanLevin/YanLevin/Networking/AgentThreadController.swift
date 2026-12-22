@@ -9,10 +9,10 @@ import UIKit
 /// passes `origin: "write"` and stores under `write-chat-v1:<email>`. Two
 /// controllers do not share that key, the poll loop, or the visible transcript.
 ///
-/// Chat and JYPE `POST .../agent/start` bodies send the personal chat model.
-/// The jype route already pins the workspace. A write origin sends `workspace`
-/// and `origin` on start, and loads history with `?origin=`. Write does not
-/// send this model.
+/// Chat and JYPE start and message bodies carry `modelChoice`, what `modelStore`
+/// shows. The jype route already pins the workspace. A write origin sends
+/// `workspace` and `origin` on start, and loads history with `?origin=`. Write
+/// has no selector and sends no choice.
 ///
 /// O5: `AgentThreadController(base: "api/home", workspace: "write", origin: "write", sessionId: nil)`.
 /// `sessionId` focuses an existing thread. Call `resumePersistedChat` once a
@@ -24,7 +24,9 @@ import UIKit
 final class AgentThreadController: ObservableObject {
     /// `api/home` or `api/jype`. No leading slash.
     var base: String
-    var workspace: String
+    var workspace: String {
+        didSet { if choosesModel { modelStore.setAccount(email: persistEmail, workspace: workspace) } }
+    }
     /// `nil` for the Chat tab. `"write"` for the Write panel.
     var origin: String?
     weak var draftStore: ChatDraftStore?
@@ -36,7 +38,13 @@ final class AgentThreadController: ObservableObject {
     @Published private(set) var messages: [ChatMessage] = [] {
         didSet { messageRevision &+= 1 }
     }
-    @Published private(set) var sessionId: String?
+    @Published private(set) var sessionId: String? {
+        didSet {
+            guard oldValue != sessionId else { return }
+            modelStore.open(sessionId: sessionId)
+            reloadModelOptions()
+        }
+    }
     @Published private(set) var busy = false
     @Published private(set) var workingLabel = "Working"
     @Published private(set) var pendingSends: [AgentPendingSend] = []
@@ -45,6 +53,9 @@ final class AgentThreadController: ObservableObject {
     @Published private(set) var navigate: AgentEducationNavigate?
     @Published private(set) var errorText: String?
 
+    /// Models and the open chat's choice. Not republished here: the bar watches it.
+    let modelStore = AgentModelStore()
+    private var modelLoad: Task<Void, Never>?
     private let sse = MacSSEClient()
     private var liveToken: String?
     private var stateReloadTask: Task<Void, Never>?
@@ -119,6 +130,23 @@ final class AgentThreadController: ObservableObject {
         let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !trimmed.isEmpty else { return }
         persistEmail = trimmed
+        if choosesModel { modelStore.setAccount(email: trimmed, workspace: workspace) }
+    }
+
+    /// Only the Chat tab and JYPE have a selector.
+    private var choosesModel: Bool {
+        let ws = workspace.trimmingCharacters(in: .whitespacesAndNewlines)
+        return origin != "write" && ws != "write"
+    }
+
+    /// Asks which models are open to this person, and what this chat is on.
+    func reloadModelOptions() {
+        guard choosesModel, let token = liveToken else { return }
+        modelStore.setAccount(email: persistEmail, workspace: workspace)
+        modelLoad?.cancel()
+        modelLoad = Task { [base, modelStore] in
+            await modelStore.load(base: base, token: token)
+        }
     }
 
     /// Token for queued-bubble promotion when the next snapshot arrives.
@@ -149,30 +177,14 @@ final class AgentThreadController: ObservableObject {
         return [URLQueryItem(name: "origin", value: trimmed)]
     }
 
-    /// Chat and JYPE send the personal model. Write sends workspace and origin.
-    private func startBody() -> any Encodable {
+    /// Chat and JYPE send the model choice. Write sends workspace and origin.
+    private func startBody(_ choice: AgentModelChoice?) -> ThreadStartBody {
         let ws = workspace.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedOrigin = origin?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if trimmedOrigin.isEmpty && (ws.isEmpty || ws == "jype") {
-            return PersonalChatStartBody(model: personalChatModel())
-        }
         return ThreadStartBody(
-            workspace: ws.isEmpty ? nil : ws,
-            origin: trimmedOrigin.isEmpty ? nil : trimmedOrigin
+            workspace: ws == "jype" ? nil : ws,
+            origin: origin,
+            modelChoice: choice
         )
-    }
-
-    private var sendsPersonalChatModel: Bool {
-        let ws = workspace.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedOrigin = origin?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return trimmedOrigin != "write" && ws != "write"
-    }
-
-    /// Stored Grok, or an Opus older than 5.6, becomes Opus 5.6 high. Stored Composer becomes Sonnet 5.6 medium. Any other stored choice stays.
-    private func personalChatModel() -> PersonalChatModel {
-        guard let email = persistEmail, !email.isEmpty else { return .opus56High }
-        let raw = UserDefaults.standard.dictionary(forKey: localStorageKey(email: email))?["model"]
-        return PersonalChatModel.resolved(from: raw)
     }
 
     /// Write resumes move the Write focus, not the Chat tab's.
@@ -181,7 +193,7 @@ final class AgentThreadController: ObservableObject {
         return ThreadResumeBody(sessionId: sessionId, workspace: "write")
     }
 
-    /// Remember the open thread and its model. The transcript stays on the Mac.
+    /// Remember the open thread. The transcript stays on the Mac.
     /// It used to be copied here on every bubble, unencrypted, and nothing read it.
     private func persistAgentChatNow() {
         guard let email = persistEmail, !email.isEmpty else { return }
@@ -191,9 +203,6 @@ final class AgentThreadController: ObservableObject {
         var payload: [String: Any] = [:]
         if let sessionId, !sessionId.isEmpty {
             payload["sessionId"] = sessionId
-        }
-        if sendsPersonalChatModel {
-            payload["model"] = personalChatModel().storedPayload()
         }
         let key = localStorageKey(email: email)
         if let stored = UserDefaults.standard.dictionary(forKey: key),
@@ -208,16 +217,12 @@ final class AgentThreadController: ObservableObject {
         UserDefaults.standard.removeObject(forKey: localStorageKey(email: email))
     }
 
-    /// Sign-out. Older builds stored whole transcripts under these keys. Only the
-    /// chosen model stays.
+    /// Sign-out. Older builds stored whole transcripts under these keys. Model
+    /// picks have their own key and stay.
     static func forgetStoredChats(defaults: UserDefaults = .standard) {
         for key in defaults.dictionaryRepresentation().keys
         where key.hasPrefix("edu-chat-v1:") || key.hasPrefix("write-chat-v1:") {
-            if let model = defaults.dictionary(forKey: key)?["model"] {
-                defaults.set(["model": model], forKey: key)
-            } else {
-                defaults.removeObject(forKey: key)
-            }
+            defaults.removeObject(forKey: key)
         }
     }
 
@@ -243,14 +248,14 @@ final class AgentThreadController: ObservableObject {
         // tiles and carousel state are not torn down on every Working tick.
         // Pending sends are not on the server yet: keep them out of the index
         // match and pinned to the tail until their POST returns.
-        let settled = messages.filter { !$0.pending }
+        let settled = messages.filter { !$0.pending && !$0.notice }
         var merged: [ChatMessage] = incoming.enumerated().map { index, msg in
             guard index < settled.count else { return msg }
             var next = msg
             next.id = settled[index].id
             return next
         }
-        merged.append(contentsOf: messages.filter(\.pending))
+        merged.append(contentsOf: messages.filter { $0.pending || $0.notice })
         guard merged != messages else {
             flushPendingQueueInterrupt()
             return
@@ -536,6 +541,7 @@ final class AgentThreadController: ObservableObject {
 
     private func clearLocalAgentChat() {
         stopAgentPolling()
+        if let sessionId { modelStore.didLose(sessionId: sessionId) }
         sessionId = nil
         messages = []
         busy = false
@@ -646,6 +652,7 @@ final class AgentThreadController: ObservableObject {
         if !interrupt {
             guard !isQueueFull else { return nil }
         }
+        messages.removeAll(where: \.notice)
         let willQueue = busy && !interrupt
         let files = attachments.map { item in
             ChatMessageFile(
@@ -682,7 +689,8 @@ final class AgentThreadController: ObservableObject {
             interrupt: interrupt,
             draftId: draftId,
             sessionId: sessionId,
-            viewGen: agentViewGen
+            viewGen: agentViewGen,
+            modelChoice: choosesModel ? modelStore.choiceToSend : nil
         )
     }
 
@@ -695,12 +703,15 @@ final class AgentThreadController: ObservableObject {
         token: String
     ) async -> Bool {
         noteLiveToken(token)
-        var targetSession = ticket.sessionId
-        if targetSession == nil {
-            targetSession = await startSessionForSend(ticket, token: token)
-        }
-        guard let sid = targetSession else {
-            failAgentSend(ticket, error: nil)
+        let sid: String
+        do {
+            if let open = ticket.sessionId {
+                sid = open
+            } else {
+                sid = try await startSessionForSend(ticket, token: token)
+            }
+        } catch {
+            failAgentSend(ticket, error: error)
             return false
         }
         if let i = pendingSends.firstIndex(where: { $0.id == ticket.messageID }) {
@@ -735,10 +746,11 @@ final class AgentThreadController: ObservableObject {
                     uiContext: context,
                     interrupt: ticket.interrupt ? true : nil,
                     draftId: draftId,
-                    model: sendsPersonalChatModel ? personalChatModel() : nil
+                    modelChoice: ticket.modelChoice
                 ),
                 bearer: token
             )
+            modelStore.didSend(sessionId: sid, with: ticket.modelChoice)
             let visible = ticket.viewGen == agentViewGen && self.sessionId == sid
             if visible {
                 if let i = messages.firstIndex(where: { $0.id == ticket.messageID }) {
@@ -768,19 +780,19 @@ final class AgentThreadController: ObservableObject {
 
     /// `agent/start` for a send from a blank thread. Only adopts the session
     /// if the user is still looking at that blank thread.
-    private func startSessionForSend(_ ticket: AgentSendTicket, token: String) async -> String? {
+    private func startSessionForSend(_ ticket: AgentSendTicket, token: String) async throws -> String {
         noteLiveToken(token)
         do {
             let res: AgentStartResponse = try await APIClient.shared.request(
                 api("agent/start"),
                 method: "POST",
-                body: startBody(),
+                body: startBody(ticket.modelChoice),
                 bearer: token
             )
             guard let sid = res.sessionId, !sid.isEmpty else {
-                reportError(res.error ?? "Could not start home agent.")
-                return nil
+                throw APIError.offline(res.error ?? "Could not start home agent.")
             }
+            modelStore.didStart(sessionId: sid, with: ticket.modelChoice)
             if ticket.viewGen == agentViewGen, sessionId == nil {
                 sessionId = sid
                 persistAgentChatNow()
@@ -788,22 +800,35 @@ final class AgentThreadController: ObservableObject {
             return sid
         } catch {
             reportError(error.localizedDescription)
-            return nil
+            throw error
         }
     }
 
-    private func failAgentSend(_ ticket: AgentSendTicket, error: Error?) {
+    private func failAgentSend(_ ticket: AgentSendTicket, error: Error) {
         pendingSends.removeAll { $0.id == ticket.messageID }
+        // A limit may have just been reached. Show it on that model.
+        if case APIError.refused(let refusal) = error, refusal.code != "queue_full" {
+            reloadModelOptions()
+        }
         guard ticket.viewGen == agentViewGen else { return }
         messages.removeAll { $0.id == ticket.messageID }
-        let message: String
-        if let error, case let APIError.http(code, _) = error, code == 429 {
-            message = "Queue full (max 8). Wait for a reply before sending more."
-        } else {
-            message = "Home agent unavailable (Mac / Cursor offline)."
-        }
-        messages.append(ChatMessage(role: "assistant", content: message))
+        messages.append(Self.failure(for: error))
         persistAgentChatNow()
+    }
+
+    /// What the chat says after a send fails. The text goes back to the composer.
+    static func failure(for error: Error) -> ChatMessage {
+        let queueFull = "Queue full (max 8). Wait for a reply before sending more."
+        switch error {
+        case APIError.refused(let refusal) where refusal.code != "queue_full":
+            var notice = ChatMessage(role: "assistant", content: error.localizedDescription)
+            notice.notice = true
+            return notice
+        case APIError.refused, APIError.http(429, _):
+            return ChatMessage(role: "assistant", content: queueFull)
+        default:
+            return ChatMessage(role: "assistant", content: "Home agent unavailable (Mac / Cursor offline).")
+        }
     }
 
     /// Tear down the live Cursor agent for this thread. Prefer `startNewChat`
@@ -856,6 +881,7 @@ final class AgentThreadController: ObservableObject {
             prepareNewChat()
         }
         let gen = agentViewGen
+        let choice = choosesModel ? modelStore.choiceToStart : nil
         defer {
             if gen == agentViewGen {
                 startingNewChat = false
@@ -865,11 +891,12 @@ final class AgentThreadController: ObservableObject {
             let res: AgentStartResponse = try await APIClient.shared.request(
                 api("agent/start"),
                 method: "POST",
-                body: startBody(),
+                body: startBody(choice),
                 bearer: token
             )
             guard gen == agentViewGen else { return }
             if let sid = res.sessionId, !sid.isEmpty {
+                modelStore.didStart(sessionId: sid, with: choice)
                 sessionId = sid
             } else {
                 sessionId = nil
@@ -997,75 +1024,10 @@ final class AgentThreadController: ObservableObject {
     }
 }
 
-struct PersonalChatModelParam: Encodable {
-    let id: String
-    let value: String
-}
-
-/// Model selection the personal chat posts. Same shape the Mac agent uses.
-struct PersonalChatModel: Encodable {
-    let id: String
-    let params: [PersonalChatModelParam]
-
-    /// `claude-opus-5-6`, effort high. This model has no Fast.
-    static let opus56High = PersonalChatModel(
-        id: "claude-opus-5-6",
-        params: [PersonalChatModelParam(id: "reasoning_effort", value: "high")]
-    )
-
-    /// `claude-sonnet-5-6`, effort medium. This model has no Fast.
-    static let sonnet56Medium = PersonalChatModel(
-        id: "claude-sonnet-5-6",
-        params: [PersonalChatModelParam(id: "reasoning_effort", value: "medium")]
-    )
-
-    /// Opus ids older than the default.
-    private static let oldOpus = "^claude-opus-([1-4](-[0-9]+)?|5(-[0-5])?)$"
-
-    /// A stored Grok id, or an Opus older than 5.6, becomes Opus 5.6 high. A stored Composer id becomes Sonnet 5.6 medium. Any other stored id stays.
-    static func resolved(from stored: Any?) -> PersonalChatModel {
-        if let id = stored as? String {
-            return resolved(id: id, params: [])
-        }
-        guard let obj = stored as? [String: Any] else { return .opus56High }
-        let id = (obj["id"] as? String) ?? ""
-        let params = (obj["params"] as? [[String: Any]]) ?? []
-        return resolved(id: id, params: params)
-    }
-
-    func storedPayload() -> [String: Any] {
-        [
-            "id": id,
-            "params": params.map { ["id": $0.id, "value": $0.value] },
-        ]
-    }
-
-    private static func resolved(id: String, params: [[String: Any]]) -> PersonalChatModel {
-        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty || trimmed.lowercased().contains("grok")
-            || trimmed.lowercased().range(of: oldOpus, options: .regularExpression) != nil {
-            return .opus56High
-        }
-        if trimmed.lowercased().contains("composer") {
-            return .sonnet56Medium
-        }
-        let kept: [PersonalChatModelParam] = params.compactMap { row in
-            guard let pid = row["id"] as? String, !pid.isEmpty, let value = row["value"] else { return nil }
-            let text = String(describing: value)
-            guard !text.isEmpty else { return nil }
-            return PersonalChatModelParam(id: pid, value: text)
-        }
-        return PersonalChatModel(id: trimmed, params: kept)
-    }
-}
-
-private struct PersonalChatStartBody: Encodable {
-    let model: PersonalChatModel
-}
-
 private struct ThreadStartBody: Encodable {
     var workspace: String?
     var origin: String?
+    var modelChoice: AgentModelChoice?
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -1075,10 +1037,11 @@ private struct ThreadStartBody: Encodable {
         if let origin, !origin.isEmpty {
             try c.encode(origin, forKey: .origin)
         }
+        try c.encodeIfPresent(modelChoice, forKey: .modelChoice)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case workspace, origin
+        case workspace, origin, modelChoice
     }
 }
 

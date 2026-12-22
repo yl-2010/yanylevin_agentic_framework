@@ -82,32 +82,32 @@ describe("stored Grok remap", () => {
 });
 
 describe("Claude model params", () => {
-  it("sends Haiku 5.5 medium as reasoning_effort with no Fast", () => {
+  it("sends Haiku 5.5 medium as effort with no Fast", () => {
     assert.deepEqual(HAIKU_MEDIUM_SPEC, {
       id: "claude-haiku-5-5",
       params: [
         { id: "context", value: "300k" },
-        { id: "reasoning_effort", value: "medium" },
+        { id: "effort", value: "medium" },
       ],
     });
   });
 
-  it("sends Sonnet 5.6 medium as reasoning_effort with no Fast", () => {
+  it("sends Sonnet 5.6 medium as effort with no Fast", () => {
     assert.deepEqual(SONNET_MEDIUM_SPEC, {
       id: "claude-sonnet-5-6",
       params: [
         { id: "context", value: "300k" },
-        { id: "reasoning_effort", value: "medium" },
+        { id: "effort", value: "medium" },
       ],
     });
   });
 
-  it("sends Opus 5.6 high as reasoning_effort with no Fast", () => {
+  it("sends Opus 5.6 high as effort with no Fast", () => {
     assert.deepEqual(OPUS_56_HIGH_SPEC, {
       id: "claude-opus-5-6",
       params: [
         { id: "context", value: "300k" },
-        { id: "reasoning_effort", value: "high" },
+        { id: "effort", value: "high" },
       ],
     });
   });
@@ -161,7 +161,7 @@ describe("Claude model params", () => {
       }).params,
       [
         { id: "context", value: "300k" },
-        { id: "reasoning_effort", value: "medium" },
+        { id: "effort", value: "medium" },
       ]
     );
     assert.deepEqual(
@@ -174,7 +174,7 @@ describe("Claude model params", () => {
       }).params,
       [
         { id: "context", value: "300k" },
-        { id: "reasoning_effort", value: "medium" },
+        { id: "effort", value: "medium" },
       ]
     );
     assert.deepEqual(
@@ -187,7 +187,7 @@ describe("Claude model params", () => {
       }).params,
       [
         { id: "context", value: "300k" },
-        { id: "reasoning_effort", value: "high" },
+        { id: "effort", value: "high" },
       ]
     );
   });

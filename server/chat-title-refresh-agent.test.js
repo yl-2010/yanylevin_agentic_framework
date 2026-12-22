@@ -37,7 +37,7 @@ describe("chat title refresh model", () => {
     assert.equal(spec.id, "claude-haiku-5-5");
     assert.deepEqual(spec.params, [
       { id: "context", value: "300k" },
-      { id: "reasoning_effort", value: "medium" },
+      { id: "effort", value: "medium" },
     ]);
     assert.doesNotMatch(spec.id, /fast/);
   });

@@ -113,10 +113,14 @@
   /** @type {Promise<void>|null} */
   let chatsInflight = null;
   let chatsAgain = false;
-  /** Last transcript seen per session, so switching rows paints at once. */
-  /** @type {Map<string, object[]>} */
-  const transcriptCache = new Map();
-  const TRANSCRIPT_CACHE_MAX = 24;
+  /**
+   * The server's copy of each chat opened here, apart from bubbles this page
+   * drew itself. Switching rows paints from it at once, and `rev` tells the
+   * server which copy it is, so the answer holds only what changed.
+   * @type {Map<string, ChatCopy>}
+   */
+  const chatCopies = new Map();
+  const CHAT_COPIES_MAX = 24;
   let flightToken = 0;
   let flightBusy = false;
   let glassPending = false;
@@ -133,6 +137,13 @@
    * also the longest a finished run can keep its orb.
    */
   const SAFE_POLL_MS = 15_000;
+  /**
+   * A sync stream carries the changes themselves. This read finds a reply that
+   * landed after its turn, and costs about 100 bytes.
+   */
+  const SYNC_POLL_MS = 50_000;
+  /** List refresh while no stream is up. */
+  const LIST_NO_STREAM_MS = 30_000;
   /** List refresh for events that rarely change the list. At most one per window. */
   const LIST_SOON_MS = 10_000;
   /** A transcript save this soon after an agent event is that event's own save. */
@@ -158,6 +169,517 @@
       return false;
     }
   }
+
+  /*
+   * Chat sync. docs/AGENT_SYNC.md is the contract.
+   *
+   * @typedef {{ rev: string, rows: object[], status: string, workingLabel: string }} ChatCopy
+   * @typedef {{ cursor: string, rows: Map<string, object>, drafts: object[] }} ListCopy
+   */
+  // sync-core-start: server/web-chat-sync.test.js runs this block on its own.
+  const syncCore = (() => {
+    /** A rev and a cursor both start with `<epoch>.<number>`. */
+    const parse = (raw) => {
+      const m = /^([a-z0-9]+)\.(\d+)/i.exec(String(raw || ""));
+      return m ? { epoch: m[1], n: Number(m[2]) } : null;
+    };
+    const sameEpoch = (a, b) => {
+      const x = parse(a);
+      const y = parse(b);
+      return Boolean(x && y && x.epoch === y.epoch);
+    };
+    /** True when `a` is a later state than `b` of the same epoch. */
+    const newer = (a, b) => sameEpoch(a, b) && parse(a).n > parse(b).n;
+    const atOrPast = (a, b) => sameEpoch(a, b) && parse(a).n >= parse(b).n;
+
+    return {
+      sameEpoch,
+      newer,
+      /**
+       * @param {ChatCopy|undefined} copy what is held now
+       * @param {any} data a reply or a `chat` event with messages
+       * @param {string} sentRev the rev that was asked with
+       * @returns {ChatCopy|null} null: this answer does not fit the copy, so read all of it
+       */
+      mergeChat(copy, data, sentRev) {
+        if (data.unchanged) return copy || null;
+        if (!Array.isArray(data.messages)) return null;
+        const rev = String(data.rev || "");
+        // An event already brought something later than this answer.
+        if (copy && newer(copy.rev, rev)) return copy;
+        const keep = Number(data.keep) || 0;
+        if (keep > 0) {
+          if (!copy || copy.rows.length < keep) return null;
+          if (copy.rev !== sentRev && !sameEpoch(sentRev, rev)) return null;
+        }
+        return {
+          rev,
+          rows: keep > 0 ? copy.rows.slice(0, keep).concat(data.messages) : data.messages,
+          status: String(data.status || "idle"),
+          workingLabel: String(data.workingLabel || ""),
+        };
+      },
+      /** @returns {"ignore"|"read"|"apply"} */
+      chatEventStep(copy, event) {
+        if (!copy) return "ignore";
+        if (!event.rev) return "read";
+        if (atOrPast(copy.rev, event.rev)) return "ignore";
+        if (!Array.isArray(event.messages)) return "read";
+        if (!event.keep || atOrPast(copy.rev, event.base)) return "apply";
+        return "read";
+      },
+      /**
+       * @param {ListCopy} list changed in place
+       * @returns {boolean} false: older than what is held
+       */
+      mergeList(list, data) {
+        const cursor = String(data.cursor || "");
+        if (cursor && newer(list.cursor, cursor)) return false;
+        const rows = Array.isArray(data.chats) ? data.chats : [];
+        if (!cursor || data.snapshot !== false) {
+          list.rows = new Map();
+          list.drafts = [];
+        } else if (!sameEpoch(list.cursor, cursor)) return false;
+        for (const row of rows) if (row?.sessionId) list.rows.set(String(row.sessionId), row);
+        for (const sid of Array.isArray(data.removed) ? data.removed : []) list.rows.delete(String(sid));
+        if (Array.isArray(data.drafts)) list.drafts = data.drafts;
+        list.cursor = cursor;
+        return true;
+      },
+      /** @returns {"ignore"|"read"|"apply"} */
+      listEventStep(list, event) {
+        if (atOrPast(list.cursor, event.cursor)) return "ignore";
+        if (event.reload || !atOrPast(list.cursor, event.base)) return "read";
+        return "apply";
+      },
+    };
+  })();
+  // sync-core-end
+
+  /** @type {ListCopy} */
+  const listCopy = { cursor: "", rows: new Map(), drafts: [] };
+  /** The list came from this device and the server has not confirmed it yet. */
+  let listIsSaved = false;
+  /** Chats read here lately, so a row from just before the read mark is not unread again. */
+  /** @type {Map<string, number>} */
+  const readMarks = new Map();
+  const READ_MARK_MS = 10_000;
+  /** Changes that arrived for a chat while its first read was still on the way. */
+  /** @type {Map<string, string>} */
+  const missedRevs = new Map();
+  /** The worker answers with revisions. Null until it has answered once. */
+  /** @type {boolean|null} */
+  let workerSyncs = null;
+  /** The current stream said it sends `chat` and `chats`. */
+  let streamSyncs = false;
+  /** This page's app.js passes stream events on, so `ready` follows every connect. */
+  let streamForwards = false;
+  /** Connects so far. A read that began before the last one may have missed an event. */
+  let streamReadies = 0;
+
+  /** Changes arrive by themselves, so nothing needs to be asked for. */
+  function syncLive() {
+    return streamSyncs && workerSyncs !== false && streamHealthy();
+  }
+
+  function revOf(sid) {
+    return chatCopies.get(sid)?.rev || "";
+  }
+
+  /** @param {string} sid @param {ChatCopy} copy */
+  function keepCopy(sid, copy) {
+    const had = chatCopies.get(sid);
+    chatCopies.delete(sid);
+    chatCopies.set(sid, copy);
+    for (const key of chatCopies.keys()) {
+      if (chatCopies.size <= CHAT_COPIES_MAX) break;
+      if (key !== sessionId && key !== sid) chatCopies.delete(key);
+    }
+    if (!had || had.rows !== copy.rows || had.rev !== copy.rev) saveCopySoon(sid);
+  }
+
+  function dropCopy(sid) {
+    chatCopies.delete(sid);
+    missedRevs.delete(sid);
+    forgetSavedCopy(sid);
+  }
+
+  /**
+   * Take a reply about one chat into its copy.
+   * @param {string} sid
+   * @param {any} data
+   * @param {string} sentRev
+   * @returns {boolean} false when it did not fit and the chat has to be read again
+   */
+  function takeChatReply(sid, data, sentRev) {
+    noteWorkerSync(Boolean(data.rev));
+    const copy = syncCore.mergeChat(chatCopies.get(sid), data, sentRev);
+    if (!copy) {
+      chatCopies.delete(sid);
+      return false;
+    }
+    keepCopy(sid, copy);
+    return true;
+  }
+
+  /** An event came in while this chat had no copy, and its reply was made before it. */
+  function readMissed(sid) {
+    const rev = missedRevs.get(sid);
+    if (rev == null) return;
+    missedRevs.delete(sid);
+    const had = revOf(sid);
+    if (rev && syncCore.sameEpoch(had, rev) && !syncCore.newer(rev, had)) return;
+    if (sid === sessionId) pollState().catch(() => {});
+  }
+
+  /**
+   * A new API can sit in front of a worker that still runs the older code. A
+   * sync stream has no chat events then, so go back to the older stream until
+   * the worker answers with revisions.
+   */
+  function noteWorkerSync(on) {
+    if (workerSyncs === on) return;
+    workerSyncs = on;
+    if (streamForwards && streamSyncs !== on) window.__homeStreamRestart?.();
+  }
+
+  /** Paint the open chat from its copy. */
+  function showCopy() {
+    const copy = sessionId ? chatCopies.get(sessionId) : null;
+    if (!copy) return;
+    applyServerMessages(copy.rows);
+    if (copy.status === "running") {
+      setBusy(true);
+      setBusyLabel(copy.workingLabel || "Working…");
+      return;
+    }
+    const wasSending = sending;
+    setBusy(false);
+    if (messages.length) preferPanel = true;
+    // The run may have edited todos. An idle read on its own changed nothing.
+    if (wasSending) window.__homeRefresh?.();
+  }
+
+  function onChatEvent(event) {
+    const sid = String(event.sessionId || "");
+    if (!sid) return;
+    if (event.navigate) {
+      try {
+        window.__homeNavigate?.(event.navigate);
+      } catch {
+        /* ignore */
+      }
+    }
+    if (event.ended) window.__homeRefresh?.();
+    const open = sid === sessionId;
+    const seen = document.visibilityState !== "hidden";
+    const had = chatCopies.get(sid);
+    const step = syncCore.chatEventStep(had, event);
+    if (!had) {
+      missedRevs.delete(sid);
+      missedRevs.set(sid, String(event.rev || ""));
+      if (missedRevs.size > 50) missedRevs.delete(missedRevs.keys().next().value);
+    }
+    if (step === "ignore") return;
+    // A hidden tab reads once when it comes back.
+    if (step === "read") {
+      if (open && seen) pollState().catch(() => {});
+      return;
+    }
+    const copy = syncCore.mergeChat(had, event, had.rev);
+    if (!copy) {
+      if (open && seen) pollState().catch(() => {});
+      return;
+    }
+    keepCopy(sid, copy);
+    // Nobody saw a reply that landed in a hidden tab, so it must not be marked read.
+    if (!open || !seen) return;
+    lastStateAt = Date.now();
+    showCopy();
+  }
+
+  function onListEvent(event) {
+    if (event.origin) return;
+    if (String(event.workspace || "") !== (API === "/api/jype" ? "jype" : "")) return;
+    const step = syncCore.listEventStep(listCopy, event);
+    if (step === "ignore") return;
+    if (step === "read" || !syncCore.mergeList(listCopy, event)) {
+      refreshChats().catch(() => {});
+      return;
+    }
+    applyListCopy(Date.now() - OWN_DRAFT_ECHO_MS);
+  }
+
+  /** Read what may have been missed. Small, because both reads name the copy held here. */
+  function catchUp() {
+    if (document.visibilityState === "hidden") return;
+    if (sessionId) pollState().catch(() => {});
+    if (historyLoaded || chatsInflight) refreshChats().catch(() => {});
+  }
+
+  /** app.js owns the page's event stream and hands every event to this. */
+  window.__homeChatSync = {
+    /** Which stream to open. */
+    wanted: () => workerSyncs !== false,
+    /** @param {string} name @param {any} data */
+    event(name, data) {
+      if (!data || typeof data !== "object") return;
+      if (name === "ready") {
+        streamForwards = true;
+        streamSyncs = data.sync === 1;
+        streamReadies += 1;
+        // What an older stream last said would outlive the turn it was about.
+        if (streamSyncs) agentEvents.clear();
+        catchUp();
+      } else if (!streamSyncs) {
+        /* older stream: only `change`, which comes through __homeChatRefresh */
+      } else if (name === "chat") onChatEvent(data);
+      else if (name === "chats") onListEvent(data);
+      else if (name === "resync") catchUp();
+    },
+  };
+
+  /*
+   * The last few chats and the chat list, kept in this browser. They live in
+   * the same database as the home data copy (app.js), so everything that
+   * deletes that one on sign-out or account change deletes these too. Nothing
+   * is read before the session and access checks pass.
+   */
+  const SAVED_DB = "yl-home-trees";
+  const SAVED_ACCOUNT_KEY = "yl-home-account";
+  const SAVED_KEEP_MS = 7 * 24 * 60 * 60_000;
+  const SAVED_CHATS_MAX = 12;
+  const SAVED_CHAT_CHARS = 300_000;
+  const SAVED_TOTAL_CHARS = 1_200_000;
+  const SAVE_COPY_MS = 8000;
+  const SAVE_LIST_GAP_MS = 60_000;
+  const SAVED_CHAT_PREFIX = `chat|${API}|`;
+  /** Session email once the checks passed. Empty: nothing is read or written. */
+  let savedAccount = "";
+  /** What this browser holds: when each was used, and its size. */
+  /** @type {Map<string, { at: number, size: number }>} */
+  const savedChats = new Map();
+  /** @type {Set<string>} */
+  const unsavedCopies = new Set();
+  let saveCopyTimer = 0;
+  let savedListCursor = "";
+  let savedListAt = 0;
+
+  const savedChatKey = (sid) => `${SAVED_CHAT_PREFIX}${sid}|${savedAccount}`;
+  const savedListKey = () => `chatlist|${API}|${savedAccount}`;
+
+  function savedDb(mode, use) {
+    return new Promise((resolve, reject) => {
+      const open = indexedDB.open(SAVED_DB, 1);
+      open.onupgradeneeded = () => open.result.createObjectStore("trees");
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result;
+        db.onversionchange = () => db.close();
+        try {
+          const tx = db.transaction("trees", mode);
+          const out = use(tx.objectStore("trees"));
+          tx.oncomplete = () => {
+            db.close();
+            resolve(out);
+          };
+          tx.onerror = tx.onabort = () => {
+            db.close();
+            reject(tx.error);
+          };
+        } catch (err) {
+          db.close();
+          reject(err);
+        }
+      };
+    });
+  }
+
+  /** Signed out, or another account signed in, since this page loaded. */
+  function savedAccountGone() {
+    try {
+      return !savedAccount || localStorage.getItem(SAVED_ACCOUNT_KEY) !== savedAccount;
+    } catch {
+      return true;
+    }
+  }
+
+  function clearSavedCopies() {
+    savedAccount = "";
+    savedChats.clear();
+    unsavedCopies.clear();
+    try {
+      localStorage.removeItem(SAVED_ACCOUNT_KEY);
+      indexedDB.deleteDatabase(SAVED_DB);
+    } catch {
+      /* private mode */
+    }
+  }
+
+  /** @returns {Promise<string>} the account whose copies this page may use */
+  async function checkSavedAccount() {
+    const session = await Promise.resolve(window.__ylSession).catch(() => null);
+    if (!session?.ok) return "";
+    const data = session.data || {};
+    if (data.authenticated === false) {
+      clearSavedCopies();
+      return "";
+    }
+    const email = String(data.email || "").trim().toLowerCase();
+    if (!data.authenticated || !email) return "";
+    const cfg = window.YL_HOME || {};
+    const access = Array.isArray(cfg.allowedAccess) ? cfg.allowedAccess : ["full"];
+    if (!access.includes(data.access)) {
+      clearSavedCopies();
+      return "";
+    }
+    const emails = (Array.isArray(cfg.allowedEmails) ? cfg.allowedEmails : []).map((e) =>
+      String(e || "").trim().toLowerCase()
+    );
+    if (emails.length && !emails.includes(email)) return "";
+    try {
+      const last = localStorage.getItem(SAVED_ACCOUNT_KEY);
+      if (last && last !== email) clearSavedCopies();
+      localStorage.setItem(SAVED_ACCOUNT_KEY, email);
+    } catch {
+      return "";
+    }
+    return email;
+  }
+
+  async function loadSavedCopies() {
+    savedAccount = await checkSavedAccount();
+    if (!savedAccount) return;
+    const account = savedAccount;
+    const range = IDBKeyRange.bound(SAVED_CHAT_PREFIX, `${SAVED_CHAT_PREFIX}\uffff`);
+    const got = await savedDb("readonly", (store) => ({
+      list: store.get(savedListKey()),
+      keys: store.getAllKeys(range),
+      chats: store.getAll(range),
+    }));
+    if (savedAccount !== account || savedAccountGone()) return;
+    const now = Date.now();
+    const found = got.keys.result
+      .map((key, i) => ({ key: String(key), row: got.chats.result[i] }))
+      .filter((e) => e.key.endsWith(`|${account}`) && typeof e.row?.text === "string")
+      .sort((a, b) => b.row.at - a.row.at);
+    let total = 0;
+    for (const { key, row } of found) {
+      const sid = key.slice(SAVED_CHAT_PREFIX.length, -account.length - 1);
+      total += row.text.length;
+      savedChats.set(sid, { at: row.at, size: row.text.length });
+      if (now - row.at > SAVED_KEEP_MS || total > SAVED_TOTAL_CHARS) continue;
+      if (chatCopies.has(sid)) continue;
+      chatCopies.set(sid, {
+        rev: String(row.rev || ""),
+        rows: JSON.parse(row.text),
+        status: String(row.status || "idle"),
+        workingLabel: String(row.workingLabel || ""),
+      });
+    }
+    const list = got.list.result;
+    if (list?.text && now - list.at < SAVED_KEEP_MS && !historyLoaded && !listCopy.cursor) {
+      const saved = JSON.parse(list.text);
+      listCopy.cursor = String(list.cursor || "");
+      listCopy.drafts = saved.drafts;
+      for (const row of saved.rows) listCopy.rows.set(String(row.sessionId), row);
+      savedListCursor = listCopy.cursor;
+      listIsSaved = true;
+      applyListCopy(0);
+    }
+  }
+
+  function saveCopySoon(sid) {
+    if (!savedAccount) return;
+    if (sid) unsavedCopies.add(sid);
+    if (saveCopyTimer) return;
+    saveCopyTimer = window.setTimeout(() => {
+      if (window.requestIdleCallback) window.requestIdleCallback(saveCopies, { timeout: 5000 });
+      else saveCopies();
+    }, SAVE_COPY_MS);
+  }
+
+  /** @param {{ list?: boolean }} [opts] list: do not wait out the gap between list saves */
+  function saveCopies(opts = {}) {
+    window.clearTimeout(saveCopyTimer);
+    saveCopyTimer = 0;
+    if (savedAccountGone()) {
+      unsavedCopies.clear();
+      return;
+    }
+    const now = Date.now();
+    /** @type {[string, object][]} */
+    const puts = [];
+    /** @type {string[]} */
+    const drops = [];
+    for (const sid of unsavedCopies) {
+      const copy = chatCopies.get(sid);
+      // Without a rev the next visit could not ask for changes only.
+      if (!copy?.rev || !copy.rows.length) continue;
+      const text = JSON.stringify(copy.rows);
+      if (text.length > SAVED_CHAT_CHARS) {
+        if (savedChats.delete(sid)) drops.push(savedChatKey(sid));
+        continue;
+      }
+      const { rev, status, workingLabel } = copy;
+      puts.push([savedChatKey(sid), { at: now, rev, status, workingLabel, text }]);
+      savedChats.set(sid, { at: now, size: text.length });
+    }
+    unsavedCopies.clear();
+    let total = 0;
+    let count = 0;
+    for (const [sid, had] of [...savedChats].sort((a, b) => b[1].at - a[1].at)) {
+      total += had.size;
+      count += 1;
+      const old = now - had.at > SAVED_KEEP_MS;
+      if (count <= SAVED_CHATS_MAX && total <= SAVED_TOTAL_CHARS && !old) continue;
+      savedChats.delete(sid);
+      drops.push(savedChatKey(sid));
+    }
+    if (
+      listCopy.cursor &&
+      listCopy.cursor !== savedListCursor &&
+      (opts.list || now - savedListAt > SAVE_LIST_GAP_MS)
+    ) {
+      savedListCursor = listCopy.cursor;
+      savedListAt = now;
+      const text = JSON.stringify({ rows: [...listCopy.rows.values()], drafts: listCopy.drafts });
+      puts.push([savedListKey(), { at: now, cursor: listCopy.cursor, text }]);
+    }
+    if (!puts.length && !drops.length) return;
+    savedDb("readwrite", (store) => {
+      for (const [key, value] of puts) store.put(value, key);
+      for (const key of drops) store.delete(key);
+    }).catch(() => {});
+  }
+
+  function forgetSavedCopy(sid) {
+    unsavedCopies.delete(sid);
+    if (!savedChats.delete(sid) || savedAccountGone()) return;
+    savedDb("readwrite", (store) => void store.delete(savedChatKey(sid))).catch(() => {});
+  }
+
+  /** Older versions kept the open transcript here, where sign-out does not reach it. */
+  function dropOldTranscripts() {
+    try {
+      for (const key of Object.keys(localStorage)) {
+        if (!key.startsWith("edu-chat-v1")) continue;
+        const data = JSON.parse(localStorage.getItem(key) || "null");
+        if (!data?.messages) continue;
+        delete data.messages;
+        localStorage.setItem(key, JSON.stringify(data));
+      }
+    } catch {
+      /* private mode, or not ours */
+    }
+  }
+  dropOldTranscripts();
+
+  /** Copies from this device, or nothing after a moment. */
+  const savedReady = Promise.race([
+    loadSavedCopies().catch(() => {}),
+    new Promise((resolve) => window.setTimeout(resolve, 1500)),
+  ]);
 
   function noteOwnDraft(id) {
     const now = Date.now();
@@ -231,7 +753,6 @@
         storageKey(),
         JSON.stringify({
           sessionId,
-          messages,
           preferPanel,
         })
       );
@@ -1249,6 +1770,7 @@
 
   function upsertLocalDraft(draft) {
     if (!validDraft(draft)) return;
+    listCopy.drafts = [draft, ...listCopy.drafts.filter((d) => d?.id !== draft.id)];
     lastDrafts = [draft, ...lastDrafts.filter((d) => d.id !== draft.id)].sort(
       (a, b) => (Date.parse(b.updated || "") || 0) - (Date.parse(a.updated || "") || 0)
     );
@@ -1257,8 +1779,10 @@
     }
   }
 
-  function removeLocalDraft(id) {
+  /** @param {string} id @param {{ unsent?: boolean }} [opts] unsent: the server still has it */
+  function removeLocalDraft(id, opts = {}) {
     if (!id) return;
+    if (!opts.unsent) listCopy.drafts = listCopy.drafts.filter((d) => d?.id !== id);
     lastDrafts = lastDrafts.filter((d) => d.id !== id);
   }
 
@@ -2485,6 +3009,7 @@
     setBeam(threadComposer.panel, sending && !closed);
     setBeam(historyComposer.pill, closed && anyChatWorking());
     // Open or closed: a row that stops working must stop beaming without an SSE event.
+    // A sync stream says so itself, so there this is only a slow backstop.
     const poll = lastChats.some((c) => c && c.working);
     if (!poll) {
       window.clearTimeout(launcherTimer);
@@ -2494,7 +3019,8 @@
         launcherTimer = 0;
         // Hidden tabs skip it; resyncChat runs when the tab comes back.
         if (document.visibilityState === "hidden") return;
-        if (streamHealthy() && Date.now() - lastListAt < SAFE_POLL_MS) {
+        const gap = syncLive() ? SYNC_POLL_MS : streamHealthy() ? SAFE_POLL_MS : 0;
+        if (Date.now() - lastListAt < gap) {
           syncBeams();
           return;
         }
@@ -2560,36 +3086,72 @@
     return chatsInflight;
   }
 
+  /**
+   * Show the server's copy of the list. Rows are copied, because this page
+   * marks its own as read or working before the server says so.
+   * @param {number} startedAt when what the copy now holds was asked for. 0: a saved copy
+   */
+  function applyListCopy(startedAt) {
+    if (startedAt) listIsSaved = false;
+    const before = lastChats;
+    lastChats = [...listCopy.rows.values()]
+      .map((row) => ({ ...row }))
+      .sort(
+        (a, b) =>
+          (Date.parse(b.updated) || 0) - (Date.parse(a.updated) || 0) ||
+          (String(a.sessionId) < String(b.sessionId) ? -1 : 1)
+      );
+    const now = Date.now();
+    for (const chat of lastChats) {
+      const sid = String(chat.sessionId || "");
+      const seen = agentEvents.get(sid);
+      if (seen && seen.at > startedAt && seen.status === "running") chat.working = true;
+      if (now - (readMarks.get(sid) || 0) < READ_MARK_MS) chat.unread = false;
+      // Only the server knows what runs now.
+      if (listIsSaved) chat.working = false;
+    }
+    if (listIsSaved) {
+      lastDrafts = [];
+      renderHistoryList();
+      return;
+    }
+    lastListAt = now;
+    lastDrafts = listCopy.drafts.filter((d) => validDraft(d) && !draftIsBlocked(d.id));
+    syncComposersFromDrafts(startedAt);
+    historyLoaded = true;
+    prunePendingRows();
+    renderHistoryList();
+    syncBeams();
+    // The open chat is gone from the list: deleted, or only hidden. A read tells.
+    if (
+      sessionId &&
+      document.visibilityState !== "hidden" &&
+      before.some((c) => c.sessionId === sessionId) &&
+      !listCopy.rows.has(sessionId)
+    ) {
+      pollState().catch(() => {});
+    }
+    saveCopySoon("");
+  }
+
   async function refreshChatsOnce() {
     if (!window.YanMacApi) return;
     const fetchGen = ++historyFetchGen;
     const startedAt = Date.now();
     try {
-      const res = await window.YanMacApi.macFetch(`${API}/agent/chats`, {
-        method: "GET",
-        timeoutMs: 30_000,
-      });
+      const res = await window.YanMacApi.macFetch(
+        `${API}/agent/chats?since=${encodeURIComponent(listCopy.cursor)}`,
+        { method: "GET", timeoutMs: 30_000 }
+      );
       const data = await res.json().catch(() => ({}));
       if (fetchGen !== historyFetchGen) return;
       if (!res.ok) throw new Error(data.error || `chats failed (${res.status})`);
-      lastChats = Array.isArray(data.chats) ? data.chats : [];
-      lastListAt = Date.now();
-      for (const chat of lastChats) {
-        const seen = agentEvents.get(String(chat?.sessionId || ""));
-        if (seen && seen.at > startedAt && seen.status === "running") chat.working = true;
-      }
-      if (Array.isArray(data.drafts)) {
-        lastDrafts = data.drafts.filter((d) => validDraft(d) && !draftIsBlocked(d.id));
-        syncComposersFromDrafts(startedAt);
-      }
-      historyLoaded = true;
-      prunePendingRows();
-      renderHistoryList();
-      syncBeams();
+      syncCore.mergeList(listCopy, data);
+      applyListCopy(startedAt);
     } catch {
       if (fetchGen !== historyFetchGen || !historyEl) return;
       syncBeams();
-      if (historyLoaded) return;
+      if (historyLoaded || lastChats.length) return;
       historyStructureKey = "";
       if (!showingHistory) return;
       historyEl.innerHTML = "";
@@ -2602,13 +3164,21 @@
 
   /** Showing the list asks again only when the copy here may be old. */
   async function renderHistory() {
+    if (historyLoaded && syncLive()) return;
     if (historyLoaded && streamHealthy() && Date.now() - lastListAt < LAUNCHER_POLL_MS) return;
     await refreshChats();
+  }
+
+  function noteRead(sid) {
+    const now = Date.now();
+    for (const [key, at] of readMarks) if (now - at > READ_MARK_MS) readMarks.delete(key);
+    readMarks.set(sid, now);
   }
 
   async function markChatRead(sid) {
     const id = String(sid || "").trim();
     if (!id || !window.YanMacApi) return;
+    noteRead(id);
     try {
       await window.YanMacApi.macFetch(`${API}/agent/read`, {
         method: "POST",
@@ -2620,6 +3190,9 @@
     }
   }
 
+  /** Waits between tries to open a chat while the Mac does not answer. */
+  const OPEN_RETRY_MS = [1500, 4000];
+
   async function openHistoryChat(sid, opts) {
     const id = String(sid || "").trim();
     if (!id) return;
@@ -2630,6 +3203,7 @@
     const alreadyOpen = id === sessionId;
     // POST /agent/resume below marks the chat read itself.
     if (alreadyOpen) markChatRead(id);
+    else noteRead(id);
     const listed = lastChats.find((c) => c && c.sessionId === id);
     if (listed) listed.unread = false;
     if (!alreadyOpen) {
@@ -2640,59 +3214,80 @@
       // resume runs, and a stopped poll must not leave the orb spinning.
       viewGen += 1;
       stopPolling();
-      cacheTranscript();
       sessionId = id;
       sending = false;
       root.classList.remove("is-busy");
-      messages = (transcriptCache.get(id) || []).map((m) => ({ ...m }));
+      messages = localMessages(chatCopies.get(id)?.rows || []);
+      // A message still on its way to this chat is not in the server's copy.
+      for (const send of liveSends) if (send.sid === id) messages.push(send.msg);
       clearMessagesDom();
       renderMessagesDom({ forceScroll: true });
       renderHistoryList();
     }
     setState("panel", { focusComposer: threadComposer });
+    if (alreadyOpen && workerSyncs) pollState().catch(() => {});
     if (alreadyOpen || !window.YanMacApi) return;
     // Another device may have changed this chat's model since it was last open.
     loadModelOptions(id);
     const gen = viewGen;
-    try {
-      const res = await window.YanMacApi.macFetch(`${API}/agent/resume`, {
-        method: "POST",
-        json: { sessionId: id },
-        timeoutMs: 120_000,
-      });
-      const data = await res.json().catch(() => ({}));
-      if (gen !== viewGen) return;
-      if (!res.ok || !data.sessionId) {
-        throw new Error(data.error || `resume failed (${res.status})`);
+    for (let attempt = 0; ; attempt += 1) {
+      let status = 0;
+      try {
+        const rev = revOf(id);
+        const res = await window.YanMacApi.macFetch(`${API}/agent/resume`, {
+          method: "POST",
+          json: { sessionId: id, rev },
+          timeoutMs: 120_000,
+        });
+        status = res.status;
+        const data = await res.json().catch(() => ({}));
+        if (gen !== viewGen) {
+          if (res.ok && data.sessionId === id) takeChatReply(id, data, rev);
+          return;
+        }
+        if (!res.ok || !data.sessionId) {
+          throw new Error(data.error || `resume failed (${res.status})`);
+        }
+        stateEpoch += 1;
+        lastStateAt = Date.now();
+        const fits = takeChatReply(id, data, rev);
+        if (fits) showCopy();
+        noteCold(id, data);
+        preferPanel = true;
+        persistLocal();
+        restoreSessionDraft();
+        if (state() !== "panel") setState("panel", { focusComposer: threadComposer });
+        if (fits) readMissed(id);
+        else pollState().catch(() => {});
+        if (!streamHealthy()) refreshChats().catch(() => {});
+        return;
+      } catch (err) {
+        if (gen !== viewGen) return;
+        console.error("[home-chat] resume", err);
+        if (opts?.quiet) {
+          // Boot deep link retries; it must not look already open.
+          if (sessionId === id && !messages.length) sessionId = null;
+          throw err;
+        }
+        const gone = status === 403 || status === 404;
+        if (gone) {
+          dropCopy(id);
+          messages = [];
+          clearMessagesDom();
+          refreshChats().catch(() => {});
+        } else if (attempt < OPEN_RETRY_MS.length && (status === 0 || status >= 502)) {
+          // The Mac is restarting. What this device has stays on screen meanwhile.
+          await new Promise((r) => window.setTimeout(r, OPEN_RETRY_MS[attempt]));
+          if (gen !== viewGen) return;
+          continue;
+        }
+        appendBubble(
+          "assistant",
+          "Could not open that chat. Is the Mac API running?"
+        );
+        setState("panel");
+        return;
       }
-      sessionId = data.sessionId;
-      stateEpoch += 1;
-      if (Array.isArray(data.messages)) applyServerMessages(data.messages);
-      preferPanel = true;
-      persistLocal();
-      restoreSessionDraft();
-      if (state() !== "panel") setState("panel", { focusComposer: threadComposer });
-      if (data.status === "running") {
-        setBusy(true);
-        setBusyLabel(data.workingLabel || "Working…");
-        startPolling();
-      } else {
-        setBusy(false);
-      }
-      if (!streamHealthy()) refreshChats().catch(() => {});
-    } catch (err) {
-      if (gen !== viewGen) return;
-      console.error("[home-chat] resume", err);
-      if (opts?.quiet) {
-        // Boot deep link retries; it must not look already open.
-        if (sessionId === id && !messages.length) sessionId = null;
-        throw err;
-      }
-      appendBubble(
-        "assistant",
-        "Could not open that chat. Is the Mac API running?"
-      );
-      setState("panel");
     }
   }
 
@@ -2710,7 +3305,6 @@
     bootResumeDone = true;
     viewGen += 1;
     stopPolling();
-    cacheTranscript();
     sessionId = null;
     startingChoice = null;
     messages = [];
@@ -3333,8 +3927,9 @@
     if (files.length) msg.files = files;
     if (opts.notice) msg.notice = true;
     if (opts.queued) msg.queued = true;
-    else if (opts.pending) {
-      msg.pending = true;
+    else if (opts.pending) msg.pending = true;
+    if (opts.unsent) {
+      msg.unsent = true;
       msg.serverBase = Number(opts.serverBase) || 0;
     }
     const locals = (opts.localFiles || []).filter((f) => f instanceof File);
@@ -3406,7 +4001,7 @@
     }
     renderHistoryList();
     syncBeams();
-    if (wasSending && !next) refreshChats().catch(() => {});
+    if (wasSending && !next && !syncLive()) refreshChats().catch(() => {});
   }
 
   function stopPolling() {
@@ -3421,17 +4016,15 @@
     pollTimer = setInterval(() => {
       // resyncChat asks again when the tab comes back.
       if (document.visibilityState === "hidden") return;
-      if (streamHealthy() && Date.now() - lastStateAt < SAFE_POLL_MS) return;
+      const gap = syncLive() ? SYNC_POLL_MS : streamHealthy() ? SAFE_POLL_MS : 0;
+      if (Date.now() - lastStateAt < gap) return;
       pollState().catch(() => {});
     }, POLL_MS);
   }
 
-  /**
-   * @param {{ role?: string, content?: string, queued?: boolean }[]} list
-   */
-  function applyServerMessages(list) {
-    if (!Array.isArray(list)) return;
-    const next = list
+  /** @param {{ role?: string, content?: string, queued?: boolean }[]} list */
+  function localMessages(list) {
+    return list
       .filter((m) => m && (m.role === "user" || m.role === "assistant"))
       .map((m) => {
         /** @type {{ role: string, content: string, queued?: boolean, queueId?: string, widgets?: object[], files?: { name: string, mimeType: string }[] }} */
@@ -3448,22 +4041,41 @@
         if (mailFrom) out.mailFrom = mailFrom;
         return out;
       });
-    // Sends the server has not accepted yet stay at the end. The SSE "running"
-    // event can beat the POST's 202, so the server list may already hold one:
-    // drop the local copy then, or the bubble shows twice.
+  }
+
+  /**
+   * Where the server's list already holds a message sent from here.
+   * @param {object[]} list
+   * @param {{ content?: string, serverBase?: number }} msg
+   * @param {Set<number>} [claimed]
+   */
+  function landedAt(list, msg, claimed) {
+    const base = Number(msg.serverBase) || 0;
+    const text = String(msg.content || "").trim();
+    return list.findIndex(
+      (m, i) =>
+        i >= base &&
+        !claimed?.has(i) &&
+        m.role === "user" &&
+        !agentMailId(m) &&
+        String(m.content || "").trim() === text
+    );
+  }
+
+  /**
+   * @param {{ role?: string, content?: string, queued?: boolean }[]} list
+   */
+  function applyServerMessages(list) {
+    if (!Array.isArray(list)) return;
+    const next = localMessages(list);
+    // Sends the server has not accepted yet stay at the end. A live event can
+    // beat the POST's 202, so the server list may already hold one: drop the
+    // local copy then, or the bubble shows twice.
+    /** @type {Set<number>} */
     const claimed = new Set();
     for (const p of messages) {
-      if (!p || !p.pending) continue;
-      const base = Number(p.serverBase) || 0;
-      const text = String(p.content || "").trim();
-      const at = next.findIndex(
-        (m, i) =>
-          i >= base &&
-          !claimed.has(i) &&
-          m.role === "user" &&
-          !agentMailId(m) &&
-          String(m.content || "").trim() === text
-      );
+      if (!p || !p.unsent) continue;
+      const at = landedAt(next, p, claimed);
       if (at >= 0) claimed.add(at);
       else next.push(p);
     }
@@ -3477,23 +4089,7 @@
     messages = next;
     renderMessagesDom();
     persistLocal();
-    cacheTranscript();
     maybeFlushPendingQueueInterrupt();
-  }
-
-  /** Remember the visible transcript for this session. Pending sends are not kept. */
-  function cacheTranscript() {
-    if (!sessionId) return;
-    const list = messages.filter((m) => m && !m.pending && !m.notice);
-    transcriptCache.delete(sessionId);
-    if (!list.length) return;
-    transcriptCache.set(
-      sessionId,
-      list.map((m) => ({ ...m }))
-    );
-    while (transcriptCache.size > TRANSCRIPT_CACHE_MAX) {
-      transcriptCache.delete(transcriptCache.keys().next().value);
-    }
   }
 
   /** One GET /agent/state at a time. Calls during it share it and ask for one more after. */
@@ -3517,22 +4113,25 @@
     const requested = sessionId;
     const gen = viewGen;
     const epoch = stateEpoch;
+    const rev = revOf(requested);
     const res = await window.YanMacApi.macFetch(
-      `${API}/agent/state?sessionId=${encodeURIComponent(requested)}`,
+      `${API}/agent/state?sessionId=${encodeURIComponent(requested)}&rev=${encodeURIComponent(rev)}`,
       { method: "GET", timeoutMs: 15_000 }
     );
     if (sessionId !== requested || gen !== viewGen) return;
     const data = await res.json().catch(() => ({}));
     if (sessionId !== requested || gen !== viewGen) return;
     if (data.sessionId && data.sessionId !== sessionId) return;
-    if (epoch !== stateEpoch) {
-      // A send or resume applied newer state while this was in flight.
+    if (epoch !== stateEpoch && res.ok && !data.rev) {
+      // A send or resume applied newer state while this was in flight. With a
+      // rev, the copy itself knows which one is newer.
       pollAgain = true;
       return;
     }
-    if (res.status === 404) {
+    if (res.status === 404 || res.status === 403) {
       // Cleared on another device (or TTL) — wipe local transcript too.
-      rescuePick(sessionId);
+      dropCopy(requested);
+      rescuePick(requested);
       sessionId = null;
       messages = [];
       preferPanel = false;
@@ -3556,21 +4155,13 @@
         /* ignore */
       }
     }
-    if (Array.isArray(data.messages)) {
-      applyServerMessages(data.messages);
+    if (!data.unchanged && !Array.isArray(data.messages)) return;
+    if (!takeChatReply(requested, data, rev)) {
+      pollAgain = true;
+      return;
     }
-    const status = String(data.status || "idle");
-    if (status === "running") {
-      setBusy(true);
-      setBusyLabel(data.workingLabel || "Working…");
-    } else {
-      const wasSending = sending;
-      setBusy(false);
-      setBusyLabel("Working…");
-      if (messages.length) preferPanel = true;
-      // The run may have edited todos. An idle poll on its own changed nothing.
-      if (wasSending) window.__homeRefresh?.();
-    }
+    showCopy();
+    readMissed(requested);
   }
 
   /**
@@ -3588,7 +4179,7 @@
     try {
       const res = await window.YanMacApi.macFetch(`${API}/agent/start`, {
         method: "POST",
-        json: opts.choice ? { modelChoice: opts.choice } : {},
+        json: { ...(opts.choice ? { modelChoice: opts.choice } : {}), rev: "" },
         timeoutMs: 120_000,
       });
       const data = await res.json().catch(() => ({}));
@@ -3598,6 +4189,7 @@
         if (data.code && data.error) /** @type {any} */ (err).refusal = data;
         throw err;
       }
+      if (data.rev) takeChatReply(String(data.sessionId), { messages: [], ...data }, "");
       // The user may have opened another chat while this one started.
       if (opts.gen == null || opts.gen === viewGen) {
         sessionId = data.sessionId;
@@ -3611,6 +4203,95 @@
       return String(data.sessionId);
     } finally {
       starting = false;
+    }
+  }
+
+  /** Sends whose answer has not come yet, so leaving and reopening the chat keeps their bubble. */
+  /** @type {Set<{ sid: string, msg: object }>} */
+  const liveSends = new Set();
+  /**
+   * The last send that got no answer. The Mac may have run it, so the same
+   * text sent again to the same chat is that send, not a new one.
+   * @type {{ sid: string, fresh: boolean, text: string, files: string, clientId: string, base: number, rev: string, at: number }|null}
+   */
+  let lostSend = null;
+  const LOST_SEND_MS = 10 * 60_000;
+  /** Waits before asking again after a send without an answer. A worker restart takes a few seconds. */
+  const RESEND_MS = [1200, 2500, 5000];
+
+  /**
+   * POST a message. When no answer comes back, read the chat first, and post
+   * again only when that cannot run it twice.
+   * @param {string} sid
+   * @param {Record<string, unknown>} body
+   * @param {{ content: string, serverBase: number }} msg
+   * @param {{ firstRev: string, retry: boolean }} opts retry: an earlier tap of this send got no answer
+   * @returns {Promise<{ ok: boolean, status: number, data: any, sentRev: string }>}
+   */
+  async function deliver(sid, body, msg, opts) {
+    let readFirst = opts.retry;
+    for (let attempt = 0; ; attempt += 1) {
+      /** @type {any} */
+      let failure = null;
+      let answer = null;
+      let mayPost = true;
+      if (readFirst) {
+        mayPost = false;
+        const rev = revOf(sid);
+        try {
+          const res = await window.YanMacApi.macFetch(
+            `${API}/agent/state?sessionId=${encodeURIComponent(sid)}&rev=${encodeURIComponent(rev)}`,
+            { method: "GET", timeoutMs: 15_000 }
+          );
+          const data = await res.json().catch(() => ({}));
+          if (res.ok) {
+            const known = takeChatReply(sid, data, rev);
+            const copy = chatCopies.get(sid);
+            // The same epoch is the same worker, and it remembers the clientId.
+            const same = Boolean(data.rev) && syncCore.sameEpoch(data.rev, opts.firstRev);
+            if (known && !same && landedAt(copy.rows, msg) >= 0) {
+              return { ok: true, status: 202, data: { ok: true }, sentRev: rev };
+            }
+            mayPost = known && Boolean(data.rev);
+            // An older worker would run it twice.
+            if (known && !data.rev) return { ok: false, status: 0, data: {}, sentRev: rev };
+          } else if (res.status < 500) {
+            return { ok: false, status: res.status, data, sentRev: rev };
+          }
+        } catch (err) {
+          failure = err;
+        }
+      }
+      if (mayPost) {
+        const rev = revOf(sid);
+        try {
+          const res = await window.YanMacApi.macFetch(`${API}/agent/message`, {
+            method: "POST",
+            json: { ...body, rev },
+            // Staging attachments can take a bit; 64MB JSON+base64 is slow on cellular.
+            timeoutMs: 300_000,
+          });
+          const data = await res.json().catch(() => null);
+          answer = { ok: res.ok && Boolean(data), status: res.status, data: data || {}, sentRev: rev };
+          // Only a gateway, or the API without its worker, leaves it open whether it ran.
+          if (answer.ok || (res.status < 502 && data)) return answer;
+        } catch (err) {
+          failure = err;
+          // No token: nothing was posted.
+          if (/** @type {any} */ (err)?.status) throw err;
+        }
+      }
+      readFirst = true;
+      if (attempt >= RESEND_MS.length) {
+        // The live stream can show it arrived even when no answer gets through.
+        const copy = chatCopies.get(sid);
+        if (copy?.rev && landedAt(copy.rows, msg) >= 0) {
+          return { ok: true, status: 202, data: { ok: true }, sentRev: copy.rev };
+        }
+        if (answer) return { ...answer, lost: true };
+        throw Object.assign(failure || new Error("no answer"), { lost: true });
+      }
+      await new Promise((r) => window.setTimeout(r, RESEND_MS[attempt]));
     }
   }
 
@@ -3634,17 +4315,27 @@
     const choice = choiceToSend(composer.role);
     closeModelBoards();
     bootResumeDone = true;
+    const fileNames = items.map((f) => f.name).join("\n");
+    const again =
+      lostSend &&
+      lostSend.text === text &&
+      lostSend.files === fileNames &&
+      (fresh ? lostSend.fresh : lostSend.sid === sessionId) &&
+      Date.now() - lostSend.at < LOST_SEND_MS
+        ? lostSend
+        : null;
+    lostSend = null;
     // Clear the local copy now. The server copy lives until this POST is
     // accepted, and list refreshes in between must not refill the box.
     if (fresh) {
       viewGen += 1;
       stopPolling();
-      cacheTranscript();
       sessionId = null;
       messages = [];
       sending = false;
       root.classList.remove("is-busy");
       clearMessagesDom();
+      if (again) sessionId = again.sid;
     }
     const newChat = !sessionId;
     if (newChat) startingChoice = choice;
@@ -3669,10 +4360,13 @@
     // Idle chat: show the turn faded until the server accepts it. No orb or
     // beam yet. A busy chat keeps the queued / interrupt path.
     const usePending = !sending;
-    const serverBase = messages.filter((m) => m && !m.pending && !m.queued).length;
+    const serverBase = again
+      ? again.base
+      : localMessages(chatCopies.get(sessionId)?.rows || []).length;
     const localMsg = appendBubble("user", text, {
       queued: willQueue,
       pending: usePending,
+      unsent: true,
       serverBase,
       files: items.map((f) => ({ name: f.name, mimeType: f.mimeType || "" })),
       localFiles: items.map((f) => f.file).filter((f) => f instanceof File),
@@ -3738,12 +4432,21 @@
     };
 
     let accepted = false;
+    const clientId = again ? again.clientId : newDraftId();
+    const live = { sid: sessionId || "", msg: localMsg };
+    liveSends.add(live);
+    const noteLost = () => {
+      if (!live.sid) return;
+      const rev = firstRev;
+      lostSend = { sid: live.sid, fresh, text, files: fileNames, clientId, base: serverBase, rev, at: Date.now() };
+    };
+    let firstRev = again ? again.rev : "";
     try {
       if (draftId) {
         // The box is already clear. The server copy lives until this POST is
         // accepted, and list refreshes in between must not refill it.
         blockDraft(draftId);
-        removeLocalDraft(draftId);
+        removeLocalDraft(draftId, { unsent: true });
         renderHistoryList();
       }
       const waitUploads = Promise.all([
@@ -3755,6 +4458,13 @@
         waitUploads,
       ]);
       releaseFresh();
+      live.sid = sid;
+      // Closed while it started: this send is still what the closed panel holds.
+      if (!sessionId && messages.includes(localMsg)) {
+        sessionId = sid;
+        persistLocal();
+      }
+      if (!firstRev) firstRev = revOf(sid);
       // GET /agent/chats can list the new chat before the 202. Key the pending
       // row by session now so the list never shows it twice.
       const startedRow = rowId ? pendingRows.get(rowId) : null;
@@ -3770,7 +4480,7 @@
       /** @type {{ name: string, mimeType: string, data: string }[]} */
       const attachments = await Promise.all(fallback.map((f) => fileToAttachment(f.file)));
       /** @type {Record<string, unknown>} */
-      const body = { sessionId: sid, message: text };
+      const body = { sessionId: sid, message: text, clientId };
       if (choice) body.modelChoice = choice;
       // Always name the draft. It was dropped from the local list at send
       // time, so "is it on the server" would miss one whose save just landed.
@@ -3787,19 +4497,14 @@
         /* ignore */
       }
 
-      const res = await window.YanMacApi.macFetch(
-        `${API}/agent/message`,
-        {
-          method: "POST",
-          json: body,
-          // Staging attachments can take a bit; 64MB JSON+base64 is slow on cellular.
-          timeoutMs: 300_000,
-        }
-      );
-      const data = await res.json().catch(() => ({}));
-      const stale = sendGen !== viewGen || Boolean(sid && sessionId && sid !== sessionId);
+      const res = await deliver(sid, body, localMsg, { firstRev, retry: Boolean(again) });
+      const data = res.data;
+      const stale = sessionId !== sid;
+      // Closed meanwhile, with the same chat still behind the circle.
+      const away = !stale && sendGen !== viewGen;
       if (!res.ok) {
         dropPendingRow();
+        if (res.lost || res.status === 0) noteLost();
         noteModelRefusal(data, sid, choice);
         if (stale) {
           refreshChats().catch(() => {});
@@ -3810,15 +4515,23 @@
         if (!willQueue && !usePending) setBusy(false);
         else renderMessagesDom();
         restoreComposer();
+        if (newChat && res.status === 404) {
+          // The worker restarted before it saved the new chat. The next send starts one.
+          dropCopy(sid);
+          rescuePick(sid);
+          sessionId = null;
+        }
         let words = data.error || "Something went wrong.";
         if (!data.error && res.status === 503) {
           words =
             "Personal agent unavailable (CURSOR_API_KEY / SDK). You can still edit via Cursor Desktop with the personal-agent skill.";
         } else if (!data.error && res.status === 429) {
           words = `Queue full (max ${MAX_QUEUED}). Wait for a reply before sending more.`;
+        } else if (res.status === 0) {
+          words = "Could not reach the personal agent. Is the Mac API running?";
         }
         appendBubble("assistant", words, { notice: true });
-        setState("panel");
+        if (!away) setState("panel");
         return;
       }
       accepted = true;
@@ -3835,33 +4548,45 @@
         row.draftId = "";
         renameHistoryRow(fromKey, row.key);
       }
+      // The 202 means the prompt reached the model, and this reply holds it.
+      delete localMsg.pending;
+      delete localMsg.unsent;
+      liveSends.delete(live);
+      const synced = Boolean(data.rev) || !Array.isArray(data.messages);
+      if (Array.isArray(data.messages) && !takeChatReply(sid, data, res.sentRev)) {
+        pollState().catch(() => {});
+      }
       if (stale) {
         renderHistoryList();
-        refreshChats().catch(() => {});
+        if (!syncLive()) refreshChats().catch(() => {});
         return;
       }
-      // The 202 means the prompt reached the model. Clearing the flag can leave
-      // the fingerprint unchanged, so always re-render to drop the fade.
-      delete localMsg.pending;
       stateEpoch += 1;
-      if (Array.isArray(data.messages)) applyServerMessages(data.messages);
+      lastStateAt = Date.now();
+      const copy = chatCopies.get(sid);
+      if (copy) applyServerMessages(copy.rows);
+      // Clearing the flag can leave the fingerprint unchanged, so always
+      // re-render to drop the fade.
       renderMessagesDom();
       persistLocal();
-      setBusy(true);
-      if (state() !== "panel") setState("panel", { skipFocus: true });
+      if (synced && copy) showCopy();
+      else setBusy(true);
+      if (!away && state() !== "panel") setState("panel", { skipFocus: true });
+      if (syncLive()) return;
       refreshChats().catch(() => {});
       // Keep busy + poll until assistant reply lands (and queue drains).
-      startPolling();
-      await pollState();
+      if (sending) startPolling();
+      if (!synced) await pollState();
     } catch (err) {
       if (accepted) {
         console.error("[home-chat] after send", err);
         return;
       }
+      if (/** @type {any} */ (err)?.lost) noteLost();
       dropPendingRow();
       const refusal = /** @type {any} */ (err)?.refusal;
       if (refusal) noteModelRefusal(refusal, null, choice);
-      if (sendGen !== viewGen) {
+      if (live.sid ? sessionId !== live.sid : sendGen !== viewGen) {
         refreshChats().catch(() => {});
         return;
       }
@@ -3875,8 +4600,9 @@
         refusal?.error || "Could not reach the personal agent. Is the Mac API running?",
         { notice: true }
       );
-      setState("panel", { skipFocus: true });
+      if (sendGen === viewGen) setState("panel", { skipFocus: true });
     } finally {
+      liveSends.delete(live);
       releaseFresh();
       if (draftId && !accepted) releaseDraftBlock(draftId);
       else if (accepted) reclaimSentComposer();
@@ -3893,6 +4619,29 @@
     if (sending || (sessionId && messages.length)) {
       pollState().catch(() => {});
     }
+  }
+
+  /**
+   * Chats whose agent has not started. The server says so when one is opened,
+   * and starting takes about two seconds, so that begins with the first letter
+   * typed instead of with Send. Reading a chat never starts one.
+   * @type {Set<string>}
+   */
+  const coldChats = new Set();
+
+  function noteCold(sid, data) {
+    if (data.cold === true) coldChats.add(sid);
+    else coldChats.delete(sid);
+  }
+
+  function warmOnTyping(composer) {
+    if (composer.role !== "thread" || !sessionId || sending) return;
+    if (!String(composer.input?.value || "").trim() || !coldChats.delete(sessionId)) return;
+    window.YanMacApi?.macFetch(`${API}/agent/warm`, {
+      method: "POST",
+      json: { sessionId },
+      timeoutMs: 30_000,
+    }).catch(() => {});
   }
 
   /** Hide every chat view. The thread stays in history and keeps running. */
@@ -4058,6 +4807,7 @@
     input?.addEventListener("input", () => {
       syncComposerSize(composer);
       onComposerEdit(composer);
+      warmOnTyping(composer);
     });
 
     input?.addEventListener("keydown", (event) => {
@@ -4196,10 +4946,12 @@
     const previous = messages.map((m) => ({ ...m }));
     if (!promoteQueuedLocally(id)) return;
     promotingQueueId = id;
+    const sid = sessionId;
+    const rev = revOf(sid);
     try {
       const res = await window.YanMacApi.macFetch(`${API}/agent/interrupt-queued`, {
         method: "POST",
-        json: { sessionId, queueId: id },
+        json: { sessionId: sid, queueId: id, rev },
         timeoutMs: 120_000,
       });
       const data = await res.json().catch(() => ({}));
@@ -4215,7 +4967,14 @@
         return;
       }
       stateEpoch += 1;
-      if (Array.isArray(data.messages)) applyServerMessages(data.messages);
+      const fits = Array.isArray(data.messages) && takeChatReply(sid, data, rev);
+      if (sid !== sessionId) return;
+      if (fits && data.rev) {
+        lastStateAt = Date.now();
+        showCopy();
+        return;
+      }
+      if (fits) applyServerMessages(chatCopies.get(sid).rows);
       setBusy(true);
       startPolling();
       await pollState();
@@ -4463,8 +5222,10 @@
   }
 
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") flushAllDraftsKeepalive();
-    else resyncChat();
+    if (document.visibilityState === "hidden") {
+      flushAllDraftsKeepalive();
+      saveCopies({ list: true });
+    } else resyncChat();
   });
   window.addEventListener("pagehide", flushAllDraftsKeepalive);
   window.addEventListener("pageshow", (event) => {
@@ -4502,26 +5263,33 @@
     const blocked = () =>
       gen !== viewGen || bootResumeDone || freshSendsInFlight > 0 || Boolean(sessionId);
     if (blocked()) return false;
+    const local = loadLocal();
+    const localSid = typeof local?.sessionId === "string" ? local.sessionId : "";
+    const rev = revOf(localSid);
+    const readies = streamReadies;
     try {
       const res = await window.YanMacApi.macFetch(
-        `${API}/agent/active`,
+        `${API}/agent/active?rev=${encodeURIComponent(rev)}`,
         { method: "GET", timeoutMs: 15_000 }
       );
       const data = await res.json().catch(() => ({}));
       if (blocked()) return false;
       if (res.ok && data.sessionId) {
-        sessionId = data.sessionId;
+        const sid = String(data.sessionId);
+        sessionId = sid;
         stateEpoch += 1;
-        if (Array.isArray(data.messages)) applyServerMessages(data.messages);
+        lastStateAt = Date.now();
+        // The rev was of the chat open here last, which can be another one now.
+        const fits =
+          sid === localSid || !(data.unchanged || data.keep)
+            ? takeChatReply(sid, data, sid === localSid ? rev : "")
+            : false;
+        if (fits) showCopy();
+        noteCold(sid, data);
         preferPanel = messages.length > 0;
         persistLocal();
-        if (data.status === "running") {
-          setBusy(true);
-          setBusyLabel(data.workingLabel || "Working…");
-          startPolling();
-        } else {
-          setBusy(false);
-        }
+        if (!fits || readies !== streamReadies) pollState().catch(() => {});
+        else readMissed(sid);
         return true;
       }
       if (res.ok) return true;
@@ -4530,28 +5298,10 @@
     }
 
     if (blocked()) return false;
-    const local = loadLocal();
     if (!local) return false;
-    if (typeof local.sessionId === "string" && local.sessionId) {
-      sessionId = local.sessionId;
-    }
-    if (Array.isArray(local.messages)) {
-      messages = local.messages
-        .filter((m) => m && (m.role === "user" || m.role === "assistant"))
-        .map((m) => {
-          /** @type {{ role: string, content: string, queued?: boolean, queueId?: string, files?: { name: string, mimeType: string }[] }} */
-          const out = {
-            role: String(m.role),
-            content: String(m.content || ""),
-          };
-          if (m.queued) out.queued = true;
-          if (m.queued && m.queueId) out.queueId = String(m.queueId);
-          const files = normalizeMessageFiles(m.files);
-          if (files.length) out.files = files;
-          const mailFrom = agentMailId(m);
-          if (mailFrom) out.mailFrom = mailFrom;
-          return out;
-        });
+    if (localSid) {
+      sessionId = localSid;
+      messages = localMessages(chatCopies.get(localSid)?.rows || []);
       preferPanel = Boolean(local.preferPanel) || messages.length > 0;
       renderMessagesDom();
     }
@@ -4582,7 +5332,7 @@
   function planForEvent(p) {
     const source = String(p.source || "");
     const path = String(p.path || "").replace(/^\.?\//, "");
-    // The 45s safety poll, or a stream that was down: anything may have changed.
+    // app.js's 45s tick, or a stream that was down: anything may have changed.
     if ((!source && !path) || source === "reconnect") return { poll: true, list: "now" };
     if (source === "agent") return planForAgentEvent(p);
     if (source === "drafts") {
@@ -4656,6 +5406,9 @@
   let chatRefreshList = false;
   let listSoonTimer = 0;
   window.__homeChatRefresh = (payload) => {
+    // A sync stream brings chat changes as their own events, and `ready` after
+    // a reconnect. The slow reads have their own timer below.
+    if (streamSyncs || (streamForwards && payload?.source === "reconnect")) return;
     const plan = planForEvent(payload && typeof payload === "object" ? payload : {});
     // Nobody is looking. resyncChat refreshes everything when the tab comes back.
     if (document.visibilityState === "hidden") return;
@@ -4685,6 +5438,20 @@
       if (list) refreshChats().catch(() => {});
     }, 250);
   };
+
+  /**
+   * The slow backstop. A reply that lands after its turn is only found by
+   * reading, and a page without a stream has nothing else.
+   */
+  window.setInterval(() => {
+    if (!workerSyncs || document.visibilityState === "hidden") return;
+    const now = Date.now();
+    if (sessionId && now - lastStateAt >= SYNC_POLL_MS) pollState().catch(() => {});
+    const watching = historyShowing() || typeof window.__homeStreamHealthy === "function";
+    if (watching && historyLoaded && !streamHealthy() && now - lastListAt >= LIST_NO_STREAM_MS) {
+      refreshChats().catch(() => {});
+    }
+  }, 10_000);
 
   function chatDeepLinkId() {
     try {
@@ -4730,6 +5497,7 @@
   const firstKick = async () => {
     const session = await Promise.resolve(window.__ylSession).catch(() => null);
     if (session?.ok && session.data?.authenticated === false) return;
+    await savedReady;
     resumeKick();
   };
   if (document.readyState === "complete") {

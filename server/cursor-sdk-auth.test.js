@@ -231,41 +231,40 @@ describe("promptWithAuthRetry", () => {
     }
   });
 
-  it("falls back to auto after two Grok high-load failures", async () => {
+  it("stays on the preferred model after high-load failures", async () => {
     const prev = process.env.CURSOR_API_KEY;
     process.env.CURSOR_API_KEY = "cursor_test_retry";
     /** @type {string[]} */
     const ids = [];
     try {
-      const { result, usedFallback, capacityFailed } = await promptWithAuthRetry({
-        prefix: "test",
-        model: { id: "grok-4.7", params: [] },
-        delaysMs: [0, 1],
-        fallbackDelaysMs: [0],
-        laterDelaysMs: [],
-        promptFn: async (_key, model) => {
-          ids.push(model.id);
-          if (model.id !== "auto") {
-            const err = new Error(
-              "High Load. We're experiencing high demand for Cursor Grok 4.7 right now. Please switch to Auto."
-            );
-            err.status = 429;
-            throw err;
-          }
-          return { status: "finished", result: "ok" };
-        },
-      });
-      assert.deepEqual(ids, ["claude-opus-5-6", "claude-opus-5-6", "auto"]);
-      assert.equal(usedFallback, true);
-      assert.equal(capacityFailed, false);
-      assert.equal(result.status, "finished");
+      await assert.rejects(
+        () =>
+          promptWithAuthRetry({
+            prefix: "test",
+            model: { id: "grok-4.7", params: [] },
+            delaysMs: [0, 1],
+            fallbackDelaysMs: [0],
+            laterDelaysMs: [],
+            promptFn: async (_key, model) => {
+              ids.push(model.id);
+              const err = new Error(
+                "High Load. We're experiencing high demand right now. Please try again in a few moments."
+              );
+              err.status = 429;
+              throw err;
+            },
+          }),
+        /high demand/
+      );
+      assert.deepEqual(ids, ["claude-opus-5-6", "claude-opus-5-6"]);
+      assert.equal(ids.includes("auto"), false);
     } finally {
       if (prev === undefined) delete process.env.CURSOR_API_KEY;
       else process.env.CURSOR_API_KEY = prev;
     }
   });
 
-  it("waits then retries auto after auto high-load too", async () => {
+  it("waits then retries the preferred model after high-load", async () => {
     const prev = process.env.CURSOR_API_KEY;
     process.env.CURSOR_API_KEY = "cursor_test_retry";
     let n = 0;
@@ -279,7 +278,7 @@ describe("promptWithAuthRetry", () => {
         laterDelaysMs: [25],
         promptFn: async () => {
           n += 1;
-          if (n < 5) {
+          if (n < 3) {
             const err = new Error(
               "High Load. We're experiencing high demand right now. Please try again in a few moments."
             );
@@ -289,8 +288,8 @@ describe("promptWithAuthRetry", () => {
           return { status: "finished", result: "ok" };
         },
       });
-      assert.equal(n, 5);
-      assert.equal(usedFallback, true);
+      assert.equal(n, 3);
+      assert.equal(usedFallback, false);
       assert.equal(result.status, "finished");
       assert.ok(Date.now() - t0 >= 20);
     } finally {
@@ -327,7 +326,7 @@ describe("formatLogValue", () => {
 });
 
 describe("runWithModelFallback interactive ladder", () => {
-  it("reconnects Grok twice then Auto twice", async () => {
+  it("reconnects the preferred model and does not fall back to Auto", async () => {
     const prev = process.env.CURSOR_API_KEY;
     process.env.CURSOR_API_KEY = "cursor_test_retry";
     /** @type {{ id: string, recreate: boolean, isFallback: boolean }[]} */
@@ -337,7 +336,6 @@ describe("runWithModelFallback interactive ladder", () => {
         prefix: "test",
         preferredModel: { id: "grok-4.7", params: [] },
         delaysMs: [0, 0, 0],
-        fallbackModel: AUTO_MODEL_SELECTION,
         fallbackDelaysMs: [0, 0],
         laterDelaysMs: [],
         onBeforeAttempt: async ({ model, recreate, isFallback }) => {
@@ -353,8 +351,6 @@ describe("runWithModelFallback interactive ladder", () => {
         { id: "claude-opus-5-6", recreate: false, isFallback: false },
         { id: "claude-opus-5-6", recreate: true, isFallback: false },
         { id: "claude-opus-5-6", recreate: true, isFallback: false },
-        { id: "auto", recreate: true, isFallback: true },
-        { id: "auto", recreate: true, isFallback: true },
       ]);
     } finally {
       if (prev === undefined) delete process.env.CURSOR_API_KEY;
@@ -684,16 +680,15 @@ describe("t3 runtime", () => {
         id: "grok-4.7",
         params: [
           { id: "context", value: "500k" },
-          { id: "reasoning_effort", value: "high" },
+          { id: "effort", value: "high" },
           { id: "fast", value: "false" },
         ],
       }),
       {
-        instanceId: "cursor",
+        instanceId: "claudeAgent",
         model: "grok-4.7",
         options: {
-          contextWindow: "500k",
-          reasoning_effort: "high",
+          effort: "high",
           fastMode: false,
         },
       }
@@ -712,9 +707,9 @@ describe("t3 runtime", () => {
         ],
       }),
       {
-        instanceId: "cursor",
+        instanceId: "claudeAgent",
         model: "claude-fable-5-2",
-        options: { contextWindow: "300k", effort: "high", fastMode: false },
+        options: { effort: "high", fastMode: false },
       }
     );
   });
@@ -730,9 +725,9 @@ describe("t3 runtime", () => {
         ],
       }),
       {
-        instanceId: "cursor",
+        instanceId: "claudeAgent",
         model: "claude-opus-5-6",
-        options: { contextWindow: "300k", reasoning_effort: "high" },
+        options: { effort: "high" },
       }
     );
   });
@@ -749,9 +744,9 @@ describe("t3 runtime", () => {
         ],
       }),
       {
-        instanceId: "cursor",
+        instanceId: "claudeAgent",
         model: "claude-haiku-5-5",
-        options: { contextWindow: "300k", reasoning_effort: "medium" },
+        options: { effort: "medium" },
       }
     );
     assert.deepEqual(
@@ -764,9 +759,9 @@ describe("t3 runtime", () => {
         ],
       }),
       {
-        instanceId: "cursor",
+        instanceId: "claudeAgent",
         model: "claude-sonnet-5-6",
-        options: { contextWindow: "300k", reasoning_effort: "medium" },
+        options: { effort: "medium" },
       }
     );
     assert.deepEqual(
@@ -779,19 +774,19 @@ describe("t3 runtime", () => {
         ],
       }),
       {
-        instanceId: "cursor",
+        instanceId: "claudeAgent",
         model: "claude-opus-5-6",
-        options: { contextWindow: "300k", reasoning_effort: "high" },
+        options: { effort: "high" },
       }
     );
   });
 
-  it("keeps orchestrators and forced SDK jobs off T3", () => {
+  it("keeps forced SDK jobs off T3 and leaves orchestrators on T3", () => {
     const prev = process.env.AGENT_RUNTIME;
     process.env.AGENT_RUNTIME = "t3";
     try {
       assert.equal(selectAgentRuntime({ runtime: "sdk" }), "sdk");
-      assert.equal(selectAgentRuntime({ role: "orchestrator", shellGate: false }), "sdk");
+      assert.equal(selectAgentRuntime({ role: "orchestrator", shellGate: false }), "t3");
       assert.equal(selectAgentRuntime({ role: "orchestrator", shellGate: true }), "t3");
     } finally {
       if (prev == null) delete process.env.AGENT_RUNTIME;
@@ -1176,7 +1171,7 @@ describe("t3 runtime", () => {
     });
   });
 
-  it("keeps an orchestrator on the SDK when tool calls are invisible", async () => {
+  it("keeps an orchestrator on T3 when tool calls are invisible", async () => {
     await withT3(async (fake) => {
       fake.seesToolCalls = false;
       let sdkCreates = 0;
@@ -1189,16 +1184,16 @@ describe("t3 runtime", () => {
         cwd: "/tmp",
         role: "orchestrator",
       });
-      assert.equal(agent.agentId, "sdk-orch");
-      assert.equal(sdkCreates, 1);
+      assert.equal(sdkCreates, 0);
       assert.equal(
         fake.calls.some((call) => call.name === "t3_thread_launch"),
-        false
+        true
       );
+      assert.match(String(agent.agentId), /^thread-/);
     });
   });
 
-  it("runs a one-shot on T3 and keeps AP packets on the SDK without 300k", async () => {
+  it("runs a one-shot and an AP packet on T3 Claude", async () => {
     await withT3(async (fake) => {
       setT3CatalogLookupForTests(async () => true);
       const shot = await promptWithAuthRetry({
@@ -1235,12 +1230,14 @@ describe("t3 runtime", () => {
           return { status: "finished", result: "sdk" };
         },
       });
-      assert.equal(sdk, 1);
-      assert.equal(packet.result.result, "sdk");
+      assert.equal(sdk, 0);
+      assert.equal(packet.result.status, "finished");
       assert.equal(
         fake.calls.some((call) => call.name === "t3_thread_launch"),
-        false
+        true
       );
+      const launch = fake.calls.find((call) => call.name === "t3_thread_launch");
+      assert.equal(launch.args.modelSelection.instanceId, "claudeAgent");
     });
   });
 

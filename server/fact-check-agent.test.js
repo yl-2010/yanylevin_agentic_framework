@@ -12,7 +12,7 @@ describe("fact-check model", () => {
     assert.equal(FACT_CHECK_MODEL_SPEC.id, "claude-sonnet-5-6");
     assert.deepEqual(factCheckModelSpec().params, [
       { id: "context", value: "300k" },
-      { id: "reasoning_effort", value: "medium" },
+      { id: "effort", value: "medium" },
     ]);
   });
 });

@@ -18,6 +18,7 @@ export const AGENT_WORKER_METHODS = Object.freeze([
   "getRunningAgents",
   "listAgentChats",
   "resumeAgent",
+  "warmAgent",
   "markAgentChatRead",
   "resolveChatUploadFile",
   "scheduleFutureAgentLive",
@@ -29,7 +30,7 @@ export const AGENT_WORKER_METHODS = Object.freeze([
   "voiceDismiss",
 ]);
 
-const PUBLIC_ERROR_CODES = new Set(["model_limit", "model_not_allowed", "queue_full"]);
+const PUBLIC_ERROR_CODES = new Set(["model_limit", "model_not_allowed", "queue_full", "retry_gone", "retry_not_yours", "retry_files_gone"]);
 
 /**
  * What a client may see of an error besides its text. Other codes, such as

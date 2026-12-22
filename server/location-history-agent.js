@@ -68,6 +68,9 @@ function modelSelection(spec) {
  */
 async function resolveModelSelection(apiKey, spec) {
   const fallback = modelSelection(spec);
+  if (String(process.env.AGENT_RUNTIME || "").trim().toLowerCase() === "t3") {
+    return fallback;
+  }
   try {
     const { Cursor } = await import("@cursor/sdk");
     const models = await Cursor.models.list({ apiKey });

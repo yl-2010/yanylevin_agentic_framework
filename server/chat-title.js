@@ -1,10 +1,10 @@
 /**
  * One-shot thread titles for Personal Agent chats.
- * Local gpt-oss. Never injected into the live chat thread.
+ * Haiku 5.5 medium on T3 Claude. Never injected into the live chat thread.
  */
 
 import { isQuietScheduledReply } from "./future-agents.js";
-import { chatCompletions } from "./lmstudio.js";
+import { t3ClaudeText } from "./t3-runtime.js";
 import { stripHarmonyTokens } from "./chat-theme.js";
 import {
   applyChatTitleStarter,
@@ -21,7 +21,7 @@ import {
 } from "./home-chat-history.js";
 
 const TITLE_TIMEOUT_MS = 40_000;
-export const TITLE_MODEL = "openai/gpt-oss-20b";
+export const TITLE_MODEL = "claude-haiku-5-5";
 /**
  * gpt-oss writes an analysis channel before the title. A 40 token cap
  * ended on that channel, so content came back empty or as `<|channel|>final`
@@ -324,18 +324,11 @@ export async function generateAndStoreChatTitle(opts) {
 async function generateTitleWithAgent(firstPrompt) {
   const seed = String(firstPrompt || "").trim();
   if (!seed) return "";
-  const res = await Promise.race([
-    chatCompletions({
-      messages: [
-        { role: "system", content: TITLE_PROMPT },
-        { role: "user", content: seed.slice(0, 800) },
-      ],
-      temperature: 0.2,
-      maxTokens: TITLE_MAX_TOKENS,
-    }),
+  const text = await Promise.race([
+    t3ClaudeText(`${TITLE_PROMPT}${seed.slice(0, 800)}`),
     new Promise((_, reject) => {
       setTimeout(() => reject(new Error("title timed out")), TITLE_TIMEOUT_MS);
     }),
   ]);
-  return titleFromAgentReply(res.content);
+  return titleFromAgentReply(text);
 }

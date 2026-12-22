@@ -1,0 +1,234 @@
+import XCTest
+@testable import YanLevin
+
+@MainActor
+final class ModelSelectorTests: XCTestCase {
+    private var defaults: UserDefaults!
+    private let suite = "yl.model.selector.tests"
+
+    override func setUp() async throws {
+        defaults = UserDefaults(suiteName: suite)
+        defaults.removePersistentDomain(forName: suite)
+    }
+
+    override func tearDown() async throws {
+        defaults.removePersistentDomain(forName: suite)
+    }
+
+    private let five = ["low", "medium", "high", "xhigh", "max"]
+
+    private func options(
+        current: AgentModelChoice? = nil,
+        limited: Set<String> = [],
+        resetAt: String? = nil
+    ) -> AgentModelOptions {
+        let rows = [("sonnet", "Sonnet", "5.6"), ("opus", "Opus", "5.6"), ("fable", "Fable", "5.2")]
+        return AgentModelOptions(
+            models: rows.map {
+                AgentModelOption(
+                    key: $0.0, name: $0.1, version: $0.2, efforts: five, fast: $0.0 == "fable",
+                    limited: limited.contains($0.0), resetAt: limited.contains($0.0) ? resetAt : nil
+                )
+            },
+            default: .init(model: "opus", effort: "high", fast: false),
+            current: current
+        )
+    }
+
+    private func store(_ workspace: String = "") -> AgentModelStore {
+        let store = AgentModelStore(defaults: defaults)
+        store.setAccount(email: "a@x.com", workspace: workspace)
+        return store
+    }
+
+    func testReadsTheContract() throws {
+        let json = #"{"models":[{"key":"fable","name":"Fable","version":"5.2","efforts":["low","high"],"fast":true,"limited":true,"resetAt":"2026-12-22T23:30:00.000Z"},{"key":"opus","name":"Opus","version":"5.6","efforts":["high"],"fast":false,"limited":false,"resetAt":null}],"default":{"model":"opus","effort":"high","fast":false},"current":{"model":"fable","effort":"low","fast":true}}"#
+        let options = try JSONDecoder().decode(AgentModelOptions.self, from: Data(json.utf8))
+        XCTAssertEqual(options.models.map(\.key), ["fable", "opus"])
+        XCTAssertEqual(options.models[0].fullName, "Fable 5.2")
+        XCTAssertNotNil(options.models[0].resetDate)
+        XCTAssertEqual(options.current, .init(model: "fable", effort: "low", fast: true))
+        let reset = try XCTUnwrap(options.models[0].resetDate)
+        XCTAssertTrue(options.models[0].isLimited(now: reset.addingTimeInterval(-1)))
+        XCTAssertFalse(options.models[0].isLimited(now: reset.addingTimeInterval(1)))
+        XCTAssertNotNil(AgentModelOption(key: "x", name: "X", efforts: [], limited: true, resetAt: "2026-12-22T23:30:00Z").resetDate)
+    }
+
+    func testStartsOnTheServersDefaultAndHidesUntilThen() {
+        let store = store()
+        XCTAssertFalse(store.shown)
+        store.apply(options())
+        XCTAssertTrue(store.shown)
+        XCTAssertEqual(store.choice, .init(model: "opus", effort: "high", fast: false))
+    }
+
+    func testFastFollowsTheModelThatHasIt() {
+        let store = store()
+        store.apply(options())
+        store.toggleFast()
+        XCTAssertEqual(store.choice?.fast, false)
+        store.pick(model: "fable")
+        store.toggleFast()
+        XCTAssertEqual(store.choiceToSend, .init(model: "fable", effort: "high", fast: true))
+        store.pick(model: "opus")
+        XCTAssertEqual(store.choiceToSend, .init(model: "opus", effort: "high", fast: false))
+        store.pick(model: "fable")
+        XCTAssertEqual(store.choice?.fast, true)
+    }
+
+    func testEachChatKeepsItsOwnChoice() {
+        let store = store()
+        store.apply(options())
+        store.open(sessionId: "one")
+        store.apply(options(current: .init(model: "sonnet", effort: "low", fast: false)))
+        store.pick(effort: "max")
+        store.open(sessionId: "two")
+        XCTAssertTrue(store.loading)
+        XCTAssertNil(store.choiceToSend)
+        store.apply(options(current: .init(model: "fable", effort: "high", fast: false)))
+        XCTAssertEqual(store.choice?.model, "fable")
+        store.open(sessionId: "one")
+        XCTAssertEqual(store.choice, .init(model: "sonnet", effort: "max", fast: false))
+        store.open(sessionId: nil)
+        XCTAssertEqual(store.choice?.model, "opus")
+    }
+
+    func testAnUnsentPickSurvivesARelaunch() {
+        let first = store()
+        first.apply(options())
+        first.pick(model: "fable")
+        first.open(sessionId: "s")
+        first.apply(options(current: .init(model: "opus", effort: "high", fast: false)))
+        first.pick(effort: "low")
+
+        let second = store()
+        XCTAssertEqual(second.choice, .init(model: "fable", effort: "high", fast: false))
+        second.open(sessionId: "s")
+        XCTAssertEqual(second.choice, .init(model: "opus", effort: "low", fast: false))
+        // JYPE is its own place.
+        XCTAssertNil(store("jype").choice)
+    }
+
+    func testAnUnsentPickSurvivesALostChat() {
+        let store = store()
+        store.open(sessionId: "gone")
+        store.apply(options(current: .init(model: "opus", effort: "high", fast: false)))
+        store.pick(model: "fable")
+        store.didLose(sessionId: "gone")
+        store.open(sessionId: nil)
+        XCTAssertEqual(store.choice?.model, "fable")
+    }
+
+    func testASendHandsThePickToTheServer() {
+        let store = store()
+        store.apply(options())
+        store.pick(model: "fable")
+        let sent = store.choiceToSend
+        store.didStart(sessionId: "new", with: sent)
+        store.open(sessionId: "new")
+        XCTAssertEqual(store.choice?.model, "fable")
+        // Refused here: the pick is still this chat's.
+        XCTAssertEqual(self.store().choice?.model, "opus")
+        // Picked again while the first send was on its way.
+        store.pick(effort: "max")
+        store.didSend(sessionId: "new", with: sent)
+        XCTAssertEqual(store.choice?.effort, "max")
+        store.didSend(sessionId: "new", with: store.choiceToSend)
+        // Another device moves the chat. Nothing unsent is left to hide it.
+        store.apply(options(current: .init(model: "sonnet", effort: "low", fast: false)))
+        XCTAssertEqual(store.choice?.model, "sonnet")
+    }
+
+    func testALimitNeverSwitchesTheModel() {
+        let store = store()
+        store.apply(options(limited: ["opus", "fable"]))
+        XCTAssertEqual(store.choice?.model, "opus")
+        XCTAssertEqual(store.choiceToSend?.model, "opus")
+        store.pick(model: "fable")
+        XCTAssertEqual(store.choice?.model, "opus")
+        store.pick(model: "sonnet")
+        XCTAssertEqual(store.choice?.model, "sonnet")
+    }
+
+    func testDropsWhatTheServerNoLongerOffers() {
+        let store = store()
+        store.apply(options())
+        store.pick(model: "fable")
+        store.pick(effort: "max")
+        let small = AgentModelOptions(
+            models: [.init(key: "fable", name: "Fable", version: "5.2", efforts: ["low", "medium", "high"])],
+            default: .init(model: "fable", effort: "medium", fast: false),
+            current: nil
+        )
+        store.apply(small)
+        XCTAssertEqual(store.choice, .init(model: "fable", effort: "medium", fast: false))
+        XCTAssertFalse(store.offersFast)
+    }
+
+    func testAChatWithAFixedModelShowsItsTitleAndLeavesOthersAlone() {
+        let store = store()
+        store.apply(options())
+        store.open(sessionId: "fixed")
+        store.apply(AgentModelOptions(models: [], default: .init(model: "opus", effort: "high", fast: false), current: nil))
+        XCTAssertFalse(store.shown)
+        XCTAssertFalse(store.loading)
+        XCTAssertNil(store.choiceToSend)
+        store.open(sessionId: nil)
+        XCTAssertTrue(store.shown)
+        XCTAssertEqual(store.models.count, 3)
+    }
+
+    func testAnExtraModelStaysInItsOwnChat() {
+        let store = store()
+        store.apply(options())
+        store.open(sessionId: "old")
+        let extra = AgentModelOption(key: "haiku", name: "Haiku", version: "5.5", efforts: five)
+        store.apply(AgentModelOptions(
+            models: [extra] + options(limited: ["fable"]).models,
+            default: .init(model: "opus", effort: "high", fast: false),
+            current: .init(model: "haiku", effort: "medium", fast: false)
+        ))
+        XCTAssertEqual(store.choice?.model, "haiku")
+        store.open(sessionId: nil)
+        XCTAssertEqual(store.models.map(\.key), ["sonnet", "opus", "fable"])
+        XCTAssertTrue(store.models[2].isLimited())
+    }
+
+    func testANewChatOpensOnAUsedUpModelAndKeepsThePick() {
+        let store = store()
+        store.apply(options())
+        store.pick(model: "fable")
+        store.apply(options(limited: ["fable"]))
+        XCTAssertNil(store.choiceToStart)
+        store.didStart(sessionId: "new", with: store.choiceToStart)
+        store.open(sessionId: "new")
+        store.apply(options(limited: ["fable"], resetAt: nil))
+        XCTAssertEqual(store.choice?.model, "fable")
+        XCTAssertEqual(store.choiceToSend?.model, "fable")
+        store.open(sessionId: nil)
+        XCTAssertEqual(store.choice?.model, "opus")
+    }
+
+    func testLimitLinesGroupByResetTime() {
+        let noon = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date())!
+        let reset = ISO8601DateFormatter().string(from: noon.addingTimeInterval(3 * 3600))
+        let lines = ModelWords.limits(options(limited: ["opus", "fable"], resetAt: reset).models, now: noon)
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertTrue(lines[0].hasPrefix("Opus and Fable are out until 3:00"), lines[0])
+        XCTAssertEqual(ModelWords.limits(options(limited: ["fable"]).models), ["Fable is unavailable"])
+    }
+
+    func testRefusalsAreToldApartByCode() throws {
+        func bubble(_ json: String) throws -> ChatMessage {
+            AgentThreadController.failure(for: APIError.refused(try XCTUnwrap(APIRefusal(Data(json.utf8)))))
+        }
+        let limit = try bubble(#"{"ok":false,"code":"model_limit","error":"Fable is used up until 3 PM.","model":"fable","resetAt":null}"#)
+        XCTAssertEqual(limit.content, "Fable is used up until 3 PM.")
+        XCTAssertTrue(limit.notice)
+        XCTAssertEqual(try bubble(#"{"code":"model_not_allowed","error":"No."}"#).content, "No.")
+        XCTAssertTrue(try bubble(#"{"code":"queue_full","error":"x"}"#).content.hasPrefix("Queue full"))
+        XCTAssertNil(APIRefusal(Data(#"{"error":"busy"}"#.utf8)))
+        XCTAssertTrue(AgentThreadController.failure(for: APIError.http(429, "")).content.hasPrefix("Queue full"))
+        XCTAssertTrue(AgentThreadController.failure(for: APIError.offline("x")).content.hasPrefix("Home agent unavailable"))
+    }
+}

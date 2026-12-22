@@ -369,6 +369,7 @@ module.exports = async function handler(req, res) {
       if (body?.modelChoice && typeof body.modelChoice === "object") {
         forwardBody.modelChoice = body.modelChoice;
       }
+      if (body?.retry) forwardBody.retry = String(body.retry);
       // Agent run is async on Mac; this only stages + returns 202.
       await forwardHome(req, res, {
         method: "POST",

@@ -24,7 +24,7 @@ describe("location history model", () => {
     assert.equal(spec.id, "claude-sonnet-5-6");
     assert.deepEqual(spec.params, [
       { id: "context", value: "300k" },
-      { id: "reasoning_effort", value: "medium" },
+      { id: "effort", value: "medium" },
     ]);
     assert.doesNotMatch(spec.id, /fast/);
   });
