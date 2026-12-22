@@ -69,7 +69,7 @@ def pika():
         creature.fur(cap, 9_000, guard, .030, (0, .6, -1), (.17, .095, .048), lift=.12, thick=.0019, clump=.3, frizz=.05, seed=6, name="lidfur")
         # ears: a shallow cup with a furred back and a thin pink inside
         prof = [(0, 0), (.09, .006), (.17, .035), (.225, .085), (.243, .13), (.236, .133), (.215, .095), (.16, .05), (.085, .024), (0, .018)]
-        earskin = kit.Mat("ear", (.085, .055, .045), rough=.6, subsurface_weight=.15, subsurface_scale=.03).mat
+        earskin = kit.Mat("ear", (.20, .125, .10), rough=.7, subsurface_weight=.05, subsurface_scale=.01).mat
         ear = kit.lathe(prof, earskin, "ear", (s*.305, -.42, 1.545), steps=64, smooth_angle=None)
         q = Vector((s*.55, -.80, .22)).to_track_quat("Z", "Y"); ear.data.transform(q.to_matrix().to_4x4()); d = np.array(q @ Vector((0, 0, 1)), np.float32)
         creature.hold(ear, rig, "head")
