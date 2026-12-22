@@ -59,19 +59,11 @@ Every fun site is a full-screen, real-time 3D world unless they ask for somethin
 
 Words stay in HTML over the canvas, short and large, with enough shade behind them to read over a bright scene. If WebGL fails, that HTML is still a page that makes sense.
 
-**Speed.** It has to run smoothly on a school laptop and a phone.
-
-- Aim for 60 fps on a laptop and never under 30 on a phone
-- Cap the pixel ratio at 1.5, and drop it again when frames run long.
-- Draw repeated things with `InstancedMesh` or one `Points`. Keep a scene under about 150 draw calls. The composer resets the counter on each pass, so set `renderer.info.autoReset = false` and reset it once a frame to read the real number
-- Hide a scene's objects when the camera is not near it, and stop rendering when the tab is hidden
-- One shadow light, a 2048 map at most, 1024 on a phone. Bloom at half size if the frame is slow
-- Allocate vectors, materials, and geometry once, outside the frame loop
-- On a narrow screen, cut the counts and move the camera back so the subject fits
+Graphics come first. Do not cut detail, counts, or effects to hit a frame rate. On a narrow screen, move the camera back so the subject fits.
 
 With `prefers-reduced-motion`, keep the world and drop the drift, the shake, and the long camera flights.
 
-**Look at it.** Take a headless Chrome screenshot of every scene at 1440x900 and at 390x844, and open each one. Pass `--use-angle=metal` and leave out `--disable-gpu`, or WebGL will not draw. Check for console errors, type that is hard to read, a subject cut off by the edge, and a scene that looks empty. Fix the weakest scene, then shoot it again. Then measure frame time while the page scrolls. The first version that renders is a draft.
+**Look at it.** Take a headless Chrome screenshot of every scene at 1440x900 and at 390x844, and open each one. Pass `--use-angle=metal` and leave out `--disable-gpu`, or WebGL will not draw. Check for console errors, type that is hard to read, a subject cut off by the edge, and a scene that looks empty. Fix the weakest scene, then shoot it again. The first version that renders is a draft.
 
 ## Look
 
@@ -160,7 +152,6 @@ After a held-link deploy, the curl is for you. The reply still omits the URL.
 - [ ] Serious topic went to yanylevin-webpage-create instead
 - [ ] Full 3D world by default, flat only because they asked
 - [ ] Every scene opened as a screenshot, desktop and phone, and the weakest one redone
-- [ ] Frame time measured while scrolling. Pixel ratio capped, repeats instanced, far scenes hidden
 - [ ] Page still makes sense without WebGL
 - [ ] House CSS, fonts, orbs, and glass left off
 - [ ] One finished front page. A couple of extra pages only if they earn it
