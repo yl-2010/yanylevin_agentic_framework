@@ -735,7 +735,8 @@ async function postAgentMessage(req, workspace = "") {
     {
       files: draft.files,
       clientId: req.body?.clientId,
-      retry: req.body?.retry,
+      // Apps built before 2026-12-22 call it retry.
+      resume: req.body?.resume || req.body?.retry,
       app: true,
       modelChoice: req.body?.modelChoice,
       ...syncOpts(req.body),

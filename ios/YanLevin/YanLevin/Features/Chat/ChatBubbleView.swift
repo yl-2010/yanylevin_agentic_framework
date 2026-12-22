@@ -150,17 +150,17 @@ struct ChatBubbleView: View, Equatable {
     }
 }
 
-/// Sends a message again that its model could not take. Only its sender sees it.
-struct ChatRetryButton: View {
+/// Goes on with a reply that was cut off. Only the sender of the message sees it.
+struct ChatResumeButton: View {
     @ObservedObject var store: AgentModelStore
-    let retry: ChatRetry
+    let resume: ChatResume
     let palette: YLPalette
     let action: () async -> Void
     @Environment(\.colorScheme) private var scheme
     @State private var sending = false
 
     var body: some View {
-        if store.mayRetry(retry) {
+        if store.mayResume(resume) {
             Button {
                 guard !sending else { return }
                 sending = true
@@ -171,10 +171,10 @@ struct ChatRetryButton: View {
                 }
             } label: {
                 HStack(spacing: 7) {
-                    Image(systemName: "arrow.clockwise")
+                    Image(systemName: "play.fill")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(YLTheme.chatSend(scheme, palette: palette))
-                    Text("Retry")
+                    Text("Resume")
                         .font(.body.weight(.medium))
                         .foregroundStyle(YLTheme.fg(scheme))
                 }
@@ -188,7 +188,8 @@ struct ChatRetryButton: View {
             .buttonStyle(.plain)
             .opacity(sending ? 0.5 : 1)
             .disabled(sending)
-            .accessibilityHint("Sends your message again on the chosen model")
+            .accessibilityLabel("Resume the reply")
+            .accessibilityHint("The agent goes on where it was cut off")
             .chatHistorySwipeBlock()
         }
     }

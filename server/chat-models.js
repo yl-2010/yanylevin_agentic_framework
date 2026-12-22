@@ -415,12 +415,45 @@ export async function openAppTurn({ email, sessionId, saved, ownSpec, asked, now
 export const settleAppTurn = settleCharge;
 
 /**
+ * @param {string} chargeId
+ * @param {any} row from `pending`
+ * @param {string} statePath
+ * @returns {AppTurn|null} null for a mention, which has no choice
+ */
+function pendingTurn(chargeId, row, statePath) {
+  const choice = storedChoice(row?.choice);
+  if (!choice) return null;
+  return {
+    email: String(row.email || ""),
+    person: personFromEmail(row.email),
+    choice,
+    spec: specForChoice(choice),
+    chargeId,
+    capped: chatModelPolicy(row.email)?.capped === true,
+    statePath,
+  };
+}
+
+/**
+ * One message a dead worker was charged for. null when it is settled, or the
+ * limits file is gone.
+ * @param {string|undefined} chargeId
+ * @param {string} [statePath]
+ */
+export async function pendingAppTurn(chargeId, statePath = GUEST_LIMITS_PATH) {
+  if (!chargeId) return null;
+  const state = await withLimitState(statePath, () => loadLimitState(statePath));
+  return pendingTurn(chargeId, state.pending[chargeId], statePath);
+}
+
+/**
  * Messages a dead worker left without an answer, by chat. Call at boot, before
  * any new message.
  * @param {string} [statePath]
+ * @param {Set<string>} [except] charges somebody else takes care of
  * @returns {Promise<Map<string, AppTurn>>}
  */
-export async function lostAppTurns(statePath = GUEST_LIMITS_PATH) {
+export async function lostAppTurns(statePath = GUEST_LIMITS_PATH, except = new Set()) {
   const state = await withLimitState(statePath, () => loadLimitState(statePath));
   // The limits file is in /tmp, so a reboot loses it. The credits are not.
   try {
@@ -433,21 +466,14 @@ export async function lostAppTurns(statePath = GUEST_LIMITS_PATH) {
   const out = new Map();
   const rows = Object.entries(state.pending).sort((a, b) => (a[1]?.at < b[1]?.at ? -1 : 1));
   for (const [chargeId, row] of rows) {
-    // A mention has no choice. lostMentionCharges has those.
-    const choice = storedChoice(row?.choice);
-    if (!choice) continue;
+    if (except.has(chargeId)) continue;
+    // lostMentionCharges has the mentions.
+    const turn = pendingTurn(chargeId, row, statePath);
+    if (!turn) continue;
     const key = String(row.sessionId || "");
     // Only the newest message of a chat can be its last line.
     await settleAppTurn(out.get(key), { answered: false });
-    out.set(key, {
-      email: String(row.email || ""),
-      person: personFromEmail(row.email),
-      choice,
-      spec: specForChoice(choice),
-      chargeId,
-      capped: chatModelPolicy(row.email)?.capped === true,
-      statePath,
-    });
+    out.set(key, turn);
   }
   return out;
 }
@@ -462,8 +488,9 @@ export function unavailableReply(turn, ran) {
 }
 
 /** @param {AppTurn} turn */
-export function rejectedReply(turn) {
-  return `${choiceLabel(turn.choice)} was rejected, so nothing ran. Pick another model or reasoning level and send it again.${
+export function rejectedReply(turn, canResume = false) {
+  const next = canResume ? "then press Resume" : "and send it again";
+  return `${choiceLabel(turn.choice)} was rejected, so nothing ran. Pick another model or reasoning level${canResume ? "," : ""} ${next}.${
     turn.capped ? " This message did not count against your limit." : ""
   }`;
 }

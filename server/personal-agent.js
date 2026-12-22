@@ -30,6 +30,7 @@ import {
   sessionMayUseBrowser,
 } from "./agent-browser.js";
 import {
+  followT3Message,
   isDisabledCursorProviderError,
   isLegacyCursorAgentId,
   loadT3ChatSendEvents,
@@ -44,6 +45,15 @@ import {
   listDelegateWatches,
   rememberDelegateWatch,
 } from "./delegate-watch.js";
+import {
+  BACKGROUND_CUT_REPLY,
+  CUT_REPLY,
+  STOPPED_REPLY,
+  resumeChoice,
+  resumeNote,
+  transcriptNote,
+} from "./cut-off.js";
+import { closeOpenTurn, listOpenTurns, noteOpenTurn } from "./open-turns.js";
 import { EARLIER_UPDATE_RULE, REPLY_STYLE_BLOCK, UPDATE_RULE, updatesAreChosen } from "./reply-style.js";
 import { writeCanvasTools } from "./write-canvas-tools.js";
 import {
@@ -190,9 +200,10 @@ import {
 } from "./claude-models.js";
 import { deliverGuestRateLimit } from "./guest-agent.js";
 import {
-  lostAppTurns,
+  lostAppTurns as lostChargedTurns,
   modelOptions,
   openAppTurn,
+  pendingAppTurn,
   rejectedReply,
   requireModelLeft,
   resolveChoice,
@@ -201,7 +212,7 @@ import {
   specForChoice,
   unavailableReply,
 } from "./chat-models.js";
-import { isModelOverloaded, isModelRejection } from "./model-rejection.js";
+import { isModelOverloaded, isModelRejection, isProviderErrorLine } from "./model-rejection.js";
 import {
   AGENT_MAIL_RULE,
   agentMailInterrupts,
@@ -246,7 +257,9 @@ const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PA_ERROR_REPLY =
   "The personal agent hit an error. Try again or use Cursor Desktop with the personal-agent skill.";
 
-/** @typedef {{ role: 'user'|'assistant', content: string, queued?: boolean, queueId?: string, widgets?: object[], files?: { name: string, mimeType: string }[], at?: string, endOfTurn?: boolean, scratch?: boolean, mailFrom?: string, retry?: { id: string, by: string } }} ChatMessage */
+/** @typedef {{ role: 'user'|'assistant', content: string, queued?: boolean, queueId?: string, widgets?: object[], files?: { name: string, mimeType: string }[], at?: string, endOfTurn?: boolean, scratch?: boolean, mailFrom?: string, resume?: ResumeMark, kept?: boolean }} ChatMessage
+ * kept: said before a cut. What comes after the cut does not replace it. */
+/** @typedef {import("./home-chat-history.js").ResumeMark} ResumeMark */
 
 /**
  * Prepared agent turn (active or waiting in turnQueue).
@@ -279,14 +292,36 @@ const PA_ERROR_REPLY =
  *   sender?: string,
  *   person?: string,
  *   creditsGiven?: Set<string>,
+ *   asker?: string,
+ *   openId?: string,
+ *   choice?: import("./chat-models.js").ModelChoice|null,
+ *   follow?: { thread: string, sentAt: number },
+ *   resume?: ResumedTurn,
  * }} TurnOpts
  *
  * sender: verified email of the person whose message this turn answers. Empty
  * when the server did not see one, such as mail, a wake or a restart.
  * person: the name the turn's use counts under, see turnPerson.
  * app: a person typed this in the web or app chat, with their model choice.
+ * asker: whoever typed it there, also in a Write chat, which has no app. Only
+ * they get a Resume button when the reply is cut off.
+ * openId: its row in open-turns.js.
+ * follow: the model already has the message, and the worker that sent it died.
  * charges: what the mentions this turn answers were charged. Emptied when they
  * are settled or passed on. See closeTurnCharges.
+ *
+ * A turn that goes on with one that was cut off. kind, since and threads are
+ * the ones of its ResumeMark. sent: the message in the chat. partial: what the
+ * chat shows of the reply. bareTurn: the prompt without the message, for a
+ * session that has it already.
+ * @typedef {{
+ *   kind?: "cut"|"background",
+ *   since?: number,
+ *   threads?: string[],
+ *   sent?: ChatMessage,
+ *   partial?: string,
+ *   bareTurn?: string,
+ * }} ResumedTurn
  * @typedef {import("./guest-agent.js").MentionCharge} MentionCharge
  */
 
@@ -340,7 +375,7 @@ const PA_ERROR_REPLY =
  *   pendingCharge?: MentionCharge|null, what pendingMention was charged
  *   owedCharges?: MentionCharge[], mentions whose turn ended before their answer. The next turn takes them
  *   promptSender?: import("./subagent-rules.js").PromptSender, who sent the prompt it is working on
- *   retrying?: Set<string>, failed messages being sent again right now
+ *   resuming?: Set<string>, cut-off turns being resumed right now
  *   origin?: ''|'write',
  *   writePage?: string,
  *   writeBatch?: string,
@@ -932,7 +967,7 @@ setInterval(pruneSessions, 5 * 60 * 1000).unref?.();
 /**
  * UI shape. File tiles ride on `files`. The old `[N files: …]` tag is stripped.
  * @param {ChatMessage|TurnOpts|{ content?: string, role?: string, files?: { name: string, mimeType: string }[], widgets?: object[], queued?: boolean, queueId?: string }} m
- * @param {{ queued?: boolean, queueId?: string }} [extra]
+ * @param {{ queued?: boolean, queueId?: string, marks?: boolean }} [extra] marks: for the chat file, which keeps all of a ResumeMark
  * @returns {ChatMessage}
  */
 function wireMessage(m, extra) {
@@ -959,7 +994,14 @@ function wireMessage(m, extra) {
     const mailFrom = sanitizeSessionId(m.mailFrom);
     if (mailFrom) row.mailFrom = mailFrom;
   }
-  if (!isUser && m?.retry) row.retry = m.retry;
+  if (!isUser && m?.resume) {
+    if (extra?.marks) row.resume = m.resume;
+    else if (!m.resume.closed) {
+      row.resume = { id: m.resume.id, by: m.resume.by };
+      // Apps built before 2026-12-22 read this name.
+      row.retry = row.resume;
+    }
+  }
   return row;
 }
 
@@ -1069,14 +1111,15 @@ export function applySendEventTimes(messages, events) {
   return orderAssistantRunsBySendTime(messages);
 }
 
-export function snapshotMessages(session) {
+export function snapshotMessages(session, { marks = false } = {}) {
   orderAssistantRunsBySendTime(session.messages);
   /** @type {ChatMessage[]} */
   const out = (session.messages || [])
     .filter((m) => !m?.scratch)
-    .map((m) => wireMessage(m));
+    .map((m) => wireMessage(m, { marks }));
   for (const turn of session.turnQueue || []) {
-    if (turn?.scratch) continue;
+    // A resumed message is in the chat already.
+    if (turn?.scratch || turn?.resume) continue;
     out.push(
       wireMessage(
         {
@@ -1242,10 +1285,6 @@ function queuedTurnCount(session) {
 
 export const TRANSCRIPT_REPLAY_MAX = 20;
 
-/** Stands in the transcript for the answer an unavailable model never gave. */
-const UNANSWERED_NOTE =
-  "(No answer to the message above. Its model was unavailable, and the person can retry it. Leave it alone unless the current message asks for it.)";
-
 /**
  * Visible thread for a recreated Cursor agent.
  * Last 20 messages. The new Agent has an empty cache, so the model only sees what we put here.
@@ -1253,12 +1292,15 @@ const UNANSWERED_NOTE =
  * Queued waiting bubbles are not included; they have not started yet.
  * @param {Session} session
  * @param {string} [currentBubble]
+ * @param {ChatMessage} [upTo] the message in this turn's prompt, when the chat
+ *   has part of its reply already
  */
-export function formatVisibleTranscript(session, currentBubble) {
+export function formatVisibleTranscript(session, currentBubble, upTo) {
   const msgs = Array.isArray(session?.messages) ? session.messages : [];
   let end = msgs.length;
   const bubble = String(currentBubble || "");
-  if (end > 0 && msgs[end - 1]?.role === "user") {
+  if (upTo && msgs.includes(upTo)) end = msgs.indexOf(upTo);
+  else if (end > 0 && msgs[end - 1]?.role === "user") {
     const last = String(msgs[end - 1]?.content || "");
     if ((bubble && last === bubble) || (!bubble && !last.trim())) end -= 1;
   }
@@ -1267,9 +1309,9 @@ export function formatVisibleTranscript(session, currentBubble) {
   const lines = [];
   for (let i = start; i < end; i++) {
     const m = msgs[i];
-    if (m?.retry) {
+    if (m?.resume) {
       // Not a reply. Without a word here, the model answers the old message.
-      lines.push(UNANSWERED_NOTE, "");
+      lines.push(transcriptNote(m.resume), "");
       continue;
     }
     const shown = splitChatMessageFiles(m?.content || "");
@@ -1555,7 +1597,7 @@ export function placeWebsiteAssistantBubble(messages, content, opts = {}) {
   for (let i = end - 1; i >= start; i -= 1) {
     const row = list[i];
     if (!row || row.role !== "assistant") continue;
-    if (!websiteBubbleTimesClose(row.at, at)) break;
+    if (row.kept || !websiteBubbleTimesClose(row.at, at)) break;
     const have = visibleAssistantReply(row.content || "").content;
     if (!have || !sameWebsiteReply(have, text)) break;
     if (have.length > text.length && have.startsWith(text) && text.length >= WEBSITE_PREFIX_MIN) {
@@ -1624,7 +1666,7 @@ function syncProjectedTail(session) {
   if (!session || session.role === "router") return "";
   const id = String(session.cursorAgentId || "");
   if (!id) return "";
-  const events = loadT3ChatSendEvents(id);
+  const events = loadT3ChatSendEvents(id).filter((row) => !isProviderErrorLine(row.text));
   const tail = projectedTailToAppend(
     session.messages,
     updatesAreChosen(session) ? events.filter((event) => event.chosen) : events
@@ -1725,7 +1767,7 @@ function noteStreamedAssistant(session, sid, text, at) {
  * @param {'user'|'assistant'} role
  * @param {string} content
  * @param {object[]} [widgets]
- * @param {{ endOfTurn?: boolean, files?: { name: string, mimeType: string }[], scratch?: boolean, mailFrom?: string, at?: string, retry?: { id: string, by: string } }} [extra]
+ * @param {{ endOfTurn?: boolean, files?: { name: string, mimeType: string }[], scratch?: boolean, mailFrom?: string, at?: string, resume?: ResumeMark }} [extra]
  */
 export function stampMessage(role, content, widgets, extra) {
   const text =
@@ -1746,7 +1788,7 @@ export function stampMessage(role, content, widgets, extra) {
     const mailFrom = String(extra.mailFrom).trim();
     if (mailFrom) row.mailFrom = mailFrom;
   }
-  if (role === "assistant" && extra?.retry) row.retry = extra.retry;
+  if (role === "assistant" && extra?.resume) row.resume = extra.resume;
   return row;
 }
 
@@ -3359,6 +3401,169 @@ async function resumeUnansweredNow(opts, lost) {
   return started;
 }
 
+/**
+ * Pick up the chat messages a dead worker was at work on. T3 is another
+ * process, so the model is often still working, or done by now. Those turns go
+ * on as if nothing happened. One that T3 lost too ends with the error and its
+ * Resume button. A message the model never got is sent again by itself.
+ *
+ * Call it before the port opens, so no client sees these chats as idle.
+ */
+export async function recoverOpenTurns() {
+  /** @type {Map<string, import("./open-turns.js").OpenTurn[]>} */
+  const chats = new Map();
+  for (const row of listOpenTurns()) chats.set(row.sessionId, [...(chats.get(row.sessionId) || []), row]);
+  await Promise.all(
+    [...chats].map(async ([sid, rows]) => {
+      try {
+        await recoverChat(sid, rows);
+      } catch (err) {
+        // The rows stay, so the next start tries again. Nobody pays for them.
+        console.error("[personal-agent] recover", sid, err);
+        for (const row of rows) await refundOpenTurn(row);
+      }
+    })
+  );
+}
+
+/** @param {import("./open-turns.js").OpenTurn} row */
+async function refundOpenTurn(row) {
+  await settleAppTurn(await pendingAppTurn(row.chargeId), { answered: false });
+}
+
+/**
+ * @param {string} sid
+ * @param {import("./open-turns.js").OpenTurn[]} rows oldest first
+ */
+async function recoverChat(sid, rows) {
+  const [{ email, workspace, root }] = rows;
+  const session = await hydrateAgentSession(sid, email, { workspace, root });
+  if (session && root) session.historyRoot = root;
+  if (session) await hydrateUploads(session);
+  /** @param {import("./open-turns.js").OpenTurn} row */
+  const drop = async (row) => {
+    closeOpenTurn(row.id);
+    await refundOpenTurn(row);
+  };
+  /** @param {import("./open-turns.js").OpenTurn} row @param {number} from */
+  const findSent = (row, from = 0) =>
+    session.messages.findLastIndex(
+      (m, i) =>
+        i >= from &&
+        m.role === "user" &&
+        String(m.content || "").trim() === (row.text || (row.files?.length ? "" : "(attachment)")) &&
+        normalizeChatFiles(m.files).map((f) => f.name).join() === normalizeChatFiles(row.files).map((f) => f.name).join()
+    );
+  /** The turn ends here, with its error. @param {import("./open-turns.js").OpenTurn} row @param {ChatMessage} sent */
+  const showError = async (row, sent) => {
+    const { end } = replyBlock(session.messages, session.messages.indexOf(sent));
+    /** @type {ResumeMark} */
+    const resume = { id: row.id, by: senderKey(row.sender) };
+    if (row.kind) Object.assign(resume, { kind: row.kind, since: row.since, threads: row.threads });
+    if (row.choice) resume.choice = row.choice;
+    session.messages.splice(end, 0, stampMessage("assistant", CUT_REPLY, undefined, { endOfTurn: true, resume }));
+    await persistSessionHistory(sid, session);
+    await drop(row);
+  };
+
+  const running = rows.findLast((row) => !row.queued);
+  const waiting = [];
+  // On disk a waiting message is the last thing in the chat. One that is not
+  // there was never accepted, and its sender was told so.
+  for (const row of rows.filter((r) => r.queued).reverse()) {
+    const at = session ? findSent(row) : -1;
+    if (at < 0) {
+      await drop(row);
+      continue;
+    }
+    waiting.unshift({ row, sent: session.messages[at] });
+    if (!row.resumes) session.messages.splice(at, 1);
+  }
+  for (const row of rows) if (!row.queued && row !== running) await drop(row);
+
+  if (running) {
+    const at = session ? findSent(running) : -1;
+    const sent = session?.messages[at];
+    if (!sent || session.messages.some((m) => m.resume?.id === running.id)) await drop(running);
+    else if (running.thread) await followOpenTurn(sid, session, running, sent);
+    else if (running.resumes || running.resent) await showError(running, sent);
+    else {
+      session.messages.splice(at, 1);
+      waiting.unshift({ row: running, sent });
+    }
+  }
+  for (const { row, sent } of waiting) {
+    if (row.resumes) await showError(row, sent);
+    else if (!(await sendAgain(sid, session, row))) {
+      session.messages.push(sent);
+      await showError(row, sent);
+    }
+  }
+}
+
+/**
+ * Watch a message that T3 has, as its own worker would have.
+ * @param {string} sid
+ * @param {Session} session
+ * @param {import("./open-turns.js").OpenTurn} row
+ * @param {ChatMessage} sent
+ */
+async function followOpenTurn(sid, session, row, sent) {
+  const app = await pendingAppTurn(row.chargeId);
+  const model = await resolveModelSelection(requireKey(), app?.spec || guestTurnModelSpec(session, false));
+  keepReplySoFar(session, sent);
+  session.cursorAgentId = row.thread;
+  session.workingLabel = WORKING_LABEL_DEFAULT;
+  kickoffTurn(sid, session, {
+    prompt: "",
+    images: [],
+    model,
+    normalized: row.sender,
+    nowContext: null,
+    attachmentCount: 0,
+    sessionAttachmentCount: 0,
+    bubble: row.text,
+    files: row.files,
+    sender: row.sender,
+    asker: row.sender,
+    openId: row.id,
+    person: turnPerson(session, { app, fromApp: true, email: row.sender }),
+    choice: row.choice,
+    follow: { thread: row.thread, sentAt: row.sentAt },
+    resume: { kind: row.kind, since: row.since, threads: row.threads, sent },
+    ...(app ? { app } : {}),
+  });
+  notifyTurnFinished(session, sid, { status: "running" });
+  console.log(`[personal-agent] following session=${sid} thread=${row.thread}`);
+}
+
+/**
+ * @param {string} sid
+ * @param {Session} session
+ * @param {import("./open-turns.js").OpenTurn} row
+ */
+async function sendAgain(sid, session, row) {
+  const files = uploadsNamed(session, normalizeChatFiles(row.files));
+  if (row.resent || files.length < (row.files?.length || 0)) return false;
+  const appTurn = await pendingAppTurn(row.chargeId);
+  try {
+    await messageAgent(sid, row.sender, row.text, [], row.ui, false, {
+      // It is paid for, unless a reboot emptied the limits file.
+      app: !appTurn,
+      appTurn,
+      modelChoice: row.choice,
+      sender: row.sender,
+      asker: row.sender,
+      openId: row.id,
+      resend: { files },
+    });
+    return true;
+  } catch (err) {
+    console.error("[personal-agent] send again", sid, err);
+    return false;
+  }
+}
+
 /** Reuse a topic match only when that thread's last work is under a day. */
 export const THREAD_REUSE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
@@ -4098,7 +4303,7 @@ function voiceListTitle(session, snap) {
 
 function persistSessionHistory(sid, session) {
   chatEvents.touch(sid);
-  const snap = snapshotMessages(session);
+  const snap = snapshotMessages(session, { marks: true });
   voiceListTitle(session, snap);
   const userTurns = snap.filter((m) => m.role === "user").length;
   const hasAssistant = snap.some((m) => m.role === "assistant");
@@ -5061,6 +5266,7 @@ async function releaseFocusFrom(id) {
  */
 function appendPromotedUserMessage(session, turn) {
   if (!Array.isArray(session.messages)) session.messages = [];
+  if (turn?.resume) return moveResumedToEnd(session, turn.resume.sent);
   const files = normalizeChatFiles(turn?.files);
   const content = String(turn?.bubble || "").trim() || (files.length ? "" : "(attachment)");
   /** @type {{ files: { name: string, mimeType: string }[], scratch?: boolean, mailFrom?: string }} */
@@ -5095,6 +5301,7 @@ async function disposeSession(id, beforeClose) {
   const s = sessions.get(id);
   sessions.delete(id);
   for (const turn of s?.turnQueue || []) {
+    closeOpenTurn(turn?.openId);
     await settleAppTurn(turn?.app, { answered: false });
     await settleMentions(turn?.charges);
   }
@@ -5294,7 +5501,7 @@ function chatUploadDir(email, workspace, id) {
 }
 
 /**
- * @param {{ role?: string, content?: string, at?: string, widgets?: object[], files?: { name: string, mimeType: string }[], retry?: { id: string, by: string } }} m
+ * @param {{ role?: string, content?: string, at?: string, widgets?: object[], files?: { name: string, mimeType: string }[], resume?: ResumeMark }} m
  * @returns {ChatMessage}
  */
 function messageFromHistory(m) {
@@ -5308,7 +5515,7 @@ function messageFromHistory(m) {
   const files = normalizeChatFiles(m.files);
   if (files.length) row.files = files;
   if (row.role === "user" && m.mailFrom) row.mailFrom = String(m.mailFrom);
-  if (row.role === "assistant" && m.retry) row.retry = m.retry;
+  if (row.role === "assistant" && m.resume) row.resume = m.resume;
   return row;
 }
 
@@ -7370,25 +7577,47 @@ function chatFilesForBubble(staged) {
  * @param {string} [t3Status]
  * @param {string} [said]
  */
-function turnErrorReply(opts, t3Status, said) {
-  if (opts?.app && (t3Status === "model_rejected" || isModelRejection(said))) {
+function turnErrorReply(opts, t3Status, said, canResume = false) {
+  if (isRejectedModel(opts, t3Status, said)) {
     console.error("[personal-agent] model rejected", JSON.stringify(opts.app.choice), said || "");
-    return rejectedReply(opts.app);
+    return rejectedReply(opts.app, canResume);
   }
-  return PA_ERROR_REPLY;
+  return canResume ? CUT_REPLY : PA_ERROR_REPLY;
+}
+
+/** @param {TurnOpts} opts @param {string} [t3Status] @param {string} [said] */
+function isRejectedModel(opts, t3Status, said) {
+  return Boolean(opts?.app && (t3Status === "model_rejected" || isModelRejection(said)));
 }
 
 /**
  * True when nobody else may answer this message: it was sent with the model
- * selector, and its reply is only read in the chat. Router threads, voice
- * calls, and a reply that is owed to Teams or iMessage keep the fallback.
+ * selector, and its reply is only read in the chat.
  * @param {Session} session
  * @param {TurnOpts} opts
  */
 function keepsPickedModel(session, opts) {
+  return Boolean(opts.app) && isPlainChatTurn(session, opts);
+}
+
+/**
+ * True when a reply that is cut off gets a Resume button.
+ * @param {Session} session
+ * @param {TurnOpts} opts
+ */
+function offersResume(session, opts) {
+  return Boolean(opts.asker) && isPlainChatTurn(session, opts);
+}
+
+/**
+ * The reply is only read in the chat. Router threads, voice calls, and a reply
+ * that is owed to Teams or iMessage are not such turns.
+ * @param {Session} session
+ * @param {TurnOpts} opts
+ */
+function isPlainChatTurn(session, opts) {
   return Boolean(
-    opts.app &&
-      session.role !== "router" &&
+    session.role !== "router" &&
       !channelProgressKind(opts) &&
       !session.voiceMode &&
       !opts.voiceUtteranceId &&
@@ -7448,6 +7677,31 @@ async function closeTurnCharges(sid, session, opts) {
 }
 
 /**
+ * What the chat shows of the reply to one message, the newest one by default.
+ * @param {Session} session
+ * @param {ChatMessage} [sent]
+ */
+function shownReply(session, sent) {
+  const rows = session.messages || [];
+  const from = sent ? rows.indexOf(sent) : rows.findLastIndex((m) => m.role === "user");
+  if (from < 0) return "";
+  const { rows: reply } = replyBlock(rows, from);
+  return reply
+    .filter((m) => !m.resume)
+    .map((m) => String(m.content || "").trim())
+    .filter(Boolean)
+    .join("\n\n")
+    .slice(-8000);
+}
+
+/** The rows after a message, up to the next one. @param {ChatMessage[]} rows @param {number} from */
+function replyBlock(rows, from) {
+  const next = rows.findIndex((m, i) => i > from && m.role === "user");
+  const end = next < 0 ? rows.length : next;
+  return { end, rows: rows.slice(from + 1, end) };
+}
+
+/**
  * Run Cursor send/wait in the background; mutate session when done.
  * @param {string} sid
  * @param {Session} session
@@ -7491,11 +7745,89 @@ async function executeAgentTurn(sid, session, opts) {
   // What the chat shows of the stream. A line on the way to the reply stays
   // out, unless the thread is from before updates were chosen.
   const shownEvent = updatesAreChosen(session) ? "reply" : "assistant";
-  // Any attempt that said or did something. A retry could then do it twice.
+  const canResume = offersResume(session, opts);
+  // Any attempt that said or did something. Another one could do it twice.
   let started = false;
+  /** The model has the message, as far as is known. */
+  let reached = false;
+  /** Only the wait for a busy model comes before the next attempt. */
+  let modelBusy = false;
+  const threads = new Set(opts.resume?.threads || []);
+  let since = opts.resume?.since || opts.follow?.sentAt || 0;
+  if (opts.openId) noteOpenTurn({ id: opts.openId, queued: false });
+  const noteSent = () => {
+    const thread = String(session.agent?.agentId || "");
+    const sentAt = Date.now();
+    if (thread) threads.add(thread);
+    since ||= sentAt;
+    reached = true;
+    if (opts.openId) noteOpenTurn({ id: opts.openId, thread, sentAt, since, threads: [...threads] });
+  };
+  let modelRefused = false;
+  /** @param {"cut"|"background"|undefined} kind @returns {ResumeMark} */
+  const resumeMark = (kind) => {
+    // Nobody goes back to a model that would not take the message.
+    const choice = modelRefused ? null : opts.app?.choice || opts.choice;
+    return {
+      id: opts.openId || randomUUID(),
+      by: senderKey(opts.asker),
+      ...(kind ? { kind, since, threads: [...threads] } : {}),
+      ...(choice ? { choice } : {}),
+    };
+  };
   try {
     /** @type {string[]} */
     const chunks = [];
+    /** @param {any} run */
+    const readRun = async (run) => {
+      session.activeRun = run;
+      // Interrupted or stopped while the run was starting, so nothing cancelled it.
+      const stopped = session.interrupting || sessions.get(sid) !== session;
+      if (stopped) await letGoOfRun(session, run);
+      try {
+        if (typeof run.stream === "function") {
+          for await (const event of run.stream()) {
+            if (session.interrupting) break;
+            if (
+              session.role === "router" &&
+              event?.type === "tool_call" &&
+              (event.status === "running" || event.status === "completed")
+            ) {
+              const toolName = String(event.name || "");
+              console.log("[personal-agent] router tool", toolName, event.status);
+              if (event.status === "running" && !routerToolAllowed(toolName)) {
+                console.error("[personal-agent] router blocked tool", toolName);
+                if (typeof run.cancel === "function") await run.cancel().catch(() => {});
+                break;
+              }
+            }
+            if (event?.type === "tool_call") started = true;
+            if ((event?.type === "assistant" || event?.type === "reply") && event.message?.content) {
+              for (const block of event.message.content) {
+                if (block?.type === "text" && typeof block.text === "string") {
+                  if (event.type === "assistant") chunks.push(block.text);
+                  if (block.text.trim()) started = true;
+                  if (event.type !== shownEvent) continue;
+                  if (opts.app && !opts.app.onFallback && block.text.trim()) opts.app.heard = true;
+                  noteStreamedAssistant(session, sid, block.text, event.startedAt);
+                }
+              }
+            }
+          }
+        }
+      } catch (err) {
+        if (!session.interrupting) {
+          console.error("[personal-agent] stream", err);
+        }
+      }
+      if (session.interrupting) {
+        const err = new Error("interrupted");
+        throw err;
+      }
+      const ended = await run.wait();
+      if (ended?.started || String(ended?.result || "").trim()) started = true;
+      return ended;
+    };
     const outcome = await runWithModelFallback({
       prefix: "personal-agent",
       preferredModel: model,
@@ -7503,9 +7835,14 @@ async function executeAgentTurn(sid, session, opts) {
       fallbackModel: guestTurnFallback(session),
       fallbackDelaysMs: INTERACTIVE_FALLBACK_DELAYS_MS,
       laterDelaysMs: [],
-      mayTryAgain: ({ capacityFailed, isFallback, result }) =>
-        !(pickedOnly && capacityFailed && !started) ||
-        (!isFallback && isModelOverloaded(result?.error)),
+      mayTryAgain: ({ capacityFailed, isFallback, result }) => {
+        if (opts.follow) return false;
+        modelBusy = capacityFailed && !isFallback;
+        return (
+          !(pickedOnly && capacityFailed && !started) ||
+          (!isFallback && isModelOverloaded(result?.error))
+        );
+      },
       shouldAbort: () =>
         !sessions.has(sid) ||
         sessions.get(sid) !== session ||
@@ -7521,7 +7858,9 @@ async function executeAgentTurn(sid, session, opts) {
             recreate,
           })
         );
-        if (recreate) {
+        // It stays in the session that has the message.
+        if (opts.follow) return;
+        if (recreate && !(modelBusy && opts.resume?.kind)) {
           // The SDK keeps one local executor per cwd and key. Replacing this
           // chat's handle leaves that executor up while any other chat still
           // holds it, so an auth failure repeats. Drop every handle first
@@ -7540,6 +7879,27 @@ async function executeAgentTurn(sid, session, opts) {
         }
       },
       run: async (nextModel) => {
+        if (opts.follow) {
+          reached = true;
+          threads.add(opts.follow.thread);
+          const stopped = () => Boolean(session.interrupting) || sessions.get(sid) !== session;
+          const found = await followT3Message({
+            threadId: opts.follow.thread,
+            since: opts.follow.sentAt,
+            model: nextModel,
+            cwd: REPO_ROOT,
+            releaseWhen: () => queuedTurnCount(session) > 0,
+            stopped,
+          });
+          if (stopped()) throw new Error("interrupted");
+          if (!found) {
+            reached = false;
+            throw new Error("the message never reached the model");
+          }
+          session.agent = found.agent;
+          session.replayUiTranscript = false;
+          return readRun(found.run);
+        }
         const beforeId = session.cursorAgentId || "";
         const canSend = typeof session.agent?.send === "function";
         const canWatch = opts.delegateWatch && typeof session.agent?.watch === "function";
@@ -7555,6 +7915,8 @@ async function executeAgentTurn(sid, session, opts) {
           model: nextModel,
           role: session.role || "",
           strictModel: Boolean(opts.app),
+          // T3 can restart in the middle of a turn.
+          keepWaiting: canResume,
           person: usagePerson(session, opts),
           job: usageKind(session, opts),
           subagentLimits: opts.subagentLimits,
@@ -7564,11 +7926,6 @@ async function executeAgentTurn(sid, session, opts) {
             allowCua: browserActorIsYan(session),
           },
         };
-        const history = session.replayUiTranscript
-          ? formatVisibleTranscript(session, opts.bubble)
-          : "";
-        let turnPrompt = prompt;
-        pendingSent = null;
         if (opts.voiceUtteranceId && opts.promptPlan) {
           const live = takeVoiceTextBeforeSend(opts.voiceUtteranceId);
           if (live && live !== opts.bubble) {
@@ -7576,20 +7933,43 @@ async function executeAgentTurn(sid, session, opts) {
             opts.promptPlan.turn = replaceVoiceUserText(opts.promptPlan.turn, live);
           }
         }
-        if (opts.promptPlan) {
-          const composed = composeTurnPrompt(
-            opts.promptPlan,
-            session.lastSentContext || null,
-            session.agent
-          );
-          turnPrompt = composed.text;
-          pendingSent = composed.sent;
-        } else {
-          session.lastSentContext = null;
-        }
+        const composePayload = () => {
+          // A session of its own has the message and what it did. A new one
+          // gets both in the prompt.
+          const fresh = session.replayUiTranscript;
+          const cut = opts.resume?.kind ? opts.resume : canResume && started ? { kind: "cut" } : null;
+          const sent = opts.resume?.sent || (cut ? session.messages.findLast((m) => m.role === "user") : undefined);
+          const history = fresh ? formatVisibleTranscript(session, opts.bubble, sent) : "";
+          let turnPrompt = prompt;
+          pendingSent = null;
+          if (opts.promptPlan) {
+            const note =
+              cut &&
+              resumeNote({
+                kind: cut.kind,
+                since,
+                threads: [...threads],
+                current: fresh ? "" : String(session.agent?.agentId || ""),
+                message: opts.bubble,
+                partial: shownReply(session, sent),
+              });
+            const turn = !fresh && cut?.bareTurn ? cut.bareTurn : opts.promptPlan.turn;
+            const composed = composeTurnPrompt(
+              note ? { ...opts.promptPlan, turn: `${turn}\n\n${note}` } : opts.promptPlan,
+              session.lastSentContext || null,
+              session.agent
+            );
+            turnPrompt = composed.text;
+            pendingSent = composed.sent;
+          } else {
+            session.lastSentContext = null;
+          }
+          const text = history ? `${history}\n\n${turnPrompt}` : turnPrompt;
+          return images.length > 0 ? { text, images } : text;
+        };
         await noteTurnCharges(sid, session, opts);
-        const text = history ? `${history}\n\n${turnPrompt}` : turnPrompt;
-        const sendPayload = images.length > 0 ? { text, images } : text;
+        const sendPayload = composePayload();
+        noteSent();
         chunks.length = 0;
         let run;
         if (opts.delegateWatch && typeof session.agent?.watch === "function") {
@@ -7617,59 +7997,12 @@ async function executeAgentTurn(sid, session, opts) {
           await replaceSessionAgent(session, nextModel);
           persistSessionHistory(sid, session);
           await noteTurnCharges(sid, session, opts);
-          const replay = formatVisibleTranscript(session, opts.bubble);
-          const retryText = replay ? `${replay}\n\n${turnPrompt}` : turnPrompt;
-          const retryPayload = images.length > 0 ? { text: retryText, images } : retryText;
+          const again = composePayload();
+          noteSent();
           chunks.length = 0;
-          run = await session.agent.send(retryPayload, sendOpts);
+          run = await session.agent.send(again, sendOpts);
         }
-        session.activeRun = run;
-        // Interrupted or stopped while the run was starting, so nothing cancelled it.
-        const stopped = session.interrupting || sessions.get(sid) !== session;
-        if (stopped) await letGoOfRun(session, run);
-        try {
-          if (typeof run.stream === "function") {
-            for await (const event of run.stream()) {
-              if (session.interrupting) break;
-              if (
-                session.role === "router" &&
-                event?.type === "tool_call" &&
-                (event.status === "running" || event.status === "completed")
-              ) {
-                const toolName = String(event.name || "");
-                console.log("[personal-agent] router tool", toolName, event.status);
-                if (event.status === "running" && !routerToolAllowed(toolName)) {
-                  console.error("[personal-agent] router blocked tool", toolName);
-                  if (typeof run.cancel === "function") await run.cancel().catch(() => {});
-                  break;
-                }
-              }
-              if (event?.type === "tool_call") started = true;
-              if ((event?.type === "assistant" || event?.type === "reply") && event.message?.content) {
-                for (const block of event.message.content) {
-                  if (block?.type === "text" && typeof block.text === "string") {
-                    if (event.type === "assistant") chunks.push(block.text);
-                    if (block.text.trim()) started = true;
-                    if (event.type !== shownEvent) continue;
-                    if (opts.app && !opts.app.onFallback && block.text.trim()) opts.app.heard = true;
-                    noteStreamedAssistant(session, sid, block.text, event.startedAt);
-                  }
-                }
-              }
-            }
-          }
-        } catch (err) {
-          if (!session.interrupting) {
-            console.error("[personal-agent] stream", err);
-          }
-        }
-        if (session.interrupting) {
-          const err = new Error("interrupted");
-          throw err;
-        }
-        const ended = await run.wait();
-        if (ended?.started || String(ended?.result || "").trim()) started = true;
-        return ended;
+        return readRun(run);
       },
     });
     if (outcome.aborted || session.interrupting) {
@@ -7686,7 +8019,7 @@ async function executeAgentTurn(sid, session, opts) {
       return;
     }
     if (!sessions.has(sid) || sessions.get(sid) !== session) return;
-    const result = outcome.result;
+    let result = outcome.result;
     if (
       pickedOnly &&
       outcome.capacityFailed &&
@@ -7696,11 +8029,23 @@ async function executeAgentTurn(sid, session, opts) {
     ) {
       throw Object.assign(new Error(result?.error || "model unavailable"), { t3Status: "capacity" });
     }
+    const stoppedOnPurpose = canResume && result?.stopped === true;
+    if (stoppedOnPurpose) {
+      // A line that was not meant for the chat is no reply.
+      const last = shownEvent === "assistant" && chunks.findLast((text) => text.trim());
+      result = { ...result, status: "finished", result: last || STOPPED_REPLY };
+    }
+    const saidNothing = !started && !String(result?.result || "").trim();
+    const cutOff = canResume && (!result || result.status === "error" || saidNothing);
+    const lostWork = canResume && !cutOff && result.subagentsLost === true;
     // Before the turn is announced as over, so a client that asks for its
-    // limits then sees the final count.
+    // limits then sees the final count. A reply that is cut off is paid for
+    // when it is resumed.
     if (session.role !== "router") {
       await settleAppTurn(opts.app, {
-        answered: !outcome.usedFallback && result?.status !== "error",
+        answered: stoppedOnPurpose
+          ? opts.app?.heard === true
+          : !outcome.usedFallback && result?.status !== "error" && !cutOff && !lostWork,
       });
     }
     const shownPrompt =
@@ -7716,10 +8061,17 @@ async function executeAgentTurn(sid, session, opts) {
       conversationId: session.cursorAgentId || "",
       prompt: shownPrompt,
       model: outcome.model || model,
-      result,
+      result: result || { status: "error" },
       startedAt: usageStartedAt,
       always: true,
     }).catch((err) => console.error("[usage] turn log failed", err));
+    if (cutOff) {
+      await usageLogged;
+      const last = String(result?.result || "");
+      if (shownEvent === "assistant" && !isProviderErrorLine(last)) noteStreamedAssistant(session, sid, last);
+      syncProjectedTail(session);
+      throw Object.assign(new Error(result?.error || "the reply was cut off"), { t3Status: result?.t3Status });
+    }
     if (outcome.usedFallback) {
       console.warn(
         `[personal-agent] turn used ${outcome.model?.id || "auto"} after grok/auto retries`
@@ -7847,6 +8199,12 @@ async function executeAgentTurn(sid, session, opts) {
       await persistSessionHistory(sid, session);
     }
     session.projectedTailSynced = true;
+    if (lostWork) {
+      session.messages.push(
+        stampMessage("assistant", BACKGROUND_CUT_REPLY, undefined, { endOfTurn: true, resume: resumeMark("background") })
+      );
+      await persistSessionHistory(sid, session);
+    }
     const heard = content;
     if (session.voiceRouteReply) content = session.voiceRouteReply;
     if (opts.voiceUtteranceId) {
@@ -7935,9 +8293,13 @@ async function executeAgentTurn(sid, session, opts) {
       await futureAgents.finish(sid, "failed");
     }
     const unavailable = pickedOnly && !started && isCursorCapacityFailure(err);
-    if (unavailable) {
-      // This agent still holds the message it never answered. The next turn
-      // starts a new one from the transcript, which says so.
+    const rejected = isRejectedModel(opts, err?.t3Status, err?.message);
+    // Nothing new ran, but an earlier attempt can have done something.
+    modelRefused = unavailable || rejected;
+    const kind = reached && !modelRefused ? "cut" : opts.resume?.kind;
+    if ((unavailable && !kind) || (canResume && err?.t3Status === "needs_input")) {
+      // This agent still holds the message it never answered, or a question
+      // nobody can see. The next turn starts a new one from the transcript.
       await disposeCursorAgent(session.agent).catch(() => {});
       session.agent = null;
       session.cursorAgentId = "";
@@ -7947,16 +8309,14 @@ async function executeAgentTurn(sid, session, opts) {
       session.voiceRouteReply ||
       (unavailable
         ? unavailableReply(opts.app, model)
-        : turnErrorReply(opts, err?.t3Status, err?.message));
+        : turnErrorReply(opts, err?.t3Status, err?.message, canResume));
     if (session.voiceRouteReply) {
       applyVoiceRouterHistoryReply(session);
     } else {
       session.messages.push(
         stampMessage("assistant", fallback, undefined, {
           endOfTurn: true,
-          ...(unavailable
-            ? { retry: { id: randomUUID(), by: senderKey(opts.app.email) } }
-            : {}),
+          ...(canResume ? { resume: resumeMark(kind) } : {}),
         })
       );
     }
@@ -7996,6 +8356,7 @@ async function executeAgentTurn(sid, session, opts) {
     }
     if (voiceCard) void publishClaimedVoiceReply(session, voiceCard);
   } finally {
+    closeOpenTurn(opts.openId);
     if (session.role === "router") {
       for (const paid of [opts.app, ...(opts.charges || [])]) {
         if (!paid) continue;
@@ -8039,13 +8400,17 @@ async function executeAgentTurn(sid, session, opts) {
  *   app?: boolean,
  *   modelChoice?: unknown,
  *   appTurn?: import("./chat-models.js").AppTurn|null,
- *   retry?: unknown,
+ *   resume?: unknown,
+ *   resend?: { files: StagedFile[] },
+ *   asker?: string,
+ *   openId?: string,
  *   sender?: string,
  *   charges?: MentionCharge[],
  * }} [opts] files: pre-uploaded draft files on disk. mail skips focus, pin, and channel delivery.
  *   app: the API sets this for a signed-in web or app send, and only those use
  *   the selector and its limits. appTurn: an app send already charged.
- *   retry: send a failed message again, by the id on its error. Only with app.
+ *   resume: go on with a turn that was cut off, by the id on its error. Only with app.
+ *   resend, asker, openId: a message that a crash caught before the model had it.
  *   sender: the verified email of whoever sent this, from a caller that checked
  *   it. An app send uses email. Mail, wakes and restarts leave it out.
  *   charges: what a mention was charged. If this throws, the caller settles it.
@@ -8061,13 +8426,13 @@ export async function messageAgent(
 ) {
   const sid = String(sessionId || "").trim();
   const send = async () => {
-    if (!opts.app || !opts.retry) return charged({ ...opts, retry: undefined });
-    const again = await claimRetry(sid, email, opts.retry, uiContextRaw);
+    if (!opts.app || !opts.resume) return charged({ ...opts, resume: undefined });
+    const again = await claimResume(sid, email, opts.resume, uiContextRaw, opts.modelChoice);
     try {
       message = again.text;
       attachmentsRaw = [];
       interruptRaw = false;
-      return await charged({ ...opts, files: [], retry: again });
+      return await charged({ ...opts, files: [], resume: again, modelChoice: again.modelChoice });
     } finally {
       again.release();
     }
@@ -8220,20 +8585,20 @@ export async function warmAgent(sessionId, email) {
 }
 
 /** @param {number} status @param {string} code @param {string} message */
-function retryError(status, code, message) {
+function resumeError(status, code, message) {
   return Object.assign(new Error(message), { status, code });
 }
 
 /**
- * Find a failed message and hold it, so a second tap cannot send it twice.
- * The rows stay in the chat until the message is accepted.
+ * Find a turn that was cut off and hold it, so a second tap cannot resume it
+ * twice. The error stays in the chat until the resumed turn is accepted.
  * @param {string} sid
  * @param {string} email the verified sender
  * @param {unknown} idRaw
  * @param {unknown} uiContextRaw
- * @returns {Promise<{ id: string, text: string, files: StagedFile[], release: () => void }>}
+ * @param {any} asked the model the client sent
  */
-async function claimRetry(sid, email, idRaw, uiContextRaw) {
+async function claimResume(sid, email, idRaw, uiContextRaw, asked) {
   const normalized = canonicalizeEmail(email);
   const id = String(idRaw);
   const session =
@@ -8246,56 +8611,100 @@ async function claimRetry(sid, email, idRaw, uiContextRaw) {
     throw Object.assign(new Error("forbidden"), { status: 403 });
   }
   await hydrateUploads(session);
-  const found = findRetry(session, id);
-  if (!found || session.retrying?.has(id)) {
-    throw retryError(409, "retry_gone", "That message was already sent again.");
+  const found = findCutTurn(session, id);
+  const mark = found?.failed.resume;
+  if (!found || mark.closed || session.resuming?.has(id)) {
+    throw resumeError(409, "resume_gone", "That was already resumed.");
   }
-  if (found.failed.retry.by !== senderKey(normalized)) {
-    throw retryError(403, "retry_not_yours", "Only the person who sent this can retry it.");
+  if (mark.by !== senderKey(normalized)) {
+    throw resumeError(403, "resume_not_yours", "Only the person who sent this can resume it.");
   }
-  const files = normalizeChatFiles(found.sent.files).map((f) =>
-    (session.uploads || []).find((u) => u.name.toLowerCase() === f.name.toLowerCase())
-  );
-  if (files.some((f) => !f)) {
-    throw retryError(
+  const wanted = normalizeChatFiles(found.sent.files);
+  const files = uploadsNamed(session, wanted);
+  // A turn that was under way has read them, and goes on without.
+  if (files.length < wanted.length && !mark.kind) {
+    throw resumeError(
       409,
-      "retry_files_gone",
-      "A file on that message is gone, so it can't be retried. Attach it and send again."
+      "resume_files_gone",
+      "A file on that message is gone, so it can't be resumed. Attach it and send again."
     );
   }
-  const held = (session.retrying ||= new Set());
+  const held = (session.resuming ||= new Set());
   held.add(id);
   const text = String(found.sent.content || "").trim();
+  const modelChoice = resumeChoice(asked, session.modelChoices?.[normalized], mark.choice);
   return {
     id,
     text: text === "(attachment)" ? "" : text,
     files,
+    sent: found.sent,
+    kind: mark.kind,
+    since: mark.since,
+    threads: mark.threads,
+    modelChoice,
+    // Resuming is not a new pick for the rest of the chat.
+    keepChoice: modelChoice === mark.choice,
     release: () => held.delete(id),
   };
 }
 
+/** @param {Session} session @param {{ name: string }[]} files */
+function uploadsNamed(session, files) {
+  return files
+    .map((f) => (session.uploads || []).find((u) => u.name.toLowerCase() === f.name.toLowerCase()))
+    .filter((f) => f !== undefined);
+}
+
 /**
- * The error row a retry names, and the message above it.
+ * The error row a Resume button names, and the message above it.
  * @param {Session} session
  * @param {string} id
  */
-function findRetry(session, id) {
+function findCutTurn(session, id) {
   const rows = session.messages || [];
-  const failed = rows.findIndex((m) => m?.retry?.id === id);
+  const failed = rows.findIndex((m) => m?.resume?.id === id);
   if (failed < 0) return null;
   const sent = rows.slice(0, failed).findLastIndex((m) => m?.role === "user");
   return sent < 0 ? null : { failed: rows[failed], sent: rows[sent] };
 }
 
+/** The error goes. What the reply said so far stays. @param {Session} session @param {string} id */
+function takeCutError(session, id) {
+  const at = (session.messages || []).findIndex((m) => m?.resume?.id === id);
+  if (at >= 0) session.messages.splice(at, 1);
+}
+
+/** @param {Session} session @param {ChatMessage} sent */
+function keepReplySoFar(session, sent) {
+  for (const row of replyBlock(session.messages, session.messages.indexOf(sent)).rows) row.kept = true;
+}
+
 /**
- * The message moves to where it is sent again, so it is never there twice.
+ * The reply goes on where it stopped. When somebody wrote after it, the message
+ * and what it got so far move to the end, so the rest does not land in
+ * another reply.
  * @param {Session} session
- * @param {string} id
+ * @param {ChatMessage|undefined} sent
  */
-function takeRetriedRows(session, id) {
-  const found = findRetry(session, id);
-  if (!found) return;
-  for (const row of [found.failed, found.sent]) session.messages.splice(session.messages.indexOf(row), 1);
+function moveResumedToEnd(session, sent) {
+  const from = sent ? session.messages.indexOf(sent) : -1;
+  if (from < 0) return;
+  keepReplySoFar(session, sent);
+  const { end } = replyBlock(session.messages, from);
+  if (end === session.messages.length) return;
+  const at = new Date().toISOString();
+  const block = session.messages.splice(from, end - from);
+  for (const row of block) row.at = at;
+  session.messages.push(...block);
+}
+
+/** A newer message from the same person takes the button off their old errors. */
+function closeOldErrors(session, asker) {
+  const me = senderKey(asker);
+  for (const row of session.messages || []) {
+    // A new object, because clients are told about changes by comparing it.
+    if (row.resume?.by === me && !row.resume.closed) row.resume = { ...row.resume, closed: true };
+  }
 }
 
 /** Sends this process accepted, by the id the client made for each. */
@@ -8318,8 +8727,9 @@ async function acceptMessage(
   const attachments = normalizeAttachments(attachmentsRaw, opts?.files);
   const uiContext = normalizeUiContext(uiContextRaw);
   const wantInterrupt = isTruthyFlag(interruptRaw);
-  const again = opts?.retry || null;
-  if (!sid || (!text && !attachments.length && !again?.files.length)) {
+  const again = opts?.resume || null;
+  const known = again || opts?.resend || null;
+  if (!sid || (!text && !attachments.length && !known?.files.length)) {
     const err = new Error("sessionId and message or attachments required");
     err.status = 400;
     throw err;
@@ -8347,8 +8757,9 @@ async function acceptMessage(
   const appTurn = opts?.appTurn || null;
   const charges = opts?.charges || [];
   const sender = opts?.app ? normalized : String(opts?.sender || "");
+  const asker = opts?.app ? normalized : String(opts?.asker || "");
   // Only a real pick is kept. A chat nobody picked for stays on its own model.
-  if (appTurn?.spec) {
+  if (appTurn?.spec && !again?.keepChoice) {
     session.modelChoices = { ...session.modelChoices, [appTurn.email]: appTurn.choice };
   }
   const reuseLastUser =
@@ -8429,7 +8840,7 @@ async function acceptMessage(
   let newFiles;
   try {
     await hydrateUploads(session);
-    newFiles = again ? again.files : await stageAttachments(session, sid, attachments);
+    newFiles = known ? known.files : await stageAttachments(session, sid, attachments);
   } catch (err) {
     if (claimedIdleSlot || interrupting) session.status = "idle";
     throw err;
@@ -8637,6 +9048,7 @@ async function acceptMessage(
   if (!router) {
     promptParts.push(subagentTurnLine(sentBy, model), "");
   }
+  const userPart = promptParts.length;
   promptParts.push("User:", text || "(no text — see attachments)");
 
   if (hasSessionFiles) {
@@ -8718,6 +9130,18 @@ async function acceptMessage(
     ...(charges.length ? { charges: [...charges] } : {}),
     ...(sender ? { sender } : {}),
     person,
+    ...(asker ? { asker } : {}),
+    ...(again
+      ? {
+          resume: {
+            kind: again.kind,
+            since: again.since,
+            threads: again.threads,
+            sent: again.sent,
+            bareTurn: promptParts.toSpliced(userPart, 2).join("\n"),
+          },
+        }
+      : {}),
   };
   // Before the transcript is saved. A restart matches the two by chat.
   if (charges.length) await noteMentionCharges(charges, { sessionId: sid });
@@ -8737,7 +9161,33 @@ async function acceptMessage(
     willQueue = false;
   }
 
-  if (again) takeRetriedRows(session, again.id);
+  if (again) {
+    takeCutError(session, again.id);
+    // It opens the session that did the work, not a new one.
+    if (again.kind && session.cursorAgentId) session.freshAgent = false;
+  } else if (asker && !opts?.resend) closeOldErrors(session, asker);
+  if (offersResume(session, turnOpts)) {
+    // On disk before the message is in the chat, so no crash can hide it.
+    turnOpts.openId = opts?.openId || randomUUID();
+    noteOpenTurn({
+      id: turnOpts.openId,
+      sessionId: sid,
+      email: session.email,
+      workspace: sessionWorkspace(session),
+      sender: asker,
+      text: bubble,
+      files,
+      chargeId: appTurn?.chargeId,
+      choice: appTurn?.choice || null,
+      queued: willQueue,
+      ui: uiContextRaw && typeof uiContextRaw === "object" ? uiContextRaw : null,
+      root: session.historyRoot,
+      ...(opts?.resend ? { resent: true } : {}),
+      ...(again
+        ? { resumes: true, kind: again.kind, since: again.since, threads: again.threads }
+        : {}),
+    });
+  }
   if (willQueue) {
     // Keep queued user bubbles out of session.messages until their turn
     // starts, so assistant replies stay interleaved (u1,a1,u2,a2,…).
@@ -8759,7 +9209,8 @@ async function acceptMessage(
     /** @type {{ files: { name: string, mimeType: string }[], scratch?: boolean, mailFrom?: string }} */
     const stamped = { files };
     if (mailFrom) stamped.mailFrom = mailFrom;
-    if (!reuseLastUser) {
+    if (again) moveResumedToEnd(session, again.sent);
+    else if (!reuseLastUser) {
       const userRow = stampMessage(
         "user",
         bubble || (files.length ? "" : "(attachment)"),
@@ -10023,7 +10474,13 @@ setT3DelegateHoldHook((threadId) => {
   }
 });
 
-export { lostAppTurns, lostMentionCharges };
+export { lostMentionCharges };
+
+/** Charges a dead worker left, but for the ones recoverOpenTurns takes care of. */
+export function lostAppTurns() {
+  const open = listOpenTurns().map((row) => row.chargeId || "");
+  return lostChargedTurns(undefined, new Set(open));
+}
 
 export {
   postVoiceRecording,

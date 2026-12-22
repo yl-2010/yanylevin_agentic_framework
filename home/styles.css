@@ -446,7 +446,7 @@ a {
 .corner::before,
 .yan-chat-close::before,
 .yan-chat-send::before,
-.yan-chat-retry::before,
+.yan-chat-resume::before,
 .home-panel::before,
 .home-file-tile::before,
 .home-case-side::before,
@@ -468,7 +468,7 @@ a {
 .corner.lg-refraction::after,
 .yan-chat-close.lg-refraction::after,
 .yan-chat-send.lg-refraction::after,
-.yan-chat-retry.lg-refraction::after,
+.yan-chat-resume.lg-refraction::after,
 .home-panel.lg-refraction::after,
 .home-file-tile.lg-refraction::after,
 .home-case-side.lg-refraction::after,
@@ -491,7 +491,7 @@ a {
 .corner.lg-fallback,
 .yan-chat-close.lg-fallback,
 .yan-chat-send.lg-fallback,
-.yan-chat-retry.lg-fallback,
+.yan-chat-resume.lg-fallback,
 .home-panel.lg-fallback,
 .home-file-tile.lg-fallback,
 .home-case-side.lg-fallback,
@@ -509,7 +509,7 @@ a {
   html:not([data-resolved-theme="light"]) .corner.lg-refraction::after,
   html:not([data-resolved-theme="light"]) .yan-chat-close.lg-refraction::after,
   html:not([data-resolved-theme="light"]) .yan-chat-send.lg-refraction::after,
-  html:not([data-resolved-theme="light"]) .yan-chat-retry.lg-refraction::after,
+  html:not([data-resolved-theme="light"]) .yan-chat-resume.lg-refraction::after,
   html:not([data-resolved-theme="light"]) .home-panel.lg-refraction::after,
   html:not([data-resolved-theme="light"]) .home-file-tile.lg-refraction::after,
   html:not([data-resolved-theme="light"]) .home-case-side.lg-refraction::after,
@@ -525,7 +525,7 @@ a {
 html[data-resolved-theme="dark"] .corner.lg-refraction::after,
 html[data-resolved-theme="dark"] .yan-chat-close.lg-refraction::after,
 html[data-resolved-theme="dark"] .yan-chat-send.lg-refraction::after,
-html[data-resolved-theme="dark"] .yan-chat-retry.lg-refraction::after,
+html[data-resolved-theme="dark"] .yan-chat-resume.lg-refraction::after,
 html[data-resolved-theme="dark"] .home-panel.lg-refraction::after,
 html[data-resolved-theme="dark"] .home-file-tile.lg-refraction::after,
 html[data-resolved-theme="dark"] .home-case-side.lg-refraction::after,
@@ -3106,8 +3106,8 @@ html[data-resolved-theme="light"] .yan-chat-bubble--user.yan-chat-bubble--mail {
   opacity: 1;
   transform: scale(1.04);
 }
-/* Under the error of a model that had no capacity. */
-.yan-chat-retry {
+/* Under the error of a reply that was cut off. */
+.yan-chat-resume {
   --lg-filter: none;
   --lg-tint-rgb: var(--chat-orange-rgb);
   --lg-tint-opacity: 0.34;
@@ -3132,21 +3132,16 @@ html[data-resolved-theme="light"] .yan-chat-bubble--user.yan-chat-bubble--mail {
   box-shadow: 0 2px 12px color-mix(in srgb, var(--lg-outer-shadow) 70%, transparent);
   transition: opacity 0.2s, transform 0.25s var(--ease);
 }
-.yan-chat-retry::before { transition: background-color 0.25s var(--ease); }
-.yan-chat-retry > * { position: relative; z-index: 2; }
-.yan-chat-retry svg { width: 15px; height: 15px; display: block; color: var(--chat-orange); }
+.yan-chat-resume::before { transition: background-color 0.25s var(--ease); }
+.yan-chat-resume > * { position: relative; z-index: 2; }
+.yan-chat-resume svg { width: 14px; height: 14px; display: block; color: var(--chat-orange); }
 /* Tint, not `filter`, which would cut off the frost. */
 @media (hover: hover) {
-  .yan-chat .yan-chat-column .yan-chat-retry:hover:enabled { --lg-tint-opacity: 0.46; }
+  .yan-chat .yan-chat-column .yan-chat-resume:hover:enabled { --lg-tint-opacity: 0.46; }
 }
-.yan-chat .yan-chat-column .yan-chat-retry:active:enabled { --lg-tint-opacity: 0.54; transform: scale(0.97); }
-.yan-chat-retry:disabled { opacity: 0.5; cursor: wait; }
-.yan-chat-retry:disabled svg { animation: yan-chat-retry-spin 0.9s linear infinite; }
-.yan-chat-retry:focus-visible { outline: 2px solid var(--chat-orange); outline-offset: 2px; }
-@keyframes yan-chat-retry-spin { to { rotate: 360deg; } }
-@media (prefers-reduced-motion: reduce) {
-  .yan-chat-retry:disabled svg { animation: none; }
-}
+.yan-chat .yan-chat-column .yan-chat-resume:active:enabled { --lg-tint-opacity: 0.54; transform: scale(0.97); }
+.yan-chat-resume:disabled { opacity: 0.5; cursor: wait; }
+.yan-chat-resume:focus-visible { outline: 2px solid var(--chat-orange); outline-offset: 2px; }
 .yan-chat-widget-stack {
   display: flex;
   flex-direction: column;

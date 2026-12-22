@@ -84,37 +84,71 @@ An `@agent` mention on iMessage, Teams, TikTok, or Instagram is charged when it 
 - While subagents still work, the turn is not over. If a new message ends the wait early, the charge moves to the next turn.
 - After a crash, a resumed turn keeps the old charge. If the model thread is still running with nobody watching it, the charge waits for it to end.
 
-## A model with no capacity
+## Resume
 
-No other model answers in its place. The chat shows "Opus 5.6 isn't available right now." with a Retry button, and the use comes back. Yan, 2026-12-21.
+When a reply does not finish, the chat says so and shows a Resume button. The agent goes on where it stopped. It does not start over. Yan, 2026-12-22.
 
-The error is an ordinary assistant message with one more field, so an app from before this shows the text without a button:
+| The chat shows | When | `kind` |
+|---|---|---|
+| "The reply was cut off." | T3 or the Mac went down, the run failed and so did the other attempts, the run waited for an answer nobody can give, or it ended with no text and no step | `cut` |
+| "The reply is done, but some background work was cut off." | The whole reply is there, and a subagent it left at work was lost | `background` |
+| "Opus 5.6 isn't available right now." | The picked model has no capacity (below) | none, nothing ran |
+| "… was rejected, so nothing ran." | The model or level was refused | none, nothing ran |
+
+A turn that was stopped on purpose is not one of these. T3 saves a `run_interrupt_request` for each stop, and there is none after a crash. Mentions, router threads, voice, a reply that is owed to Teams or iMessage and scheduled jobs have no button.
+
+The error is an ordinary assistant message with one more field:
 
 ```json
-{ "role": "assistant", "content": "Opus 5.6 isn't available right now.", "at": "…", "retry": { "id": "…", "by": "3f9a1c0b7d52" } }
+{ "role": "assistant", "content": "The reply was cut off.", "at": "…", "resume": { "id": "…", "by": "3f9a1c0b7d52" } }
 ```
 
-- `by` is the sender. Show the button to them only: `by === me`, or while `me` is still unknown. In the chat file it is a `retry:` line under the Assistant heading, so it survives a reload and a worker restart.
-- To retry, post `/agent/message` with `{ sessionId, retry: "<id>", modelChoice }` and no text or files. The server takes the text and the files from the message above the error. It is checked, charged and queued like any send.
-- The old message and the error leave the chat as the message is sent again, at the end. Nobody sees two copies. The answer to the request already has the new list.
-- A message queued behind a failed one runs on its own model. Its model is told that the message above had no answer, so it does not answer both.
+- `by` is the sender. Show the button to them only: `by === me`, or while `me` is still unknown. In the chat file it is a `resume:` line under the Assistant heading, so it survives a reload and a worker restart. The line also has what only the server needs: `kind`, the model it ran on, when the message first went out, and every session that worked on it (`ResumeMark` in `server/home-chat-history.js`).
+- To resume, post `/agent/message` with `{ sessionId, resume: "<id>", modelChoice }` and no text or files. It is checked, charged and queued like any send. The cut-off turn cost nothing, so both together cost one prompt.
+- The error goes away and the partial reply stays. The rest comes after it. If somebody wrote in between, the message and its reply so far move to the end first.
+- It runs on the model it was cut off on, unless the selector was changed since.
+- A newer message from the same person takes the button away. Other people's messages do not.
+- Messages from before 2026-12-22 and older apps say `retry`. The server still sends both names and takes both.
 
 | Status | Body | Meaning |
 |---|---|---|
-| 409 | `{ code: "retry_gone" }` | Already sent again, from another tab for example. Read the state again and show nothing. |
-| 403 | `{ code: "retry_not_yours", error }` | Somebody else's message. |
-| 409 | `{ code: "retry_files_gone", error }` | An attachment is no longer on disk. |
+| 409 | `{ code: "resume_gone" }` | Already resumed, from another tab for example. Read the state again and show nothing. |
+| 403 | `{ code: "resume_not_yours", error }` | Somebody else's message. |
+| 409 | `{ code: "resume_files_gone", error }` | Nothing ran yet, and an attachment is no longer on disk. |
 
-A refused retry, such as a used-up model, leaves the error and its button where they are.
+A refused resume, such as a used-up model, leaves the error and its button where they are.
+
+**What the agent gets.** `resumeNote` in `server/cut-off.js` writes it. The agent is told that it was cut off, that it must check what is done before it goes on, and what the person already sees.
+
+- The same T3 thread, when it still opens. Claude Code saves each message and each finished step as it goes, so the agent has all of them.
+- Otherwise a new session with the message, its files, the partial reply, the lines the agent wrote that the chat did not show, and the steps T3 has on record (`readT3Work` in `server/t3-runtime.js`).
+- Either way, each subagent of the turn: the result of a finished one, and the last steps of a lost one.
+- A second cut keeps the sessions of all earlier attempts, so the next resume knows their steps too.
+- What is lost: the sentence and the thinking it was in the middle of. A step that was under way may or may not have happened, and it is listed that way.
+
+**After a crash.** `server/open-turns.js` keeps each running and waiting message on disk until its turn ends. When the worker starts, `recoverOpenTurns` reads the file before the port opens.
+
+- T3 is another process. If its run goes on or is done, the worker follows it, and the chat looks as if nothing happened. The error comes only when T3 lost the run too.
+- T3 goes on by itself with a run that its own restart cut off, in a new run a moment later. The worker looks a second time before it calls a cut run over, and does not archive the thread before that, because that would end the new run.
+- A message can go into a run that is at work already (`steerOrInterrupt`). It has no run of its own, so the worker finds it by its row.
+- A message that was waiting, or that the model never got, is sent again by itself. If that crashes as well, it gets the error.
+- When T3 goes down under a live worker, the turn waits up to five minutes for it.
+- The yanylevin tools of a followed turn (`send_chat_message` and the like) belong to the worker that died, so they fail until the next message. The agent sees that they failed.
+
+## A model with no capacity
+
+No other model answers in its place. The chat shows "Opus 5.6 isn't available right now." with the Resume button, and the use comes back. Yan, 2026-12-21. Nothing ran, so Resume sends the message as it was, on the model picked now.
+
+A message queued behind it runs on its own model. Its model is told that the message above had no answer, so it does not answer both.
 
 **What counts.** The run failed because the model is full, rate limited, out of usage or down. An overloaded model (529) is asked three times, a few seconds apart. The other kinds are asked once, because Claude Code has already asked again for minutes by itself, or there is a limit to wait for. `t3_thread_wait` only says `failed`, so `settleTurnResult` in `server/t3-runtime.js` reads the rows of the thread:
 
 - The error row. T3 titles it "Usage limit reached" for a usage or rate limit. Anything else is "Provider error", and its text says why, such as "Claude API is overloaded (529)" (`isModelUnavailable` in `server/model-rejection.js`).
 - Claude Code's own line, such as "You've hit your limit · resets 3pm". T3 saves it as an ordinary assistant message, and it can hold the only reason. `isProviderErrorLine` knows these lines. In a failed run they do not count as an answer, and they are never shown in the chat.
 
-**What does not.** These keep the older handling, which is the same model again and then Haiku:
+**What does not.** These keep the older handling, which is the same model again and then Haiku. The next attempt gets the same note as a resumed turn. If all of them fail, the reply was cut off.
 
-- The model already wrote something or used a tool. A retry could do that work twice, so there is no button.
+- The model already wrote something or used a tool.
 - Any other failure, such as a stream that closed.
 - Mentions, router threads, voice, a reply that is owed to Teams or iMessage, Write chats and scheduled jobs.
 

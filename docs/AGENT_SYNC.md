@@ -55,7 +55,7 @@ Something changed:
 
 **The apply rule.** Keep the first `keep` messages of your copy, drop the rest, and add `messages` after them. Replace every other field. A field that is missing now has no value. `keep: 0` is the whole transcript.
 
-- Messages have the same shape as before. A queued message has `queued` and `queueId`, and comes back changed when its turn starts. An error a person can retry has `retry` (`docs/CHAT_MODELS.md`), and goes away when they do.
+- Messages have the same shape as before. A queued message has `queued` and `queueId`, and comes back changed when its turn starts. An error under a cut-off reply has `resume` (`docs/CHAT_MODELS.md`), and goes away when the person resumes it.
 - `navigate` appears as before. Write chats also carry `origin`, `workspace`, `modelLock`, `writePage`, `writeBatch`, `notebookId` and `sectionId`.
 - The old `content` field is not sent. It repeated the last message.
 - Send and interrupt replies are never "unchanged". They add `queued`, and a send adds `attachmentCount`.
@@ -192,7 +192,7 @@ A client that shares one stream among several screens must move all of them at o
 
 A bad `rev` or cursor is never an error. It gets the full reply.
 
-A worker restart ends a running turn, as before. The chat then reads as idle, with every message that was saved.
+A worker restart does not end a turn that was sent from the web or the app. The chat reads as `running` again, and the rest of the reply comes as usual. If the model's run was lost too, the chat ends with an error that has `resume`.
 
 An API restart does not end a turn. The stream closes, `rev` still works, and the list comes back in full once.
 

@@ -46,7 +46,7 @@ enum APIConfig {
 struct APIRefusal: Decodable, Equatable {
     static let codes: Set<String> = [
         "model_limit", "model_not_allowed", "queue_full",
-        "retry_gone", "retry_not_yours", "retry_files_gone",
+        "resume_gone", "resume_not_yours", "resume_files_gone",
     ]
 
     let code: String
