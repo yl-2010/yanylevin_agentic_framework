@@ -2,19 +2,21 @@
 name: create-fun-site
 description: >-
   Build a public page on yanylevin.com for a joke, a gag, something
-  for fun, or any topic that is not serious. The default is a full 3D
-  site, one WebGL world built for that topic, as great as possible on
-  a computer and still good on a phone. The page gets its own theme,
-  type, and layout, with none of the yanylevin or JYPE chrome. Use for
-  a fun site, a joke page, a bit, a celebration, a done-with page, or
-  a secret page to open after an event. A professional, serious, or
+  for fun, or any topic that is not serious. The default depends on the
+  caller. @agent and @agent+ get a 2D page with real graphics, built
+  and sent fast. @agent! and @agent$ get a full 3D site, one WebGL
+  world built for that topic. With no mention, Haiku and Sonnet build
+  2D, Opus and Fable build 3D. An ask for either one wins. The page
+  gets its own theme, type, and layout, with none of the yanylevin or
+  JYPE chrome. Use for a fun site, a joke page, a bit, a celebration, a
+  done-with page, or a secret page to open after an event. A professional, serious, or
   important topic uses yanylevin-webpage-create, which already picks
   the personal or JYPE theme from the chat.
 ---
 
 # Fun site
 
-A public static site that does not look like the rest of yanylevin.com. By default it is a full 3D world.
+A public static site that does not look like the rest of yanylevin.com. Who called decides whether it is 2D or 3D by default.
 
 
 HTML on a todo, date, project, or class is `.cursor/skills/object-html/SKILL.md`. This skill is a public site.
@@ -29,6 +31,20 @@ Less serious. Funny, for fun, a joke, a gag, a bit, a celebration, a page that e
 
 They named the look. Follow that. "Make it a normal page" on a joke still uses the house skill. "Make it look like nothing else" on a study guide still uses this skill.
 
+## 2D or 3D
+
+Go by the mention in the message that asked for the page. It is in the user message, like `From Alex on Teams: @agent+ make a site`.
+
+| Called with | Default |
+|---|---|
+| `@agent` or `@agent+` | 2D, below |
+| `@agent!` or `@agent$` | 3D, in `3d.md` next to this file |
+| No mention: web, iOS, JYPE site, voice, a future agent, Cursor Desktop | The model you are running on. Haiku or Sonnet is 2D. Opus or Fable is 3D |
+
+`@agentg` counts as `@agent+`. What they asked for wins over the table. "Make it 3D" on `@agent` is a 3D page, and "keep it simple" or "just 2D" on `@agent!` is a 2D page. Do not ask which one they want, and do not explain the choice in the reply.
+
+A 3D page: read `3d.md` now, all of it, and skip the next section. A 2D page: this file is everything, so leave `3d.md` closed.
+
 ## Size
 
 One site. The front page carries the idea. Real copy about this specific thing, its own layout, and at least one thing you can do on the page. A "coming soon" stub does not count. A long page split into same-looking chapters does not count either.
@@ -37,61 +53,37 @@ Add a couple of extra pages only when the idea needs them. A page for a joke, a 
 
 Do not copy the last fun site's world, type, palette, or layout. Do not match its page count.
 
-## 3D by default
+## The 2D build
 
-Every fun site is a full-screen, real-time 3D world unless they ask for something flat or simple. Nobody has to say 3D. A flat page with one spinning model in the header does not count, and neither does a particle background behind normal sections.
+They are waiting in the chat, so the time from the ask to the link matters as much as the page. Put the effort into one good idea and the drawing of it. More scenes, more pages, and more rounds of polish are what make it slow.
 
+1. **Pick the idea.** One joke, one main picture, one thing to do on the page. The thread usually has the facts, and the person's card has the rest. Search old messages only when the joke needs a real quote. Then start writing. No plan document.
 
-**The idea.** Pick the world from the topic first, then the objects in it. The joke is an object you can see or hit. A number is that many things: 300 missed alarms are 300 clocks falling from the sky. Write down the scenes and what the camera does between them before you write code.
+2. **Draw it.** The page is a picture first, with words in it. Use SVG, canvas 2D, CSS, or a mix, whichever suits the topic. It fills a good part of the first screen, moves when nobody touches it, and answers a click or a tap. The Look section below still applies. Things that make flat graphics look rich: layers that move at different speeds, light and shadow painted with gradients, grain or paper texture, shapes drawn for this topic, big type that is part of the picture, and simple physics on a canvas. An emoji grid, a stack of cards, or centered text over a gradient is a template, not a drawing.
 
-**The scenes.** Plan five or more moments in one continuous world. Scroll, drag, or steering moves the camera through it. A game or a single toy can stay in one scene if that scene keeps changing as you play. Every scene has something moving when nobody touches it, and the main ones react to a click or a tap.
+3. **Write it once.** One `index.html` with its CSS and JS inside, written in one go. No library, no build step, no 3D. A Google Fonts link is fine with a fallback font behind it. Lay out the phone while you write, not after: type sized with `clamp()`, a canvas that resizes, tap targets at least 44px, nothing wider than the screen. Put `noindex, nofollow`, the data-URI icon, and the `prefers-reduced-motion` rule in this first version too.
 
-**The graphics.** Use all of these unless the look rules one out:
+4. **Check it once.** From the repo root, with the main thing to press on the page:
 
-- Physical materials with an environment map, ACES tone mapping, and a key, fill, and rim light. Real shadows when things stand on a ground
-- Bloom plus a grade pass with light grain and vignette
-- At least one custom shader that carries the look, such as a sky, water, lava, or a morphing point cloud. Never give GLSL `pow()` a base that can go below zero. The result is undefined, and a Mac may still draw it right. Write `x * x`
-- Modeled objects with bevels and detail, built in code. No bare boxes and spheres standing in for a thing, and no stock model
-- Depth in every shot. Something near, something far, and fog or haze between
-- Eased camera moves with a little pointer sway, and tens of thousands of instances or points where the idea calls for a crowd
+```bash
+node .cursor/skills/create-fun-site/check-page.mjs <folder> --click "<selector>"
+```
 
-**The code.** Plain ES modules, no build step. Three.js and its addons are files in this repo, loaded through an import map. Load nothing from a CDN. Import a shared stage for a scroll story, and write your own loop for a game or anything you steer. Bump `?v=` when a module changes.
+It opens the page at a computer size and a phone size, presses that element, and prints script errors, files that did not load, sideways scroll, and a missing `noindex`. Fix every `PROBLEM` line. Open the screenshots it lists and fix what looks broken: words you cannot read, something cut off, an empty area, a press that did nothing. Run it again after a fix. When it is clean and looks right, ship it. You do not need your own screenshot script, a simulator, a landscape pass, or a slowed CPU.
 
+5. **Ship it** the way the Ship section says, then send the link.
 
-Words stay in HTML over the canvas, short and large, with enough shade behind them to read over a bright scene. If WebGL fails, that HTML is still a page that makes sense. It is also what shows when the build throws halfway or the WebGL context is lost. Put the whole build inside the `try`, not only the renderer, and listen for `webglcontextlost`. Hide a heading or a quote from the HTML only once the first frame has drawn its 3D version.
-
-**On a computer.** This is the version to make as great as you can. Use everything the machine has. Do not cut detail, counts, or effects to hit a frame rate, and never lower a desktop value because a phone cannot take it.
-
-**On a phone.** The same world and the same scenes, lighter where they have to be. Plan it when you plan the scenes. Phone values sit next to the desktop ones and never replace them.
-
-- Settings. Decide once at the start, `const phone = matchMedia("(pointer: coarse)").matches && Math.min(innerWidth, innerHeight) < 600`, and write both values where they are used, like `phone ? 2600 : 6200`. A narrow window on a computer keeps the desktop set. Cut background scatter and particles to about half and shadow maps to 1024. The thing the scene is about keeps its detail
-- Triangles. Aim for about 500,000 a frame on a phone, shadows included. That number and the 600px above come from fixing one page, so treat them as a place to start. Cut curve segments, generated meshes, and instanced crowds first. `renderer.info` leaves shadows out unless you set `renderer.info.autoReset = false` and call `renderer.info.reset()` yourself before each frame
-- Resolution. Cap the pixel ratio at 1.75, or 2 if the phone skips the composer. If the page lowers it when frames run long, compare the frame time after, and put it back if nothing got faster. Never go down to 1x on a phone
-- No composer. A phone can draw straight to an `antialias` canvas and skip bloom and the grade. Three.js then adds fog after tone mapping, which can leave a seam where the ground meets the sky. Look for it, and mix the fog in before tone mapping if it is there. A custom sky shader also needs its own `#include <tonemapping_fragment>` and `#include <colorspace_fragment>` now, or its color will not match
-- Canvas. Make it `100lvh` tall, read its height from `canvas.clientHeight`, and pass `false` as the third argument of `renderer.setSize`. Skip a resize that changes neither number, so the toolbar sliding away mid-scroll does not reallocate every buffer. Put `overflow-x: clip` on the page wrapper
-- First frame. Draw the first scene before you prepare the rest. Building every mesh and compiling every shader up front freezes the page, and a phone is far slower at both than this Mac. Do the later scenes in small steps, with a pause between them and `renderer.compileAsync` for the shaders. Until the world is up, show the real title and words, not a blank screen or a bare spinner
-- Framing. Portrait is its own shot, picked by `width / height < 0.9` and read again on resize. Landscape on a phone is as wide as a small laptop and half as tall, so the type and panels need their own sizes there. Set the camera distance scene by scene, from about the same to almost three times as far back. Drop the sideways slide that makes room for the words, and lift the subject 15 to 20 percent of the screen with `setViewOffset`. Shrink a wide title or break it into two lines. Start the fog farther out to match, and clear anything that now stands between the camera and the subject
-- Words. The world fills the whole screen, behind the words too. Keep them short and low, with shade only as big as the text. A solid panel across the bottom half leaves half a scene
-- Touch. Scroll is the browser's own scroll. A tap does what a click does, but do not count on a `click` listener on `window` to hear it. Safari in the iPhone simulator sent touch events and no click for a tap on the world. For touch, save the spot on `pointerdown` and fire on `pointerup` if the finger moved under about 12px in half a second. Drop it on `pointercancel`, which is how a scroll ends. Keep `click` for the mouse, and ignore one that comes right after a touch. Sway follows a mouse only, so the scene needs its own motion. Anything on hover also has a tap or a button at least 44px tall. Something you steer gets a drag or on-screen controls, with `touch-action: none` on that area only. Size the panels in `svh` and keep buttons out of the safe areas
-
-
-With `prefers-reduced-motion`, keep the world and drop the drift, the shake, and the long camera flights.
-
-**Look at it.** Take a headless Chrome screenshot of every scene at 1440x900, 390x844, and 844x390, and open each one. Pass `--use-angle=metal` and leave out `--disable-gpu`, or WebGL will not draw. `--window-size=390,844` is not a phone. Chrome lays that page out 500px wide with a mouse, so `phone` stays false. Set the two phone sizes over DevTools with `Emulation.setDeviceMetricsOverride` and `mobile: true`, turn on `Emulation.setTouchEmulationEnabled`, and check that `phone` is true. Check how many triangles each scene draws while you are there. Check for console errors, type that is hard to read, a subject cut off by the edge, and a scene that looks empty. Fix the weakest scene, then shoot it again. The first version that renders is a draft.
-
-**Then on a phone.** A phone-sized Chrome screenshot checks the framing and nothing else. It is not Safari, and it runs on this Mac's GPU. Open the page in Safari in an iPhone simulator and go through all of it, the way a person would:
-
-- From load to the first frame, the page is never blank or stuck
-- Scroll from the first scene to the last and back. Every scene draws, and the subject is whole and not under the words
-- Tap the world itself, then every toy and button. Each tap does its thing once, and a scroll sets nothing off
-- Turn the phone sideways and go through it again
-- Load it again in Chrome with the CPU slowed 6x. Fix a single freeze of more than a second or two
-
-The simulator uses the Mac's GPU too, so it will not show a phone running slow or running out of memory. Use a real phone when one is connected. If not, say in the reply that speed and memory still need a real one, and name any other check you could not do. Do both the computer and the phone check before the deploy, and again after a change to the world. If a phone fix changes a shared value, look at the computer version again.
+A bigger ask gets more time. A real game or a site with several pages can take what it needs. A person who names a lot of detail gets that detail.
 
 ## Look
 
-The look comes from the topic. A physics joke is a different world from a fake real-estate desk, and both are different from a book you just finished. Before you pick colors and type, open the newest detached site at the repo root and choose a world that does not resemble it. A 24-hex folder is one of those. So is any other folder whose pages do not load `/home/styles.css`.
+The look comes from the topic. A physics joke is a different world from a fake real-estate desk, and both are different from a book you just finished. Before you pick colors and type, look at the newest detached sites and choose a world that does not resemble them. For a 2D page, this is enough of a look:
+
+```bash
+for d in $(git log --diff-filter=A --name-only --format= -400 -- '*/index.html' | grep -E '^[^/]+/index.html$' | cut -d/ -f1 | head -8); do grep -qs /home/styles.css $d/index.html || { echo "== $d"; cat $d/index.html $d/*.css 2>/dev/null | grep -oiE '<title>[^<]*|font-family: *[^;}]*|#[0-9a-f]{6}\b' | sort | uniq -c | sort -rn | awk '{$1=""; print}' | head -9 | paste -sd' ' -; }; done
+```
+
+For a 3D page, open the newest one and read it. A 24-hex folder is a detached site. So is any other folder whose pages do not load `/home/styles.css`.
 
 Leave these off every page:
 
@@ -123,7 +115,7 @@ openssl rand -hex 12
 
 That is 24 hex characters. `<hex>/index.html` and `<hex>/<page>/index.html`. A readable slug will get opened early. So will a path under `/jype/`, a class folder, or `home/`.
 
-Add a trailing-slash redirect in `vercel.json` for the root, and for a hub path if you add one:
+A page that is one `index.html` with everything inside works with or without the last slash, so it needs nothing in `vercel.json`. A page that loads its own files by relative path, or has inner pages, needs a trailing-slash redirect for the root, and for a hub path if you add one:
 
 ```json
 { "source": "/<folder>", "destination": "/<folder>/", "permanent": true }
@@ -139,33 +131,17 @@ Build and deploy in this turn either way.
 
 **They can have it now.** Reply with the live URL.
 
-**Still ahead.** Leave the URL out of the reply, Teams, iMessage, email, and any tile. Say the site is ready. Say when the link will show up, as a clock time, or say they can ask for it. No path and no hex.
-
-Schedule a future agent only when you can name one clock time from a record.
-
-Confident:
-
-- The assessment todo has `dueDate` and `dueTime`, and you have checked whether that time is the start or the end. In-class work often stores the period start. Open `.cursor/skills/class-schedule/SKILL.md` and that person's `home/<email>/schedule.json`, including `dayOverrides`. The send is 5 minutes before the period ends.
-- A calendar event with a real end, or a bell you resolved for a named class on a named date. Same 5-minute buffer.
-- A timed exam whose end you calculated from a known duration. Send 5 minutes before that end.
-
-A guess does not get a future agent. "When we finish the book", "after the unit", a date with no time, or two possible periods. Tell them the site is ready and they can ask for the link. Still no URL.
-
-Read `.cursor/skills/future-agents/SKILL.md`. In Personal Agent or JYPE chat, call `schedule_future_agent`. On Cursor Desktop, from the repo root:
-
-```bash
-node server/future-agents.js schedule --at "2026-10-13T09:35:00-07:00" --prompt "Send the site link in this chat. The URL is in your context. Send that URL and stop." --context "Live URL https://yanylevin.com/<folder>/. Already deployed. Who asked, and which chat." --workspace jype --email you@example.com --teams-chat "<id>"
-```
-
-The prompt is the visible bubble, so the URL stays in `context`. Pass `--teams-chat` or `--imessage-to` when the reply has to leave the app. The in-chat tool copies the chat on its own. If `pending` already has this send, cancel the old one. Tell them the clock time you picked. Leave the URL out of that reply.
-
-The future agent's only job is to send the link. It does not rebuild the site.
-
-If the event is already over, or they asked for the link, reply with the live URL. If a future agent is still pending for that send, cancel it so the link does not go out twice.
+**Still ahead.** The page is for something that has not happened yet, or they said not to send the link. Leave the URL and the hex out of the reply, every message, and any tile. Read `held-link.md` next to this file before you reply. It says when to schedule the send and when to just say the site is ready.
 
 ## Ship
 
-Stay on `main`. Commit the new folder and the `vercel.json` redirect. Leave unrelated dirty files unstaged. `git push origin main`, then `npm run deploy:web`. Curl the live URL until it is 200 with your title. Curl any extra pages you added. Static files. Do not restart Express for the site.
+Stay on `main`. Commit the new folder, and the `vercel.json` redirect if the page needs one. Leave unrelated dirty files unstaged. It is one command:
+
+```bash
+git add <folder> && git commit -m "<what the page is>" -- <folder> && git push origin main && npm run deploy:web && curl -sS -w '\n%{http_code}\n' https://yanylevin.com/<folder>/ | grep -E '<title>|^[0-9]{3}$'
+```
+
+Name `vercel.json` in both places when you changed it. The link goes out only after that prints your title and 200. If the title is old or missing, curl again. Curl any extra pages you added too. `deploy:web` stops when a private file would go public. Fix the file it names, and never run `vercel deploy` to get around it. Everything in the folder is public, so no phone number, address, grade, or private message goes in the page or its code. Static files. Do not restart Express for the site.
 
 If `npx vercel whoami` fails, or this machine is not the Mac Studio, say the deploy did not run. Do not pretend the URL is live.
 
@@ -174,18 +150,15 @@ After a held-link deploy, the curl is for you. The reply still omits the URL.
 ## Checklist
 
 - [ ] Serious topic went to yanylevin-webpage-create instead
-- [ ] Full 3D world by default, flat only because they asked
-- [ ] Every scene opened as a screenshot, desktop, phone portrait, and phone landscape, and the weakest one redone
-- [ ] Desktop has the full counts and effects, with separate phone values beside them
-- [ ] Whole page scrolled and tapped in iPhone Safari, first frame to last scene, and the reply says what still needs a real phone
-- [ ] Page still makes sense without WebGL, or when the build throws
+- [ ] 2D or 3D from the mention or the model, unless they asked for one
+- [ ] 2D: a real drawing made for this topic, `check-page.mjs` clean, and its screenshots opened
+- [ ] 3D: the checklist at the end of `3d.md`
 - [ ] House CSS, fonts, orbs, and glass left off
 - [ ] One finished front page. A couple of extra pages only if they earn it
-- [ ] Look differs from the last detached site
+- [ ] Look differs from the last detached sites
 - [ ] Each page has real content and an interaction, and works on a phone
 - [ ] `noindex`, data-URI favicon, reduced motion
-- [ ] `vercel.json` redirect, no `sites[]` tile
+- [ ] No `sites[]` tile. `vercel.json` redirect only when the page loads its own files or has inner pages
 - [ ] Readable folder when they can have the link now. 24-hex folder when the link is held
-- [ ] Pushed and deployed, live 200
-- [ ] URL withheld while the event is still ahead
-- [ ] Future agent only if the end time came from a todo, calendar, or bell
+- [ ] Pushed and deployed, live 200 with the title
+- [ ] URL withheld while the event is still ahead, per `held-link.md`
