@@ -204,7 +204,7 @@ function isTrackerDomain(domain) {
  * @param {{ timezone: string, now?: Date, lookbackDays?: number }} opts
  */
 export function summarizeUsage(rows, opts) {
-  const timezone = opts.timezone || "America/Chicago";
+  const timezone = opts.timezone || "America/Los_Angeles";
   const now = opts.now instanceof Date ? opts.now : new Date();
   const lookbackDays = Math.min(
     MAX_LOOKBACK_DAYS,
@@ -364,7 +364,7 @@ function appleSince(sinceMs) {
  * @param {{ days?: number, timezone?: string, now?: Date, db?: string }} [opts]
  */
 export async function screenTimeSummary(opts = {}) {
-  const timezone = opts.timezone || "America/Chicago";
+  const timezone = opts.timezone || "America/Los_Angeles";
   const now = opts.now instanceof Date ? opts.now : new Date();
   const days = Math.min(
     MAX_LOOKBACK_DAYS,

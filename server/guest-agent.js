@@ -15,7 +15,7 @@ import {
   isOwnGradeThread,
   isGradeWideThread,
   isJypeThread,
-  isNoWaterThread,
+  isMutedChatThread,
   messageMentionCommand,
   normalizeIMessageOrigin,
   replyTargetForMessage,
@@ -1155,7 +1155,7 @@ export async function evaluateGuestMention(opts) {
   ) {
     return { action: "ignore" };
   }
-  if (platform === "imessage" && isNoWaterThread(message)) {
+  if (platform === "imessage" && isMutedChatThread(message)) {
     return { action: "ignore" };
   }
   const personKey = quotaKeyFor(handle, slug);

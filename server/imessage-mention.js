@@ -136,7 +136,7 @@ export function mentionPageThemeLine(origin, opts = {}) {
   return "This is not the JYPE group. A page you make loads /home/styles.css only, unless they asked for their own colors. Do not load /jype/styles.css. Do not put the tile on a JYPE class.";
 }
 
-export const NO_WATER_CHAT_ID =
+export const MUTED_CHAT_ID =
   "";
 
 /**
@@ -144,7 +144,7 @@ export const NO_WATER_CHAT_ID =
  * matches the name or the stable chat id.
  * @param {object|string|null|undefined} messageOrLabel
  */
-export function isNoWaterThread(messageOrLabel) {
+export function isMutedChatThread(messageOrLabel) {
   return false;
 }
 

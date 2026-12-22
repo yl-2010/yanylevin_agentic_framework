@@ -13,7 +13,7 @@ import {
   evaluateGuestMention,
 } from "./guest-agent.js";
 import {
-  isNoWaterThread,
+  isMutedChatThread,
   messageKey,
   shouldTriggerIMessageAgent,
 } from "./imessage-mention.js";
@@ -195,7 +195,7 @@ export async function pollIMessageAgentMentions(deps = {}) {
     );
     /** @type {object} */
     const message = { ...hit };
-    if (isNoWaterThread(message)) continue;
+    if (isMutedChatThread(message)) continue;
     if (!message.chatGuid) {
       try {
         const guid =
