@@ -16,6 +16,9 @@ import {
   takeIMessageReplyFiles,
 } from "./imessage-send.js";
 
+/** For a call that has to be refused before it gets this far. */
+const neverSend = { execFile: async () => assert.fail("this would have been sent") };
+
 describe("imessage-send", () => {
   it("normalizes US phones and leaves emails", () => {
     assert.equal(normalizeHandle("4255550143"), "+14255550143");
@@ -36,9 +39,9 @@ describe("imessage-send", () => {
   });
 
   it("rejects missing fields without calling osascript", async () => {
-    await assert.rejects(() => sendIMessage({ to: "", text: "hi" }), /to is required/);
+    await assert.rejects(() => sendIMessage({ to: "", text: "hi" }, neverSend), /to is required/);
     await assert.rejects(
-      () => sendIMessage({ to: "+14255550143", text: "   " }),
+      () => sendIMessage({ to: "+14255550143", text: "   " }, neverSend),
       /text is required/
     );
   });
@@ -301,16 +304,15 @@ describe("imessage-send", () => {
     );
     assert.equal(called, false);
     await assert.rejects(
-      () => sendIMessage({ to: "+14255550143", files: ["/tmp/pic.jpg"] }),
+      () => sendIMessage({ to: "+14255550143", files: ["/tmp/pic.jpg"] }, neverSend),
       /cannot attach files/
     );
     await assert.rejects(
       () =>
-        sendIMessage({
-          to: "+14255550143",
-          text: "caption",
-          attachments: ["/tmp/a.pdf"],
-        }),
+        sendIMessage(
+          { to: "+14255550143", text: "caption", attachments: ["/tmp/a.pdf"] },
+          neverSend
+        ),
       /yanylevin.com/
     );
   });

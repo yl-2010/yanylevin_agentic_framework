@@ -1,5 +1,6 @@
 /** Every name here is made up. The last suite runs real routers and threads with a fake model. */
 
+import "./fake-senders.js";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

@@ -268,7 +268,7 @@ import {
 } from "./agent-turns.js";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const PA_ERROR_REPLY =
+export const PA_ERROR_REPLY =
   "The personal agent hit an error. Try again in a minute.";
 
 /** @typedef {{ role: 'user'|'assistant', content: string, queued?: boolean, queueId?: string, widgets?: object[], files?: { name: string, mimeType: string }[], at?: string, endOfTurn?: boolean, scratch?: boolean, mailFrom?: string, from?: import("./message-sender.js").MessageSender, resume?: ResumeMark, kept?: boolean }} ChatMessage
