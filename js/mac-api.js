@@ -1,0 +1,331 @@
+/**
+ * Browser helper: mint a short Mac JWT via Vercel, then call api.yanylevin.com
+ * for home/fitness (data, SSE, agent) so Vercel Fluid is not held open.
+ */
+(() => {
+  const DEFAULT_API_BASE = "https://api.yanylevin.com";
+  const TOKEN_URL = "/api/mac-user-token";
+
+  /** @type {Promise<{ apiBase: string }>|null} */
+  let configPromise = null;
+  /** @type {{ token: string, expiresAt: number }|null} */
+  let tokenCache = null;
+  /** @type {Promise<string>|null} */
+  let tokenInflight = null;
+
+  function isLocalHost() {
+    const host = window.location.hostname;
+    return (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "0.0.0.0" ||
+      host.endsWith(".local")
+    );
+  }
+
+  async function loadConfig() {
+    if (configPromise) return configPromise;
+    configPromise = (async () => {
+      if (isLocalHost()) {
+        /** @type {any} */ (window).__yanMacApiBase = "http://127.0.0.1:3004";
+        return { apiBase: "http://127.0.0.1:3004" };
+      }
+      let apiBase = DEFAULT_API_BASE;
+      try {
+        const res = await fetch("/runtime-config.json");
+        if (res.ok) {
+          const runtime = await res.json();
+          if (runtime?.apiBase) apiBase = String(runtime.apiBase);
+        }
+      } catch {
+        /* keep default */
+      }
+      const resolved = apiBase.replace(/\/$/, "");
+      /** @type {any} */ (window).__yanMacApiBase = resolved;
+      return { apiBase: resolved };
+    })();
+    return configPromise;
+  }
+
+  async function getMacToken() {
+    const now = Date.now();
+    if (tokenCache?.token && tokenCache.expiresAt > now + 30_000) {
+      return tokenCache.token;
+    }
+    if (tokenInflight) return tokenInflight;
+
+    tokenInflight = (async () => {
+      const res = await fetch(TOKEN_URL, {
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { Accept: "application/json" },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.token) {
+        const err = new Error(data.error || `mac-user-token ${res.status}`);
+        /** @type {any} */ (err).status = res.status;
+        throw err;
+      }
+      const ttlMs = (Number(data.expiresIn) || 600) * 1000;
+      tokenCache = { token: data.token, expiresAt: now + ttlMs };
+      return tokenCache.token;
+    })().finally(() => {
+      tokenInflight = null;
+    });
+
+    return tokenInflight;
+  }
+
+  function clearMacToken() {
+    tokenCache = null;
+  }
+
+  /** Sync peek for beforeunload keepalive (may be null). */
+  function peekMacToken() {
+    const now = Date.now();
+    if (tokenCache?.token && tokenCache.expiresAt > now + 5_000) {
+      return tokenCache.token;
+    }
+    return null;
+  }
+
+  /**
+   * Fire-and-forget POST for page unload (Authorization + keepalive).
+   * @param {string} path
+   * @param {unknown} body
+   */
+  function macKeepalivePost(path, body) {
+    const token = peekMacToken();
+    if (!token) return;
+    const base =
+      (isLocalHost() ? "http://127.0.0.1:3004" : null) ||
+      DEFAULT_API_BASE;
+    // Prefer last resolved apiBase from cache if loadConfig already ran
+    const apiBase = /** @type {any} */ (window).__yanMacApiBase || base;
+    const url = `${String(apiBase).replace(/\/$/, "")}${
+      path.startsWith("/") ? path : `/${path}`
+    }`;
+    try {
+      fetch(url, {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(body ?? {}),
+        keepalive: true,
+      }).catch(() => {});
+    } catch {
+      /* ignore */
+    }
+  }
+
+  /**
+   * @param {string} path e.g. "/api/home/data"
+   * @param {RequestInit & { json?: unknown, timeoutMs?: number }} [opts]
+   */
+  async function macFetch(path, opts = {}) {
+    const [{ apiBase }, token] = await Promise.all([loadConfig(), getMacToken()]);
+    const url = `${apiBase}${path.startsWith("/") ? path : `/${path}`}`;
+
+    /** @type {Record<string, string>} */
+    const headers = {
+      Accept: "application/json",
+      Authorization: `Bearer ${token}`,
+      ...(opts.headers && typeof opts.headers === "object" && !(opts.headers instanceof Headers)
+        ? /** @type {Record<string, string>} */ (opts.headers)
+        : {}),
+    };
+
+    /** @type {RequestInit} */
+    const init = {
+      method: opts.method || "GET",
+      headers,
+      signal: opts.signal || AbortSignal.timeout(opts.timeoutMs || 120_000),
+    };
+
+    if (opts.json !== undefined) {
+      headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(opts.json);
+    } else if (opts.body != null) {
+      init.body = opts.body;
+    }
+
+    let res = await fetch(url, init);
+    if (res.status === 401) {
+      clearMacToken();
+      const retryToken = await getMacToken();
+      headers.Authorization = `Bearer ${retryToken}`;
+      res = await fetch(url, { ...init, headers });
+    }
+    return res;
+  }
+
+  /** Server pings every 25s. Longer silence means a half-open stream (sleep, Wi-Fi swap). */
+  const SSE_SILENT_MS = 60_000;
+  /** Back in view after this much silence: reconnect now instead of waiting for the watchdog. */
+  const SSE_VISIBLE_STALE_MS = 35_000;
+
+  /**
+   * Fetch-based SSE (EventSource cannot set Authorization).
+   * onChange gets the parsed `change` payload ({} if it was not JSON). After a
+   * reconnect it also fires once with { source: "reconnect" }, since events
+   * sent while the stream was down are gone.
+   * @param {string} path e.g. "/api/home/events"
+   * @param {{ onEvent?: (name: string, data: string) => void, onChange?: (data: Record<string, unknown>) => void, onError?: (err: unknown) => void }} handlers
+   * @returns {{ close: () => void, healthy: () => boolean }}
+   */
+  function subscribeEvents(path, handlers = {}) {
+    let closed = false;
+    let retry = 0;
+    /** @type {AbortController|null} */
+    let ac = null;
+    let streaming = false;
+    let everConnected = false;
+    let lastByteAt = 0;
+    /** Set when this side aborted on purpose to reconnect. */
+    let kicked = false;
+    let retryTimer = 0;
+
+    const reconnectNow = () => {
+      if (closed) return;
+      if (streaming) {
+        kicked = true;
+        try {
+          ac?.abort();
+        } catch {
+          /* ignore */
+        }
+        return;
+      }
+      if (retryTimer) {
+        window.clearTimeout(retryTimer);
+        retryTimer = 0;
+        connect();
+      }
+    };
+
+    const watchdog = window.setInterval(() => {
+      if (streaming && Date.now() - lastByteAt > SSE_SILENT_MS) reconnectNow();
+    }, 10_000);
+
+    const onVisible = () => {
+      if (document.visibilityState === "hidden") return;
+      if (!streaming || Date.now() - lastByteAt > SSE_VISIBLE_STALE_MS) reconnectNow();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", reconnectNow);
+
+    const close = () => {
+      closed = true;
+      window.clearInterval(watchdog);
+      window.clearTimeout(retryTimer);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", reconnectNow);
+      try {
+        ac?.abort();
+      } catch {
+        /* ignore */
+      }
+    };
+
+    const connect = async () => {
+      if (closed) return;
+      retryTimer = 0;
+      kicked = false;
+      ac = new AbortController();
+      try {
+        const [{ apiBase }, token] = await Promise.all([loadConfig(), getMacToken()]);
+        const url = `${apiBase}${path.startsWith("/") ? path : `/${path}`}`;
+        const res = await fetch(url, {
+          method: "GET",
+          headers: {
+            Accept: "text/event-stream",
+            Authorization: `Bearer ${token}`,
+          },
+          signal: ac.signal,
+        });
+        if (!res.ok || !res.body) {
+          if (res.status === 401) clearMacToken();
+          throw new Error(`SSE ${res.status}`);
+        }
+        retry = 0;
+        streaming = true;
+        lastByteAt = Date.now();
+        if (everConnected) {
+          try {
+            handlers.onChange?.({ source: "reconnect" });
+          } catch (err) {
+            handlers.onError?.(err);
+          }
+        }
+        everConnected = true;
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (!closed) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          lastByteAt = Date.now();
+          buffer += decoder.decode(value, { stream: true });
+          const parts = buffer.split("\n\n");
+          buffer = parts.pop() || "";
+          for (const block of parts) {
+            let eventName = "message";
+            const dataLines = [];
+            for (const line of block.split("\n")) {
+              if (line.startsWith("event:")) {
+                eventName = line.slice(6).trim();
+              } else if (line.startsWith("data:")) {
+                dataLines.push(line.slice(5).trim());
+              }
+            }
+            const data = dataLines.join("\n");
+            handlers.onEvent?.(eventName, data);
+            if (eventName === "change") {
+              let payload = {};
+              try {
+                const parsed = JSON.parse(data || "{}");
+                if (parsed && typeof parsed === "object") payload = parsed;
+              } catch {
+                /* not JSON */
+              }
+              handlers.onChange?.(payload);
+            }
+          }
+        }
+      } catch (err) {
+        streaming = false;
+        if (closed) return;
+        if (/** @type {any} */ (err)?.name === "AbortError" && !kicked) return;
+        if (!kicked) handlers.onError?.(err);
+      }
+      streaming = false;
+      if (closed) return;
+      if (kicked) {
+        kicked = false;
+        connect();
+        return;
+      }
+      retry = Math.min(retry + 1, 6);
+      retryTimer = window.setTimeout(connect, 1500 * retry);
+    };
+
+    connect();
+    /** Connected and heard from lately, so events can be trusted to arrive. */
+    const healthy = () =>
+      !closed && streaming && Date.now() - lastByteAt < SSE_VISIBLE_STALE_MS;
+    return { close, healthy };
+  }
+
+  window.YanMacApi = {
+    loadConfig,
+    getMacToken,
+    peekMacToken,
+    clearMacToken,
+    macFetch,
+    macKeepalivePost,
+    subscribeEvents,
+  };
+})();

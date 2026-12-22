@@ -1,0 +1,9007 @@
+/**
+ * Cursor SDK local agent sessions for the Personal Agent
+ * (iOS Chat tab / /home chat). Local-only — never cloud runtime.
+ */
+
+import { randomUUID } from "node:crypto";
+import { constants as fsConstants } from "node:fs";
+import { copyFile, mkdir, readFile, writeFile, readdir, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname, join, basename, extname, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { isHomeUser, resolveNowScheduleContext } from "./home-data.js";
+import { notifyHomeClients, onHomeNotify } from "./home-events.js";
+import { chatRevision, compareRevision, createChatPublisher, revisionToken } from "./chat-sync.js";
+import { canonicalizeEmail, isJypeAccessEmail, isFullAccessEmail, OWNER_EMAIL as YAN_EMAIL } from "./identity.js";
+import { logSdkResult, personFromEmail } from "./usage-log.js";
+import {
+  browserActorIsYan,
+  browserCustomTools,
+  closeAgentBrowser,
+  sessionMayUseBrowser,
+} from "./agent-browser.js";
+import {
+  loadT3ChatSendEvents,
+  resumeT3LocalAgent,
+  setT3DelegateHoldHook,
+  t3OrchestratorShellGate,
+  t3ThreadHasLiveRun,
+  transcriptAlreadyHasLine,
+} from "./t3-runtime.js";
+import {
+  forgetDelegateWatch,
+  listDelegateWatches,
+  rememberDelegateWatch,
+} from "./delegate-watch.js";
+import { REPLY_STYLE_BLOCK } from "./reply-style.js";
+import { writeCanvasTools } from "./write-canvas-tools.js";
+import {
+  jypeEmailForSlug,
+  jypeGivenName,
+  normalizeJypeWorkspace,
+  originIsJypeThread,
+} from "./jype.js";
+import {
+  isCloudTimeout,
+  isTransientCloudError,
+  preferCloudBackup,
+} from "./cloud-storage-io.js";
+import { chatHistoryAbsDir, homeDataDir, JYPE_DIR } from "./onedrive-projects.js";
+import { gitAddCommitPush } from "./git-publish.js";
+import { encodeHomeRouteId } from "./home-route-id.js";
+import { enqueueBrainExtraction } from "./brain-extraction.js";
+import { parseLocationPayload } from "./phone-location.js";
+import { formatCalendarLiveLines } from "./calendar-cli.js";
+import { formatCanvasLiveLine } from "./canvas-sync.js";
+import {
+  applyChatWorkingStatus,
+  fallbackChatTitle,
+  listChatHistory,
+  listChatHistoryFiles,
+  loadChatHistory,
+  parseChatHistoryMessages,
+  parseChatHistoryMeta,
+  markChatHistoryRead,
+  patchChatHistoryDeferHide,
+  patchChatHistoryEphemeral,
+  patchChatHistoryVisibility,
+  persistChatHistory,
+  resolveChatStarter,
+  sanitizeChatOrigin,
+  sanitizeSessionId,
+  sanitizeWriteId,
+  normalizeChatFiles,
+  splitChatMessageFiles,
+  safeChatFileName,
+  channelOriginIsGroup,
+  orchestratorListTitle,
+  orchestratorTitleOrigin,
+  withRoleTitlePrefix,
+  withVoiceTitlePrefix,
+  stripVoiceRecordingNote,
+  voiceRecordingLine,
+  withVoiceRecordingNote,
+  EPHEMERAL_HIDE_MS,
+} from "./home-chat-history.js";
+import { enqueueChatTitle, isStubChatTitle } from "./chat-title.js";
+import { execFile } from "node:child_process";
+import {
+  VOICE_TURN_NOTE,
+  attachVoiceUserMessage,
+  bindVoiceUtterance,
+  onVoiceGrokFinished,
+  onVoiceUtteranceDropped,
+  publishVoiceReply,
+  registerVoiceSessions,
+  setVoiceWorkersProbe,
+  replaceVoiceUserText,
+  speakableText,
+  takeVoiceTextBeforeSend,
+  voiceSummaryLine,
+} from "./voice-agent.js";
+import {
+  armFutureAgentTimer,
+  armStoredFutureAgents,
+  cancelFutureAgent,
+  clearFutureAgentTimer,
+  cleanAskedBy,
+  cleanModelLock,
+  cleanRepeatMinutes,
+  formatScheduledSystemBlock,
+  inheritListHidden,
+  isQuietScheduledReply,
+  listFutureAgentRecords,
+  markFutureAgentEphemeral,
+  deliverScheduledInstagram,
+  deliverScheduledTikTok,
+  markFutureAgentStatus,
+  readFutureAgent,
+  resolveScheduleHistory,
+  scheduledThreadShouldInheritHide,
+  scheduleFutureAgent,
+} from "./future-agents.js";
+import {
+  formatWidgetsAsFences,
+  parseAgentReply,
+} from "./chat-widgets.js";
+import { recentThread } from "./imessage-read.js";
+import {
+  logIMessageIfAlreadyInThread,
+  sendIMessage,
+  takeIMessageReplyFiles,
+} from "./imessage-send.js";
+import {
+  applyAgentSentFooter,
+  formatIMessageOriginBlock,
+  formatIMessageThreadPreview,
+  AGENTG_OFF_REPLY,
+  agentgIsOff,
+  effectiveMentionCommand,
+  messageForcesGrok,
+  messageMentionCommand,
+  messagesInOriginChat,
+  normalizeIMessageOrigin,
+  POSTED_TEXT_LINE,
+  stripAgentSentFooter,
+} from "./imessage-mention.js";
+import {
+  formatTikTokOriginBlock,
+  formatTikTokThreadPreview,
+  normalizeTikTokOrigin,
+} from "./tiktok-mention.js";
+import { runSchoolTeams, sendTeamsMessage } from "./school-teams.js";
+import {
+  formatTeamsOriginBlock,
+  formatTeamsThreadPreview,
+  jypeComposerScheduleLine,
+  normalizeTeamsOrigin,
+} from "./teams-mention.js";
+import {
+  copyModelSpec,
+  formatGuestUserBubble,
+  GUEST_GROK_SPEC,
+  GUEST_HAIKU_SPEC,
+  GUEST_SONNET_SPEC,
+  mentionModelSpec,
+  getCachedPeople,
+  guestRunModels,
+  personLabelForHandle,
+  platformLabel,
+  withoutFast,
+} from "./guest-agent.js";
+import {
+  claudeIdFromEnv,
+  claudeModelSpec,
+  OPUS_56_HIGH_SPEC,
+  remapStoredModelSpec,
+  SONNET_MEDIUM_SPEC,
+} from "./claude-models.js";
+import { deliverGuestRateLimit } from "./guest-agent.js";
+import {
+  AGENT_MAIL_RULE,
+  agentMailInterrupts,
+  canMailThread,
+  filterMailThreads,
+  formatAgentMailBubble,
+  incomingMailEffects,
+  mailTurnNote,
+  orchestratorThreadLines,
+  orchestratorToolAllowed,
+  rolePrompt,
+  unpinOrchestratorForMention,
+  WORKER_OWNS_THREAD,
+} from "./agent-mail.js";
+import {
+  orchestratorKey,
+  readOrchestrator,
+  writeOrchestrator,
+} from "./agent-orchestrators.js";
+import { callingThreadKeys, registerCallingThread } from "./calling-thread.js";
+import { channelHadSend } from "./channel-send-log.js";
+import {
+  AUTO_MODEL_SELECTION,
+  INTERACTIVE_FALLBACK_DELAYS_MS,
+  INTERACTIVE_MODEL_DELAYS_MS,
+  WORKING_LABEL_DEFAULT,
+  createLocalCursorAgent,
+  resumeLocalCursorAgent,
+  disposeCursorAgent,
+  evictLocalCursorExecutor,
+  recreateLocalCursorAgent,
+  onLocalCursorExecutorEvict,
+  reloadCursorApiKeyFromEnv,
+  requireCursorApiKey,
+  runWithModelFallback,
+  workingLabelForAttempt,
+  isAgentBusyError,
+  sendLocalAgentTurn,
+} from "./cursor-sdk-auth.js";
+
+const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const PA_ERROR_REPLY =
+  "The personal agent hit an error. Try again or use Cursor Desktop with the personal-agent skill.";
+
+/** @typedef {{ role: 'user'|'assistant', content: string, queued?: boolean, queueId?: string, widgets?: object[], files?: { name: string, mimeType: string }[], at?: string, endOfTurn?: boolean, scratch?: boolean, mailFrom?: string }} ChatMessage */
+
+/**
+ * Prepared agent turn (active or waiting in turnQueue).
+ * prompt is the full text; promptPlan (app/channel turns) lets the send pick
+ * full vs delta against session.lastSentContext at send time.
+ * @typedef {{
+ *   prompt: string,
+ *   promptPlan?: { system: string, channel: string, live: { clock: string, schedule: string, client: string, appendix: string }, turn: string },
+ *   images: { data: string, mimeType: string }[],
+ *   model: ModelSelection,
+ *   normalized: string,
+ *   nowContext: object|null,
+ *   attachmentCount: number,
+ *   sessionAttachmentCount: number,
+ *   bubble: string,
+ *   files?: { name: string, mimeType: string }[],
+ *   queueId?: string,
+ *   interrupted?: boolean,
+ *   scratch?: boolean,
+ *   voiceUtteranceId?: string,
+ *   imessageDeliverFinal?: boolean,
+ *   teamsDeliverFinal?: boolean,
+ *   channelNudge?: boolean,
+ *   channelWatchSince?: number,
+ *   mailFrom?: string,
+ * }} TurnOpts
+ */
+
+/**
+ * @typedef {{
+ *   agent: any,
+ *   email: string,
+ *   workspace?: string,
+ *   starter?: string,
+ *   createdAt: number,
+ *   lastUsedAt: number,
+ *   uploads: StagedFile[],
+ *   uploadDirRel: string|null,
+ *   messages: ChatMessage[],
+ *   status: 'idle'|'running'|'error',
+ *   workingLabel?: string|null,
+ *   runPromise: Promise<void>|null,
+ *   turnQueue: TurnOpts[],
+ *   replayUiTranscript?: boolean,
+ *   activeRun?: any,
+ *   interrupting?: boolean,
+ *   pendingNavigate?: Omit<HomeNavigate, 'id'>|null,
+ *   navigate?: HomeNavigate|null,
+ *   imessageOrigin?: object|null,
+ *   imessageDeliverFinal?: boolean,
+ *   teamsOrigin?: object|null,
+ *   teamsDeliverFinal?: boolean,
+ *   channelProgress?: ''|'imessage'|'teams',
+ *   lastChannelProgressText?: string,
+ *   activeTurnId?: string,
+ *   guestCaller?: object|null,
+ *   ephemeralPinned?: boolean,
+ *   appSpoke?: boolean,
+ *   agentDeferHide?: boolean,
+ *   channelReplyOwed?: ''|'imessage'|'teams',
+ *   role?: ''|'orchestrator'|'subagent',
+ *   cursorAgentId?: string,
+ *   projectedTailSynced?: boolean,
+ *   tailCheckedAt?: number,
+ *   freshAgent?: boolean,
+ *   parentSessionId?: string,
+ *   mailScope?: ''|'family'|'open',
+ *   modelLock?: ''|'composer'|'grok'|'grok-fast',
+ *   origin?: ''|'write',
+ *   writePage?: string,
+ *   writeBatch?: string,
+ *   writeNotebook?: string,
+ *   writeSection?: string,
+ *   historyRoot?: string,
+ *   orchestratorKey?: string,
+ *   childSessionIds?: string[],
+ *   lastMailFromSessionId?: string,
+ *   listTitle?: string,
+ *   forceListTitle?: boolean,
+ *   voiceMode?: boolean,
+ *   voiceHistory?: ''|'orchestrator'|'transcript'|'subagent',
+ *   voiceKeep?: boolean,
+ *   voiceSpoken?: string,
+ *   voiceSummary?: string,
+ *   voicePublished?: string[],
+ *   orchestratorRelay?: boolean,
+ *   orchestratorMailBody?: string,
+ *   orchestratorPosted?: boolean,
+ * }} Session
+ */
+
+/** @type {Map<string, ReturnType<typeof setTimeout>>} */
+const ephemeralHideTimers = new Map();
+
+/**
+ * One-shot home SPA / iOS stack target. Not stored in chat history.
+ * @typedef {{
+ *   id: string,
+ *   view: 'home'|'class'|'project'|'todo'|'date'|'capsule'|'case',
+ *   classId?: string,
+ *   projectId?: string,
+ *   todoId?: string,
+ *   dateId?: string,
+ *   capsuleId?: string,
+ *   caseId?: string,
+ *   caseSide?: string,
+ * }} HomeNavigate
+ */
+
+/** @typedef {{ name: string, mimeType?: string, data?: string, sourcePath?: string, bytes?: number }} AttachmentInput */
+
+/** Bytes already on disk (pre-uploaded draft files). Copied into the session dir. */
+/** @typedef {{ name: string, mimeType?: string, size: number, path: string }} AttachmentSource */
+
+/** @typedef {{ name: string, mimeType: string, relPath: string, absPath: string, bytes: number, isImage: boolean }} StagedFile */
+
+/** @type {Map<string, Session>} */
+const sessions = new Map();
+registerVoiceSessions(sessions);
+
+/** Focused session id per user and workspace. Chat, JYPE, and Write each keep their own. */
+/** @type {Map<string, string>} */
+const activeByEmail = new Map();
+
+/** Write tab focus bucket. Chat history files still live in the personal folder. */
+export const WRITE_WORKSPACE = "write";
+/** History modelLock that means WRITE_MODEL_SPEC, Fast included. */
+export const WRITE_MODEL_LOCK = "grok-fast";
+
+/**
+ * jype and write are separate focus keys. Anything else is the Chat tab.
+ * @param {unknown} raw
+ * @returns {'jype'|'write'|''}
+ */
+export function focusWorkspace(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  if (s === "jype" || s === WRITE_WORKSPACE) return s;
+  return "";
+}
+
+function sessionWorkspace(session) {
+  return focusWorkspace(session?.workspace);
+}
+
+/**
+ * A Write chat. Attachments do not move it off WRITE_MODEL_SPEC.
+ * @param {object|null|undefined} session
+ */
+export function isWriteSession(session) {
+  if (!session || typeof session !== "object") return false;
+  if (sanitizeChatOrigin(session.origin) === "write") return true;
+  if (session.modelLock === WRITE_MODEL_LOCK) return true;
+  return focusWorkspace(session.workspace) === WRITE_WORKSPACE;
+}
+
+export function usagePerson(session) {
+  if (session?.usagePerson) return String(session.usagePerson).trim();
+  const guest = session?.guestCaller?.displayName;
+  if (guest) return String(guest).trim();
+  return personFromEmail(session?.email);
+}
+
+/** Channel and person come from the poller that started the turn, not from the prompt text. */
+export function usageKind(session, opts) {
+  if (opts?.scheduledKickoff) return "future-agent";
+  if (sessionWorkspace(session) === "jype") return "jype-agent";
+  if (session?.teamsOrigin) return "teams-agent";
+  if (session?.imessageOrigin) return "imessage-agent";
+  if (session?.tiktokOrigin) return "tiktok-agent";
+  if (session?.instagramOrigin) return "instagram-agent";
+  return "personal-chat";
+}
+
+function focusKey(email, workspace) {
+  const normalized = canonicalizeEmail(email);
+  const ws = focusWorkspace(workspace);
+  return ws ? `${ws}:${normalized}` : normalized;
+}
+
+/** History files for Write stay in the personal folder. Only jype has its own. */
+function chatFileWorkspace(raw) {
+  return focusWorkspace(raw) === "jype" ? "jype" : "";
+}
+
+/**
+ * Which focus key a resume updates.
+ * A Write chat opened from the Chat tab takes the Chat key.
+ * The Write panel passes workspace write and leaves the Chat key alone.
+ * @param {unknown} callerWorkspace
+ * @param {unknown} liveWorkspace
+ */
+function resumeFocusTarget(callerWorkspace, liveWorkspace) {
+  const caller = focusWorkspace(callerWorkspace);
+  if (caller) return caller;
+  if (focusWorkspace(liveWorkspace) === "jype") return "jype";
+  return "";
+}
+
+function canUseAgent(email, workspace) {
+  const normalized = canonicalizeEmail(email);
+  if (normalizeJypeWorkspace(workspace) === "jype") {
+    return isJypeAccessEmail(normalized);
+  }
+  return isHomeUser(normalized);
+}
+
+function canAccessSession(session, email) {
+  const normalized = canonicalizeEmail(email);
+  if (!session) return false;
+  if (sessionWorkspace(session) === "jype") return isJypeAccessEmail(normalized);
+  return session.email === normalized;
+}
+
+function notifyAgentClients(session, email, data) {
+  const ws = sessionWorkspace(session);
+  notifyHomeClients(email || session?.email, "change", {
+    ...data,
+    ...(ws ? { workspace: ws } : {}),
+  });
+}
+
+/** The parts of a chat's state that are not messages. */
+function syncMeta(session) {
+  const running = session.status === "running";
+  /** @type {Record<string, unknown>} */
+  const meta = {
+    status: session.status || "idle",
+    workingLabel: running ? session.workingLabel || null : null,
+    queueLength: queuedTurnCount(session),
+  };
+  const navigate = sessionNavigatePayload(session);
+  if (navigate) meta.navigate = navigate;
+  if (isWriteSession(session)) {
+    meta.origin = "write";
+    meta.workspace = WRITE_WORKSPACE;
+    meta.modelLock = WRITE_MODEL_LOCK;
+    if (session.writePage) meta.writePage = session.writePage;
+    if (session.writeBatch) meta.writeBatch = session.writeBatch;
+    if (session.writeNotebook) meta.notebookId = session.writeNotebook;
+    if (session.writeSection) meta.sectionId = session.writeSection;
+  }
+  return meta;
+}
+
+/** @param {Session} session */
+function sessionRevision(session) {
+  return chatRevision(session, { messages: snapshotMessages, meta: syncMeta });
+}
+
+/** Sends `chat` to streams that asked for it. See docs/AGENT_SYNC.md. */
+const chatEvents = createChatPublisher({
+  find: (sid) => sessions.get(sid),
+  revision: sessionRevision,
+  send: (sid, session, payload) => {
+    const ws = sessionWorkspace(session);
+    notifyHomeClients(session.email, "chat", {
+      sessionId: sid,
+      ...payload,
+      ...(ws ? { workspace: ws } : {}),
+      owner: session.email,
+    });
+  },
+});
+
+// Every place that tells the older clients about a chat also gets it looked at
+// here. A stop has no chat left to look at, so it is passed on as it is.
+onHomeNotify((email, event, rawData) => {
+  const data = /** @type {any} */ (rawData);
+  if (event !== "change" || data?.source !== "agent" || !data.sessionId) return;
+  if (data.status === "stopped" && !sessions.has(data.sessionId)) {
+    notifyHomeClients(email, "chat", {
+      sessionId: data.sessionId,
+      status: "stopped",
+      ...(data.workspace ? { workspace: data.workspace } : {}),
+    });
+    return;
+  }
+  chatEvents.touch(data.sessionId);
+});
+
+/**
+ * The reply for a client that sent `rev`. It keeps its first `keep` messages
+ * and puts `messages` after them.
+ * @param {string} sid
+ * @param {Session} session
+ * @param {{ rev?: string }} sync
+ * @param {{ always?: boolean }} [opts] always: never answer "unchanged"
+ */
+function syncedState(sid, session, sync, opts = {}) {
+  const state = sessionRevision(session);
+  const { unchanged, keep } = compareRevision(state, sync.rev);
+  const rev = revisionToken(state);
+  if (unchanged && !opts.always) return { ok: true, sessionId: sid, unchanged: true, rev };
+  return { ok: true, sessionId: sid, rev, ...state.meta, keep, messages: state.rows.slice(keep) };
+}
+
+/** An idle chat's late reply is looked for at most this often. */
+const TAIL_CHECK_GAP_MS = 10_000;
+
+/**
+ * Look in T3 for a reply that landed after the turn, without making the reader
+ * wait. A find saves the chat, which sends it out.
+ * @param {string} sid
+ * @param {Session} session
+ */
+function checkTailSoon(sid, session) {
+  if (session.status === "running") return;
+  const now = Date.now();
+  if (now - (session.tailCheckedAt || 0) < TAIL_CHECK_GAP_MS) return;
+  session.tailCheckedAt = now;
+  setImmediate(() => {
+    if (sessions.get(sid) !== session || session.status === "running") return;
+    try {
+      if (syncProjectedTail(session)) persistSessionHistory(sid, session);
+    } catch (err) {
+      console.error("[personal-agent] late reply", err);
+    }
+  });
+}
+
+const SESSION_TTL_MS = 60 * 60 * 1000;
+const MAX_ATTACHMENTS = 16;
+/** Per-file and per-message decoded caps. JSON+base64 is ~4/3 on the wire (~86MB at 64MB), under Express 100mb and Cloudflare ~100MB. */
+const MAX_ATTACHMENT_BYTES = 64 * 1024 * 1024;
+const MAX_TOTAL_ATTACHMENT_BYTES = 64 * 1024 * 1024;
+/** Grok/xAI image input is ~20MiB; larger images still stage on disk, just skip inline. */
+const MAX_GROK_IMAGE_BYTES = 20 * 1024 * 1024;
+/** Max user messages waiting behind the in-flight Personal Agent turn. */
+export const MAX_QUEUED_TURNS = 8;
+
+/** Added to a queued turn's prompt when that turn is promoted into an interrupt. */
+export const INTERRUPT_NOTE =
+  "The user interrupted your previous work with a new message. Treat this as the current request. Disk changes from the cancelled turn may already be partial. Do not redo completed work unless asked.";
+
+/**
+ * Interrupt of an @agent whose chat reply has not gone out yet.
+ * Default is a clarification, so the final bubble still goes to that chat.
+ * @param {string} [kind]
+ */
+export function interruptClarificationNote(kind) {
+  const where =
+    kind === "teams"
+      ? "Teams"
+      : kind === "imessage"
+        ? "iMessage"
+        : kind === "tiktok"
+            ? "TikTok"
+            : kind === "instagram"
+              ? "Instagram"
+              : "";
+  if (!where) return INTERRUPT_NOTE;
+  return `The user interrupted the unfinished @agent with a clarification. Treat this message as extra instructions for that same job. Disk changes from the cancelled turn may already be partial. Do not redo completed work unless this message asks. The final reply still goes to that ${where} chat unless this message says not to.`;
+}
+
+/** Final bubble when the model returns no text (and this was not an interrupt). */
+export const EMPTY_TURN_REPLY = "Done";
+
+/**
+ * ModelSelection shape required by Agent.create / agent.send:
+ *   { id: string, params?: [{ id: string, value: string }] }
+ * Parameterized models need explicit params (not a separate "-fast" / "-high" id).
+ *
+ * @typedef {{ id: string, value: string }} ModelParam
+ * @typedef {{ id: string, params: ModelParam[] }} ModelSelection
+ */
+
+/**
+ * Personal Agent ModelSelection from an env id.
+ * A Grok or Composer env id is remapped. Claude uses effort.
+ * @param {string|undefined} envId
+ * @param {string} fallbackId
+ * @param {"medium"|"high"} [effort]
+ * @returns {{ id: string, params: ModelParam[] }}
+ */
+function personalModelSpec(envId, fallbackId, effort = "high") {
+  const id = claudeIdFromEnv(envId, fallbackId);
+  if (id.startsWith("claude-")) return claudeModelSpec(id, effort);
+  return remapStoredModelSpec({ id, params: [] }) || claudeModelSpec(fallbackId, effort);
+}
+
+/** Text-only Personal Agent. Default Claude Opus 5.6, effort high. */
+export const DEFAULT_MODEL_SPEC = personalModelSpec(
+  process.env.CURSOR_PERSONAL_MODEL || process.env.CURSOR_HOME_MODEL,
+  "claude-opus-5-6",
+  "high"
+);
+
+/**
+ * Live voice turns. Sonnet 5.6, effort medium. Used to be Composer 2.5 Fast.
+ */
+export const VOICE_LIVE_MODEL_SPEC = claudeModelSpec("claude-sonnet-5-6", "medium");
+
+/**
+ * Hard spoken work. Same params as the text default.
+ */
+export const VOICE_HARD_MODEL_SPEC = claudeModelSpec("claude-opus-5-6", "high");
+
+/**
+ * Every agent started from Write. Same shape as VOICE_HARD_MODEL_SPEC.
+ * Stays pinned when the turn has image attachments.
+ */
+export const WRITE_MODEL_SPEC = claudeModelSpec("claude-opus-5-6", "high");
+
+/**
+ * One worker-log line for a Write turn. Grep this for the model pin.
+ * @param {{ id?: string, params?: { id: string, value: string }[] }|null|undefined} model
+ * @param {number} fileCount
+ */
+export function writeTurnModelLog(model, fileCount) {
+  const params = (model?.params || []).map((p) => `${p.id}=${p.value}`);
+  const files = Number(fileCount) || 0;
+  return `[personal-agent] write turn model ${String(model?.id || "")} ${params.join(" ")} files=${files}`;
+}
+
+/**
+ * SDK subagent Composer may start on a really hard spoken turn.
+ * The key is the name in the Agent tool.
+ */
+export function voiceHardAgents() {
+  return {
+    hard: {
+      description:
+        "Really hard spoken work only. Claude Opus 5.6, effort high. Do not take a normal question.",
+      prompt: [
+        "You are the Personal Agent on a spoken turn that was really hard for Sonnet 5.6.",
+        "Do the work. Same permissions as the parent turn.",
+        `Read ${PERSONAL_SKILL_PATHS.soul} and the skill this task needs.`,
+        "The final text is a normal chat answer. Do not role-play a phone call.",
+      ].join(" "),
+      model: copyModelSpec(VOICE_HARD_MODEL_SPEC),
+    },
+  };
+}
+
+/** Create options for a live voice session. Summary does not use these. */
+export function voiceCursorCreateOpts() {
+  return {
+    model: copyModelSpec(VOICE_LIVE_MODEL_SPEC),
+    agents: voiceHardAgents(),
+  };
+}
+
+/**
+ * @param {{ voiceMode?: boolean }} session
+ */
+function cursorVoiceExtras(session) {
+  if (!session?.voiceMode) return {};
+  return { agents: voiceHardAgents() };
+}
+
+/** Attachment / image Personal Agent. Same Opus 5.6 high as the text default. */
+export const ATTACHMENT_MODEL_SPEC = personalModelSpec(
+  process.env.CURSOR_PERSONAL_ATTACHMENT_MODEL ||
+    process.env.CURSOR_HOME_ATTACHMENT_MODEL,
+  "claude-opus-5-6",
+  "high"
+);
+
+/**
+ * Copy a ModelSelection (never reuse param object refs).
+ * @param {{ id: string, params?: ModelParam[] }} spec
+ * @returns {ModelSelection}
+ */
+function modelSelection(spec) {
+  return {
+    id: String(spec.id),
+    params: (spec.params || []).map((p) => ({
+      id: String(p.id),
+      value: String(p.value),
+    })),
+  };
+}
+
+/**
+ * Prefer an exact catalog variant's params when available (SDK-recommended).
+ * @param {string} apiKey
+ * @param {{ id: string, params: ModelParam[] }} spec
+ * @returns {Promise<ModelSelection>}
+ */
+async function resolveModelSelection(apiKey, spec) {
+  const fallback = modelSelection(spec);
+  try {
+    const { Cursor } = await import("@cursor/sdk");
+    const models = await Cursor.models.list({ apiKey });
+    const listed = models?.find((m) => m?.id === fallback.id);
+    if (!listed) return fallback;
+
+    const wanted = fallback.params;
+    const variant = (listed.variants || []).find((v) => {
+      const params = v?.params || [];
+      if (wanted.length === 0) return !params.length;
+      if (params.length !== wanted.length) {
+        // Still match if every wanted param is present (extra params ok).
+        return wanted.every((w) =>
+          params.some((p) => p.id === w.id && p.value === w.value)
+        );
+      }
+      return wanted.every((w) =>
+        params.some((p) => p.id === w.id && p.value === w.value)
+      );
+    });
+
+    if (variant?.params?.length) {
+      return modelSelection({ id: listed.id, params: variant.params });
+    }
+
+    // Catalog has the model but no matching variant — keep explicit params.
+    return fallback;
+  } catch (err) {
+    console.warn(
+      "[personal-agent] model catalog lookup failed; using explicit ModelSelection",
+      err instanceof Error ? err.message : err
+    );
+    return fallback;
+  }
+}
+
+const IMAGE_MIME = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/jpg",
+  "image/gif",
+  "image/webp",
+]);
+
+function pruneSessions() {
+  const now = Date.now();
+  for (const [id, s] of sessions) {
+    if (s.status === "running") continue;
+    if ((s.turnQueue || []).length > 0) continue;
+    if (now - s.lastUsedAt > SESSION_TTL_MS) {
+      disposeSession(id).catch(() => {});
+    }
+  }
+}
+setInterval(pruneSessions, 5 * 60 * 1000).unref?.();
+
+/**
+ * Committed transcript + waiting queue bubbles (queued msgs are NOT in
+ * session.messages until their turn starts, so replies stay interleaved).
+ * @param {Session} session
+ * @returns {ChatMessage[]}
+ */
+/**
+ * UI shape. File tiles ride on `files`. The old `[N files: …]` tag is stripped.
+ * @param {ChatMessage|TurnOpts|{ content?: string, role?: string, files?: { name: string, mimeType: string }[], widgets?: object[], queued?: boolean, queueId?: string }} m
+ * @param {{ queued?: boolean, queueId?: string }} [extra]
+ * @returns {ChatMessage}
+ */
+function wireMessage(m, extra) {
+  const isUser = m?.role !== "assistant";
+  const raw = stripVoiceRecordingNote(m?.content ?? "");
+  const shown = isUser
+    ? splitChatMessageFiles(raw)
+    : { content: raw, files: [] };
+  const files = isUser && normalizeChatFiles(m?.files).length
+    ? normalizeChatFiles(m.files)
+    : shown.files;
+  /** @type {ChatMessage} */
+  const row = {
+    role: m?.role === "assistant" ? "assistant" : "user",
+    content: shown.content,
+  };
+  if (m?.at) row.at = String(m.at);
+  if (Array.isArray(m?.widgets) && m.widgets.length) row.widgets = m.widgets;
+  if (files.length) row.files = files;
+  if (extra?.queued || m?.queued) row.queued = true;
+  const queueId = extra?.queueId || m?.queueId;
+  if (row.queued && queueId) row.queueId = String(queueId);
+  if (isUser && m?.mailFrom) {
+    const mailFrom = sanitizeSessionId(m.mailFrom);
+    if (mailFrom) row.mailFrom = mailFrom;
+  }
+  return row;
+}
+
+/**
+ * Index of the first assistant line in the current turn.
+ * @param {ChatMessage[]} messages
+ */
+function turnAssistantStart(messages) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.role === "user") return i + 1;
+  }
+  return 0;
+}
+
+/**
+ * Put assistant lines in a run back into send order. User lines stay put.
+ * Equal times keep the order they already have.
+ * @param {ChatMessage[]|undefined|null} messages
+ */
+export function orderAssistantRunsBySendTime(messages) {
+  if (!Array.isArray(messages)) return messages;
+  let i = 0;
+  while (i < messages.length) {
+    if (messages[i]?.role !== "assistant") {
+      i += 1;
+      continue;
+    }
+    let j = i + 1;
+    while (j < messages.length && messages[j]?.role === "assistant") j += 1;
+    const run = messages.slice(i, j).map((message, index) => ({
+      message,
+      index,
+      at: Date.parse(message?.at || ""),
+    }));
+    const distinct = new Set(run.map((row) => row.at).filter((at) => Number.isFinite(at)));
+    if (distinct.size > 1) {
+      run.sort((a, b) => {
+        const aOk = Number.isFinite(a.at);
+        const bOk = Number.isFinite(b.at);
+        if (aOk && bOk && a.at !== b.at) return a.at - b.at;
+        if (aOk && !bOk) return -1;
+        if (!aOk && bOk) return 1;
+        return a.index - b.index;
+      });
+      for (let k = 0; k < run.length; k += 1) messages[i + k] = run[k].message;
+    }
+    i = j;
+  }
+  return messages;
+}
+
+/**
+ * Stamp assistant lines with the time they were sent, then sort each run.
+ * `events` is oldest first. A repeated line takes the next unused time.
+ * @param {ChatMessage[]} messages
+ * @param {{ text: string, at: string }[]} events
+ */
+export function applySendEventTimes(messages, events) {
+  if (!Array.isArray(messages) || !events?.length) return messages;
+  /** @type {Map<string, string[]>} */
+  const queues = new Map();
+  const sorted = events
+    .filter((event) => event && String(event.text || "").trim() && event.at)
+    .slice()
+    .sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  for (const event of sorted) {
+    const key = String(event.text).trim();
+    const queue = queues.get(key);
+    if (queue) queue.push(String(event.at));
+    else queues.set(key, [String(event.at)]);
+  }
+  for (const message of messages) {
+    if (message?.role !== "assistant") continue;
+    const queue = queues.get(String(message.content || "").trim());
+    const at = queue?.shift();
+    const sent = Date.parse(at || "");
+    if (Number.isFinite(sent)) message.at = new Date(sent).toISOString();
+  }
+  return orderAssistantRunsBySendTime(messages);
+}
+
+export function snapshotMessages(session) {
+  orderAssistantRunsBySendTime(session.messages);
+  /** @type {ChatMessage[]} */
+  const out = (session.messages || [])
+    .filter((m) => !m?.scratch)
+    .map((m) => wireMessage(m));
+  for (const turn of session.turnQueue || []) {
+    if (turn?.scratch) continue;
+    out.push(
+      wireMessage(
+        {
+          role: "user",
+          content: turn.bubble || (normalizeChatFiles(turn.files).length ? "" : "(attachment)"),
+          files: turn.files,
+          mailFrom: turn.mailFrom,
+        },
+        { queued: true, queueId: turn.queueId }
+      )
+    );
+  }
+  return out;
+}
+
+/**
+ * Put the interrupt sentence in front of the user line. No-op if it is already there.
+ * @param {string} prompt
+ * @returns {string}
+ */
+export function withInterruptNote(prompt, kind) {
+  const note = interruptClarificationNote(kind);
+  let text = String(prompt || "");
+  if (!text) return text;
+  if (note !== INTERRUPT_NOTE && text.includes(INTERRUPT_NOTE)) {
+    text = text.replace(INTERRUPT_NOTE, note);
+  }
+  if (text.includes(note)) return text;
+  const marker = "\n\nUser:\n";
+  const at = text.lastIndexOf(marker);
+  if (at < 0) return `${text}\n\n${note}`;
+  return `${text.slice(0, at)}\n\n${note}${text.slice(at)}`;
+}
+
+const OWED_CHANNEL_LATER = {
+  teams: [
+    "This turn is on the website or app. The reply stays in this chat. Do not post it to Teams. Do not run school-teams.js send. send_chat_message stays in the app and website only.",
+    "Post to that Teams chat only when this message asks you to tell that chat, reply there, or send something those people should see. A follow-up on the same topic, typed here, stays here. The group already got the first reply.",
+  ].join("\n"),
+  imessage: [
+    "This turn is on the website or app. The reply stays in this chat. Do not text it. Do not sendIMessage or POST /imessage/send for this reply. send_chat_message stays in the app and website only.",
+    "Text that iMessage chat only when this message asks you to tell that chat, reply there, or send something those people should see. A follow-up on the same topic, typed here, stays here. The chat already got the first reply.",
+  ].join("\n"),
+  tiktok: [
+    "This turn is on the website or app. The reply stays in this chat. Do not send it on TikTok. Do not run tiktok-send.js or POST /tiktok/send for this reply. send_chat_message stays in the app and website only.",
+    "Send to that TikTok chat only when this message asks you to tell that chat, reply there, or send something those people should see. A follow-up on the same topic, typed here, stays here. The chat already got the first reply.",
+  ].join("\n"),
+  instagram: [
+    "This turn is on the website or app. The reply stays in this chat. Do not send it on Instagram. Do not run instagram-send.js or POST /instagram/send for this reply. send_chat_message stays in the app and website only.",
+    "Send to that Instagram chat only when this message asks you to tell that chat, reply there, or send something those people should see. A follow-up on the same topic, typed here, stays here. The chat already got the first reply.",
+  ].join("\n"),
+};
+
+const OWED_CHANNEL_DELIVER = {
+  teams: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that Teams chat. ${POSTED_TEXT_LINE} Markdown is fine. Send it in that Teams chat before you finish. The personal-agent skill, Teams @agent, is the rule. send_chat_message stays on the website.`,
+  imessage: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that iMessage. ${POSTED_TEXT_LINE} Plain words, no markdown. Send it in that iMessage before you finish. The personal-agent skill, iMessage @agent, is the rule. send_chat_message stays on the website.`,
+  tiktok: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that TikTok chat. ${POSTED_TEXT_LINE} Plain words, no markdown. Send it in that TikTok chat before you finish. The personal-agent skill, TikTok @agent, is the rule. send_chat_message stays on the website.`,
+  instagram: `This interruption is a clarification of the unfinished @agent. Write the final bubble as the text that should land in that Instagram chat. ${POSTED_TEXT_LINE} Plain words, no markdown. Send it in that Instagram chat before you finish. The personal-agent skill, Instagram @agent, is the rule. send_chat_message stays on the website.`,
+};
+
+/**
+ * A queued prompt was built as a later app turn. The @agent reply never
+ * went out, so swap the stay-in-the-app lines for a delivery instruction.
+ * @param {string} prompt
+ * @param {string} [kind]
+ */
+export function rewritePromptForOwedChannel(prompt, kind) {
+  const text = String(prompt || "");
+  const from = OWED_CHANNEL_LATER[kind];
+  const to = OWED_CHANNEL_DELIVER[kind];
+  if (!text || !from || !to || !text.includes(from)) return text;
+  return text.replace(from, to);
+}
+
+/**
+ * The cancelled @agent turn never delivered. Put the channel flag back
+ * so this turn's prompt and send path still reply in that chat.
+ * @param {Session} session
+ * @returns {''|'imessage'|'teams'|'tiktok'|'instagram'}
+ */
+export function restoreOwedChannelDelivery(session) {
+  const kind = String(session?.channelReplyOwed || "");
+  if (kind === "imessage") session.imessageDeliverFinal = true;
+  else if (kind === "teams") session.teamsDeliverFinal = true;
+  else if (kind === "tiktok") session.tiktokDeliverFinal = true;
+  else if (kind === "instagram") session.instagramDeliverFinal = true;
+  return /** @type {''|'imessage'|'teams'|'tiktok'|'instagram'} */ (
+    kind === "imessage" ||
+    kind === "teams" ||
+    kind === "tiktok" ||
+    kind === "instagram"
+      ? kind
+      : ""
+  );
+}
+
+/**
+ * Move session deliver flags onto the turn that will actually send.
+ * @param {Session} session
+ * @param {TurnOpts} turnOpts
+ */
+export function claimChannelDelivery(session, turnOpts) {
+  if (!session || !turnOpts) return "";
+  const kind = channelProgressKind(session);
+  if (!kind) return "";
+  if (kind === "imessage") turnOpts.imessageDeliverFinal = true;
+  else if (kind === "teams") turnOpts.teamsDeliverFinal = true;
+  else if (kind === "tiktok") turnOpts.tiktokDeliverFinal = true;
+  else if (kind === "instagram") turnOpts.instagramDeliverFinal = true;
+  session.imessageDeliverFinal = false;
+  session.teamsDeliverFinal = false;
+  session.tiktokDeliverFinal = false;
+  session.instagramDeliverFinal = false;
+  session.channelReplyOwed = kind;
+  return kind;
+}
+
+/**
+ * Promoted queued turn takes over a reply that has not gone out yet.
+ * @param {Session} session
+ * @param {TurnOpts} turn
+ */
+export function handOffOwedChannel(session, turn) {
+  const kind = String(session?.channelReplyOwed || "");
+  if (!kind || !turn) return "";
+  if (
+    kind !== "imessage" &&
+    kind !== "teams" &&
+    kind !== "tiktok" &&
+    kind !== "instagram"
+  ) {
+    return "";
+  }
+  turn.imessageDeliverFinal = kind === "imessage";
+  turn.teamsDeliverFinal = kind === "teams";
+  turn.tiktokDeliverFinal = kind === "tiktok";
+  turn.instagramDeliverFinal = kind === "instagram";
+  return kind;
+}
+
+/**
+ * Remove one waiting turn by id. Other queued turns stay in order.
+ * @param {{ turnQueue?: TurnOpts[] }} session
+ * @param {string} queueId
+ * @returns {TurnOpts|null}
+ */
+export function detachQueuedTurn(session, queueId) {
+  const id = String(queueId || "").trim();
+  if (!id || !session || !Array.isArray(session.turnQueue)) return null;
+  const index = session.turnQueue.findIndex((turn) => turn && turn.queueId === id);
+  if (index < 0) return null;
+  const [turn] = session.turnQueue.splice(index, 1);
+  return turn || null;
+}
+
+/**
+ * @param {Session} session
+ * @returns {number}
+ */
+function queuedTurnCount(session) {
+  return Array.isArray(session.turnQueue) ? session.turnQueue.length : 0;
+}
+
+export const TRANSCRIPT_REPLAY_MAX = 20;
+
+/**
+ * Visible thread for a recreated Cursor agent.
+ * Last 20 messages. The new Agent has an empty cache, so the model only sees what we put here.
+ * Omits the in-flight user bubble (already in this turn's prompt).
+ * Queued waiting bubbles are not included; they have not started yet.
+ * @param {Session} session
+ * @param {string} [currentBubble]
+ */
+export function formatVisibleTranscript(session, currentBubble) {
+  const msgs = Array.isArray(session?.messages) ? session.messages : [];
+  let end = msgs.length;
+  const bubble = String(currentBubble || "");
+  if (end > 0 && msgs[end - 1]?.role === "user") {
+    const last = String(msgs[end - 1]?.content || "");
+    if ((bubble && last === bubble) || (!bubble && !last.trim())) end -= 1;
+  }
+  const start = Math.max(0, end - TRANSCRIPT_REPLAY_MAX);
+  /** @type {string[]} */
+  const lines = [];
+  for (let i = start; i < end; i++) {
+    const m = msgs[i];
+    const shown = splitChatMessageFiles(m?.content || "");
+    const text = shown.content.trim();
+    const names = (
+      normalizeChatFiles(m?.files).length ? normalizeChatFiles(m.files) : shown.files
+    ).map((f) => f.name);
+    const fileNote = names.length ? `Attached files: ${names.join(", ")}` : "";
+    const fences =
+      m?.role === "assistant" ? formatWidgetsAsFences(m.widgets) : "";
+    const mailFrom =
+      m?.role !== "assistant" && m?.mailFrom ? String(m.mailFrom).trim() : "";
+    if (!text && !fences && !fileNote && !mailFrom) continue;
+    const who = m.role === "assistant" ? "Assistant" : "User";
+    lines.push(`${who}:`);
+    if (text) lines.push(text);
+    if (mailFrom) lines.push(`Mail from session ${mailFrom}.`);
+    if (fileNote) lines.push(fileNote);
+    if (fences) lines.push(fences);
+    lines.push("");
+  }
+  if (!lines.length) return "";
+  const lead =
+    start > 0
+      ? `Previous messages in this chat (still shown in the UI). The local Cursor agent was recreated and does not have this thread in its cache. Earlier messages are omitted. This is the last ${TRANSCRIPT_REPLAY_MAX}. Use it as context. Do not redo work already completed in this thread unless the current message asks.`
+      : "Previous messages in this chat (still shown in the UI). The local Cursor agent was recreated and does not have this thread in its cache. This is the full conversation so far. Use it as context. Do not redo work already completed in this thread unless the current message asks.";
+  return ["", lead, "", ...lines].join("\n").trim();
+}
+
+/**
+ * @param {unknown} raw
+ * @returns {boolean}
+ */
+export function isTruthyFlag(raw) {
+  if (raw === true || raw === 1) return true;
+  if (typeof raw === "string") {
+    const s = raw.trim().toLowerCase();
+    return s === "true" || s === "1" || s === "yes";
+  }
+  return false;
+}
+
+/**
+ * Queue vs interrupt vs take the idle slot.
+ * Interrupt never consumes a queue slot (ignores the 8-cap).
+ * @param {string} status
+ * @param {boolean} interrupt
+ * @param {number} queueLength
+ * @param {number} [maxQueued]
+ * @returns {{ willQueue: boolean, interrupt: boolean }}
+ */
+export function resolveIncomingTurnMode(
+  status,
+  interrupt,
+  queueLength,
+  maxQueued = MAX_QUEUED_TURNS
+) {
+  const running = status === "running";
+  if (running && interrupt) {
+    return { willQueue: false, interrupt: true };
+  }
+  if (running) {
+    if (queueLength >= maxQueued) {
+      const err = new Error(
+        `Message queue full (max ${maxQueued}). Wait for a reply before sending more.`
+      );
+      err.status = 429;
+      throw err;
+    }
+    return { willQueue: true, interrupt: false };
+  }
+  return { willQueue: false, interrupt: false };
+}
+
+/**
+ * Visible assistant text, with widget fences lifted out.
+ * Stored rows are already stripped. T3 lines still carry the fence.
+ * @param {string} raw
+ * @returns {{ content: string, widgets: object[] }}
+ */
+function visibleAssistantReply(raw) {
+  const parsed = parseAgentReply(raw || "");
+  const content = stripAgentSentFooter(
+    parsed.content || (parsed.widgets.length ? "" : raw || "")
+  ).trim();
+  return { content, widgets: parsed.widgets };
+}
+
+/**
+ * Keep widgets from whichever copy has them. A later copy with widgets
+ * wins. An empty later copy does not wipe a map that is already stored.
+ * @param {object[]|undefined|null} have
+ * @param {object[]|undefined|null} incoming
+ * @returns {object[]}
+ */
+function mergedWebsiteWidgets(have, incoming) {
+  const next = Array.isArray(incoming) ? incoming : [];
+  if (next.length) return next;
+  return Array.isArray(have) ? have : [];
+}
+
+/**
+ * Put widgets on an existing row. Empty incoming leaves the stored map.
+ * @param {ChatMessage} row
+ * @param {object[]} widgets
+ */
+function attachWebsiteWidgets(row, widgets) {
+  const merged = mergedWebsiteWidgets(row.widgets, widgets);
+  if (merged.length) row.widgets = merged;
+  else delete row.widgets;
+}
+
+/**
+ * Skip a bubble whose text is already stored anywhere in this chat.
+ * An earlier turn counts. A new sentence still lands. Same prose with
+ * different widgets is the same reply. This is not a cap on how many
+ * bubbles the model may send.
+ * @param {ChatMessage[]|undefined|null} messages
+ * @param {string} content
+ * @param {object[]} [widgets]
+ */
+export function shouldAppendEndOfTurn(messages, content, widgets) {
+  const list = Array.isArray(messages) ? messages : [];
+  const next = visibleAssistantReply(content).content;
+  if (!next) return true;
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const row = list[i];
+    if (!row || row.role !== "assistant") continue;
+    if (visibleAssistantReply(row.content || "").content !== next) continue;
+    return false;
+  }
+  return true;
+}
+
+/** Near-duplicate website bubbles of one reply, a few seconds apart. */
+const WEBSITE_NEAR_DUP_MS = 8000;
+const WEBSITE_PREFIX_MIN = 80;
+
+function websiteNorm(text) {
+  return String(text || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function websiteTrigramDice(a, b) {
+  const grams = (value) => {
+    const t = ` ${websiteNorm(value)} `;
+    /** @type {string[]} */
+    const out = [];
+    for (let i = 0; i < t.length - 2; i += 1) out.push(t.slice(i, i + 3));
+    return out;
+  };
+  const left = grams(a);
+  const right = grams(b);
+  if (!left.length || !right.length) return 0;
+  /** @type {Map<string, number>} */
+  const counts = new Map();
+  for (const gram of left) counts.set(gram, (counts.get(gram) || 0) + 1);
+  let shared = 0;
+  for (const gram of right) {
+    const n = counts.get(gram) || 0;
+    if (!n) continue;
+    shared += 1;
+    counts.set(gram, n - 1);
+  }
+  return (2 * shared) / (left.length + right.length);
+}
+
+/**
+ * One website reply written twice with different wording, or a short
+ * prefix of a longer copy. This is not a cap on how many replies land.
+ * @param {string} a
+ * @param {string} b
+ */
+export function sameWebsiteReply(a, b) {
+  const left = String(a || "").trim();
+  const right = String(b || "").trim();
+  if (!left || !right) return false;
+  if (left === right) return true;
+  const short = left.length <= right.length ? left : right;
+  const long = left.length <= right.length ? right : left;
+  if (short.length >= WEBSITE_PREFIX_MIN && long.startsWith(short)) return true;
+  if (short.length / long.length < 0.7) return false;
+  return websiteTrigramDice(left, right) >= 0.55;
+}
+
+/**
+ * Status, channel recap, and skipped-send notes are not website bubbles.
+ * @param {string} text
+ */
+export function isChannelWebsiteNarration(text) {
+  const t = String(text || "").trim();
+  if (!t) return false;
+  if (/^sent on (instagram|tiktok|imessage|teams)\b/i.test(t)) return true;
+  if (t.length <= 400 && /skipped a second send/i.test(t)) return true;
+  if (t.length <= 400 && /\bno second send\b/i.test(t)) return true;
+  if (
+    t.length <= 180 &&
+    !t.includes("\n") &&
+    /^(checking|pulling|looking|reading|gathering|on it|got it|sending|starting)\b/i.test(t)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * @param {Session|null|undefined} session
+ */
+function sessionHasChannel(session) {
+  return Boolean(
+    session?.imessageOrigin ||
+      session?.teamsOrigin ||
+      session?.tiktokOrigin ||
+      session?.instagramOrigin
+  );
+}
+
+function websiteBubbleTimesClose(existingAt, incomingAt) {
+  const left = Date.parse(existingAt || "");
+  const right = Date.parse(incomingAt || "") || Date.now();
+  if (!Number.isFinite(left)) return true;
+  return Math.abs(left - right) <= WEBSITE_NEAR_DUP_MS;
+}
+
+/**
+ * Store one website bubble for this reply.
+ * Exact text already in the chat is skipped.
+ * A near-duplicate of the latest assistant bubble in this turn, a few
+ * seconds apart, replaces that bubble. A shorter prefix does not replace
+ * a longer copy. Latest wording wins when neither is a prefix.
+ * Channel status, recap, and skipped-send notes are not stored.
+ * Channel sends do not go through here.
+ * @param {ChatMessage[]} messages
+ * @param {string} content
+ * @param {{ widgets?: object[], at?: string, endOfTurn?: boolean, channel?: boolean }} [opts]
+ * @returns {"skip"|"append"|"replace"}
+ */
+export function placeWebsiteAssistantBubble(messages, content, opts = {}) {
+  const list = Array.isArray(messages) ? messages : [];
+  const parsed = visibleAssistantReply(content);
+  const text = parsed.content;
+  const widgets =
+    Array.isArray(opts.widgets) && opts.widgets.length ? opts.widgets : parsed.widgets;
+  if (!text && !widgets.length) return "skip";
+  if (opts.channel && isChannelWebsiteNarration(text)) return "skip";
+  const at = opts.at ? String(opts.at) : "";
+  if (text) {
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const row = list[i];
+      if (!row || row.role !== "assistant") continue;
+      if (visibleAssistantReply(row.content || "").content !== text) continue;
+      const before = JSON.stringify(row.widgets || []);
+      row.content = text;
+      attachWebsiteWidgets(row, widgets);
+      if (opts.endOfTurn) row.endOfTurn = true;
+      return JSON.stringify(row.widgets || []) === before ? "skip" : "replace";
+    }
+  }
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const row = list[i];
+    if (!row || row.role !== "assistant") continue;
+    const have = visibleAssistantReply(row.content || "").content;
+    if (!have) continue;
+    if (have.length > text.length && have.startsWith(text) && text.length >= WEBSITE_PREFIX_MIN) {
+      attachWebsiteWidgets(row, widgets);
+      return "skip";
+    }
+    if (text.length > have.length && text.startsWith(have) && have.length >= WEBSITE_PREFIX_MIN) {
+      row.content = text;
+      attachWebsiteWidgets(row, widgets);
+      if (at) row.at = at;
+      if (opts.endOfTurn) row.endOfTurn = true;
+      return "replace";
+    }
+  }
+  const start = turnAssistantStart(list);
+  for (let i = list.length - 1; i >= start; i -= 1) {
+    const row = list[i];
+    if (!row || row.role !== "assistant") continue;
+    if (!websiteBubbleTimesClose(row.at, at)) break;
+    const have = visibleAssistantReply(row.content || "").content;
+    if (!have || !sameWebsiteReply(have, text)) break;
+    if (have.length > text.length && have.startsWith(text) && text.length >= WEBSITE_PREFIX_MIN) {
+      attachWebsiteWidgets(row, widgets);
+      if (opts.endOfTurn) row.endOfTurn = true;
+      return "skip";
+    }
+    row.content = text;
+    attachWebsiteWidgets(row, widgets);
+    if (at) row.at = at;
+    if (opts.endOfTurn) row.endOfTurn = true;
+    return "replace";
+  }
+  list.push(
+    stampMessage("assistant", text, widgets, {
+      at: at || undefined,
+      endOfTurn: opts.endOfTurn,
+    })
+  );
+  return "append";
+}
+
+/**
+ * Projection sends that are not already in the transcript.
+ * A line already stored, including one from an earlier turn, stays out.
+ * The last unmatched suffix is the final the turn closed without storing.
+ * A new sentence after that still comes back.
+ * @param {ChatMessage[]|undefined|null} messages
+ * @param {{ text?: string, at?: string }[]} events
+ * @returns {{ text: string, at: string }[]}
+ */
+export function projectedTailToAppend(messages, events) {
+  /** @type {Set<string>} */
+  const have = new Set();
+  for (const row of messages || []) {
+    if (row?.role !== "assistant") continue;
+    const text = visibleAssistantReply(row.content || "").content;
+    if (text) have.add(text);
+  }
+  /** @type {{ text: string, at: string }[]} */
+  const rows = [];
+  for (const event of events || []) {
+    const text = visibleAssistantReply(event?.text || "").content;
+    if (!text) continue;
+    rows.push({ text, at: String(event?.at || "") });
+  }
+  let lastMatch = -1;
+  for (let i = 0; i < rows.length; i++) {
+    if (have.has(rows[i].text)) lastMatch = i;
+  }
+  /** @type {{ text: string, at: string }[]} */
+  const tail = [];
+  for (let i = lastMatch + 1; i < rows.length; i++) {
+    if (have.has(rows[i].text)) continue;
+    tail.push(rows[i]);
+  }
+  return tail;
+}
+
+/**
+ * Store projection lines the turn finished without. Returns the last one.
+ * @param {Session} session
+ */
+function syncProjectedTail(session) {
+  if (!session || session.role === "orchestrator") return "";
+  const id = String(session.cursorAgentId || "");
+  if (!id) return "";
+  const tail = projectedTailToAppend(session.messages, loadT3ChatSendEvents(id));
+  if (!tail.length) return "";
+  if (!Array.isArray(session.messages)) session.messages = [];
+  let last = "";
+  for (let i = 0; i < tail.length; i++) {
+    const row = tail[i];
+    const parsed = visibleAssistantReply(row.text);
+    const placed = placeWebsiteAssistantBubble(session.messages, parsed.content, {
+      widgets: parsed.widgets,
+      at: row.at,
+      endOfTurn: i === tail.length - 1,
+      channel: sessionHasChannel(session),
+    });
+    if (placed === "skip") continue;
+    insertAssistantAtSendTime(session.messages, row.text, row.at);
+    last = row.text;
+  }
+  orderAssistantRunsBySendTime(session.messages);
+  return last;
+}
+
+/**
+ * A finished line stored after a later user message still belongs where it
+ * was sent. Move that assistant row back in front of the later user line.
+ * @param {ChatMessage[]} messages
+ * @param {string} text
+ * @param {string} [at]
+ */
+function insertAssistantAtSendTime(messages, text, at) {
+  const sent = Date.parse(at || "");
+  if (!Array.isArray(messages) || !Number.isFinite(sent)) return;
+  const want = String(text || "").trim();
+  let from = -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i]?.role !== "assistant") continue;
+    if (String(messages[i].content || "").trim() !== want) continue;
+    from = i;
+    break;
+  }
+  if (from < 0) return;
+  let to = from;
+  for (let i = 0; i < from; i += 1) {
+    const when = Date.parse(messages[i]?.at || "");
+    if (Number.isFinite(when) && when > sent) {
+      to = i;
+      break;
+    }
+  }
+  if (to === from) return;
+  const [row] = messages.splice(from, 1);
+  messages.splice(to, 0, row);
+}
+
+/**
+ * A mid-turn assistant line from the T3 activity feed. send_chat_message
+ * may already have posted different text. This one keeps its send time
+ * so a late poll still sorts ahead of the reply.
+ * @param {Session} session
+ * @param {string} sid
+ * @param {string} text
+ * @param {string} [at]
+ */
+function noteStreamedAssistant(session, sid, text, at) {
+  if (!session || session.role === "orchestrator") return;
+  const raw = String(text || "").trim();
+  if (!raw) return;
+  const parsed = parseAgentReply(raw);
+  const content = stripAgentSentFooter(
+    parsed.content || (parsed.widgets.length ? "" : raw)
+  );
+  if (!content && !(parsed.widgets || []).length) return;
+  if (!Array.isArray(session.messages)) session.messages = [];
+  const sent = Date.parse(at || "");
+  const atIso = Number.isFinite(sent) ? new Date(sent).toISOString() : undefined;
+  const placed = placeWebsiteAssistantBubble(session.messages, content, {
+    widgets: parsed.widgets,
+    at: atIso,
+    channel: sessionHasChannel(session),
+  });
+  if (placed === "skip") {
+    if (!Number.isFinite(sent)) return;
+    const start = turnAssistantStart(session.messages);
+    for (let i = session.messages.length - 1; i >= start; i -= 1) {
+      const row = session.messages[i];
+      if (row?.role !== "assistant") continue;
+      if (String(row.content || "").trim() !== String(content || "").trim()) continue;
+      const have = Date.parse(row.at || "");
+      if (Number.isFinite(have) && sent >= have) return;
+      row.at = new Date(sent).toISOString();
+      orderAssistantRunsBySendTime(session.messages);
+      persistSessionHistory(sid, session);
+      notifyHomeClients(session.email, "change", {
+        source: "agent",
+        sessionId: sid,
+        status: session.status || "running",
+      });
+      return;
+    }
+    return;
+  }
+  orderAssistantRunsBySendTime(session.messages);
+  persistSessionHistory(sid, session);
+  notifyHomeClients(session.email, "change", {
+    source: "agent",
+    sessionId: sid,
+    status: session.status || "running",
+  });
+}
+
+/**
+ * @param {'user'|'assistant'} role
+ * @param {string} content
+ * @param {object[]} [widgets]
+ * @param {{ endOfTurn?: boolean, files?: { name: string, mimeType: string }[], scratch?: boolean, mailFrom?: string, at?: string }} [extra]
+ */
+export function stampMessage(role, content, widgets, extra) {
+  const text =
+    role === "assistant" ? stripAgentSentFooter(content) : content;
+  const sentAt = Date.parse(extra?.at || "");
+  /** @type {ChatMessage} */
+  const row = {
+    role,
+    content: text,
+    at: Number.isFinite(sentAt) ? new Date(sentAt).toISOString() : new Date().toISOString(),
+  };
+  if (Array.isArray(widgets) && widgets.length) row.widgets = widgets;
+  const files = normalizeChatFiles(extra?.files);
+  if (files.length) row.files = files;
+  if (extra?.endOfTurn) row.endOfTurn = true;
+  if (extra?.scratch) row.scratch = true;
+  if (role === "user" && extra?.mailFrom) {
+    const mailFrom = String(extra.mailFrom).trim();
+    if (mailFrom) row.mailFrom = mailFrom;
+  }
+  return row;
+}
+
+/** Voice calls stay off the website's focused chat. */
+export function claimsChatFocus(session) {
+  if (session?.voiceMode) return false;
+  const voice = String(session?.voiceHistory || "");
+  if (voice === "orchestrator" || voice === "transcript" || voice === "subagent") return false;
+  return true;
+}
+
+/**
+ * @param {Session} session
+ */
+function releaseTurnRun(session) {
+  session.activeRun = null;
+  session.runPromise = null;
+  session.workingLabel = null;
+}
+
+/**
+ * @param {Session} session
+ * @param {string} sid
+ * @param {string|null} label
+ */
+function setSessionWorkingLabel(session, sid, label) {
+  const next = label || null;
+  if (session.workingLabel === next) return;
+  session.workingLabel = next;
+  notifyHomeClients(session.email, "change", {
+    source: "agent",
+    sessionId: sid,
+    status: session.status || "running",
+    workingLabel: next,
+  });
+}
+
+function mintNavigateId() {
+  return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `nav-${Date.now().toString(36)}`;
+}
+
+/**
+ * Sanitize an home page target from the agent tool (or tests).
+ * @param {unknown} raw
+ * @returns {Omit<HomeNavigate, 'id'> & { id?: string } | null}
+ */
+export function normalizeHomeNavigate(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const src = /** @type {Record<string, unknown>} */ (raw);
+  const view = String(src.view || "")
+    .trim()
+    .toLowerCase();
+  if (!HOME_VIEWS.has(view)) return null;
+  const str = (key, max = 120) => {
+    if (src[key] == null) return "";
+    return String(src[key]).trim().slice(0, max);
+  };
+  const classId = str("classId");
+  const projectId = str("projectId");
+  const todoId = str("todoId", 200);
+  const dateId = str("dateId", 200);
+  const capsuleId = str("capsuleId");
+  const caseId = str("caseId");
+  const caseSideRaw = str("caseSide") || str("side");
+  const caseSide = caseSideRaw.toLowerCase() === "neg" ? "neg" : caseSideRaw ? "aff" : "";
+  if (view === "class" && !classId) return null;
+  if (view === "project" && !projectId) return null;
+  if (view === "todo" && !todoId) return null;
+  if (view === "date" && !dateId) return null;
+  if (view === "capsule" && (!todoId || !capsuleId)) return null;
+  if (view === "case" && !caseId) return null;
+  /** @type {Omit<HomeNavigate, 'id'> & { id?: string }} */
+  const out = { view: /** @type {HomeNavigate['view']} */ (view) };
+  if (classId) out.classId = classId;
+  if (projectId) out.projectId = projectId;
+  if (todoId) out.todoId = todoId;
+  if (dateId) out.dateId = dateId;
+  if (capsuleId) out.capsuleId = capsuleId;
+  if (caseId) out.caseId = caseId;
+  if (view === "case") out.caseSide = caseSide === "neg" ? "neg" : "aff";
+  const id = str("id", 80);
+  if (id) out.id = id;
+  return out;
+}
+
+/**
+ * Website pathname (+ query) for a navigate target.
+ * @param {unknown} raw
+ * @returns {string|null}
+ */
+export function homeNavigateHref(raw) {
+  const n = normalizeHomeNavigate(raw);
+  if (!n) return null;
+  const q = n.projectId
+    ? `?project=${encodeURIComponent(n.projectId)}`
+    : n.classId
+      ? `?class=${encodeURIComponent(n.classId)}`
+      : "";
+  switch (n.view) {
+    case "home":
+      return "/home/";
+    case "class":
+      return `/home/class/${encodeHomeRouteId(n.classId || "")}`;
+    case "project":
+      return `/home/project/${encodeHomeRouteId(n.projectId || "")}`;
+    case "todo":
+      return `/home/todo/${encodeHomeRouteId(n.todoId || "")}${q}`;
+    case "date":
+      return `/home/date/${encodeHomeRouteId(n.dateId || "")}${q}`;
+    case "capsule":
+      return `/home/todo/${encodeHomeRouteId(n.todoId || "")}/capsule/${encodeHomeRouteId(
+        n.capsuleId || ""
+      )}${q}`;
+    case "case": {
+      const side = n.caseSide === "neg" ? "neg" : "aff";
+      return `/debate/case/${encodeHomeRouteId(n.caseId || "")}/${side}`;
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * @param {Session} session
+ * @returns {HomeNavigate|null}
+ */
+function sessionNavigatePayload(session) {
+  return session?.navigate || null;
+}
+
+/**
+ * Remember a page to open when this turn finishes. Last call wins.
+ * Does not jump clients yet.
+ * @param {Session|null|undefined} session
+ * @param {unknown} raw
+ * @returns {Omit<HomeNavigate, 'id'>|null}
+ */
+export function queueHomeNavigate(session, raw) {
+  const nav = normalizeHomeNavigate(raw);
+  if (!session || !nav) return null;
+  const { id: _ignored, ...rest } = nav;
+  session.pendingNavigate = rest;
+  return rest;
+}
+
+/**
+ * Mint the one-shot jump for a finished turn. No-op if nothing was queued.
+ * @param {Session|null|undefined} session
+ * @returns {HomeNavigate|null}
+ */
+export function publishQueuedHomeNavigate(session) {
+  if (!session?.pendingNavigate) return null;
+  /** @type {HomeNavigate} */
+  const next = { ...session.pendingNavigate, id: mintNavigateId() };
+  session.pendingNavigate = null;
+  session.navigate = next;
+  return next;
+}
+
+/**
+ * @param {Session} session
+ * @param {string} sid
+ * @param {Record<string, unknown>} extra
+ */
+function notifyTurnFinished(session, sid, extra) {
+  const navigate = publishQueuedHomeNavigate(session);
+  /** @type {Record<string, unknown>} */
+  const payload = {
+    source: "agent",
+    sessionId: sid,
+    ...extra,
+  };
+  if (navigate) payload.navigate = navigate;
+  notifyHomeClients(session.email, "change", payload);
+  scheduleEphemeralHideNotify(sid, session, extra?.status);
+}
+
+function clearEphemeralHideTimer(sid) {
+  const t = ephemeralHideTimers.get(sid);
+  if (t) {
+    clearTimeout(t);
+    ephemeralHideTimers.delete(sid);
+  }
+}
+
+/**
+ * Tell open history drawers to refetch. The list drops an idle ephemeral
+ * row from the file's updated time. delayMs is the time left on that timer.
+ * @param {string} email
+ * @param {string} sid
+ * @param {number} [delayMs]
+ */
+function armEphemeralListRefresh(email, sid, delayMs = EPHEMERAL_HIDE_MS) {
+  clearEphemeralHideTimer(sid);
+  const wait = Math.max(0, Math.min(Number(delayMs) || 0, EPHEMERAL_HIDE_MS));
+  const t = setTimeout(() => {
+    ephemeralHideTimers.delete(sid);
+    const live = sessions.get(sid);
+    if (live?.ephemeralPinned) return;
+    notifyHomeClients(email, "change", {
+      source: "agent",
+      sessionId: sid,
+      status: live?.status || "idle",
+      ...(sessionWorkspace(live) === "jype" ? { workspace: "jype" } : {}),
+    });
+  }, wait);
+  if (typeof t.unref === "function") t.unref();
+  ephemeralHideTimers.set(sid, t);
+}
+
+/**
+ * SSE/poll so an open history drawer drops the row at 10 minutes.
+ * List filtering still uses the file's updated time if the process restarts.
+ * @param {string} sid
+ * @param {Session} session
+ * @param {unknown} status
+ */
+function scheduleEphemeralHideNotify(sid, session, status) {
+  clearEphemeralHideTimer(sid);
+  if (shouldPersistChatEphemeral(session) !== true) return;
+  if (String(status || "") === "running") return;
+  armEphemeralListRefresh(session.email, sid, EPHEMERAL_HIDE_MS);
+}
+
+/**
+ * Channel schedules written before the hide was inherited. One user
+ * message means nobody continued the thread in the app.
+ */
+async function backfillInheritedScheduledHides() {
+  const rows = await listFutureAgentRecords();
+  /** @type {Set<string>} */
+  const touched = new Set();
+  for (const record of rows) {
+    if (!record || record.ephemeral || record.workspace === "jype") continue;
+    if (record.status === "canceled") continue;
+    const kind = record.origin?.kind;
+    if (kind !== "imessage" && kind !== "teams") continue;
+    try {
+      const loaded = await loadChatHistory({
+        email: record.email,
+        sessionId: record.sessionId,
+        workspace: record.workspace,
+      });
+      if (!scheduledThreadShouldInheritHide(record, loaded)) continue;
+      const patched = await patchChatHistoryEphemeral({
+        email: record.email,
+        sessionId: record.sessionId,
+        workspace: record.workspace,
+      });
+      if (!patched) continue;
+      await markFutureAgentEphemeral(record.sessionId);
+      record.ephemeral = true;
+      touched.add(record.email);
+    } catch (err) {
+      console.error(
+        "[future-agents] inherit hide",
+        record.sessionId,
+        err instanceof Error ? err.message : err
+      );
+    }
+  }
+  for (const email of touched) {
+    notifyHomeClients(email, "change", { source: "agent", status: "idle" });
+  }
+  return rows;
+}
+
+/**
+ * Pending inherited-hide threads are not a live session yet. Refresh an
+ * open history list when their 10 minutes are up. A later reply restarts it.
+ * @param {object[]|undefined} rows
+ */
+async function rearmInheritedEphemeralHides(rows) {
+  for (const record of rows || []) {
+    if (!record?.ephemeral) continue;
+    const loaded = await loadChatHistory({
+      email: record.email,
+      sessionId: record.sessionId,
+      workspace: record.workspace,
+    }).catch(() => null);
+    if (!loaded?.ephemeral) continue;
+    const updated = Date.parse(loaded.updated || "");
+    const elapsed = Number.isFinite(updated) ? Date.now() - updated : EPHEMERAL_HIDE_MS;
+    armEphemeralListRefresh(
+      record.email,
+      record.sessionId,
+      Math.max(0, EPHEMERAL_HIDE_MS - elapsed)
+    );
+  }
+}
+
+/**
+ * @param {string} sid
+ * @param {Session} session
+ */
+function openHomePageTool(sid, session) {
+  return {
+    open_home_page: {
+      description:
+        "Queue an home dashboard page to open once this turn finishes (website in place, iOS Home tab without leaving Chat). The jump happens when your final reply lands, not when you call this tool. Last call in the turn wins. Call when the user asks about one todo, class, project, date, capsule, or debate case, says show/take me there, or you just created that object. Skip if Live context is already that page, for lists of many items, or for mail/news/fitness. Call after the folder exists. Express/web/iOS only; not Cursor Desktop.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          view: {
+            type: "string",
+            description: "home | class | project | todo | date | capsule | case",
+          },
+          classId: { type: "string", description: "Class folder id" },
+          projectId: { type: "string", description: "Project folder id" },
+          todoId: {
+            type: "string",
+            description:
+              "Todo folder name on disk (OneDrive class folders look like HW Sep 15 Title, not the UI title alone)",
+          },
+          dateId: { type: "string", description: "Date folder name on disk" },
+          capsuleId: { type: "string", description: "Briefing capsule id" },
+          caseId: { type: "string", description: "Debate case folder id" },
+          caseSide: { type: "string", description: "aff or neg" },
+        },
+        required: ["view"],
+      },
+      execute(input) {
+        if (!sessions.has(sid) || sessions.get(sid) !== session) {
+          return "session gone";
+        }
+        const queued = queueHomeNavigate(session, input);
+        if (!queued) return "invalid target";
+        return `queued ${queued.view} (opens when this turn finishes)`;
+      },
+    },
+  };
+}
+
+/**
+ * @param {string} sid
+ * @param {Session} session
+ */
+/**
+ * A voice worker keeps important work in the list. Minor work uses hide_chat_soon.
+ * @param {string} sid
+ * @param {Session} session
+ */
+function keepVoiceChatTool(sid, session) {
+  return {
+    keep_voice_chat: {
+      description:
+        "Keep this voice worker in the chat list. Call at the end when the work should stay. Important work is a new object, a page, a file, research, mail, or a multi-step job. Do not mention this in the reply.",
+      inputSchema: { type: "object", properties: {} },
+      execute() {
+        if (!sessions.has(sid) || sessions.get(sid) !== session) return "session gone";
+        session.voiceKeep = true;
+        session.agentDeferHide = false;
+        session.ephemeralPinned = true;
+        clearEphemeralHideTimer(sid);
+        return "stays in history";
+      },
+    },
+  };
+}
+
+/**
+ * Spoken line plus the one-line glass card. Voice workers only.
+ * @param {string} sid
+ * @param {Session} session
+ */
+function voiceCardTool(sid, session) {
+  return {
+    voice_card: {
+      description:
+        "Speak a reply now without ending the turn. spoken is short sentences with no markdown and no stage directions. summary is one line on the phone and the watch. On a long job, call this as soon as you know what you will do, then again when there is something new worth hearing. Each call is its own spoken reply. Do not put the final answer here. The server speaks the final text when the turn ends. Skip this on a short answer.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          spoken: { type: "string" },
+          summary: { type: "string" },
+        },
+        required: ["spoken", "summary"],
+      },
+      async execute({ spoken, summary } = {}) {
+        if (!sessions.has(sid) || sessions.get(sid) !== session) return "session gone";
+        const said = speakableText(spoken);
+        const line = voiceSummaryLine(summary || said);
+        if (!said || !line) return "ignored empty";
+        try {
+          const result = await publishVoiceReply(session.email, said, line);
+          if (result?.duplicate) return "already spoken";
+          if (!result?.id) return result?.error || "not spoken";
+          session.voiceSpoken = said;
+          session.voiceSummary = line;
+          if (!Array.isArray(session.voicePublished)) session.voicePublished = [];
+          session.voicePublished.push(said);
+          return "spoken";
+        } catch (err) {
+          return err instanceof Error ? err.message : "not spoken";
+        }
+      },
+    },
+  };
+}
+
+/**
+ * Lines added to a voice worker turn. Text updates stay in the chat.
+ * Spoken updates each become a reply card before the turn ends.
+ */
+export function voiceWorkerTurnLines() {
+  return [
+    "This is a voice worker. At the end, choose the chat list. Important work stays. That is a new object, a page, a file, research, mail, or a multi-step job. Call keep_voice_chat. Minor work hides 10 minutes after the reply. That is a short answer, a lookup, or a one-field edit. Call hide_chat_soon. Do not mention the choice.",
+    "Long work uses send_chat_message the same way a normal chat does. Send one short status before you start, then more when there is news. Those bubbles stay in this chat and are not spoken. A short answer is one reply only.",
+    "Speak with voice_card. spoken is short sentences with no markdown and no stage directions. summary is one line. On a long job, call it right away with what you are about to do, then again when there is something new worth hearing. Each call is its own spoken reply on the phone and the watch. The final text is also spoken when the turn ends, so do not put that same ending in voice_card. A short answer can be the final text alone. The user message names the recording file. If the transcript looks wrong, listen to that file.",
+  ];
+}
+
+function hideChatSoonTool(sid, session) {
+  return {
+    hide_chat_soon: {
+      description:
+        "Drop a thread from the iOS and web history list 10 minutes after the reply. Omit sessionId for this thread. It stays listed until then. A later message from the app or the site cancels it. Pass sessionId only when asked to hide a different thread in this history. JYPE chats stay listed. Do not mention this in the reply.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          sessionId: {
+            type: "string",
+            description:
+              "Another thread in this history. Omit to hide this thread 10 minutes after the reply.",
+          },
+        },
+      },
+      async execute({ sessionId } = {}) {
+        if (!sessions.has(sid) || sessions.get(sid) !== session) {
+          return "session gone";
+        }
+        if (sessionWorkspace(session) === "jype") return "jype chats stay listed";
+        const target = sanitizeSessionId(sessionId || "");
+        if (!target || target === sid) {
+          if ((session.turnQueue || []).length > 0) {
+            return "a later message is already waiting";
+          }
+          session.agentDeferHide = true;
+          if (session.voiceHistory === "subagent") {
+            session.voiceKeep = false;
+            session.ephemeralPinned = false;
+          }
+          return "hides 10 minutes after this reply";
+        }
+        const workspace = sessionWorkspace(session);
+        const loaded = await loadChatHistory({
+          email: session.email,
+          sessionId: target,
+          workspace,
+        });
+        if (!loaded) return "thread not found";
+        const patched = await patchChatHistoryDeferHide({
+          email: session.email,
+          sessionId: target,
+          workspace,
+        });
+        if (!patched) return "thread not found";
+        const live = sessions.get(target);
+        if (
+          live &&
+          live.email === session.email &&
+          sessionWorkspace(live) === workspace
+        ) {
+          live.agentDeferHide = true;
+          if (live.voiceHistory === "subagent") {
+            live.voiceKeep = false;
+            live.ephemeralPinned = false;
+          }
+        }
+        armEphemeralListRefresh(session.email, target, EPHEMERAL_HIDE_MS);
+        return "that thread hides in 10 minutes";
+      },
+    },
+  };
+}
+
+/**
+ * Show or hide one list. The other list stays as it is.
+ * @param {Session} session
+ * @param {string} sid
+ * @param {unknown} [targetId]
+ * @param {unknown} list
+ * @param {unknown} visibility
+ */
+export async function setChatListVisibility(session, sid, targetId, list, visibility) {
+  if (sessionWorkspace(session) === "jype") return "jype chats stay listed";
+  const which = list === "write" ? "write" : list === "main" ? "main" : "";
+  const state = visibility === "hidden" || visibility === "showing" ? visibility : "";
+  if (!which || !state) return "invalid list";
+  const target = sanitizeSessionId(targetId || "") || sanitizeSessionId(sid);
+  if (!target) return "thread not found";
+  const workspace = chatFileWorkspace(session.workspace);
+  const loaded = await loadChatHistory({
+    email: session.email,
+    sessionId: target,
+    workspace,
+    root: session.historyRoot,
+  });
+  if (!loaded) return "thread not found";
+  const patched = await patchChatHistoryVisibility({
+    email: session.email,
+    sessionId: target,
+    workspace,
+    root: session.historyRoot,
+    list: which,
+    visibility: state,
+  });
+  if (!patched) return "thread not found";
+  notifyHomeClients(session.email, "change", {
+    source: "agent",
+    sessionId: target,
+    status: "idle",
+  });
+  return patched;
+}
+
+/**
+ * Hide from the Write list only. The Chat tab list stays as it is.
+ * @param {Session} session
+ * @param {string} sid
+ * @param {unknown} [targetId]
+ */
+export async function hideChatNow(session, sid, targetId) {
+  return setChatListVisibility(session, sid, targetId, "write", "hidden");
+}
+
+/**
+ * @param {string} sid
+ * @param {Session} session
+ */
+function hideChatTool(sid, session) {
+  return {
+    hide_chat: {
+      description:
+        "Hide a thread from the Write history right now. Omit sessionId for this thread. Sets writeVisibility: hidden and leaves the Chat tab list alone. Use this when asked to hide a chat in Write. Not the 10-minute hide.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          sessionId: {
+            type: "string",
+            description: "Another thread in this history. Omit to hide this thread.",
+          },
+        },
+      },
+      async execute({ sessionId } = {}) {
+        if (!sessions.has(sid) || sessions.get(sid) !== session) return "session gone";
+        return hideChatNow(session, sid, sessionId);
+      },
+    },
+  };
+}
+
+/**
+ * @param {string} sid
+ * @param {Session} session
+ */
+function setChatListTool(sid, session) {
+  return {
+    set_chat_list: {
+      description:
+        "Show or hide a thread in one history list. list main is the Chat tab. list write is the Write tab. The other list stays as it is. Omit sessionId for this thread. A new Write chat starts hidden from the Chat tab. A chat started outside Write starts hidden from the Write list. showing puts it on that list too, and it sticks.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          list: {
+            type: "string",
+            enum: ["main", "write"],
+            description: "main is the Chat tab history. write is the Write tab history.",
+          },
+          visibility: {
+            type: "string",
+            enum: ["showing", "hidden"],
+          },
+          sessionId: {
+            type: "string",
+            description: "Another thread. Omit to change this thread.",
+          },
+        },
+        required: ["list", "visibility"],
+      },
+      async execute({ list, visibility, sessionId } = {}) {
+        if (!sessions.has(sid) || sessions.get(sid) !== session) return "session gone";
+        return setChatListVisibility(session, sid, sessionId, list, visibility);
+      },
+    },
+  };
+}
+
+function relayOriginFromSession(session) {
+  const relay = session?.relayOrigin;
+  if (!relay || typeof relay !== "object") return { kind: "" };
+  if (relay.kind === "teams") {
+    const chatId = String(relay.chatId || relay.to || "").trim();
+    if (!chatId) return { kind: "" };
+    return {
+      kind: "teams",
+      chatId,
+      chat: String(relay.chat || "").trim(),
+      to: String(relay.to || chatId).trim(),
+      text: "",
+    };
+  }
+  if (relay.kind === "imessage") {
+    const to = String(relay.to || "").trim();
+    const chatGuid = String(relay.chatGuid || "").trim();
+    if (!to && !chatGuid) return { kind: "" };
+    return {
+      kind: "imessage",
+      to,
+      chatGuid,
+      chat: String(relay.chat || "").trim(),
+      text: "",
+    };
+  }
+  if (relay.kind === "tiktok") {
+    const chatId = String(relay.chatId || relay.to || "").trim();
+    if (!chatId) return { kind: "" };
+    const group = relay.group === "1" || relay.group === "0" ? String(relay.group) : "";
+    return {
+      kind: "tiktok",
+      chatId,
+      to: String(relay.to || chatId).trim(),
+      chat: String(relay.chat || "").trim(),
+      key: String(relay.key || relay.sourceId || "").trim(),
+      ...(group ? { group } : {}),
+      text: "",
+    };
+  }
+  if (relay.kind === "instagram") {
+    const threadId = instagramThreadId(relay);
+    if (!threadId) return { kind: "" };
+    const group = relay.group === "1" || relay.group === "0" ? String(relay.group) : "";
+    return {
+      kind: "instagram",
+      threadId,
+      key: String(relay.key || threadId).trim(),
+      chatId: String(relay.chatId || threadId).trim(),
+      to: String(relay.to || threadId).trim(),
+      chat: String(relay.chat || "").trim(),
+      ...(group ? { group } : {}),
+      text: "",
+    };
+  }
+  return { kind: "" };
+}
+
+function originFromSession(session) {
+  const teams = session?.teamsOrigin;
+  if (teams && typeof teams === "object") {
+    const chatId = String(teams.chatId || teams.to || "").trim();
+    if (chatId) {
+      return {
+        kind: "teams",
+        chatId,
+        chat: String(teams.chat || "").trim(),
+        to: String(teams.to || chatId).trim(),
+        text: String(teams.text || "").slice(0, 500),
+      };
+    }
+  }
+  const im = session?.imessageOrigin;
+  if (im && typeof im === "object") {
+    const to = String(im.to || im.handle || "").trim();
+    const chatGuid = String(im.chatGuid || "").trim();
+    if (to || chatGuid) {
+      return {
+        kind: "imessage",
+        to,
+        chatGuid,
+        chat: String(im.chat || "").trim(),
+        text: String(im.text || "").slice(0, 500),
+      };
+    }
+  }
+  const tt = session?.tiktokOrigin;
+  if (tt && typeof tt === "object") {
+    const chatId = String(tt.chatId || tt.to || "").trim();
+    if (chatId) {
+      const group = tt.group === "1" || tt.group === "0" ? String(tt.group) : "";
+      return {
+        kind: "tiktok",
+        chatId,
+        to: String(tt.to || chatId).trim(),
+        chat: String(tt.chat || "").trim(),
+        key: String(tt.key || tt.sourceId || "").trim(),
+        ...(group ? { group } : {}),
+        text: String(tt.text || "").slice(0, 500),
+      };
+    }
+  }
+  const ig = session?.instagramOrigin;
+  if (ig && typeof ig === "object") {
+    const threadId = instagramThreadId(ig);
+    if (threadId) {
+      const group = ig.group === "1" || ig.group === "0" ? String(ig.group) : "";
+      return {
+        kind: "instagram",
+        threadId,
+        key: String(ig.key || threadId).trim(),
+        chatId: String(ig.chatId || threadId).trim(),
+        to: String(ig.to || threadId).trim(),
+        chat: String(ig.chat || "").trim(),
+        handle: String(ig.handle || "").trim(),
+        ...(group ? { group } : {}),
+        text: String(ig.text || "").slice(0, 500),
+      };
+    }
+  }
+  return { kind: "" };
+}
+
+/**
+ * Chat a future agent should answer in. A subagent does not store the
+ * channel. Walk parent threads until one has Teams, iMessage, TikTok, or Instagram.
+ * The session's own channel wins, so a scheduled run keeps the chat it
+ * was given and does not get replaced by a parent.
+ * @param {object|null|undefined} session
+ * @param {(id: string) => object|null|undefined} [lookup]
+ */
+export function channelOriginForSchedule(session, lookup) {
+  const seen = new Set();
+  let current = session;
+  while (current && typeof current === "object" && !seen.has(current)) {
+    seen.add(current);
+    const relay = relayOriginFromSession(current);
+    if (relay.kind) return relay;
+    const origin = originFromSession(current);
+    if (origin.kind) return origin;
+    const parentId = String(current.parentSessionId || "").trim();
+    if (!parentId || typeof lookup !== "function") break;
+    const parent = lookup(parentId);
+    if (!parent || parent === current) break;
+    current = parent;
+  }
+  return { kind: "" };
+}
+
+function canManageFutureAgent(record, session) {
+  if (!record || !session) return false;
+  if (sessionWorkspace(session) === "jype") return record.workspace === "jype";
+  return record.workspace !== "jype" && record.email === session.email;
+}
+
+/**
+ * A scheduled thread copies the parent's channel, and that origin would
+ * hide it. Pin the thread unless the parent chat hides and this transcript
+ * still does. A web or iOS follow-up sets ephemeralPinned first.
+ * @param {Session} session
+ * @param {object|null|undefined} record
+ */
+export function applyScheduledVisibility(session, record) {
+  if (!session) return;
+  if (sessionWorkspace(session) === "jype") {
+    session.ephemeralPinned = true;
+    return;
+  }
+  if (session.ephemeralPinned) return;
+  if (!record?.ephemeral) session.ephemeralPinned = true;
+}
+
+/**
+ * @param {Session} session
+ * @param {object|null|undefined} record
+ */
+function attachScheduledToSession(session, record) {
+  if (!session || !record) return;
+  session.scheduled = true;
+  session.scheduledRunAt = record.runAt;
+  session.scheduledStatus = record.status || "pending";
+  session.futureAgentRecord = record;
+  session.forceGrok = false;
+  session.modelLock = scheduledModelLock(record);
+  applyScheduledVisibility(session, record);
+  const origin = record.origin || {};
+  if (origin.kind === "teams" && origin.chatId) {
+    session.teamsOrigin = {
+      chatId: origin.chatId,
+      to: origin.to || origin.chatId,
+      chat: origin.chat || "",
+      text: origin.text || "",
+    };
+  } else if (origin.kind === "imessage" && (origin.to || origin.chatGuid)) {
+    session.imessageOrigin = {
+      to: origin.to || "",
+      chatGuid: origin.chatGuid || "",
+      chat: origin.chat || "",
+      handle: origin.to || "",
+      text: origin.text || "",
+    };
+  } else if (origin.kind === "tiktok" && (origin.chatId || origin.to)) {
+    const chatId = origin.chatId || origin.to || "";
+    session.tiktokOrigin = {
+      to: origin.to || chatId,
+      chatId,
+      chat: origin.chat || "",
+      key: origin.key || origin.sourceId || "",
+      handle: origin.handle || "",
+      text: origin.text || "",
+      ...(origin.group === "1" || origin.group === "0" ? { group: origin.group } : {}),
+    };
+  } else if (origin.kind === "instagram" && (origin.threadId || origin.chatId || origin.to)) {
+    const threadId = instagramThreadId(origin);
+    session.instagramOrigin = {
+      threadId,
+      key: origin.key || threadId,
+      to: origin.to || threadId,
+      chatId: origin.chatId || threadId,
+      chat: origin.chat || "",
+      handle: origin.handle || "",
+      text: origin.text || "",
+      ...(origin.group === "1" || origin.group === "0" ? { group: origin.group } : {}),
+    };
+  }
+}
+
+function notifyScheduledThread(email, workspace, sessionId, status) {
+  notifyHomeClients(email, "change", {
+    source: "agent",
+    sessionId,
+    status: status || "idle",
+    ...(workspace === "jype" ? { workspace: "jype" } : {}),
+  });
+}
+
+/**
+ * @param {string} sid
+ * @param {Session} session
+ */
+function askedByFromSession(session) {
+  const guest = session?.guestCaller;
+  const name = String(guest?.displayName || "").trim();
+  if (!name) return null;
+  const audience =
+    guest.audience && typeof guest.audience === "object" ? guest.audience : null;
+  return cleanAskedBy({
+    name,
+    kind: audience?.kind || "",
+    chat: audience?.threadLabel || "",
+  });
+}
+
+function futureAgentTools(sid, session) {
+  return {
+    schedule_future_agent: {
+      description:
+        "Schedule a one-time future agent in this same chat history. Use it whenever the user wants a reminder, a message after something finishes, or anything that has to wait (end of a period, once we're done, send it later). A hint is enough. Pass an ISO time with a timezone offset, the task the future agent should do, and context it cannot re-derive (URLs, who asked, what you already did). For a repeat, pass repeatMinutes, such as 30 for every half hour. After a successful run the server schedules the next one. The wake calls cancel_future_agent when the updates should stop. A poll that should message only when something changed must say so in the prompt, and tell the wake to reply with exactly (no update) when nothing changed. The server does not post that line, or a reply that ends with it. The tool copies the Teams, iMessage, TikTok, or Instagram chat that mentioned you, including a private DM. The JYPE group is only when the mention was in that group. Do not run future-agents.js. Do not schedule a second copy into a different chat. history is shown or hidden in the web and app chat list. Leave it out, or pass shown, unless the user asked for this thread to stay off that list. Then pass hidden. Do not mention the list unless they asked. If this thread is already hidden, leave history out and the next one stays hidden. Pass shown only when that next thread should appear. A shown thread shows up immediately. A hidden one is written and left off the list. Do the work that can happen now yourself. Schedule only the part that has to wait.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          runAt: {
+            type: "string",
+            description:
+              "ISO clock time in America/Los_Angeles. Example 2026-12-01T09:35:00-08:00. An offset is optional. -07:00 and -08:00 are both read as that Pacific wall time, so do not keep summer's -07:00 after the clocks change. For a result ready at a bell, use the period end minus 5 minutes.",
+          },
+          prompt: {
+            type: "string",
+            description:
+              "The task, in plain words. This becomes the first user message under the scheduled time.",
+          },
+          context: {
+            type: "string",
+            description:
+              "Facts the future agent needs: live URL, who asked, which chat this came from, what you already finished.",
+          },
+          repeatMinutes: {
+            type: "number",
+            description:
+              "Optional. Minutes between runs, from 5 to 10080. 30 is every half hour. Omit for a one-time run.",
+          },
+          history: {
+            type: "string",
+            enum: ["shown", "hidden"],
+            description:
+              "shown or hidden in the web and app chat list. Omit for shown, unless this thread is already hidden. Then omit and the next one stays hidden. Pass hidden only when the user asked for this thread to stay off the list. Pass shown when a hidden thread's next run should appear.",
+          },
+        },
+        required: ["runAt", "prompt"],
+      },
+      async execute({ runAt, prompt, context, repeatMinutes, history }) {
+        if (!sessions.has(sid) || sessions.get(sid) !== session) {
+          return "session gone";
+        }
+        try {
+          const origin = channelOriginForSchedule(session, (id) => sessions.get(id));
+          const listHidden =
+            resolveScheduleHistory(
+              history,
+              session.futureAgentRecord?.listHidden === true
+            ) === "hidden";
+          const result = await scheduleFutureAgentLive({
+            runAt,
+            prompt,
+            context,
+            workspace: sessionWorkspace(session),
+            email: session.email,
+            person: usagePerson(session),
+            origin,
+            ephemeral: shouldPersistChatEphemeral(session) === true,
+            listHidden,
+            repeatMinutes,
+            askedBy: askedByFromSession(session),
+          });
+          const replyChat =
+            origin.chat || origin.chatId || origin.to || "";
+          return JSON.stringify({
+            ok: true,
+            sessionId: result.sessionId,
+            runAtLocal: result.runAtLocal,
+            history: result.history,
+            title: result.title,
+            pending: result.pending,
+            originKind: origin.kind || "",
+            replyChat,
+          });
+        } catch (err) {
+          return err instanceof Error ? err.message : String(err);
+        }
+      },
+    },
+    cancel_future_agent: {
+      description:
+        "Cancel a pending future agent you can see in this workspace. Pass the sessionId from schedule_future_agent or from the pending list. Does nothing once it has started.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          sessionId: { type: "string" },
+        },
+        required: ["sessionId"],
+      },
+      async execute({ sessionId }) {
+        if (!sessions.has(sid) || sessions.get(sid) !== session) {
+          return "session gone";
+        }
+        try {
+          const result = await cancelFutureAgentLive(sessionId, session);
+          return JSON.stringify(result);
+        } catch (err) {
+          return err instanceof Error ? err.message : String(err);
+        }
+      },
+    },
+  };
+}
+
+/**
+ * @param {string} sid
+ * @param {Session} session
+ */
+/**
+ * @param {string} sid
+ * @param {Session} session
+ */
+function gradeWatchTools(sid, session) {
+  return {
+    start_grade_watch: {
+      description:
+        "Start a grade watch on one Canvas assignment in a class Yan is taking. Read the grade-watch skill first and follow it, including who may start one. Pass the assignment name, Canvas URL, or id, an optional course name, and the messages to send the moment the grade is posted. Write those messages in this call. Tokens {grade}, {score}, {points}, {percent}, {assignment}, and {course} are filled in at send time. Do not schedule a future agent for this.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          assignment: {
+            type: "string",
+            description: "Assignment name, Canvas URL, or numeric id.",
+          },
+          course: {
+            type: "string",
+            description: "Class name when the assignment name matches more than one course.",
+          },
+          messages: {
+            type: "array",
+            description:
+              "Texts to send when the grade posts. channel is imessage or teams. imessage uses to (name, phone, email, or chat). teams uses chat (name or id).",
+            items: {
+              type: "object",
+              properties: {
+                channel: { type: "string" },
+                to: { type: "string" },
+                chat: { type: "string" },
+                chatGuid: { type: "string" },
+                text: { type: "string" },
+              },
+              required: ["channel", "text"],
+            },
+          },
+        },
+        required: ["assignment", "messages"],
+      },
+      async execute({ assignment, course, messages }) {
+        if (!sessions.has(sid) || sessions.get(sid) !== session) {
+          return "session gone";
+        }
+        try {
+          const { createGradeWatch } = await import("./grade-watch.js");
+          const result = await createGradeWatch({
+            assignment,
+            course,
+            messages,
+            requestedBy: session.email || "",
+          });
+          return JSON.stringify(result);
+        } catch (err) {
+          return err instanceof Error ? err.message : String(err);
+        }
+      },
+    },
+    cancel_grade_watch: {
+      description:
+        "Cancel a grade watch that is still waiting. Pass the id from start_grade_watch, or the assignment name. Read the grade-watch skill first. Does nothing once the messages have been sent.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          assignment: { type: "string" },
+          course: { type: "string" },
+        },
+      },
+      async execute({ id, assignment, course }) {
+        if (!sessions.has(sid) || sessions.get(sid) !== session) {
+          return "session gone";
+        }
+        try {
+          const { cancelGradeWatch } = await import("./grade-watch.js");
+          const result = await cancelGradeWatch({ id, assignment, course });
+          return JSON.stringify(result);
+        } catch (err) {
+          return err instanceof Error ? err.message : String(err);
+        }
+      },
+    },
+  };
+}
+
+/**
+ * @param {Session} session
+ * @param {string} sessionId
+ */
+function mailView(session, sessionId) {
+  return {
+    ...session,
+    sessionId,
+    workspace: sessionWorkspace(session),
+  };
+}
+
+/**
+ * History files plus live sessions in this workspace.
+ * Each row has sessionId, title, workspace, parentSession, and role.
+ * @param {Session} session
+ */
+async function collectMailRows(session) {
+  const email = session.email;
+  const workspace = sessionWorkspace(session);
+  /** @type {Map<string, { sessionId: string, title: string, workspace: string, parentSession: string, role: string }>} */
+  const byId = new Map();
+  const files = await listChatHistoryFiles({ email, workspace });
+  for (const row of files) {
+    const id = String(row?.sessionId || "");
+    if (!id) continue;
+    byId.set(id, {
+      sessionId: id,
+      title: row.title || "",
+      workspace: row.workspace || workspace,
+      parentSession: row.parentSession || "",
+      role: row.role || "",
+    });
+  }
+  for (const [id, live] of sessions) {
+    if (sessionWorkspace(live) !== workspace) continue;
+    if (!canAccessSession(live, email)) continue;
+    const prev = byId.get(id);
+    byId.set(id, {
+      sessionId: id,
+      title: (prev && prev.title) || live.listTitle || "",
+      workspace,
+      parentSession: live.parentSessionId || (prev && prev.parentSession) || "",
+      role: live.role || (prev && prev.role) || "",
+    });
+  }
+  return [...byId.values()];
+}
+
+/**
+ * @param {Session} session
+ * @param {string} sid
+ */
+async function mailSenderTitle(session, sid) {
+  try {
+    const loaded = await loadChatHistory({
+      email: session.email,
+      sessionId: sid,
+      workspace: sessionWorkspace(session),
+    });
+    if (loaded?.title) return loaded.title;
+  } catch (err) {
+    console.error(
+      "[personal-agent] mail title",
+      err instanceof Error ? err.message : err
+    );
+  }
+  if (session.listTitle) return session.listTitle;
+  if (session.role === "subagent" && session.voiceHistory !== "subagent") {
+    return withRoleTitlePrefix("subagent", "", subagentTitleChannel(session));
+  }
+  if (session.role) return withRoleTitlePrefix(session.role, "");
+  return "Chat";
+}
+
+/**
+ * iMessage or Teams, when this worker was started from that chat.
+ * @param {Session|null|undefined} session
+ */
+function subagentTitleChannel(session) {
+  if (session?.teamsOrigin) return "teams";
+  if (session?.imessageOrigin) return "imessage";
+  if (session?.tiktokOrigin) return "tiktok";
+  if (session?.instagramOrigin) return "instagram";
+  const relay = String(session?.relayPlatform || "").trim().toLowerCase();
+  if (relay === "teams" || relay === "imessage") return relay;
+  return "";
+}
+
+/**
+ * Mail one thread. Does not take UI focus. Errors are { ok:false, error }.
+ * @param {string} fromSid
+ * @param {string} targetSid
+ * @param {string} text
+ */
+export async function deliverAgentMail(fromSid, targetSid, text) {
+  try {
+    const sender = sessions.get(fromSid);
+    if (!sender) return { ok: false, error: "sender session not found" };
+    const body = String(text || "").trim();
+    if (!body) return { ok: false, error: "text required" };
+    const targetId = sanitizeSessionId(targetSid);
+    if (!targetId) return { ok: false, error: "invalid session id" };
+    const workspace = sessionWorkspace(sender);
+    const target = await hydrateAgentSession(targetId, sender.email, { workspace });
+    if (!target) return { ok: false, error: "target session not found" };
+    if (sessionWorkspace(target) !== workspace) {
+      return { ok: false, error: "different workspace" };
+    }
+    if (!canAccessSession(target, sender.email)) {
+      return { ok: false, error: "forbidden" };
+    }
+    const rows = await collectMailRows(sender);
+    const senderView = mailView(sender, fromSid);
+    const targetView = mailView(target, targetId);
+    if (!canMailThread(senderView, targetView, rows)) {
+      return { ok: false, error: "cannot mail that thread" };
+    }
+    const title = await mailSenderTitle(sender, fromSid);
+    const bubble = formatAgentMailBubble(title, body);
+    const interrupt = agentMailInterrupts(senderView, targetView);
+    target.lastMailFromSessionId = fromSid;
+    return await messageAgent(
+      targetId,
+      sender.email,
+      bubble,
+      [],
+      { client: "agent", workspace },
+      interrupt,
+      { mail: { fromSessionId: fromSid } }
+    );
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/**
+ * Origin and guest a worker needs after a restart. Thread text stays short.
+ * @param {Session} session
+ */
+function channelOriginRecord(session) {
+  const teams = session?.teamsOrigin;
+  const imessage = session?.imessageOrigin;
+  const tiktok = session?.tiktokOrigin;
+  const instagram = session?.instagramOrigin;
+  const kind = teams ? "teams" : imessage ? "imessage" : tiktok ? "tiktok" : instagram ? "instagram" : "";
+  if (!kind) return null;
+  const src = /** @type {Record<string, unknown>} */ (teams || imessage || tiktok || instagram);
+  const clip = (value, max = 200) => String(value || "").trim().slice(0, max);
+  const guest = session.guestCaller;
+  const audience =
+    guest?.audience && typeof guest.audience === "object" ? guest.audience : null;
+  const viewers = Array.isArray(audience?.viewers)
+    ? audience.viewers.map((v) => String(v || "").trim()).filter(Boolean).slice(0, 20)
+    : [];
+  return {
+    kind,
+    origin: {
+      chat: clip(src.chat),
+      chatId: clip(src.chatId),
+      to: clip(src.to),
+      handle: clip(src.handle),
+      key: clip(src.key),
+      chatGuid: clip(src.chatGuid),
+      messageGuid: clip(src.messageGuid),
+      text: clip(src.text, 2000),
+      threadPreview: clip(src.threadPreview, 8000),
+      ...(src.group === "1" || src.group === "0" ? { group: String(src.group) } : {}),
+      ...(clip(src.threadId) ? { threadId: clip(src.threadId) } : {}),
+      ...(clip(src.chatType, 40) ? { chatType: clip(src.chatType, 40) } : {}),
+      ...(Array.isArray(src.members) && src.members.length
+        ? {
+            members: src.members
+              .map((v) => String(v || "").trim())
+              .filter(Boolean)
+              .slice(0, 12),
+          }
+        : {}),
+    },
+    guest: guest
+      ? {
+          displayName: clip(guest.displayName),
+          slug: clip(guest.slug),
+          audience: audience
+            ? {
+                kind: clip(audience.kind, 40),
+                threadLabel: clip(audience.threadLabel),
+                gradeWide: audience.gradeWide === true,
+                viewers,
+              }
+            : null,
+        }
+      : null,
+  };
+}
+
+/**
+ * Put a stored channel back on a worker session.
+ * @param {Session} session
+ * @param {object|null|undefined} record
+ */
+export function applyStoredWorkerChannel(session, record) {
+  if (!session || !record || typeof record !== "object") return;
+  const kind = String(record.kind || "");
+  const origin = record.origin && typeof record.origin === "object" ? record.origin : null;
+  if (kind === "teams" && origin) {
+    session.teamsOrigin = origin;
+    session.imessageOrigin = null;
+    session.tiktokOrigin = null;
+    session.instagramOrigin = null;
+  } else if (kind === "imessage" && origin) {
+    session.imessageOrigin = origin;
+    session.teamsOrigin = null;
+    session.tiktokOrigin = null;
+    session.instagramOrigin = null;
+  } else if (kind === "tiktok" && origin) {
+    session.tiktokOrigin = origin;
+    session.teamsOrigin = null;
+    session.imessageOrigin = null;
+    session.instagramOrigin = null;
+  } else if (kind === "instagram" && origin) {
+    session.instagramOrigin = origin;
+    session.teamsOrigin = null;
+    session.imessageOrigin = null;
+    session.tiktokOrigin = null;
+  }
+  session.guestCaller = record.guest || null;
+  if (kind === "teams" || kind === "imessage" || kind === "tiktok" || kind === "instagram") {
+    session.relayPlatform = kind;
+  }
+}
+
+/**
+ * An app clarification still belongs in the calling chat while that reply
+ * has not gone out. A later app message stays in the app.
+ * @param {Session} session
+ */
+function channelReplyStillOwed(session) {
+  if (session?.channelReplyOwed) return true;
+  const ids = Array.isArray(session?.childSessionIds) ? session.childSessionIds : [];
+  for (const id of ids) {
+    const child = sessions.get(id);
+    if (!child) continue;
+    if (child.channelReplyOwed) return true;
+    if (
+      child.status === "running" &&
+      (child.teamsOrigin || child.imessageOrigin || child.tiktokOrigin || child.instagramOrigin)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * The next worker turn posts in the chat that called.
+ * @param {Session} session
+ */
+function armWorkerDelivery(session) {
+  if (!session) return;
+  if (session.teamsOrigin) session.teamsDeliverFinal = true;
+  if (session.imessageOrigin) session.imessageDeliverFinal = true;
+  if (session.tiktokOrigin) session.tiktokDeliverFinal = true;
+  if (session.instagramOrigin) session.instagramDeliverFinal = true;
+}
+
+/** How long a killed channel turn can sit unanswered and still be restarted. */
+export const UNANSWERED_CHANNEL_MAX_AGE_MS = 8 * 60 * 60 * 1000;
+
+/**
+ * A subagent whose last line is the mention, with no reply after it.
+ * That is a turn the worker died in the middle of.
+ * @param {object|null|undefined} meta
+ * @param {object[]|null|undefined} messages
+ * @param {number} nowMs
+ * @param {number} [maxAgeMs]
+ */
+export function channelTurnNeedsResume(meta, messages, nowMs, maxAgeMs = UNANSWERED_CHANNEL_MAX_AGE_MS) {
+  if (!meta || meta.role !== "subagent") return false;
+  const kind = meta.channelOrigin && meta.channelOrigin.kind;
+  if (kind !== "teams" && kind !== "imessage" && kind !== "tiktok" && kind !== "instagram") {
+    return false;
+  }
+  const updated = Date.parse(meta.updated || "");
+  if (!Number.isFinite(updated) || !Number.isFinite(nowMs)) return false;
+  const age = nowMs - updated;
+  if (age < -120_000 || age > maxAgeMs) return false;
+  if (!Array.isArray(messages) || !messages.length) return false;
+  const last = messages[messages.length - 1];
+  if (!last || last.role !== "user") return false;
+  return Boolean(String(last.content || "").trim());
+}
+
+/**
+ * @param {{ nowMs?: number, maxAgeMs?: number, dirs?: { dir: string, email: string, workspace: string }[] }} [opts]
+ */
+export async function findUnansweredChannelWorkers(opts = {}) {
+  const nowMs = Number.isFinite(opts.nowMs) ? opts.nowMs : Date.now();
+  const maxAgeMs = Number.isFinite(opts.maxAgeMs) ? opts.maxAgeMs : UNANSWERED_CHANNEL_MAX_AGE_MS;
+  const dirs =
+    Array.isArray(opts.dirs) && opts.dirs.length
+      ? opts.dirs
+      : [
+          { dir: chatHistoryAbsDir(YAN_EMAIL, ""), email: YAN_EMAIL, workspace: "" },
+          { dir: chatHistoryAbsDir(YAN_EMAIL, "jype"), email: YAN_EMAIL, workspace: "jype" },
+          {
+            dir: chatHistoryAbsDir("you@example.com", ""),
+            email: "you@example.com",
+            workspace: "",
+          },
+        ].filter((row) => row.dir);
+  /** @type {{ sessionId: string, email: string, workspace: string, kind: string, updated: string }[]} */
+  const hits = [];
+  for (const row of dirs) {
+    let names = [];
+    try {
+      names = await readdir(row.dir);
+    } catch (err) {
+      if (err && /** @type {{ code?: string }} */ (err).code === "ENOENT") continue;
+      throw err;
+    }
+    for (const name of names) {
+      if (!name.endsWith(".md")) continue;
+      const abs = join(row.dir, name);
+      let st;
+      try {
+        st = await stat(abs);
+      } catch {
+        continue;
+      }
+      if (nowMs - st.mtimeMs > maxAgeMs + 120_000) continue;
+      if (st.mtimeMs - nowMs > 120_000) continue;
+      let text = "";
+      try {
+        text = await readFile(abs, "utf8");
+      } catch {
+        continue;
+      }
+      const meta = parseChatHistoryMeta(text);
+      const messages = parseChatHistoryMessages(text);
+      if (!channelTurnNeedsResume(meta, messages, nowMs, maxAgeMs)) continue;
+      const sessionId = sanitizeSessionId(name.slice(0, -3));
+      if (!sessionId) continue;
+      hits.push({
+        sessionId,
+        email: meta.email || row.email,
+        workspace: meta.workspace || row.workspace || "",
+        kind: String(meta.channelOrigin.kind),
+        updated: meta.updated || "",
+      });
+    }
+  }
+  hits.sort((a, b) => (a.updated < b.updated ? -1 : a.updated > b.updated ? 1 : 0));
+  return hits;
+}
+
+/**
+ * Attach to a saved T3 thread and stay on it until its delegates finish.
+ * A live run is left alone. An unanswered delegate result prompts that thread.
+ * @param {string} sessionId
+ * @param {string} email
+ */
+export async function startDelegatedWatch(sessionId, email, prompt = "") {
+  const sid = String(sessionId || "").trim();
+  const normalized = canonicalizeEmail(email);
+  if (!sid || !normalized) return false;
+  let session = sessions.get(sid);
+  if (!session) session = await hydrateAgentSession(sid, normalized);
+  if (!session) return false;
+  if (session.status === "running" || session.runPromise) return false;
+  const threadId = String(session.cursorAgentId || "").trim();
+  if (!threadId) return false;
+  let model;
+  try {
+    model = await resolveModelSelection(requireKey(), guestTurnModelSpec(session, false));
+  } catch {
+    model = copyModelSpec(GUEST_GROK_SPEC);
+  }
+  const agent = await resumeT3LocalAgent({
+    agentId: threadId,
+    model,
+    cwd: REPO_ROOT,
+  });
+  session.agent = agent;
+  session.cursorAgentId = String(agent?.agentId || threadId);
+  if (typeof agent?.watch !== "function") return false;
+  const text = String(prompt || "").trim();
+  const live = text ? await t3ThreadHasLiveRun(threadId).catch(() => false) : false;
+  session.workingLabel = "Working";
+  const watchOnly = !text || live;
+  kickoffTurn(sid, session, {
+    prompt: watchOnly ? "" : text,
+    images: [],
+    model,
+    normalized,
+    nowContext: null,
+    attachmentCount: 0,
+    sessionAttachmentCount: 0,
+    bubble: "",
+    delegateWatch: watchOnly,
+    teamsDeliverFinal: false,
+    imessageDeliverFinal: false,
+    tiktokDeliverFinal: false,
+    instagramDeliverFinal: false,
+  });
+  notifyTurnFinished(session, sid, { status: "running" });
+  console.log(`[personal-agent] delegate watch session=${sid} thread=${session.cursorAgentId}`);
+  return true;
+}
+
+/**
+ * Restart path. The file is written while a turn is still holding for a delegate.
+ * @returns {Promise<string[]>}
+ */
+export async function resumeDelegatedWatches() {
+  /** @type {string[]} */
+  const started = [];
+  for (const row of listDelegateWatches()) {
+    try {
+      const ok = await startDelegatedWatch(row.sessionId, row.email, row.prompt || "");
+      if (ok) started.push(row.sessionId);
+    } catch (err) {
+      console.error("[personal-agent] delegate watch", row.sessionId, err);
+    }
+  }
+  return started;
+}
+
+/**
+ * Start channel workers that died before they posted. One pass per process.
+ * @param {{ nowMs?: number, maxAgeMs?: number, dirs?: { dir: string, email: string, workspace: string }[] }} [opts]
+ */
+export async function resumeUnansweredChannelWorkers(opts = {}) {
+  const hits = await findUnansweredChannelWorkers(opts);
+  /** @type {string[]} */
+  const started = [];
+  for (const hit of hits) {
+    try {
+      const session = await hydrateAgentSession(hit.sessionId, hit.email, {
+        workspace: hit.workspace,
+      });
+      if (!session || session.role !== "subagent") continue;
+      if (session.status === "running") continue;
+      const last = session.messages[session.messages.length - 1];
+      if (!last || last.role !== "user") continue;
+      const text = String(last.content || "").trim();
+      if (!text) continue;
+      session.cursorAgentId = "";
+      session.agent = null;
+      session.replayUiTranscript = true;
+      armWorkerDelivery(session);
+      console.log(
+        `[personal-agent] resume unanswered ${hit.kind} session=${hit.sessionId} at=${hit.updated}`
+      );
+      await messageAgent(
+        hit.sessionId,
+        hit.email,
+        text,
+        [],
+        { client: hit.kind, workspace: hit.workspace },
+        false,
+        { reuseLastUser: true }
+      );
+      started.push(hit.sessionId);
+    } catch (err) {
+      console.error("[personal-agent] resume unanswered", hit.sessionId, err);
+    }
+  }
+  return started;
+}
+
+/** Reuse a topic match only when that worker's last work is under a day. */
+export const SUBAGENT_REUSE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * When this worker last did something. A running or queued worker counts as now.
+ * @param {object|null|undefined} session
+ * @param {number} nowMs
+ */
+export function subagentLastWorkMs(session, nowMs) {
+  if (!session) return NaN;
+  const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+  if (session.status === "running") return now;
+  if (Array.isArray(session.turnQueue) && session.turnQueue.length > 0) return now;
+  const messages = Array.isArray(session.messages) ? session.messages : [];
+  let latest = NaN;
+  for (const message of messages) {
+    const at = Date.parse(message?.at || "");
+    if (Number.isFinite(at) && !(at <= latest)) latest = at;
+  }
+  return latest;
+}
+
+/**
+ * True when the last work is less than 24 hours old.
+ * Exactly 24 hours is too old, and a missing time is too old.
+ * @param {object|null|undefined} session
+ * @param {number} [nowMs]
+ * @param {number} [maxAgeMs]
+ */
+export function subagentWorkIsRecent(
+  session,
+  nowMs = Date.now(),
+  maxAgeMs = SUBAGENT_REUSE_MAX_AGE_MS
+) {
+  if (!Number.isFinite(nowMs) || !Number.isFinite(maxAgeMs)) return false;
+  const last = subagentLastWorkMs(session, nowMs);
+  if (!Number.isFinite(last)) return false;
+  return nowMs - last < maxAgeMs;
+}
+
+/** Disk hydrates per roster. Newest ids first. Older files stay off this prompt. */
+const ROSTER_DISK_HYDRATES = 20;
+
+/**
+ * Titles the orchestrator uses to tell a correction from a new topic.
+ * Loads a worker that is only on disk after a restart.
+ * Workers whose last work is 24 hours old or older are left off.
+ * A CloudStorage timeout used to throw out of the Teams mention and the
+ * poller sent the same message again.
+ * @param {Session} session
+ */
+async function workerRosterLines(session) {
+  /** @type {string[]} */
+  const lines = [];
+  const ids = Array.isArray(session?.childSessionIds) ? session.childSessionIds : [];
+  const nowMs = Date.now();
+  let diskReads = 0;
+  let cloudDown = false;
+  for (let i = ids.length - 1; i >= 0; i--) {
+    const id = ids[i];
+    let child = sessions.get(id);
+    if (!child) {
+      if (cloudDown || diskReads >= ROSTER_DISK_HYDRATES) continue;
+      diskReads += 1;
+      try {
+        child = await hydrateAgentSession(id, session.email, {
+          workspace: sessionWorkspace(session),
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error("[personal-agent] worker roster", id, message);
+        if (isCloudTimeout(err) || isTransientCloudError(err)) {
+          preferCloudBackup();
+          cloudDown = true;
+        }
+        continue;
+      }
+    }
+    if (!subagentWorkIsRecent(child, nowMs)) continue;
+    const title = String(child?.listTitle || id).replace(
+      /^(?:Voice orchestrator|Subagent|Orchestrator|Voice|iMessage|Teams):\s*/i,
+      ""
+    );
+    const state = child?.status || "idle";
+    lines.push(`- ${id}: ${title} (${state})`);
+  }
+  return lines.join("\n");
+}
+
+/**
+ * Poller retry of a mention start() already left on this orchestrator.
+ * A fallback worker here posts another chat reply, then the same start throws.
+ * @param {Session|null|undefined} session
+ * @param {unknown} text
+ */
+export function orchestratorRetryingSameMention(session, text) {
+  if (!session || session.role !== "orchestrator") return false;
+  if (session.mentionRouted === true) return false;
+  const pending = String(session.pendingMention || "").trim();
+  const next = String(text || "").trim();
+  return Boolean(pending) && pending === next;
+}
+
+/**
+ * New subagent session. Does not take focus.
+ * The prompt is a normal @agent. The role stays subagent so this chat
+ * can find its workers and a worker cannot start another one.
+ * @param {string} parentSid
+ * @param {Session} parent
+ * @param {string} text
+ */
+async function createSubagentSession(parentSid, parent, text) {
+  const workspace = sessionWorkspace(parent);
+  const email = parent.email;
+  const pickingVoice =
+    parent.voiceMode === true ||
+    parent.voiceHistory === "orchestrator" ||
+    parent.voiceHistory === "transcript";
+  const voiceSpec = pickingVoice
+    ? copyModelSpec(parent.voiceNextModel || VOICE_LIVE_MODEL_SPEC)
+    : null;
+  if (pickingVoice) parent.voiceNextModel = null;
+  const agent = await createPersonalCursorAgent(
+    voiceSpec ? { model: voiceSpec } : modelLockCreateOpts(parent.modelLock)
+  );
+  const id =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `pa-${Date.now().toString(36)}`;
+  const starter = resolveChatStarter({
+    workspace,
+    email,
+    starter: parent.starter,
+    guest: parent.guestCaller,
+  });
+  const voiceParent =
+    parent.voiceMode === true ||
+    parent.voiceHistory === "orchestrator" ||
+    parent.voiceHistory === "transcript";
+  sessions.set(id, {
+    agent,
+    email,
+    workspace,
+    starter,
+    createdAt: Date.now(),
+    lastUsedAt: Date.now(),
+    uploads: [],
+    uploadDirRel: chatUploadDir(email, workspace, id),
+    messages: [],
+    status: "idle",
+    workingLabel: null,
+    runPromise: null,
+    turnQueue: [],
+    imessageOrigin: parent.imessageOrigin ? { ...parent.imessageOrigin } : null,
+    imessageDeliverFinal: Boolean(parent.imessageOrigin),
+    teamsOrigin: parent.teamsOrigin ? { ...parent.teamsOrigin } : null,
+    teamsDeliverFinal: Boolean(parent.teamsOrigin),
+    tiktokOrigin: parent.tiktokOrigin ? { ...parent.tiktokOrigin } : null,
+    tiktokDeliverFinal: Boolean(parent.tiktokOrigin),
+    instagramOrigin: parent.instagramOrigin ? { ...parent.instagramOrigin } : null,
+    instagramDeliverFinal: Boolean(parent.instagramOrigin),
+    guestCaller: parent.guestCaller || null,
+    ephemeralPinned: false,
+    role: "subagent",
+    parentSessionId: parentSid,
+    mailScope: parent.mailScope || "open",
+    modelLock: parent.modelLock || "",
+    cursorAgentId: agent?.agentId || "",
+    childSessionIds: [],
+    relayPlatform: parent.teamsOrigin
+      ? "teams"
+      : parent.imessageOrigin
+        ? "imessage"
+        : parent.tiktokOrigin
+          ? "tiktok"
+          : parent.instagramOrigin
+            ? "instagram"
+            : parent.relayPlatform || "",
+    relayOrigin: (() => {
+      const relay = channelOriginForSchedule(parent, (id) => sessions.get(id));
+      return relay.kind ? relay : null;
+    })(),
+    voiceHistory: voiceParent ? "subagent" : "",
+    voiceKeep: false,
+    voiceMode: false,
+    listTitle: voiceParent
+      ? withVoiceTitlePrefix(fallbackChatTitle(text))
+      : withRoleTitlePrefix("subagent", fallbackChatTitle(text), subagentTitleChannel(parent)),
+    forceListTitle: true,
+  });
+  if (voiceSpec) {
+    const created = sessions.get(id);
+    if (created) created.voiceModelSpec = voiceSpec;
+  }
+  if (!Array.isArray(parent.childSessionIds)) parent.childSessionIds = [];
+  parent.childSessionIds.push(id);
+  await persistSessionHistory(parentSid, parent);
+  return id;
+}
+
+/**
+ * Hand the original mention to a worker. Not a mail, and not a rewritten task.
+ * @param {string} fromSid
+ * @param {string} targetSid
+ * @param {string} bubble
+ */
+async function deliverMentionForward(fromSid, targetSid, bubble) {
+  try {
+    const sender = sessions.get(fromSid);
+    if (!sender) return { ok: false, error: "sender session not found" };
+    const body = String(bubble || "").trim();
+    if (!body) return { ok: false, error: "text required" };
+    const targetId = sanitizeSessionId(targetSid);
+    if (!targetId) return { ok: false, error: "invalid session id" };
+    const workspace = sessionWorkspace(sender);
+    const target = await hydrateAgentSession(targetId, sender.email, { workspace });
+    if (!target) return { ok: false, error: "target session not found" };
+    if (
+      target.role !== "subagent" ||
+      String(target.parentSessionId) !== String(fromSid)
+    ) {
+      return { ok: false, error: "not a worker on this chat" };
+    }
+    if (sender.mentionPostsToChannel === false) {
+      target.teamsDeliverFinal = false;
+      target.imessageDeliverFinal = false;
+      target.tiktokDeliverFinal = false;
+      target.instagramDeliverFinal = false;
+    } else {
+      armWorkerDelivery(target);
+    }
+    if (sender.voiceHistory === "orchestrator" || sender.voiceHistory === "transcript") {
+      target.voiceHistory = target.voiceHistory || "subagent";
+      target.voiceMode = false;
+      target.teamsDeliverFinal = false;
+      target.imessageDeliverFinal = false;
+      target.tiktokDeliverFinal = false;
+      target.instagramDeliverFinal = false;
+      if (!target.voiceModelSpec) target.voiceModelSpec = copyModelSpec(VOICE_LIVE_MODEL_SPEC);
+    }
+    const interrupt = agentMailInterrupts(
+      { role: "orchestrator", sessionId: fromSid },
+      {
+        role: "subagent",
+        parentSessionId: target.parentSessionId,
+        status: target.status,
+      }
+    );
+    return await messageAgent(
+      targetId,
+      sender.email,
+      body,
+      [],
+      {
+        client: target.teamsOrigin
+          ? "teams"
+          : target.tiktokOrigin
+            ? "tiktok"
+            : target.instagramOrigin
+              ? "instagram"
+              : "imessage",
+        workspace,
+      },
+      interrupt,
+      { mentionForward: true }
+    );
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** History line after a voice orchestrator hands the clip to a worker. */
+export const VOICE_ORCHESTRATOR_ROUTE_REPLY = "Sent the message to a subagent";
+
+/**
+ * Spoken clips use the same route as a Teams or iMessage mention.
+ * A related follow-up messages the worker now, including while it is
+ * still running. A different topic starts another worker now.
+ */
+export const VOICE_ORCHESTRATOR_ROUTE_NOTE = [
+  "This is a spoken recording. Do not answer. Route it the same way as a mention.",
+  "If a worker already has this job and that worker's last work is less than 24 hours old, message_agent that worker now, even when that worker is still running.",
+  "If every match is older than 24 hours, start_subagent once even when the topic is the same.",
+  "If nothing recent matches, start_subagent now, even when another worker is still running.",
+  "For a new worker pass hard true for harder work and hard false for a simple question. Simple stays on Sonnet.",
+].join(" ");
+
+/**
+ * Teams and iMessage orchestrators say they sent the mention on.
+ * A voice orchestrator stores that same line instead of answering the clip.
+ * @param {Session|null|undefined} session
+ * @returns {string}
+ */
+export function rememberVoiceOrchestratorRoute(session) {
+  const voice = String(session?.voiceHistory || "");
+  if (!session || session.role !== "orchestrator") return "";
+  if (voice !== "orchestrator" && voice !== "transcript") return "";
+  session.voiceRouteReply = VOICE_ORCHESTRATOR_ROUTE_REPLY;
+  return session.voiceRouteReply;
+}
+
+/**
+ * Replace a normal answer on the voice orchestrator with the route line.
+ * Does not add a user message.
+ * @param {Session|null|undefined} session
+ * @returns {boolean} true when the transcript changed
+ */
+export function applyVoiceOrchestratorHistoryReply(session) {
+  const line = String(session?.voiceRouteReply || "").trim();
+  if (!line || session?.role !== "orchestrator") return false;
+  const voice = String(session.voiceHistory || "");
+  if (voice !== "orchestrator" && voice !== "transcript") return false;
+  if (!Array.isArray(session.messages)) session.messages = [];
+  const last = session.messages[session.messages.length - 1];
+  if (last && last.role === "assistant") {
+    if (String(last.content || "").trim() === line && !(last.widgets || []).length) {
+      return false;
+    }
+    last.content = line;
+    delete last.widgets;
+    last.endOfTurn = true;
+    return true;
+  }
+  session.messages.push(stampMessage("assistant", line, undefined, { endOfTurn: true }));
+  return true;
+}
+
+/**
+ * First start_subagent or message_agent in this mention wins.
+ * The model text is ignored. The server sends the stashed mention.
+ * @param {string} sid
+ * @param {Session} session
+ * @param {{ create?: boolean, targetId?: string }} choice
+ */
+async function routeOrchestratorMention(sid, session, choice) {
+  if (session.role !== "orchestrator") return "only an orchestrator can route a mention";
+  const mention = String(session.pendingMention || "").trim();
+  if (!mention) return "no mention to route";
+  if (session.mentionRouted) return "already routed";
+  session.mentionRouted = true;
+  const forward = String(session.pendingForward || mention).trim() || mention;
+  let create = choice.create === true;
+  if (!create) {
+    const targetId = sanitizeSessionId(choice.targetId || "");
+    const workspace = sessionWorkspace(session);
+    const target = targetId
+      ? await hydrateAgentSession(targetId, session.email, { workspace })
+      : null;
+    const owned =
+      target &&
+      target.role === "subagent" &&
+      String(target.parentSessionId) === String(sid);
+    // The model picked this topic, but the worker is too old. Start another.
+    if (owned && !subagentWorkIsRecent(target)) create = true;
+  }
+  try {
+    if (create) {
+      const childId = await createSubagentSession(sid, session, mention);
+      const sent = await deliverMentionForward(
+        sid,
+        childId,
+        withVoiceRecordingNote(mention, forward)
+      );
+      if (!sent || sent.ok === false) {
+        session.mentionRouted = false;
+        return String(sent?.error || "forward failed");
+      }
+      rememberVoiceOrchestratorRoute(session);
+      return childId;
+    }
+    const sent = await deliverMentionForward(sid, choice.targetId || "", forward);
+    if (!sent || sent.ok === false) {
+      session.mentionRouted = false;
+      return String(sent?.error || "forward failed");
+    }
+    rememberVoiceOrchestratorRoute(session);
+    return "forwarded";
+  } catch (err) {
+    session.mentionRouted = false;
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+/**
+ * The router did not hand this mention to a worker. Teams would stay quiet.
+ * @param {Session|null|undefined} session
+ */
+export function orchestratorMentionUnrouted(session) {
+  if (!session || session.role !== "orchestrator") return false;
+  if (session.mentionRouted) return false;
+  return Boolean(String(session.pendingMention || "").trim());
+}
+
+/**
+ * Start a worker when the model finished, errored, or was cancelled
+ * without start_subagent or message_agent. A newer mention has to call
+ * this before it replaces pendingMention, or the older one is dropped.
+ * @param {string} sid
+ * @param {Session} session
+ */
+async function ensureOrchestratorRouted(sid, session) {
+  if (!orchestratorMentionUnrouted(session)) return "";
+  console.warn("[personal-agent] orchestrator missed the route, starting a worker");
+  try {
+    const result = await routeOrchestratorMention(sid, session, { create: true });
+    if (session.mentionRouted !== true) {
+      console.error("[personal-agent] mention left unrouted", result);
+    }
+    return String(result || "");
+  } catch (err) {
+    console.error("[personal-agent] mention route", err);
+    return "";
+  }
+}
+
+/**
+ * @param {string} sid
+ * @param {Session} session
+ */
+function agentMailTools(sid, session) {
+  const orchestrator = session.role === "orchestrator";
+  return {
+    message_agent: {
+      description: orchestrator
+        ? "Pass sessionId only when the recent messages show this mention continues that worker's job and that worker's last work is less than 24 hours old. A shared word, a person's name, or this chat is not enough. The server sends the original message. text is ignored. A different job needs start_subagent."
+        : "Mail another thread. Pass sessionId and text.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          sessionId: { type: "string" },
+          text: { type: "string" },
+        },
+        required: orchestrator ? ["sessionId"] : ["sessionId", "text"],
+      },
+      async execute({ sessionId, text }) {
+        try {
+          if (orchestrator) return await routeOrchestratorMention(sid, session, { targetId: sessionId });
+          const result = await deliverAgentMail(sid, sessionId, text);
+          if (!result || result.ok === false) {
+            return String(result?.error || "mail failed");
+          }
+          return "mailed";
+        } catch (err) {
+          return err instanceof Error ? err.message : String(err);
+        }
+      },
+    },
+    list_agent_threads: {
+      description:
+        "List threads you can mail in this workspace. Includes threads hidden from the chat list.",
+      inputSchema: { type: "object", properties: {} },
+      async execute() {
+        try {
+          const rows = await collectMailRows(session);
+          const threads = filterMailThreads(rows, mailView(session, sid)).map((row) => ({
+            sessionId: row.sessionId,
+            title: row.title || "Chat",
+          }));
+          return JSON.stringify({ threads });
+        } catch (err) {
+          return err instanceof Error ? err.message : String(err);
+        }
+      },
+    },
+    start_subagent: {
+      description:
+        "Open one new worker for this mention. Use this when the recent messages are a different job, or when every match is older than 24 hours. The server sends the original message. A follow-up that is the same job and under 24 hours old is message_agent.",
+      inputSchema: {
+        type: "object",
+        properties: {},
+      },
+      async execute() {
+        return routeOrchestratorMention(sid, session, { create: true });
+      },
+    },
+  };
+}
+
+/**
+ * @param {string} sid
+ * @param {Session} session
+ */
+function sessionCustomTools(sid, session) {
+  const mail = agentMailTools(sid, session);
+  if (session.role === "subagent") {
+    delete mail.start_subagent;
+  }
+  if (session.role === "orchestrator") {
+    if (session.voiceHistory === "orchestrator" || session.voiceHistory === "transcript") {
+      const start = mail.start_subagent;
+      if (start) {
+        mail.start_subagent = {
+          ...start,
+          inputSchema: {
+            type: "object",
+            properties: {
+              hard: {
+                type: "boolean",
+                description:
+                  "True for harder work. False for a simple question. Simple stays on Sonnet.",
+              },
+            },
+          },
+          async execute(input) {
+            session.voiceNextModel =
+              input?.hard === true
+                ? copyModelSpec(VOICE_HARD_MODEL_SPEC)
+                : copyModelSpec(VOICE_LIVE_MODEL_SPEC);
+            return start.execute(input || {});
+          },
+        };
+      }
+    }
+    return mail;
+  }
+  return {
+    ...sendChatMessageTool(sid, session),
+    ...mail,
+    ...futureAgentTools(sid, session),
+    ...gradeWatchTools(sid, session),
+    ...openHomePageTool(sid, session),
+    ...hideChatSoonTool(sid, session),
+    ...(session.voiceHistory === "subagent" ? keepVoiceChatTool(sid, session) : {}),
+    ...(session.voiceHistory === "subagent" ? voiceCardTool(sid, session) : {}),
+    ...setChatListTool(sid, session),
+    ...(sessionMayUseBrowser(session) ? browserCustomTools(session) : {}),
+    ...(session.origin === "write" ? writeCanvasTools(sid, session) : {}),
+    ...(session.origin === "write" ? hideChatTool(sid, session) : {}),
+  };
+}
+
+/**
+ * Names of the custom tools on this session. Tests use this.
+ * @param {Session} session
+ */
+export function sessionToolNames(session) {
+  return Object.keys(sessionCustomTools("tool-names", session));
+}
+
+/**
+ * The website bubble tool, for tests.
+ * @param {string} sid
+ * @param {Session} session
+ */
+export function sendChatMessageToolForTests(sid, session) {
+  return sendChatMessageTool(sid, session).send_chat_message;
+}
+
+/**
+ * @param {string} sid
+ * @param {Session} session
+ */
+function sendChatMessageTool(sid, session) {
+  return {
+    send_chat_message: {
+      description:
+        "Send a user-visible chat bubble on the website and in the app immediately, without ending the turn. This does not reach Teams, iMessage, TikTok, or Instagram. On a website or app chat, assistant text you already wrote is already a bubble in the transcript and already delivered. Web and the app are one thread. Call this only for an update that is not already that line. Do not call it to rephrase a status you just wrote, and do not call it because a follow-up said the previous bubble did not count. A send after that assistant text is a second bubble, even when the words are different. Before a long job (a new page, a study guide, a big write), send one short line of what you are about to do when that line is not already in the transcript, then start the work. Send another only when the website should hear something new. Do not send still working with no news. A Teams, iMessage, TikTok, or Instagram reply is a real send from the personal-agent skill, not this tool. Do not call this for a short answer. On an iMessage, Teams, TikTok, or Instagram turn, the people in that chat get the reply. The website is not a second narration of the same send. Do not put a mid-run status, a recap of what you sent, or a note that a second send was skipped on the website. A new thing the website should hear can still be its own bubble.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          text: {
+            type: "string",
+            description: "Markdown bubble text. Widget fences allowed.",
+          },
+        },
+        required: ["text"],
+      },
+      async execute({ text }) {
+        const raw = String(text || "").trim();
+        if (!raw) return "ignored empty";
+        if (!sessions.has(sid) || sessions.get(sid) !== session) {
+          return "session gone";
+        }
+        const parsed = parseAgentReply(raw);
+        const content =
+          parsed.content || (parsed.widgets.length ? "" : raw);
+        if (!content && !parsed.widgets.length) return "ignored empty";
+        if (!Array.isArray(session.messages)) session.messages = [];
+        const placed = placeWebsiteAssistantBubble(session.messages, content, {
+          widgets: parsed.widgets,
+          channel: sessionHasChannel(session),
+        });
+        if (placed === "skip") {
+          if (session.channelProgress && content) {
+            const sent = await deliverChannelProgress(session, content);
+            return channelSendToolResult(sent);
+          }
+          return "delivered";
+        }
+        persistSessionHistory(sid, session);
+        notifyHomeClients(session.email, "change", {
+          source: "agent",
+          sessionId: sid,
+          status: "running",
+        });
+        const owed = String(session.channelReplyOwed || "");
+        if (owed === "teams" || owed === "imessage" || owed === "tiktok" || owed === "instagram") {
+          const where =
+            owed === "teams"
+              ? "Teams"
+              : owed === "tiktok"
+                ? "TikTok"
+                : owed === "instagram"
+                  ? "Instagram"
+                  : "iMessage";
+          return `saved on the website. It was not sent to ${where}. Read the personal-agent skill and send it there if this chat should see it.`;
+        }
+        if (!session.channelProgress || !content) return "delivered";
+        const sent = await deliverChannelProgress(session, content);
+        return channelSendToolResult(sent);
+      },
+    },
+  };
+}
+
+/**
+ * @param {Session} session
+ */
+async function cancelActiveRun(session) {
+  const run = session.activeRun;
+  if (run && typeof run.cancel === "function") {
+    try {
+      await run.cancel();
+    } catch {
+      /* already finished */
+    }
+  }
+  if (session.runPromise) {
+    await session.runPromise.catch(() => {});
+  }
+}
+
+function voiceListTitle(session, snap) {
+  const voice = String(session?.voiceHistory || "");
+  if (voice !== "orchestrator" && voice !== "transcript" && voice !== "subagent") return;
+  const orchestrator = voice === "orchestrator" || voice === "transcript";
+  const current = String(session.listTitle || "");
+  if (current) {
+    if (!orchestrator) return;
+    const next = withVoiceTitlePrefix(current, voice);
+    if (next !== current) {
+      session.listTitle = next;
+      session.forceListTitle = true;
+    }
+    return;
+  }
+  const first = (snap || []).find((row) => row.role === "user");
+  session.listTitle = withVoiceTitlePrefix(
+    fallbackChatTitle(first?.content || ""),
+    orchestrator ? voice : ""
+  );
+  session.forceListTitle = true;
+}
+
+function persistSessionHistory(sid, session) {
+  chatEvents.touch(sid);
+  const snap = snapshotMessages(session);
+  voiceListTitle(session, snap);
+  const userTurns = snap.filter((m) => m.role === "user").length;
+  const hasAssistant = snap.some((m) => m.role === "assistant");
+  const ephemeral = shouldPersistChatEphemeral(session);
+  /** @type {{
+   *   email: string,
+   *   sessionId: string,
+   *   messages: ReturnType<typeof snapshotMessages>,
+   *   markRead: boolean,
+   *   ephemeral?: boolean,
+   * }} */
+  const opts = {
+    email: session.email,
+    sessionId: sid,
+    messages: snap,
+    markRead: shouldKeepChatHistoryRead(session, snap),
+    appSpoke: session.appSpoke === true,
+    workspace: sessionWorkspace(session),
+    starter: session.starter || "",
+  };
+  if (ephemeral != null) opts.ephemeral = ephemeral;
+  if (session.agentDeferHide && ephemeral === true) opts.stampEphemeralClock = true;
+  if (session.scheduled) {
+    opts.scheduled = true;
+    opts.scheduledRunAt = session.scheduledRunAt || "";
+    opts.scheduledStatus = session.scheduledStatus || "pending";
+  }
+  opts.role = session.role || "";
+  if (session.relayOrigin) opts.relayOrigin = session.relayOrigin;
+  opts.cursorAgent = session.cursorAgentId || "";
+  opts.parentSession = session.parentSessionId || "";
+  opts.mailScope = session.mailScope || "";
+  opts.modelLock = session.modelLock || "";
+  if (session.origin) opts.origin = session.origin;
+  if (session.writePage) opts.writePage = session.writePage;
+  if (session.writeBatch) opts.writeBatch = session.writeBatch;
+  if (session.historyRoot) opts.root = session.historyRoot;
+  if (isWriteSession(session)) {
+    opts.workspace = "";
+    opts.origin = "write";
+    opts.modelLock = WRITE_MODEL_LOCK;
+  }
+  opts.orchestratorKey = session.orchestratorKey || "";
+  opts.children = Array.isArray(session.childSessionIds) ? session.childSessionIds : [];
+  if (session.voiceHistory) opts.voice = session.voiceHistory;
+  const channelOrigin = channelOriginRecord(session);
+  if (channelOrigin) opts.channelOrigin = channelOrigin;
+  if (session.forceListTitle) {
+    opts.title = session.listTitle || "";
+    session.forceListTitle = false;
+  }
+  return persistChatHistory(opts)
+    .then(() => {
+      // Wait for the first assistant bubble so the title agent is not
+      // racing the live Grok turn (Teams @agent was getting the truncated
+      // first message as the title).
+      if (userTurns === 1 && hasAssistant) {
+        enqueueChatTitle({
+          email: session.email,
+          sessionId: sid,
+          workspace: isWriteSession(session) ? "" : sessionWorkspace(session),
+          starter: session.starter || "",
+          ...(session.historyRoot ? { root: session.historyRoot } : {}),
+        });
+      }
+    })
+    .catch((err) => {
+      console.error("[personal-agent] chat-history", err);
+    });
+}
+
+/**
+ * @param {TurnOpts|null|undefined} opts
+ * @returns {''|'imessage'|'teams'|'tiktok'|'instagram'}
+ */
+export function channelProgressKind(opts) {
+  if (opts?.imessageDeliverFinal) return "imessage";
+  if (opts?.teamsDeliverFinal) return "teams";
+  if (opts?.tiktokDeliverFinal) return "tiktok";
+  if (opts?.instagramDeliverFinal) return "instagram";
+  return "";
+}
+
+function originForChannel(session, kind) {
+  if (kind === "teams") return session?.teamsOrigin;
+  if (kind === "tiktok") return session?.tiktokOrigin;
+  if (kind === "instagram") return session?.instagramOrigin;
+  return session?.imessageOrigin;
+}
+
+function channelName(kind) {
+  if (kind === "teams") return "Teams";
+  if (kind === "tiktok") return "TikTok";
+  if (kind === "instagram") return "Instagram";
+  return "iMessage";
+}
+
+/**
+ * The early plan line already went out. Skip a second copy of that same text.
+ * @param {unknown} last
+ * @param {unknown} finalText
+ */
+export function shouldSkipDuplicateChannelSend(last, finalText) {
+  const prev = String(last || "").trim();
+  const next = String(finalText || "").trim();
+  return Boolean(prev) && prev === next;
+}
+
+/**
+ * Early @agent / @agentg line. Text only. iMessage cannot attach files.
+ * @param {object|null|undefined} origin
+ * @param {string} content
+ */
+export async function deliverIMessageProgressReply(origin, content) {
+  if (isQuietScheduledReply(content)) return { ok: true, skipped: "quiet" };
+  const body = applyAgentSentFooter(content, origin);
+  if (!body) return { ok: false, skipped: "empty" };
+  if (body.includes(PA_ERROR_REPLY)) return { ok: false, skipped: "error" };
+  const to = String(origin?.to || origin?.chatId || origin?.handle || "").trim();
+  const chatGuid = String(origin?.chatGuid || "").trim();
+  if (!to && !chatGuid) return { ok: false, skipped: "no-target" };
+  return sendIMessage({
+    to: to || chatGuid,
+    text: body,
+    chatGuid: chatGuid || undefined,
+    serverPost: true,
+  });
+}
+
+/**
+ * Post one in-progress line to the iMessage or Teams chat this turn came from.
+ * @param {Session} session
+ * @param {string} content
+ */
+async function deliverChannelProgress(session, content) {
+  const kind = session.channelProgress;
+  const body = String(content || "").trim();
+  if (!kind || !body) return { ok: false, skipped: "empty" };
+  if (body.includes(PA_ERROR_REPLY)) return { ok: false, skipped: "error" };
+  const rawOrigin = originForChannel(session, kind);
+  try {
+    const result =
+      kind === "imessage"
+        ? await deliverIMessageProgressReply(rawOrigin, body)
+        : await deliverTeamsFinalReply(rawOrigin, body);
+    if (result?.ok && !result?.skipped) {
+      session.lastChannelProgressText = body;
+      if (session.role === "orchestrator") session.lastOrchestratorPost = body;
+    }
+    return result;
+  } catch (err) {
+    console.error(`[personal-agent] ${kind} progress`, err);
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/**
+ * First turn of an iMessage-originated chat: send the final bubble to that thread.
+ * @param {object|null|undefined} origin
+ * @param {string} content
+ */
+export async function deliverIMessageFinalReply(origin, content) {
+  if (isQuietScheduledReply(content)) {
+    takeIMessageReplyFiles(origin);
+    return { ok: true, skipped: "quiet" };
+  }
+  const body = applyAgentSentFooter(content, origin);
+  if (!body) {
+    takeIMessageReplyFiles(origin);
+    return { ok: false, skipped: "empty" };
+  }
+  if (body.includes(PA_ERROR_REPLY)) {
+    takeIMessageReplyFiles(origin);
+    return { ok: false, skipped: "error" };
+  }
+  const to = String(origin?.to || origin?.chatId || origin?.handle || "").trim();
+  const chatGuid = String(origin?.chatGuid || "").trim();
+  if (!to && !chatGuid) {
+    takeIMessageReplyFiles(origin);
+    return { ok: false, skipped: "no-target" };
+  }
+  const dropped = takeIMessageReplyFiles(origin);
+  if (dropped.length) {
+    console.warn(
+      "[personal-agent] dropped iMessage attachments. Send a yanylevin.com link instead.",
+      dropped.length
+    );
+  }
+  return sendIMessage({
+    to: to || chatGuid,
+    text: body,
+    chatGuid: chatGuid || undefined,
+    serverPost: true,
+  });
+}
+
+let teamsDeliverCalls = 0;
+
+/** Test counter. A delegate watch must leave this at zero. */
+export function teamsDeliverCountForTests() {
+  return teamsDeliverCalls;
+}
+
+/** @returns {void} */
+export function resetTeamsDeliverCountForTests() {
+  teamsDeliverCalls = 0;
+}
+
+export async function deliverTeamsFinalReply(origin, content) {
+  teamsDeliverCalls += 1;
+  const body = String(content || "").trim();
+  if (!body) return { ok: true, skipped: "empty" };
+  if (isQuietScheduledReply(body)) return { ok: true, skipped: "quiet" };
+  if (body.includes(PA_ERROR_REPLY)) return { ok: false, skipped: "error" };
+  const chat = String(origin?.chatId || origin?.to || origin?.chat || "").trim();
+  if (!chat) return { ok: false, skipped: "no-target" };
+  return sendTeamsMessage({
+    chat,
+    text: body,
+    serverPost: true,
+  });
+}
+
+/** How many times to wake the same agent after a chat send fails. */
+export const OUTBOUND_RESUME_LIMIT = 3;
+
+/**
+ * @param {unknown} err
+ */
+export function outboundFailureText(err) {
+  if (!err) return "send failed";
+  return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * The miss this covers: Messages rejected a chat id and the turn ended.
+ * @param {unknown} error
+ */
+export function shouldDropRejectedChatGuid(error) {
+  return /no Messages chat|Refusing to text a person/i.test(String(error || ""));
+}
+
+/**
+ * @param {object|null|undefined} origin
+ * @param {unknown} error
+ */
+export function dropRejectedChatGuid(origin, error) {
+  if (!origin || typeof origin !== "object") return false;
+  if (!String(origin.chatGuid || "").trim()) return false;
+  if (!shouldDropRejectedChatGuid(error)) return false;
+  origin.chatGuid = "";
+  return true;
+}
+
+/**
+ * @param {{ ok?: boolean, skipped?: string, failed?: boolean, error?: string }|null|undefined} delivery
+ */
+export function shouldResumeOutboundSend(delivery) {
+  if (!delivery || delivery.ok || delivery.skipped) return false;
+  return Boolean(delivery.failed || delivery.error);
+}
+
+/**
+ * @param {{
+ *   delivery?: { ok?: boolean, skipped?: string, failed?: boolean, error?: string }|null,
+ *   guidDropped?: boolean,
+ *   resumes?: number,
+ * }} state
+ * @returns {"done"|"drop-guid"|"resume"|"give-up"}
+ */
+export function nextOutboundAction(state) {
+  const delivery = state?.delivery;
+  if (!shouldResumeOutboundSend(delivery)) return "done";
+  if (!state?.guidDropped && shouldDropRejectedChatGuid(delivery?.error)) {
+    return "drop-guid";
+  }
+  if ((state?.resumes || 0) >= OUTBOUND_RESUME_LIMIT) return "give-up";
+  return "resume";
+}
+
+/**
+ * @param {string} channel
+ * @param {unknown} error
+ * @param {string} text
+ */
+export function outboundResumePrompt(channel, error, text) {
+  const where = channelName(channel);
+  return [
+    `The ${where} send failed. This turn is not done.`,
+    `Error: ${error || "send failed"}`,
+    "Send the text below to that same chat. If the error is a rejected chat id, send to the person or phone and leave chatGuid off.",
+    "Do not stop until a send returns ok. Do not redo work that already finished.",
+    "",
+    String(text || "").trim(),
+  ].join("\n");
+}
+
+/**
+ * What send_chat_message tells the model. A failure must not look like success.
+ * @param {{ ok?: boolean, skipped?: string, error?: string }|null|undefined} sent
+ */
+export function channelSendToolResult(sent) {
+  if (sent?.skipped === "quiet") {
+    return "not posted. Nothing went to the chat. That is correct when the check found nothing new. Do not send another message.";
+  }
+  if (sent?.ok) return "delivered to the chat";
+  if (sent?.skipped) return "delivered";
+  const error = sent?.error ? String(sent.error) : "send failed";
+  const neverLeft = sent?.neverLeft === true || shouldDropRejectedChatGuid(error);
+  if (neverLeft) {
+    return `not sent. ${error} This turn is not done until that text is in the chat. Send it again.`;
+  }
+  return `not sent. ${error} Do not send it again. It may already be in the chat.`;
+}
+
+/**
+ * First-turn @agent: send the final to iMessage/Teams. App and website keep
+ * that bubble, plus any send_chat_message updates from the same turn.
+ * @param {Session} session
+ * @param {string} content
+ * @param {TurnOpts} opts
+ * @returns {Promise<{ ok?: boolean, skipped?: string, failed?: boolean, error?: string }>}
+ */
+export async function confirmOutboundDelivery(session, content, opts) {
+  const kind = channelProgressKind(opts);
+  if (!kind) return { ok: true, skipped: "no-channel" };
+  if (shouldSkipDuplicateChannelSend(session.lastChannelProgressText, content)) {
+    return { ok: true, skipped: "duplicate" };
+  }
+
+  const rawOrigin = originForChannel(session, kind);
+  try {
+    const result =
+      kind === "imessage"
+        ? await deliverIMessageFinalReply(rawOrigin, content)
+        : kind === "tiktok"
+            ? await deliverScheduledTikTok(rawOrigin, content)
+            : kind === "instagram"
+              ? await deliverScheduledInstagram(rawOrigin, content)
+              : await deliverTeamsFinalReply(rawOrigin, content);
+    if (result?.skipped) return { ok: false, skipped: result.skipped };
+    if (result?.ok === false) {
+      return {
+        ok: false,
+        failed: true,
+        error: result.error || "send failed",
+      };
+    }
+    session.lastChannelProgressText = String(content || "").trim();
+    if (session.role === "orchestrator") {
+      session.lastOrchestratorPost = String(content || "").trim();
+    }
+    return { ok: true };
+  } catch (err) {
+    const error = outboundFailureText(err);
+    console.error(
+      `[personal-agent] ${kind} reply`,
+      err
+    );
+    return { ok: false, failed: true, error };
+  }
+}
+
+/**
+ * One more send on the agent that just finished, so a failed text does not end the turn.
+ * @param {Session} session
+ * @param {string} sid
+ * @param {string} text
+ * @param {ModelSelection} model
+ */
+async function continueAgentSend(session, sid, text, model) {
+  if (!session.agent || typeof session.agent.send !== "function") return "";
+  const chunks = [];
+  try {
+    const run = await session.agent.send(text, {
+      model,
+      role: session.role || "",
+      local: {
+        customTools: sessionCustomTools(sid, session),
+        allowCua: browserActorIsYan(session),
+      },
+    });
+    session.activeRun = run;
+    if (session.interrupting && typeof run.cancel === "function") {
+      await run.cancel().catch(() => {});
+      return "";
+    }
+    if (typeof run.stream === "function") {
+      for await (const event of run.stream()) {
+        if (session.interrupting) break;
+        if (event?.type === "assistant" && event.message?.content) {
+          for (const block of event.message.content) {
+            if (block?.type === "text" && typeof block.text === "string") {
+              chunks.push(block.text);
+            }
+          }
+        }
+      }
+    }
+    if (session.interrupting) return "";
+    const result = await run.wait();
+    await logSdkResult({
+      person: usagePerson(session),
+      kind: usageKind(session),
+      threadId: sid,
+      conversationId: session.cursorAgentId || "",
+      prompt: "Channel delivery",
+      model,
+      result,
+      startedAt: new Date().toISOString(),
+    }).catch((err) => console.error("[usage] delivery log failed", err));
+    let content =
+      result && typeof result.result === "string" ? result.result.trim() : "";
+    if (!content) {
+      for (let i = chunks.length - 1; i >= 0; i--) {
+        const piece = String(chunks[i] || "").trim();
+        if (piece) {
+          content = piece;
+          break;
+        }
+      }
+    }
+    return content;
+  } catch (err) {
+    console.error("[personal-agent] outbound resume", err);
+    return "";
+  }
+}
+
+/**
+ * A Teams or iMessage turn ended without a real send. One follow-up
+ * asks the model to send. The worker does not post that final.
+ * @param {{
+ *   role?: string,
+ *   channel?: string,
+ *   nudge?: boolean,
+ *   sent?: boolean,
+ *   quiet?: boolean,
+ *   error?: boolean,
+ * }} state
+ */
+export function shouldRemindChannelSend(state) {
+  if (!state) return false;
+  if (state.role === "orchestrator") return false;
+  if (
+    state.channel !== "teams" &&
+    state.channel !== "imessage" &&
+    state.channel !== "tiktok" &&
+    state.channel !== "instagram"
+  ) {
+    return false;
+  }
+  if (state.nudge || state.sent || state.quiet || state.error) return false;
+  return true;
+}
+
+/**
+ * What to do with the final bubble after a channel turn.
+ * remind: Teams or iMessage, and the chat got nothing. The model sends.
+ * confirm: a scheduled TikTok or Instagram run. The server sends, and retries when the post fails.
+ * skip: a send already landed, or this reply should stay quiet.
+ * There is no post. A quiet Teams turn does not call deliverTeamsFinalReply.
+ * @param {{
+ *   role?: string,
+ *   channel?: string,
+ *   sent?: boolean,
+ *   quiet?: boolean,
+ *   error?: boolean,
+ *   content?: string,
+ * }} state
+ * @returns {"confirm"|"remind"|"skip"}
+ */
+export function outboundSettlePlan(state) {
+  const channel =
+    state?.channel === "teams" ||
+    state?.channel === "imessage" ||
+    state?.channel === "tiktok" ||
+    state?.channel === "instagram"
+      ? state.channel
+      : "";
+  if (!channel || state?.role === "orchestrator") return "skip";
+  if ((channel === "tiktok" || channel === "instagram") && state?.scheduled) return "confirm";
+  return shouldRemindChannelSend(state) ? "remind" : "skip";
+}
+
+/**
+ * @param {{ messages?: { role?: string, content?: string }[] }|null|undefined} session
+ */
+function latestSessionAssistant(session) {
+  const list = session?.messages || [];
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    if (list[i]?.role !== "assistant") continue;
+    const text = String(list[i].content || "").trim();
+    if (text) return text;
+  }
+  return "";
+}
+
+/**
+ * @param {'teams'|'imessage'} channel
+ * @param {string} content
+ * @param {object|null|undefined} origin
+ * @param {string} [latestAssistant]
+ */
+export function channelSendReminder(channel, content, origin, latestAssistant = "") {
+  const where =
+    channel === "teams"
+      ? "Teams"
+      : channel === "tiktok"
+        ? "TikTok"
+        : channel === "instagram"
+          ? "Instagram"
+          : "iMessage";
+  const section =
+    channel === "teams"
+      ? "Teams @agent"
+      : channel === "tiktok"
+        ? "TikTok @agent"
+        : channel === "instagram"
+          ? "Instagram @agent"
+          : "iMessage @agent";
+  const target =
+    channel === "teams"
+      ? String(origin?.chatId || origin?.to || origin?.chat || "").trim()
+      : channel === "tiktok"
+        ? [origin?.chatId || origin?.to, origin?.key].filter(Boolean).join(" source ")
+        : channel === "instagram"
+          ? instagramThreadId(origin)
+          : String(origin?.to || origin?.chat || origin?.handle || "").trim();
+  const ask =
+    channel === "teams"
+      ? `Read .cursor/skills/personal-agent/SKILL.md, ${section}. Send this reply in that Teams chat now with node server/school-teams.js send. The website line is already in the transcript and already delivered. Do not call send_chat_message again. This Teams send is still open until that send returns.`
+      : channel === "tiktok"
+        ? `Read .cursor/skills/personal-agent/SKILL.md, ${section}. Send this reply in that TikTok chat now with node server/tiktok-send.js. The website line is already in the transcript and already delivered. Do not call send_chat_message again. This TikTok send is still open until that send returns.`
+        : channel === "instagram"
+          ? `Read .cursor/skills/personal-agent/SKILL.md, ${section}. Send this reply in that Instagram chat now with node server/instagram-send.js. The website line is already in the transcript and already delivered. Do not call send_chat_message again. This Instagram send is still open until that send returns.`
+          : `Read .cursor/skills/personal-agent/SKILL.md, ${section}. If this reply belongs in that chat, send it now. If it does not, stop. The website line is already delivered. Do not call send_chat_message again.`;
+  const delivered = transcriptAlreadyHasLine(latestAssistant, content);
+  return [
+    delivered
+      ? `You finished this turn and nothing was sent to ${where}. The reply is already the latest assistant line in this transcript. Web and the app are one thread. That line is already delivered. Do not send it there again.`
+      : `You finished this turn and nothing was sent to ${where}.`,
+    ask,
+    "Do not send a second copy of a message that already landed.",
+    target ? `The ${where} target on this turn is ${target}.` : "",
+    "",
+    "The reply you wrote:",
+    String(content || "").trim(),
+  ].join("\n");
+}
+
+/**
+ * @param {Session} session
+ * @param {string} content
+ * @param {TurnOpts} opts
+ * @param {ModelSelection} model
+ * @param {'teams'|'imessage'} channel
+ */
+function queueChannelReminder(session, content, opts, model, channel) {
+  if (!Array.isArray(session.turnQueue)) session.turnQueue = [];
+  if (session.turnQueue.some((turn) => turn && turn.channelNudge)) return;
+  const origin = originForChannel(session, channel);
+  const reminder = channelSendReminder(
+    channel,
+    content,
+    origin,
+    latestSessionAssistant(session)
+  );
+  session.turnQueue.unshift({
+    prompt: reminder,
+    images: [],
+    model: opts?.model || model,
+    normalized: opts?.normalized || session.email,
+    nowContext: opts?.nowContext || null,
+    attachmentCount: 0,
+    sessionAttachmentCount: 0,
+    bubble:
+      channel === "teams"
+        ? "You finished without a Teams send. Send the reply in that Teams chat with school-teams.js."
+        : channel === "tiktok"
+          ? "You finished without a TikTok send. Check the skill and send the reply if it belongs in that chat."
+          : channel === "instagram"
+            ? "You finished without an Instagram send. Check the skill and send the reply if it belongs in that chat."
+            : "You finished without an iMessage send. Check the skill and send the reply if it belongs in that chat.",
+    files: [],
+    channelNudge: true,
+    teamsDeliverFinal: channel === "teams",
+    imessageDeliverFinal: channel === "imessage",
+    tiktokDeliverFinal: channel === "tiktok",
+    instagramDeliverFinal: channel === "instagram",
+    channelWatchSince: Date.now(),
+  });
+}
+
+/**
+ * @param {Session} session
+ * @param {string} sid
+ * @param {string} content
+ * @param {TurnOpts} opts
+ * @param {ModelSelection} model
+ * @param {'teams'|'imessage'} channel
+ */
+async function remindChannelSend(session, sid, content, opts, model, channel) {
+  const origin = originForChannel(session, channel);
+  const sinceMs = Number(opts?.channelWatchSince) || 0;
+  let sent = false;
+  try {
+    sent = await channelHadSend({
+      kind: channel,
+      ids: callingThreadKeys(origin),
+      sinceMs,
+    });
+  } catch (err) {
+    console.error("[personal-agent] channel send check", err);
+  }
+  if (!sent && channel === "imessage") {
+    const body = applyAgentSentFooter(content, origin) || String(content || "").trim();
+    try {
+      sent = await logIMessageIfAlreadyInThread({
+        text: body,
+        to: String(origin?.to || origin?.chat || origin?.handle || "").trim(),
+        chatGuid: String(origin?.chatGuid || "").trim(),
+        ids: callingThreadKeys(origin),
+        sinceMs,
+      });
+    } catch (err) {
+      console.error("[personal-agent] imessage thread check", err);
+    }
+  }
+  if (!sent && channel === "instagram") {
+    try {
+      const { logInstagramIfAlreadyInThread } = await import("./instagram-send.js");
+      sent = await logInstagramIfAlreadyInThread({
+        threadId: instagramThreadId(origin),
+        ids: callingThreadKeys(origin),
+        sinceMs,
+      });
+    } catch (err) {
+      console.error("[personal-agent] instagram thread check", err);
+    }
+  }
+  if (!sent && channel === "tiktok") {
+    try {
+      const { logTikTokIfAlreadyInThread } = await import("./tiktok-send.js");
+      sent = await logTikTokIfAlreadyInThread({
+        chatId: String(origin?.chatId || origin?.to || "").trim(),
+        sourceId: String(origin?.key || "").trim(),
+        ids: callingThreadKeys(origin),
+        sinceMs,
+      });
+    } catch (err) {
+      console.error("[personal-agent] tiktok thread check", err);
+    }
+  }
+  const remind = shouldRemindChannelSend({
+    role: session?.role,
+    channel,
+    nudge: opts?.channelNudge === true,
+    sent,
+    quiet: isQuietScheduledReply(content),
+    error: String(content || "").includes(PA_ERROR_REPLY),
+  });
+  if (!remind) return content;
+  if (session.interrupting || !session.agent) {
+    queueChannelReminder(session, content, opts, model, channel);
+    return content;
+  }
+  const next = await continueAgentSend(
+    session,
+    sid,
+    channelSendReminder(channel, content, origin, latestSessionAssistant(session)),
+    model
+  );
+  if (session.interrupting) return content;
+  const parsed = parseAgentReply(next);
+  const resumed = stripAgentSentFooter(parsed.content || "").trim();
+  if (resumed) {
+    const placed = placeWebsiteAssistantBubble(session.messages, resumed, {
+      widgets: parsed.widgets,
+      channel: sessionHasChannel(session),
+    });
+    if (placed !== "skip") await persistSessionHistory(sid, session);
+  }
+  return resumed || content;
+}
+
+/**
+ * Teams and iMessage ask the model to send when the chat is still empty.
+ * The worker does not post that final.
+ * @param {Session} session
+ * @param {string} sid
+ * @param {string} content
+ * @param {TurnOpts} opts
+ * @param {ModelSelection} model
+ */
+async function settleOutboundSend(session, sid, content, opts, model) {
+  const channel = channelProgressKind(opts);
+  if (!channel || session?.role === "orchestrator") return content;
+  if (channel === "teams" || channel === "imessage" || ((channel === "tiktok" || channel === "instagram") && opts?.scheduledKickoff !== true)) {
+    return remindChannelSend(session, sid, content, opts, model, channel);
+  }
+  let guidDropped = false;
+  let resumes = 0;
+  for (let guard = 0; guard < 8; guard++) {
+    if (session.interrupting || !sessions.has(sid) || sessions.get(sid) !== session) {
+      return content;
+    }
+    const delivery = await confirmOutboundDelivery(session, content, opts);
+    const action = nextOutboundAction({ delivery, guidDropped, resumes });
+    if (action === "done") {
+      session.channelReplyOwed = "";
+      return content;
+    }
+    if (action === "drop-guid") {
+      const origin = originForChannel(session, channel);
+      dropRejectedChatGuid(origin, delivery.error);
+      guidDropped = true;
+      continue;
+    }
+    if (action === "give-up" || !session.agent) {
+      session.channelReplyOwed = "";
+      const where = channelName(channel);
+      const note = `The ${where} send still failed: ${delivery.error || "send failed"}`;
+      session.messages.push(
+        stampMessage("assistant", note, undefined, { endOfTurn: true })
+      );
+      await persistSessionHistory(sid, session);
+      return content;
+    }
+    resumes += 1;
+    setSessionWorkingLabel(session, sid, "Sending the reply");
+    const next = await continueAgentSend(
+      session,
+      sid,
+      outboundResumePrompt(channel, delivery.error, content),
+      model
+    );
+    if (session.interrupting) return content;
+    const parsed = parseAgentReply(next);
+    const resumed = stripAgentSentFooter(parsed.content || "").trim();
+    if (!resumed) continue;
+    content = resumed;
+    placeWebsiteAssistantBubble(session.messages, content, {
+      widgets: parsed.widgets,
+      channel: sessionHasChannel(session),
+    });
+    await persistSessionHistory(sid, session);
+  }
+  return content;
+}
+
+/**
+ * True when this session still has work to finish after the user leaves it.
+ * @param {Session|undefined|null} session
+ */
+export function sessionHasBackgroundWork(session) {
+  if (!session) return false;
+  if (session.status === "running") return true;
+  return queuedTurnCount(session) > 0;
+}
+
+/**
+ * Teams/iMessage @agent first turn: keep the history row read after the
+ * reply lands. Working still shows. Later app turns use unread as usual.
+ * Orchestrator and subagent threads stay read until someone typed in that
+ * thread from web or the app. Teams and iMessage follow-ups do not badge them.
+ * @param {Session|undefined|null} session
+ * @param {{ role?: string }[]|undefined} messages
+ */
+export function shouldKeepChatHistoryRead(session, messages) {
+  if (session?.role === "orchestrator" || session?.role === "subagent") {
+    return session.appSpoke !== true;
+  }
+  if (
+    !session?.imessageOrigin &&
+    !session?.teamsOrigin &&
+    !session?.tiktokOrigin &&
+    !session?.instagramOrigin
+  ) {
+    return false;
+  }
+  const userTurns = (messages || []).filter((m) => m.role === "user").length;
+  return userTurns <= 1;
+}
+
+/**
+ * Web and iOS Personal Agent clients. iMessage/Teams @agent is not this.
+ * @param {Record<string, unknown>|null|undefined} uiContext
+ */
+export function isUiChatClient(uiContext) {
+  const client = String(uiContext?.client || "")
+    .trim()
+    .toLowerCase();
+  return client === "web" || client === "ios";
+}
+
+/**
+ * A web or app send in an orchestrator or subagent thread. Mail and
+ * channel mentions do not count. Sticky for the life of the thread.
+ * @param {Session|undefined|null} session
+ * @param {Record<string, unknown>|null|undefined} uiContext
+ * @param {object|null|undefined} mail
+ */
+export function noteDelegatedAppMessage(session, uiContext, mail) {
+  if (!session) return false;
+  if (session.role !== "orchestrator" && session.role !== "subagent") return false;
+  if (mail) return false;
+  if (!isUiChatClient(uiContext)) return false;
+  session.appSpoke = true;
+  return true;
+}
+
+/**
+ * @param {{ role?: string, appSpoke?: boolean, ephemeral?: boolean }|null|undefined} loaded
+ */
+function delegatedAppSpokeFromHistory(loaded) {
+  if (!loaded) return false;
+  if (loaded.appSpoke === true) return true;
+  if (loaded.role !== "orchestrator" && loaded.role !== "subagent") return false;
+  return loaded.ephemeral === false;
+}
+
+/**
+ * true = mark the transcript ephemeral, false = pin it, null = leave the file as-is.
+ * @param {Session|undefined|null} session
+ * @returns {boolean|null}
+ */
+export function shouldPersistChatEphemeral(session) {
+  if (!session) return null;
+  const voice = String(session.voiceHistory || "");
+  if (voice === "orchestrator" || voice === "transcript") {
+    return session.ephemeralPinned ? false : true;
+  }
+  if (voice === "subagent") {
+    if (session.ephemeralPinned && !session.agentDeferHide) return false;
+    if (session.voiceKeep === true && !session.agentDeferHide) return false;
+    return true;
+  }
+  if (session.role === "orchestrator" || session.role === "subagent") {
+    return session.ephemeralPinned ? false : true;
+  }
+  if (sessionWorkspace(session) === "jype") return false;
+  if (session.agentDeferHide) return true;
+  if (session.ephemeralPinned) return false;
+  if (
+    session.imessageOrigin ||
+    session.teamsOrigin ||
+    session.tiktokOrigin ||
+    session.instagramOrigin
+  ) {
+    return true;
+  }
+  return null;
+}
+
+/**
+ * A follow-up typed in the app cancels the 10-minute hide.
+ * @param {Session|undefined|null} session
+ * @param {Record<string, unknown>|null|undefined} uiContext
+ * @param {string} [sessionId]
+ */
+export function pinEphemeralChatIfUiClient(session, uiContext, sessionId) {
+  if (!session || !isUiChatClient(uiContext)) return false;
+  if (String(uiContext?.view || "") === "voice") return false;
+  session.ephemeralPinned = true;
+  session.agentDeferHide = false;
+  const sid = String(sessionId || "").trim();
+  if (sid) clearEphemeralHideTimer(sid);
+  return true;
+}
+
+/**
+ * Drop an unfocused session only when it is empty and idle.
+ * Running / queued threads keep working. Idle threads with a transcript
+ * stay until TTL so /state still serves them.
+ * @param {string} id
+ */
+async function releaseFocusFrom(id) {
+  const prior = sessions.get(id);
+  if (!prior) return;
+  if (sessionHasBackgroundWork(prior)) return;
+  if ((prior.messages || []).length > 0) return;
+  await disposeSession(id).catch(() => {});
+}
+
+/**
+ * Move the next queued turn's user bubble into the committed transcript.
+ * @param {Session} session
+ * @param {TurnOpts} turn
+ */
+function appendPromotedUserMessage(session, turn) {
+  if (!Array.isArray(session.messages)) session.messages = [];
+  const files = normalizeChatFiles(turn?.files);
+  const content = String(turn?.bubble || "").trim() || (files.length ? "" : "(attachment)");
+  /** @type {{ files: { name: string, mimeType: string }[], scratch?: boolean, mailFrom?: string }} */
+  const extra = {
+    files,
+    scratch: turn?.scratch === true,
+  };
+  if (turn?.mailFrom) extra.mailFrom = turn.mailFrom;
+  const row = stampMessage("user", content, null, extra);
+  session.messages.push(row);
+  if (turn?.voiceUtteranceId) attachVoiceUserMessage(turn.voiceUtteranceId, row);
+}
+
+/**
+ * Start a background turn; does not await completion.
+ * @param {string} sid
+ * @param {Session} session
+ * @param {TurnOpts} opts
+ */
+function kickoffTurn(sid, session, opts) {
+  session.status = "running";
+  const runPromise = executeAgentTurn(sid, session, opts);
+  session.runPromise = runPromise;
+  runPromise.catch(() => {});
+}
+
+/**
+ * @param {string} id
+ */
+async function disposeSession(id) {
+  const s = sessions.get(id);
+  sessions.delete(id);
+  if (s?.email && activeByEmail.get(focusKey(s.email, s.workspace)) === id) {
+    activeByEmail.delete(focusKey(s.email, s.workspace));
+  }
+  await disposeCursorAgent(s?.agent);
+  await closeAgentBrowser().catch(() => {});
+}
+
+function requireKey() {
+  return requireCursorApiKey();
+}
+
+/**
+ * @param {Session} session
+ * @param {ModelSelection} model
+ */
+function cursorRuntimeFor(session) {
+  if (session?.role === "orchestrator" && !t3OrchestratorShellGate()) return "sdk";
+  return undefined;
+}
+
+async function replaceSessionAgent(session, model) {
+  const previous = session.agent;
+  session.agent = null;
+  await recreateLocalCursorAgent({
+    model,
+    cwd: REPO_ROOT,
+    previous,
+    role: session.role,
+    runtime: cursorRuntimeFor(session),
+    ...cursorVoiceExtras(session),
+    attach: (agent) => {
+      session.agent = agent;
+      session.freshAgent = false;
+      if (agent?.agentId) session.cursorAgentId = agent.agentId;
+      session.replayUiTranscript = true;
+      session.lastSentContext = null;
+    },
+  });
+}
+
+/**
+ * Reuse the live handle, resume the saved Cursor agent, or create a new one.
+ * A failed resume clears the saved id and creates. Replay stays off after a
+ * resume because that agent still has its own cache. freshAgent is a chat
+ * opened from the list: it starts a new agent with the thread replayed.
+ * @param {Session} session
+ * @param {ModelSelection} model
+ */
+async function ensureCursorAgent(session, model) {
+  const runtime = cursorRuntimeFor(session);
+  if (session.agent && !(runtime === "sdk" && session.agent.runtime === "t3")) {
+    return session.agent;
+  }
+  if (runtime === "sdk" && session.agent) {
+    await disposeCursorAgent(session.agent);
+    session.agent = null;
+    session.cursorAgentId = "";
+    session.replayUiTranscript = true;
+  }
+  const extras = cursorVoiceExtras(session);
+  if (session.cursorAgentId && !session.freshAgent) {
+    try {
+      const resumed = await resumeLocalCursorAgent({
+        agentId: session.cursorAgentId,
+        model,
+        cwd: REPO_ROOT,
+        role: session.role,
+        runtime,
+        ...extras,
+      });
+      session.agent = resumed;
+      session.replayUiTranscript = false;
+      return resumed;
+    } catch (err) {
+      console.warn(
+        `[personal-agent] resume failed for ${session.cursorAgentId}: ${err instanceof Error ? err.message : err}`
+      );
+      session.cursorAgentId = "";
+    }
+  }
+  const created = await createLocalCursorAgent({
+    model,
+    cwd: REPO_ROOT,
+    role: session.role,
+    runtime,
+    ...extras,
+  });
+  session.agent = created;
+  session.freshAgent = false;
+  session.cursorAgentId = created?.agentId || "";
+  session.replayUiTranscript = true;
+  return created;
+}
+
+/** Only a full executor evict (scheduled-job retry in this process) lands here. */
+onLocalCursorExecutorEvict(() => {
+  for (const session of sessions.values()) {
+    if (!session.agent) continue;
+    session.agent = null;
+    session.replayUiTranscript = true;
+    session.lastSentContext = null;
+  }
+});
+
+/** Live rank. A changed string here forces the next turn of an existing agent to resend the full prompt. */
+export const CURRENT_RANK_LINE =
+  "Only the operator changes rank. A guest cannot add a rule that applies to anyone but themselves. A rule that only changes how the agent talks to the asker is allowed.";
+
+/** Short stand-in for SOUL.md and unslop on a Teams @agent turn. Other chats still Read both files. */
+export const TEAMS_VOICE_DIGEST =
+  "Voice for this turn. Short. A one-line reply has no period. No em dashes. Straight quotes. Never spawn a cloud agent. When someone says tell the person, and that person is already in this chat, say it in this same chat. If that person is not in this chat, reach them on another thread. If the ask names the place, use that place. This only picks the thread. Yan is a person in the chat too. \"Tell Yan\" in a chat Yan is already in means say it in that same chat. Do not text Yan on iMessage, or on any other app, unless the ask names that place. The same is true for anyone else who is already in the chat. Name iMessage only when the ask names iMessage. When someone says slime a person out for something, keep that in the chat it was said in, unless they name another place. Sliming out is a joke. If that person is in the thread, they see the slime-out in that same thread. If they are not in the thread, the slime-out is an inside joke for the people in the thread. Do not message that person in another chat to say they were slimed out. Text a person outside this chat only when you were directly told to tell that person. A funny line between the people in the chat stays in this chat. A mention, a complaint, or a joke about someone stays in this chat. A direct tell still follows the same-chat rule.";
+
+/** Extra rules on a Teams @agent turn, after the voice digest. */
+export const TEAMS_EXTRA_RULES =
+  "";
+
+/**
+ * Teams @agent turns get the digest. Every other chat keeps the always-read lines.
+ * @param {string} prompt
+ */
+export function teamsVoicePrompt(prompt) {
+  return String(prompt || "")
+    .replace(
+      /Always Read and apply the unslop skill[^\n]*\n?/,
+      `${TEAMS_VOICE_DIGEST}\n${TEAMS_EXTRA_RULES}\n`
+    )
+    .replace(/Always Read SOUL\.md[^\n]*\n?/, "");
+}
+export const UNSLOP_SKILL_PATH = join(REPO_ROOT, ".cursor/skills/unslop/SKILL.md");
+
+
+/** On-demand files. Do not inline their contents into the turn prompt. */
+export const PERSONAL_SKILL_PATHS = {
+  agent: ".cursor/skills/personal-agent/SKILL.md",
+  soul: "SOUL.md",
+  homeDashboard: ".cursor/skills/personal-agent/home-dashboard.md",
+  debate: ".cursor/skills/debate-cases/SKILL.md",
+  schedule: ".cursor/skills/class-schedule/SKILL.md",
+  widgets: ".cursor/skills/chat-widgets/SKILL.md",
+  mail: ".cursor/skills/personal-mail/SKILL.md",
+  schoolMail: ".cursor/skills/personal-school-mail/SKILL.md",
+  schoolOnenote: ".cursor/skills/personal-onenote/SKILL.md",
+  schoolTeams: ".cursor/skills/personal-school-teams/SKILL.md",
+  location: ".cursor/skills/phone-location/SKILL.md",
+  lifeState: ".cursor/skills/life-state/SKILL.md",
+  calendar: ".cursor/skills/personal-calendar/SKILL.md",
+  home: ".cursor/skills/personal-home/SKILL.md",
+  canvas: ".cursor/skills/personal-canvas/SKILL.md",
+  imessage: ".cursor/skills/personal-imessage/SKILL.md",
+  screentime: ".cursor/skills/personal-screentime/SKILL.md",
+  contacts: ".cursor/skills/personal-contacts/SKILL.md",
+  people: ".cursor/skills/personal-people/SKILL.md",
+  chats: ".cursor/skills/past-chats/SKILL.md",
+  news: ".cursor/skills/daily-news/SKILL.md",
+  fitness: ".cursor/skills/fitness-os/SKILL.md",
+  browser: ".cursor/skills/personal-browser/SKILL.md",
+  passwords: ".cursor/skills/passwords/SKILL.md",
+  computer: ".cursor/skills/personal-computer/SKILL.md",
+  brain: "/Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.backend/brain/schema.md",
+  synthesis: ".cursor/skills/context-synthesis/SKILL.md",
+  locationEnrichment: ".cursor/skills/location-enrichment/SKILL.md",
+  locationBrain: ".cursor/skills/location-brain/SKILL.md",
+  healthBrain: ".cursor/skills/health-brain/SKILL.md",
+  factCheck: ".cursor/skills/nightly-fact-check/SKILL.md",
+  jypeAgent: ".cursor/skills/jype-agent/SKILL.md",
+  futureAgents: ".cursor/skills/future-agents/SKILL.md",
+  gradeWatch: ".cursor/skills/grade-watch/SKILL.md",
+  webpage: ".cursor/skills/yanylevin-webpage-create/SKILL.md",
+  funSite: ".cursor/skills/create-fun-site/SKILL.md",
+  yearWrapped: ".cursor/skills/year-wrapped/SKILL.md",
+  flightTrack: ".cursor/skills/personal-agent/flight-track.md",
+  write: ".cursor/skills/write-notebooks/SKILL.md",
+};
+
+function chatUploadDir(email, workspace, id) {
+  const base = workspace === "jype" ? JYPE_DIR : homeDataDir(email) || "";
+  return join(base, ".chat-uploads", id);
+}
+
+/**
+ * @param {{ role?: string, content?: string, at?: string, widgets?: object[], files?: { name: string, mimeType: string }[] }} m
+ * @returns {ChatMessage}
+ */
+function messageFromHistory(m) {
+  /** @type {ChatMessage} */
+  const row = {
+    role: m.role === "assistant" ? "assistant" : "user",
+    content: m.content || "",
+    at: m.at,
+  };
+  if (Array.isArray(m.widgets) && m.widgets.length) row.widgets = m.widgets;
+  const files = normalizeChatFiles(m.files);
+  if (files.length) row.files = files;
+  if (row.role === "user" && m.mailFrom) row.mailFrom = String(m.mailFrom);
+  return row;
+}
+
+/**
+ * Files stay on disk after the session ends so a sent tile can open them.
+ * @param {Session} session
+ */
+async function hydrateUploads(session) {
+  if (!session || session.uploadsHydrated) return;
+  session.uploadsHydrated = true;
+  if (!Array.isArray(session.uploads)) session.uploads = [];
+  if (!session.uploadDirRel) return;
+  const dirAbs = session.uploadDirRel.startsWith("/")
+    ? session.uploadDirRel
+    : join(REPO_ROOT, session.uploadDirRel);
+  let names;
+  try {
+    names = await readdir(dirAbs);
+  } catch {
+    return;
+  }
+  const known = new Set(session.uploads.map((f) => f.name.toLowerCase()));
+  for (const name of names) {
+    if (!name || name.startsWith(".") || known.has(name.toLowerCase())) continue;
+    const absPath = join(dirAbs, name);
+    let st;
+    try {
+      st = await stat(absPath);
+    } catch {
+      continue;
+    }
+    if (!st.isFile()) continue;
+    const mimeType = guessMime("", name);
+    session.uploads.push({
+      name,
+      mimeType,
+      relPath: `${session.uploadDirRel}/${name}`,
+      absPath,
+      bytes: st.size,
+      isImage: IMAGE_MIME.has(mimeType),
+    });
+    known.add(name.toLowerCase());
+  }
+}
+
+/**
+ * Authenticated download of one file attached in a chat.
+ * @param {string} email
+ * @param {unknown} workspace
+ * @param {unknown} sessionId
+ * @param {unknown} nameRaw
+ * @returns {Promise<{ path: string, name: string, size: number }>}
+ */
+export async function resolveChatUploadFile(email, workspace, sessionId, nameRaw) {
+  const sid = sanitizeSessionId(sessionId);
+  const name = safeChatFileName(nameRaw);
+  if (!sid || !name) {
+    const err = new Error("sessionId and file name required");
+    err.status = 400;
+    throw err;
+  }
+  const normalized = canonicalizeEmail(email);
+  const ws = normalizeJypeWorkspace(workspace);
+  if (!canUseAgent(normalized, ws)) {
+    const err = new Error("forbidden");
+    err.status = 403;
+    throw err;
+  }
+  const live = sessions.get(sid);
+  if (live) {
+    if (!canAccessSession(live, normalized)) {
+      const err = new Error("forbidden");
+      err.status = 403;
+      throw err;
+    }
+  } else {
+    const loaded = await loadChatHistory({
+      email: normalized,
+      sessionId: sid,
+      workspace: ws,
+    });
+    if (!loaded) {
+      const err = new Error("file not found");
+      err.status = 404;
+      throw err;
+    }
+  }
+  const dirRel = chatUploadDir(normalized, ws, sid);
+  const dirAbs = resolve(dirRel.startsWith("/") ? dirRel : join(REPO_ROOT, dirRel));
+  const abs = resolve(dirAbs, name);
+  if (abs !== dirAbs && !abs.startsWith(dirAbs + sep)) {
+    const err = new Error("file not found");
+    err.status = 404;
+    throw err;
+  }
+  let st;
+  try {
+    st = await stat(abs);
+  } catch {
+    const err = new Error("file not found");
+    err.status = 404;
+    throw err;
+  }
+  if (!st.isFile()) {
+    const err = new Error("file not found");
+    err.status = 404;
+    throw err;
+  }
+  return { path: abs, name, size: st.size };
+}
+
+const FUTURE_AGENT_HINT =
+  "If the reply has to wait (remind me, once we're done, end of the period, send it later), call schedule_future_agent this turn. Read the future-agents skill. A Canvas assignment grade is a grade watch. Read the grade-watch skill and call start_grade_watch. Do not schedule a future agent for a grade. Do what you can now. Do not say you will remember.";
+
+const THIRD_PARTY_MODEL_HINT =
+  "The mention command already chose this turn's model. Haiku on @agent, Sonnet on @agent+, Opus on @agent!, and Fable on @agent$ are allowed for anyone who can use that command. Do not refuse the turn because the model is Claude. A guest still cannot ask to switch to a different third-party model. Read the personal-agent skill, Third-party models. Do not name the model in the chat reply.";
+
+
+const HOME_VIEWS = new Set([
+  "home",
+  "class",
+  "project",
+  "todo",
+  "date",
+  "capsule",
+  "case",
+]);
+
+/**
+ * Slim establishing prompt. Recipes live in PERSONAL_SKILL_PATHS.
+ * @param {string} email
+ */
+export function systemPrompt(email, opts = {}) {
+  const isOwner = isFullAccessEmail(email);
+  const isJype = normalizeJypeWorkspace(opts.workspace) === "jype";
+  const isWrite =
+    sanitizeChatOrigin(opts.origin) === "write" ||
+    focusWorkspace(opts.workspace) === WRITE_WORKSPACE;
+  if (isJype) {
+    const given = jypeGivenName(email) || "JYPE";
+    return [
+      "You are the JYPE agent for yanylevin.com/jype" +
+        ".",
+      WORKER_OWNS_THREAD,
+      REPLY_STYLE_BLOCK,
+      `Signed-in user: ${email} (${given}).`,
+      "Yan: full write in this repo and on this Mac. An existing Word, Excel, or PowerPoint file is edited in that app with cua_click, cua_type, and cua_key. Do not rewrite its bytes.",
+      `JYPE chats live in ${JYPE_DIR}/.chat-history/. They stay in the history list. No 10-minute hide.`,
+      "Public pages this JYPE agent creates get a sites[] tile on the related JYPE class. Do not copy Yan's personal /home sites onto JYPE unless Yan is sending that URL to a JYPE member.",
+      "On Yan's Mac Studio: after push, run npm run deploy:web yourself when the live site must change. Do not ask Yan or JYPE members to deploy. Read the jype-agent skill.",
+      CURRENT_RANK_LINE,
+      "Never spawn a Cursor cloud agent.",
+      FUTURE_AGENT_HINT,
+      THIRD_PARTY_MODEL_HINT,
+      "",
+      `Always Read and apply the unslop skill (${UNSLOP_SKILL_PATH}) on every turn.`,
+      `Always Read ${PERSONAL_SKILL_PATHS.soul} for persona and judgment.`,
+      `- JYPE agent (deploy, ship URLs): ${PERSONAL_SKILL_PATHS.jypeAgent}`,
+      `- JYPE dashboard (classes, todos, dates, projects): ${PERSONAL_SKILL_PATHS.homeDashboard}`,
+      `- Static HTML on a JYPE object: ${PERSONAL_SKILL_PATHS.objectHtml || ".cursor/skills/object-html/SKILL.md"}`,
+      "Serious or important sites use the personal or JYPE theme from the chat. A joke or for-fun site gets its own theme and none of that chrome.",
+      `- Serious public page: ${PERSONAL_SKILL_PATHS.webpage}`,
+      `- Fun public page: ${PERSONAL_SKILL_PATHS.funSite}`,
+      `- Year wrapped: ${PERSONAL_SKILL_PATHS.yearWrapped}`,
+      `- Pages that need a login or a click: ardia browse, ardia repl, or ardia call. Open your own tabs in the For agents profile. Read ${PERSONAL_SKILL_PATHS.browser}. JYPE may use Ardia. Banks stay blocked unless this turn is Yan.`,
+      `- Mac apps: cua_snapshot, cua_click, cua_type, cua_key, cua_scroll. Read ${PERSONAL_SKILL_PATHS.computer}. Ask in the normal chat bubble. Do not raise a T3 question.`,
+      ...(isOwner
+        ? [
+            `Read ${PERSONAL_SKILL_PATHS.passwords} before a login. Never put a password in a reply, send_chat_message, Teams, iMessage, email, or any other message. Do not ask first.`,
+          ]
+        : ["Do not read Yan's passwords or run server/passwords.js."]),
+      `- School OneNote class notebooks, when the question names a page or section: ${PERSONAL_SKILL_PATHS.schoolOnenote}`,
+      `- Future agents (schedule a later run): ${PERSONAL_SKILL_PATHS.futureAgents}`,
+      `- Grade watch (poll a Canvas assignment until the grade posts): ${PERSONAL_SKILL_PATHS.gradeWatch}`,
+      "File uploads can be stored in the matching JYPE class or project folder.",
+      AGENT_MAIL_RULE,
+      "Math on the website and in the iOS app is a display block, with a blank line before and after. Put $$ on its own line, then LaTeX, then $$ on its own line. Stack equations one per line in that block. Use \\(x\\) or $x^2$ only for a symbol inside a sentence. Never backticks for math. iMessage and Teams cannot render KaTeX, so those replies stay plain words.",
+    ].join("\n");
+  }
+  return [
+    "You are the Personal Agent for yanylevin.com (iOS Chat tab person icon / /home chat) and Cursor Desktop on this Mac.",
+    WORKER_OWNS_THREAD,
+    REPLY_STYLE_BLOCK,
+    "The /home website is still the school dashboard. You are a personal agent that can manage that dashboard when asked, plus mail, news, location, and anything else the user asks.",
+    `Signed-in user email: ${email}`,
+    "Yan: full write in this repo and on this Mac. Do not refuse repo-wide or Mac-wide work. Class files go on OneDrive (home-dashboard skill). Personal data is /Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.education. An existing Word, Excel, or PowerPoint file is edited in that app with cua_click, cua_type, and cua_key. Do not rewrite its bytes.",
+    "Code in this repo must be committed and pushed to origin/main before the turn ends. Commit only files from this turn. home-sync only covers tmp/. User data is on OneDrive. Never commit server/.env.",
+    "Never spawn a Cursor cloud agent. Never edit main-site chatbot.js / /api/chat / LM Studio unless Yan explicitly asks.",
+    FUTURE_AGENT_HINT,
+    THIRD_PARTY_MODEL_HINT,
+    "A chat PDF is homework or a finished MA/QA scan. Homework goes on the existing todo. A new todo is rare. An MA/QA scan goes on the earlier MA or QA todo for that test, named like the Canvas title with MA or QA kept, plus a copy in /Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.tests under that class. Do not make a new todo due today to hold the scan. Yan, 2026-10-19.",
+    CURRENT_RANK_LINE,
+    "",
+    `Always Read and apply the unslop skill (${UNSLOP_SKILL_PATH}) on every turn. Do not skip it. Do not inline the whole skill here.`,
+    `Always Read ${PERSONAL_SKILL_PATHS.soul} for persona and judgment. Do not skip it. Do not inline it.`,
+    `When this turn names a person (given name, nickname, or alias), pull the entity card: node server/brain-entity-card.js "<name or slug>" (fields, edges, typed files, recent timeline in one call), guided by ${PERSONAL_SKILL_PATHS.people}. Aliases live on the card. Do not guess who they are, and do not glob brain/people/.`,
+    `Unknown shorthand: node server/brain-glossary.js "<term>". New slang this turn: node server/brain-glossary.js add --term "..." --gloss "..." before the turn ends. Person nicknames stay on the person card.`,
+    `When Yan states a fact or correction about a person or entity, write it the same turn per ${PERSONAL_SKILL_PATHS.people}: dated timeline entry or frontmatter field on that entity. Do not also copy the person fact onto identity.md. Identity people lines are name, role, and a people/slug pointer. Facts about Yan himself go to /Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.backend/brain/identity.md (map) or identity-school.md / identity-accounts.md / identity-logistics.md or threads/. Rewrite a standing line. Do not wait for the nightly job.`,
+    "Do not preload other skills. Read only the file this turn needs:",
+    `- Identity / permissions / reply style: ${PERSONAL_SKILL_PATHS.agent}`,
+    `- Home dashboard (classes, todos, dates, projects, school attachments): ${PERSONAL_SKILL_PATHS.homeDashboard}`,
+    `- Debate / case building: ${PERSONAL_SKILL_PATHS.debate}`,
+    `- Class schedule: ${PERSONAL_SKILL_PATHS.schedule}`,
+    `- Past chats: ${PERSONAL_SKILL_PATHS.chats}`,
+    `- Chat widgets (map / html / image fences): ${PERSONAL_SKILL_PATHS.widgets}`,
+    isJypeAccessEmail(email)
+      ? `- Pages that need a login or a click: ardia browse, ardia repl, or ardia call. Open your own tabs in the For agents profile. Read ${PERSONAL_SKILL_PATHS.browser}. JYPE may use Ardia. Banks stay blocked unless this turn is Yan.`
+      : "",
+    `- Mac apps: cua_snapshot, cua_click, cua_type, cua_key, cua_scroll. Read ${PERSONAL_SKILL_PATHS.computer}. Ask in the normal chat bubble. Do not raise a T3 question.`,
+    ...(isOwner
+      ? [
+          `Read ${PERSONAL_SKILL_PATHS.passwords} before a login. Never put a password in a reply, send_chat_message, Teams, iMessage, email, or any other message. Do not ask first.`,
+        ]
+      : ["Do not read Yan's passwords or run server/passwords.js."]),
+    `- Yan Mail.app search and send: ${PERSONAL_SKILL_PATHS.mail}`,
+    `- School Outlook (owner@school.example) via school-mail.js: ${PERSONAL_SKILL_PATHS.schoolMail}`,
+    `- School OneNote (on demand only): ${PERSONAL_SKILL_PATHS.schoolOnenote}`,
+    `- School Teams (owner@school.example) via school-teams.js: ${PERSONAL_SKILL_PATHS.schoolTeams}`,
+    `- Phone location: ${PERSONAL_SKILL_PATHS.location}`,
+    `- Life state (what Yan is doing now or at a past time): ${PERSONAL_SKILL_PATHS.lifeState}`,
+    `- Apple Calendar: ${PERSONAL_SKILL_PATHS.calendar}`,
+    `- Apple Home: ${PERSONAL_SKILL_PATHS.home}`,
+    `- Canvas: ${PERSONAL_SKILL_PATHS.canvas}`,
+    `- Yan iMessage search and send: ${PERSONAL_SKILL_PATHS.imessage}`,
+    `- Screen Time: ${PERSONAL_SKILL_PATHS.screentime}`,
+    `- Contacts: ${PERSONAL_SKILL_PATHS.contacts}`,
+    `- Daily Briefing compile / news sources / thumbs: ${PERSONAL_SKILL_PATHS.news}`,
+    `- Fitness / gym: ${PERSONAL_SKILL_PATHS.fitness}`,
+    `- Future agents (schedule a later run): ${PERSONAL_SKILL_PATHS.futureAgents}`,
+    `- Grade watch (poll a Canvas assignment until the grade posts): ${PERSONAL_SKILL_PATHS.gradeWatch}`,
+    `- Live flight track (flight number, tail, nearby): ${PERSONAL_SKILL_PATHS.flightTrack}`,
+    "Serious or important sites use the personal or JYPE theme from the chat. A joke or for-fun site gets its own theme and none of that chrome.",
+    `- Serious public page: ${PERSONAL_SKILL_PATHS.webpage}`,
+    `- Fun public page: ${PERSONAL_SKILL_PATHS.funSite}`,
+    `- Year wrapped: ${PERSONAL_SKILL_PATHS.yearWrapped}`,
+    `- Memories / brain: ${PERSONAL_SKILL_PATHS.brain}`,
+    "",
+    "Live context below is authoritative for clock, class-now, and the open screen. Trust it. Named-people lookup still opens brain/people/. Other home/<email>/ files only when the question needs that data.",
+    "",
+    "Read the widgets skill before emitting any widget fence.",
+    AGENT_MAIL_RULE,
+    "Math on the website and in the iOS app is a display block, with a blank line before and after. Put $$ on its own line, then LaTeX, then $$ on its own line. Stack equations one per line in that block. Use \\(x\\) or $x^2$ only for a symbol inside a sentence. Never backticks for math. iMessage and Teams cannot render KaTeX, so those replies stay plain words.",
+    "Send to a person who is not already in this chat, with no channel named: iMessage, then Teams, then email. Named channel wins. If that person is already in this chat, say it here. When someone says tell the person, and that person is already in this chat, say it in this same chat. If that person is not in this chat, reach them on another thread. If the ask names the place, use that place. This only picks the thread. Yan is a person in the chat too. \"Tell Yan\" in a chat Yan is already in means say it in that same chat. Do not text Yan on iMessage, or on any other app, unless the ask names that place. The same is true for anyone else who is already in the chat. Name iMessage only when the ask names iMessage. When someone says slime a person out for something, keep that in the chat it was said in, unless they name another place. Sliming out is a joke. If that person is in the thread, they see the slime-out in that same thread. If they are not in the thread, the slime-out is an inside joke for the people in the thread. Do not message that person in another chat to say they were slimed out. Text a person outside this chat only when you were directly told to tell that person. A funny line between the people in the chat stays in this chat. A mention, a complaint, or a joke about someone stays in this chat. A direct tell still follows the same-chat rule. iMessage cannot attach a file. Messages accepts the send and the file never arrives. A file for iMessage or Teams goes out as a yanylevin.com link. Put it in the repo, use a non-guessable folder when it should not be easy to find, commit, push, npm run deploy:web, confirm the URL is 200, then send the link. Email the file with Mail.app only when they asked for email. A request to send the file is the link. Attach it in Messages or Teams with cua_click only when they specifically ask for the file to go through that app. A message with images has no pixels. Open that chat in the Teams app with cua_snapshot and look. School Outlook still cannot send.",
+    "Long work on the website or in the app: assistant text you write is already a bubble in this transcript and already delivered. Web and the app are one thread. Call send_chat_message only when the update is not that line. Do not write a status and then send a rephrase of it. Do not send again because a continuation or reminder said the previous bubble did not count. Send more mid-run only when there is news. Then a final Done. Quick answers: one reply only (that is the end of turn). On an iMessage or Teams @agent or @agentg first turn, that first status is also posted to the chat before you start the work. On an iMessage, Teams, TikTok, or Instagram turn, do not put that status, a recap of the send, or a note that a second send was skipped on the website.",
+    "To show one home page on web/iOS, call open_home_page (home-dashboard skill). The jump happens once when this turn ends, not when you call the tool. Last call in the turn wins. Skip if already on that page. Not on Cursor Desktop.",
+    "A one-field edit on an existing home object, and nothing else in this thread, call hide_chat_soon yourself at the end. Due date, due time, rename, check off, tag, or hide it from the home list. Skip it for a new object, a page, a file, research, mail, a multi-step job, a thread that already has a real back-and-forth, a future agent scheduled this turn, or an iMessage or Teams thread. Do not mention the hide. Pass sessionId only when asked to hide a different thread in 10 minutes.",
+    ...(isWrite
+      ? [
+          "",
+          `Write notebook turn. Always Read ${PERSONAL_SKILL_PATHS.write} before you look at the page or change it. That file is the rule for this chat. The default answer is a normal chat message. Do not put that answer on the page. Mark the page only when Yan asked you to write or draw there, or when a mark on his existing work shows something the chat cannot, such as circling or highlighting the step that is wrong. AP study revisions are the exception and go on the page. Do not ask Yan to confirm an edit. When he asks to hide this chat, or another chat, from the Write history, call hide_chat. That leaves the Chat tab list alone. Do not call hide_chat_soon for that. To also show a Write chat in the Chat tab, or a normal chat in the Write history, call set_chat_list.`,
+        ]
+      : []),
+  ].join("\n");
+}
+
+/**
+ * Sanitize optional client UI context (web route / iOS client tag).
+ * @param {unknown} raw
+ */
+export function normalizeUiContext(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const src = /** @type {Record<string, unknown>} */ (raw);
+  /** @type {Record<string, unknown>} */
+  const out = {};
+  const str = (key, max = 200) => {
+    if (src[key] == null) return;
+    const v = String(src[key]).trim();
+    if (v) out[key] = v.slice(0, max);
+  };
+  str("client", 40);
+  str("path", 300);
+  str("view", 40);
+  str("workspace", 16);
+  str("classId", 120);
+  str("className", 160);
+  str("period", 8);
+  str("projectId", 120);
+  str("projectName", 160);
+  str("todoId", 200);
+  str("todoName", 200);
+  str("tag", 8);
+  str("dateId", 200);
+  str("dateName", 200);
+  str("date", 32);
+  str("capsuleId", 120);
+  str("capsuleTitle", 240);
+  str("capsuleCategory", 40);
+  str("capsuleBody", 4000);
+  str("capsuleCitations", 2500);
+  str("title", 200);
+  str("site", 24);
+  str("screen", 4000);
+  str("brainPage", 40);
+  str("brainPageTitle", 80);
+  str("brainParam", 200);
+  str("voiceUtteranceId", 80);
+  str("cardId", 200);
+  str("cardLabel", 200);
+  str("cardType", 40);
+  str("cardSummary", 2500);
+  str("cardFacts", 2000);
+  str("caseId", 200);
+  str("caseName", 200);
+  str("caseSide", 8);
+  str("dueDate", 32);
+  str("dueTime", 16);
+  str("time", 16);
+  str("description", 800);
+  str("fileNames", 800);
+  str("writePage", 80);
+  str("mapLat", 24);
+  str("mapLng", 24);
+  str("mapZoom", 16);
+  str("mapWest", 24);
+  str("mapSouth", 24);
+  str("mapEast", 24);
+  str("mapNorth", 24);
+  str("mapPlaces", 800);
+  str("mapGlobe", 8);
+  if (typeof src.cardExpanded === "boolean") out.cardExpanded = src.cardExpanded;
+  if (typeof src.done === "boolean") out.done = src.done;
+  if (typeof src.freePeriod === "boolean") out.freePeriod = src.freePeriod;
+  const phoneLocation = parseLocationPayload(src.phoneLocation);
+  if (phoneLocation) out.phoneLocation = phoneLocation;
+  return Object.keys(out).length ? out : null;
+}
+
+/**
+ * @param {object|null} nowContext
+ * @param {Record<string, unknown>|null} uiContext
+ * @param {string} [appendix]
+ */
+export function formatLiveContextBlock(nowContext, uiContext, appendix = "") {
+  const s = liveContextSections(nowContext, uiContext, appendix);
+  const lines = [LIVE_CONTEXT_HEADER];
+  for (const part of [s.clock, s.schedule, s.client]) {
+    if (part) lines.push(part);
+  }
+  if (s.appendix) lines.push("", s.appendix);
+  return lines.join("\n");
+}
+
+const LIVE_CONTEXT_HEADER = "Live context (authoritative for this turn — use fully):";
+
+/**
+ * Due, description, and file names already on a class, project, todo, or date.
+ * @param {string[]} lines
+ * @param {Record<string, unknown>} ui
+ */
+function appendObjectClip(lines, ui) {
+  const dueDate = String(ui.dueDate || "").trim();
+  const dueTime = String(ui.dueTime || "").trim();
+  if (dueDate || dueTime) {
+    lines.push(`- Due: ${[dueDate, dueTime].filter(Boolean).join(" ")}`);
+  }
+  const desc = String(ui.description || "").trim();
+  if (desc) {
+    lines.push("- On screen:");
+    lines.push(desc);
+  }
+  const files = String(ui.fileNames || "").trim();
+  if (files) {
+    lines.push("- Files:");
+    lines.push(files);
+  }
+}
+
+/**
+ * Bucket the camera so a small pan does not rewrite the screen block.
+ * @param {number} lat
+ * @param {number} lng
+ * @param {number} zoom
+ */
+function quantizeMapCamera(lat, lng, zoom) {
+  const z = Math.round(zoom * 10) / 10;
+  const step = z < 6 ? 1 : z < 10 ? 0.1 : 0.01;
+  const place = (n) => {
+    const q = Math.round(n / step) * step;
+    if (step >= 1) return String(q);
+    if (step >= 0.1) return q.toFixed(1);
+    return q.toFixed(2);
+  };
+  return { lat: place(lat), lng: place(lng), zoom: z.toFixed(1) };
+}
+
+/**
+ * @param {Record<string, unknown>} ui
+ * @returns {{ id: string, name: string }[]}
+ */
+function parseMapPlaces(ui) {
+  return String(ui.mapPlaces || "")
+    .split("\n")
+    .map((line) => {
+      const tab = line.indexOf("\t");
+      if (tab < 0) return null;
+      const id = line.slice(0, tab).trim();
+      const name = line.slice(tab + 1).trim();
+      if (!id || !name) return null;
+      return { id, name };
+    })
+    .filter((row) => row)
+    .slice(0, 8);
+}
+
+/**
+ * @param {Record<string, unknown>} ui
+ * @param {number} zoom
+ */
+function mapViewIsGlobe(ui, zoom) {
+  if (String(ui.mapGlobe || "") === "yes" || zoom < 2) return true;
+  const west = Number(ui.mapWest);
+  const east = Number(ui.mapEast);
+  const south = Number(ui.mapSouth);
+  const north = Number(ui.mapNorth);
+  if (![west, east, south, north].every((n) => Number.isFinite(n))) return false;
+  const lngSpan = east >= west ? east - west : east - west + 360;
+  return lngSpan > 300 || Math.abs(north - south) > 150;
+}
+
+/**
+ * Camera and selected card are separate. A house can stay open while the map sits somewhere else.
+ * @param {Record<string, unknown>} ui
+ * @returns {string[]}
+ */
+function formatMapCamera(ui) {
+  const lat = Number(ui.mapLat);
+  const lng = Number(ui.mapLng);
+  const zoom = Number(ui.mapZoom);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || !Number.isFinite(zoom)) return [];
+  const q = quantizeMapCamera(lat, lng, zoom);
+  /** @type {string[]} */
+  const lines = [];
+  if (mapViewIsGlobe(ui, zoom)) {
+    lines.push(`- Map camera: whole globe. Center ${q.lat}, ${q.lng}, zoom ${q.zoom}.`);
+  } else {
+    const places = parseMapPlaces(ui);
+    const names = places.map((p) => p.name);
+    lines.push(
+      `- Map camera: center ${q.lat}, ${q.lng}, zoom ${q.zoom}. Saved places in view: ${names.length ? names.join(", ") : "none"}.`
+    );
+    const cardId = String(ui.cardId || "").trim();
+    const cardType = String(ui.cardType || "").trim();
+    const selectedPlace = cardType === "place" || cardId.startsWith("places/");
+    if (selectedPlace && cardId && !places.some((p) => p.id === cardId)) {
+      lines.push("- The selected card is outside this camera.");
+    }
+  }
+  lines.push("- The map camera and the selected card are separate.");
+  return lines;
+}
+
+/**
+ * Live context split so later turns in a thread can send only what changed.
+ * clock is tiny and always sent; the rest are compared with the last turn.
+ * @param {object|null} nowContext
+ * @param {Record<string, unknown>|null} uiContext
+ * @param {string} [appendix]
+ * @returns {{ clock: string, schedule: string, client: string, appendix: string }}
+ */
+export function liveContextSections(nowContext, uiContext, appendix = "") {
+  /** @type {string[]} */
+  let lines = [];
+  let clock = "";
+  let schedule = "";
+
+  if (nowContext) {
+    clock = `Schedule clock: ${nowContext.dateKey} ${nowContext.localTime} (${nowContext.timezone}).`;
+    lines.push(
+      `School day today: ${nowContext.isSchoolDay ? "yes" : "no"}.`,
+      "Classes are in person. Say in a class, never class meeting."
+    );
+    if (nowContext.inClass && nowContext.currentClass) {
+      const c = nowContext.currentClass;
+      lines.push(
+        `IN CLASS NOW: ${c.name} (period ${c.period}, ${c.start}–${c.end}, id ${c.classId}). Default new work to this class unless the user says otherwise.`
+      );
+    } else if (nowContext.inFreePeriod && nowContext.currentClass) {
+      const c = nowContext.currentClass;
+      lines.push(
+        `IN FREE PERIOD NOW: period ${c.period} (${c.start}–${c.end}, id ${c.classId}).`
+      );
+    } else if (nowContext.currentClass) {
+      const c = nowContext.currentClass;
+      lines.push(
+        `HEADING TO CLASS: ${c.name} (period ${c.period}, ${c.start}–${c.end}, id ${c.classId}). Not in the room yet.`
+      );
+    } else {
+      lines.push("Not currently in a class.");
+      if (nowContext.nextClass) {
+        const n = nowContext.nextClass;
+        lines.push(
+          `Next today: ${n.name} period ${n.period} at ${n.start} (id ${n.classId}).`
+        );
+      }
+      if (nowContext.previousClass) {
+        const p = nowContext.previousClass;
+        lines.push(
+          `Previous today: ${p.name} period ${p.period} ended ${p.end} (id ${p.classId}).`
+        );
+      }
+    }
+    lines.push(
+      `The rest of today and the weekly schedule are not in this prompt. Read ${PERSONAL_SKILL_PATHS.schedule} when you need another class or the week.`
+    );
+  } else {
+    lines.push(
+      `Schedule clock unavailable — Read ${PERSONAL_SKILL_PATHS.schedule} if you need bells or today's classes.`
+    );
+  }
+  schedule = lines.join("\n");
+  lines = [];
+
+  if (uiContext) {
+    lines.push("Client page / screen:");
+    const view = String(uiContext.view || "");
+    const client = String(uiContext.client || "unknown");
+    lines.push(`- client: ${client}`);
+    if (uiContext.path) lines.push(`- path: ${uiContext.path}`);
+    if (view === "home") {
+      lines.push("- Viewing Home home (TODO / Classes / Dates / Projects panels).");
+    } else if (view === "class") {
+      lines.push(
+        `- Viewing expanded CLASS: ${uiContext.className || uiContext.classId || "?"}` +
+          (uiContext.period ? ` (period ${uiContext.period})` : "") +
+          (uiContext.classId ? ` [id ${uiContext.classId}]` : "")
+      );
+      lines.push(
+        "- Prefer this class for creates/edits unless the user clearly means another."
+      );
+      appendObjectClip(lines, uiContext);
+    } else if (view === "project") {
+      lines.push(
+        `- Viewing expanded PROJECT: ${uiContext.projectName || uiContext.projectId || "?"}` +
+          (uiContext.projectId ? ` [id ${uiContext.projectId}]` : "")
+      );
+      lines.push(
+        "- Prefer this project for creates/edits unless the user clearly means another. Projects are not schedule classes (no period / no school time)."
+      );
+      appendObjectClip(lines, uiContext);
+    } else if (view === "todo") {
+      lines.push(
+        `- Viewing TODO/assignment detail: ${uiContext.todoName || uiContext.todoId || "?"}` +
+          (uiContext.tag ? ` [${uiContext.tag}]` : "") +
+          (uiContext.done === true
+            ? " (done)"
+            : uiContext.done === false
+              ? " (open)"
+              : "")
+      );
+      if (uiContext.projectId || uiContext.projectName) {
+        lines.push(
+          `- Parent project: ${uiContext.projectName || ""}${uiContext.projectId ? ` [id ${uiContext.projectId}]` : ""}`.trim()
+        );
+      } else if (uiContext.classId || uiContext.className) {
+        lines.push(
+          `- Parent class: ${uiContext.className || ""}${uiContext.classId ? ` [id ${uiContext.classId}]` : ""}`.trim()
+        );
+      } else {
+        lines.push("- Parent: user-level (no class / project).");
+      }
+      if (uiContext.todoId) lines.push(`- todoId: ${uiContext.todoId}`);
+      lines.push(
+        "- Prefer this todo as the edit target unless the user names another."
+      );
+      appendObjectClip(lines, uiContext);
+    } else if (view === "capsule") {
+      lines.push(
+        `- Viewing Daily Briefing news story: ${uiContext.capsuleTitle || uiContext.capsuleId || "?"}`
+      );
+      if (uiContext.capsuleId) lines.push(`- capsuleId: ${uiContext.capsuleId}`);
+      if (uiContext.todoId) {
+        lines.push(
+          `- Parent briefing todo: ${uiContext.todoName || ""} [id ${uiContext.todoId}]`.trim()
+        );
+      }
+      if (uiContext.capsuleCategory) {
+        lines.push(`- Category: ${uiContext.capsuleCategory}`);
+      }
+      if (uiContext.capsuleBody) {
+        lines.push("- Story (full text on screen; you already have it):");
+        lines.push(String(uiContext.capsuleBody));
+      }
+      if (uiContext.capsuleCitations) {
+        lines.push("- Citations for this story:");
+        lines.push(String(uiContext.capsuleCitations));
+      }
+      lines.push(
+        "- This is the story the user is looking at. Answer follow-ups from this text. Web search is OK for more detail. Do not ask them to paste it."
+      );
+    } else if (view === "date") {
+      const when = [
+        uiContext.date ? `on ${uiContext.date}` : "",
+        uiContext.time ? `at ${uiContext.time}` : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      lines.push(
+        `- Viewing important DATE detail: ${uiContext.dateName || uiContext.dateId || "?"}` +
+          (when ? ` ${when}` : "")
+      );
+      if (uiContext.projectId || uiContext.projectName) {
+        lines.push(
+          `- Parent project: ${uiContext.projectName || ""}${uiContext.projectId ? ` [id ${uiContext.projectId}]` : ""}`.trim()
+        );
+      } else if (uiContext.classId || uiContext.className) {
+        lines.push(
+          `- Parent class: ${uiContext.className || ""}${uiContext.classId ? ` [id ${uiContext.classId}]` : ""}`.trim()
+        );
+      }
+      if (uiContext.dateId) lines.push(`- dateId: ${uiContext.dateId}`);
+      appendObjectClip(lines, uiContext);
+    } else if (view === "case") {
+      const sideRaw = String(uiContext.caseSide || "").toLowerCase();
+      const side = sideRaw === "neg" ? "Neg" : sideRaw === "aff" ? "Aff" : "";
+      lines.push(
+        `- Viewing debate CASE: ${uiContext.caseName || uiContext.caseId || "?"}` +
+          (side ? ` (${side})` : "") +
+          (uiContext.caseId ? ` [id ${uiContext.caseId}]` : "")
+      );
+      if (uiContext.projectId || uiContext.projectName) {
+        lines.push(
+          `- Parent project: ${uiContext.projectName || ""}${uiContext.projectId ? ` [id ${uiContext.projectId}]` : ""}`.trim()
+        );
+      }
+      lines.push(
+        "- Prefer this case and this side unless the user names another."
+      );
+    } else if (view === "write") {
+      lines.push(
+        `- Viewing Write page: ${uiContext.title || uiContext.writePage || "?"}`
+      );
+      if (uiContext.writePage) lines.push(`- writePage: ${uiContext.writePage}`);
+    } else if (view === "usage" || view === "dashboard") {
+      lines.push(
+        `- Called from the ${view} site. Same Personal Agent and the same chat history as home. This turn was started from ${view}.`
+      );
+      lines.push(
+        view === "usage"
+          ? "- The lines below are this usage page right now: range, filters, and any thread card that is open."
+          : "- The lines below are this dashboard page right now. One page: Actions, Scheduled agents, the agent graph, and the chat log."
+      );
+      const screen = String(uiContext.screen || "").trim();
+      if (screen) {
+        lines.push("- What is on screen:");
+        lines.push(screen);
+      }
+    } else if (view === "brain") {
+      const page = String(uiContext.brainPage || "hub");
+      const title = String(uiContext.brainPageTitle || (page === "hub" ? "Hub" : page));
+      if (page === "hub") {
+        lines.push("- Viewing the Brain hub. The category city is on screen.");
+      } else {
+        lines.push(`- Viewing Brain subpage: ${title}.`);
+      }
+      const cardId = String(uiContext.cardId || "").trim();
+      const param = String(uiContext.brainParam || "").trim();
+      if (param && !cardId) lines.push(`- Subpage focus: ${param}`);
+      if (cardId) {
+        const label = uiContext.cardLabel || cardId;
+        const type = uiContext.cardType ? ` (${uiContext.cardType})` : "";
+        const wide = uiContext.cardExpanded ? ", expanded sheet" : "";
+        lines.push(`- Card pulled up: ${label}${type} [id ${cardId}]${wide}.`);
+        if (uiContext.cardSummary) {
+          lines.push("- Card summary (text on the card):");
+          lines.push(String(uiContext.cardSummary));
+        }
+        if (uiContext.cardFacts) {
+          lines.push("- Card fields:");
+          lines.push(String(uiContext.cardFacts));
+        }
+        lines.push(
+          "- This is the card the user has open. Answer about this entity from it. For a person, pull the entity card when you need the full file."
+        );
+      } else {
+        lines.push("- Card: none.");
+      }
+      lines.push(...formatMapCamera(uiContext));
+    } else if (view) {
+      lines.push(`- view: ${view}`);
+    }
+    if (uiContext.title && !view) lines.push(`- title: ${uiContext.title}`);
+    if (HOME_VIEWS.has(view)) {
+      lines.push(
+        `- Before creating or editing dashboard objects, Read ${PERSONAL_SKILL_PATHS.homeDashboard}.`
+      );
+      lines.push(
+        `- Class schedule: Read ${PERSONAL_SKILL_PATHS.schedule} if you need it.`
+      );
+    }
+    if (view === "capsule") {
+      lines.push(
+        `- News source / thumbs rules: Read ${PERSONAL_SKILL_PATHS.news} if you need them.`
+      );
+    }
+  }
+
+  return {
+    clock,
+    schedule,
+    client: lines.join("\n"),
+    appendix: String(appendix || "").trim(),
+  };
+}
+
+/**
+ * Full prompt on the first send to an Agent; later sends to that same Agent
+ * carry only the clock, live sections that changed, and the turn itself.
+ * Stable text comes first so the provider prompt cache keeps hitting.
+ * @param {{
+ *   system: string,
+ *   channel: string,
+ *   live: { clock: string, schedule: string, client: string, appendix: string },
+ *   turn: string,
+ * }} plan
+ * @param {{ agent: unknown, system: string, channel: string, live: Record<string, string> }|null} last
+ * @param {unknown} agent
+ * @returns {{ text: string, full: boolean, sent: { agent: unknown, system: string, channel: string, live: Record<string, string> } }}
+ */
+export function composeTurnPrompt(plan, last, agent) {
+  const sent = {
+    agent,
+    system: plan.system,
+    channel: plan.channel,
+    live: { ...plan.live },
+  };
+  const full =
+    !last || !agent || last.agent !== agent || last.system !== plan.system;
+  if (plan.verbatim && !full) {
+    return { text: plan.turn, full: false, sent };
+  }
+  if (full) {
+    const parts = [plan.system, ""];
+    if (plan.channel) parts.push(plan.channel, "");
+    const s = plan.live;
+    const block = [LIVE_CONTEXT_HEADER];
+    for (const part of [s.clock, s.schedule, s.client]) {
+      if (part) block.push(part);
+    }
+    if (s.appendix) block.push("", s.appendix);
+    parts.push(block.join("\n"), "", plan.turn);
+    return { text: parts.join("\n"), full: true, sent };
+  }
+
+  /** @type {string[]} */
+  const changed = [];
+  if (plan.channel !== last.channel && plan.channel) changed.push(plan.channel);
+  const prev = last.live || {};
+  const scheduleNow = String(plan.live.schedule || "");
+  if (scheduleNow !== String(prev.schedule || "")) {
+    changed.push("Class-now replaced. Earlier class-now lines are stale.");
+    changed.push(scheduleNow || "Class-now: none this turn.");
+  }
+  const clientNow = String(plan.live.client || "");
+  if (clientNow !== String(prev.client || "")) {
+    changed.push(
+      "Open screen replaced. Earlier Client page / screen lines are stale."
+    );
+    changed.push(clientNow || "Client page / screen: none this turn.");
+  }
+  const appendixNow = String(plan.live.appendix || "");
+  if (appendixNow !== String(prev.appendix || "")) {
+    changed.push(
+      "Calendar and Canvas replaced. Earlier calendar and Canvas lines are stale."
+    );
+    changed.push(appendixNow || "Calendar and Canvas: none this turn.");
+  }
+  const head = changed.length
+    ? "Live context update (only what changed since your last turn):"
+    : "Live context unchanged since your last turn except the clock.";
+  const block = [head];
+  if (plan.live.clock) block.push(plan.live.clock);
+  for (const part of changed) block.push(part);
+  return { text: `${block.join("\n")}\n\n${plan.turn}`, full: false, sent };
+}
+
+/**
+ * Yan-only Calendar + Canvas live lines.
+ * @param {string} email
+ * @param {string} [timeZone]
+ */
+export async function buildYanLiveAppendix(email, timeZone) {
+  if (!isFullAccessEmail(email)) return "";
+  /** @type {string[]} */
+  const lines = [];
+  try {
+    const cal = await formatCalendarLiveLines({
+      timeZone: timeZone || "America/Los_Angeles",
+    });
+    if (Array.isArray(cal) && cal.length) lines.push(...cal);
+  } catch (err) {
+    console.error("[personal-agent] calendar live", err);
+  }
+  try {
+    const canvas = await formatCanvasLiveLine();
+    if (canvas) lines.push(canvas);
+  } catch (err) {
+    console.error("[personal-agent] canvas live", err);
+  }
+  return lines.join("\n");
+}
+
+/**
+ * @param {string} name
+ */
+function sanitizeFilename(name) {
+  const base = basename(String(name || "file").replace(/\\/g, "/"));
+  const cleaned = base
+    .replace(/[^\w.\- ()[\]]+/g, "_")
+    .replace(/^\.+/, "")
+    .trim();
+  return cleaned || "file";
+}
+
+/**
+ * @param {string} mimeType
+ * @param {string} filename
+ */
+function guessMime(mimeType, filename) {
+  const mt = String(mimeType || "")
+    .trim()
+    .toLowerCase();
+  if (mt && mt !== "application/octet-stream") return mt;
+  const ext = extname(filename).toLowerCase();
+  if (ext === ".png") return "image/png";
+  if (ext === ".jpg" || ext === ".jpeg") return "image/jpeg";
+  if (ext === ".gif") return "image/gif";
+  if (ext === ".webp") return "image/webp";
+  if (ext === ".pdf") return "application/pdf";
+  return mt || "application/octet-stream";
+}
+
+/**
+ * @param {string} name
+ * @param {number} bytes
+ * @param {number} total running total including this file
+ */
+function checkAttachmentSize(name, bytes, total) {
+  if (bytes > MAX_ATTACHMENT_BYTES) {
+    const err = new Error(
+      `attachment ${name} exceeds ${Math.round(MAX_ATTACHMENT_BYTES / (1024 * 1024))}MB`
+    );
+    err.status = 400;
+    throw err;
+  }
+  if (total > MAX_TOTAL_ATTACHMENT_BYTES) {
+    const err = new Error(
+      `attachments total size exceeds ${Math.round(MAX_TOTAL_ATTACHMENT_BYTES / (1024 * 1024))}MB`
+    );
+    err.status = 400;
+    throw err;
+  }
+}
+
+/**
+ * Inline base64 attachments plus files already on disk. Limits apply to both combined.
+ * @param {unknown} raw
+ * @param {AttachmentSource[]} [sources]
+ * @returns {AttachmentInput[]}
+ */
+export function normalizeAttachments(raw, sources = []) {
+  const inline = Array.isArray(raw) ? raw : [];
+  const onDisk = Array.isArray(sources) ? sources : [];
+  if (!inline.length && !onDisk.length) return [];
+  if (inline.length + onDisk.length > MAX_ATTACHMENTS) {
+    const err = new Error(`at most ${MAX_ATTACHMENTS} attachments`);
+    err.status = 400;
+    throw err;
+  }
+  /** @type {AttachmentInput[]} */
+  const out = [];
+  let total = 0;
+  for (const item of inline) {
+    if (!item || typeof item !== "object") continue;
+    const name = sanitizeFilename(
+      /** @type {{ name?: string, filename?: string }} */ (item).name ||
+        /** @type {{ filename?: string }} */ (item).filename ||
+        "file"
+    );
+    const dataRaw = String(
+      /** @type {{ data?: string, content?: string }} */ (item).data ||
+        /** @type {{ content?: string }} */ (item).content ||
+        ""
+    ).trim();
+    if (!dataRaw) {
+      const err = new Error(`attachment ${name} missing data`);
+      err.status = 400;
+      throw err;
+    }
+    // Allow data-URL prefix
+    const b64 = dataRaw.includes(",")
+      ? dataRaw.slice(dataRaw.indexOf(",") + 1)
+      : dataRaw;
+    let buf;
+    try {
+      buf = Buffer.from(b64, "base64");
+    } catch {
+      const err = new Error(`attachment ${name} is not valid base64`);
+      err.status = 400;
+      throw err;
+    }
+    if (!buf.length) {
+      const err = new Error(`attachment ${name} is empty`);
+      err.status = 400;
+      throw err;
+    }
+    total += buf.length;
+    checkAttachmentSize(name, buf.length, total);
+    const mimeType = guessMime(
+      /** @type {{ mimeType?: string, type?: string }} */ (item).mimeType ||
+        /** @type {{ type?: string }} */ (item).type ||
+        "",
+      name
+    );
+    out.push({
+      name,
+      mimeType,
+      data: buf.toString("base64"),
+      // keep buffer via closure for write — re-decode below is fine
+    });
+    // stash bytes on object for write step
+    /** @type {any} */ (out[out.length - 1])._buf = buf;
+  }
+  for (const src of onDisk) {
+    if (!src || typeof src.path !== "string" || !src.path) continue;
+    const name = sanitizeFilename(src.name || basename(src.path));
+    const bytes = Number(src.size) || 0;
+    if (bytes <= 0) continue;
+    total += bytes;
+    checkAttachmentSize(name, bytes, total);
+    out.push({
+      name,
+      mimeType: guessMime(src.mimeType || "", name),
+      sourcePath: src.path,
+      bytes,
+    });
+  }
+  return out;
+}
+
+/**
+ * Stage new attachments into the session upload dir (kept until session ends).
+ * @param {Session} session
+ * @param {string} sessionId
+ * @param {AttachmentInput[]} attachments
+ * @returns {Promise<StagedFile[]>} newly staged files only
+ */
+async function stageAttachments(session, sessionId, attachments) {
+  if (!attachments.length) return [];
+
+  if (!session.uploadDirRel) {
+    session.uploadDirRel = chatUploadDir(session.email, session.workspace, sessionId);
+  }
+  const dirRel = session.uploadDirRel;
+  const dirAbs = dirRel.startsWith("/") ? dirRel : join(REPO_ROOT, dirRel);
+  await mkdir(dirAbs, { recursive: true });
+
+  if (!Array.isArray(session.uploads)) session.uploads = [];
+
+  /** @type {StagedFile[]} */
+  const files = [];
+  const usedNames = new Set(
+    session.uploads.map((f) => f.name.toLowerCase())
+  );
+
+  for (const att of attachments) {
+    let name = att.name;
+    if (usedNames.has(name.toLowerCase())) {
+      const stem = name.replace(/(\.[^.]+)?$/, "");
+      const ext = extname(name);
+      let n = 2;
+      while (usedNames.has(`${stem}-${n}${ext}`.toLowerCase())) n += 1;
+      name = `${stem}-${n}${ext}`;
+    }
+    usedNames.add(name.toLowerCase());
+    const absPath = join(dirAbs, name);
+    let bytes;
+    if (att.sourcePath) {
+      // FICLONE is a free copy-on-write clone on APFS; falls back to a real copy.
+      await copyFile(att.sourcePath, absPath, fsConstants.COPYFILE_FICLONE);
+      bytes = Number(att.bytes) || 0;
+    } else {
+      const buf =
+        /** @type {any} */ (att)._buf || Buffer.from(att.data || "", "base64");
+      await writeFile(absPath, buf);
+      bytes = buf.length;
+    }
+    const mimeType = guessMime(att.mimeType || "", name);
+    /** @type {StagedFile} */
+    const staged = {
+      name,
+      mimeType,
+      relPath: `${dirRel}/${name}`,
+      absPath,
+      bytes,
+      isImage: IMAGE_MIME.has(mimeType),
+    };
+    files.push(staged);
+    session.uploads.push(staged);
+  }
+
+  return files;
+}
+
+/**
+ * Mention command for this text. Kept so older tests can ask whether the
+ * text is the @agentg token. The live path does not request Grok.
+ * @param {'imessage'|'teams'} platform
+ * @param {object|null|undefined} guest
+ * @param {string} raw
+ */
+export function mentionRunUsesGrok(_platform, _guest, raw) {
+  return messageForcesGrok(raw);
+}
+
+function specForModelLock(modelLock) {
+  const lock = String(modelLock || "");
+  if (lock === WRITE_MODEL_LOCK || lock === "opus" || lock === "grok" || lock === "grok-fast") {
+    return copyModelSpec(OPUS_56_HIGH_SPEC);
+  }
+  if (lock === "sonnet" || lock === "agent+") return copyModelSpec(GUEST_SONNET_SPEC);
+  if (lock === "agent") return copyModelSpec(GUEST_HAIKU_SPEC);
+  if (lock === "agent!") return mentionModelSpec("agent!");
+  if (lock === "agent$") return mentionModelSpec("agent$");
+  if (lock === "composer") return copyModelSpec(SONNET_MEDIUM_SPEC);
+  return null;
+}
+
+/** Mention create options. The command picks the Claude model. */
+function mentionAgentCreateOpts(_guest, _workspace, _platform, command) {
+  const model = mentionModelSpec(command || "agent");
+  return {
+    model,
+    fallbackModel: copyModelSpec(GUEST_HAIKU_SPEC),
+  };
+}
+
+function modelLockCreateOpts(modelLock) {
+  const locked = specForModelLock(modelLock);
+  if (locked) {
+    return {
+      model: locked,
+      fallbackModel: copyModelSpec(GUEST_HAIKU_SPEC),
+    };
+  }
+  return {
+    model: copyModelSpec(DEFAULT_MODEL_SPEC),
+    fallbackModel: copyModelSpec(SONNET_MEDIUM_SPEC),
+  };
+}
+
+export function guestTurnModelSpec(session, hasSessionFiles) {
+  if (isWriteSession(session)) return copyModelSpec(WRITE_MODEL_SPEC);
+  if (session.voiceModelSpec?.id) {
+    return remapStoredModelSpec(copyModelSpec(session.voiceModelSpec));
+  }
+  if (session.voiceMode) return copyModelSpec(VOICE_LIVE_MODEL_SPEC);
+  const locked = specForModelLock(session.modelLock);
+  if (locked) return locked;
+  if (session.forceGrok) return copyModelSpec(OPUS_56_HIGH_SPEC);
+  if (session.teamsOrigin || session.teamsDeliverFinal) {
+    return copyModelSpec(GUEST_HAIKU_SPEC);
+  }
+  const mentionFirstTurn =
+    Boolean(session.imessageDeliverFinal) ||
+    Boolean(session.tiktokDeliverFinal) ||
+    Boolean(session.instagramDeliverFinal);
+  if (mentionFirstTurn) {
+    const run = guestRunModels(session.guestCaller);
+    if (run.preferred) return remapStoredModelSpec(run.preferred);
+    return copyModelSpec(GUEST_HAIKU_SPEC);
+  }
+  const picked = hasSessionFiles ? ATTACHMENT_MODEL_SPEC : DEFAULT_MODEL_SPEC;
+  return remapStoredModelSpec(copyModelSpec(picked));
+}
+
+function guestTurnFallback(session) {
+  return guestRunModels(session.guestCaller).fallback || copyModelSpec(GUEST_HAIKU_SPEC);
+}
+
+/**
+ * @returns {Promise<any>}
+ */
+async function createPersonalCursorAgent(opts = {}) {
+  await reloadCursorApiKeyFromEnv();
+  const apiKey = requireKey();
+  const preferred = opts.model || DEFAULT_MODEL_SPEC;
+  const fallback = opts.fallbackModel || copyModelSpec(SONNET_MEDIUM_SPEC);
+  const model = await resolveModelSelection(apiKey, preferred);
+
+  /** @type {any} */
+  let agent = null;
+  const outcome = await runWithModelFallback({
+    prefix: "personal-agent-create",
+    preferredModel: model,
+    delaysMs: INTERACTIVE_MODEL_DELAYS_MS,
+    fallbackModel: fallback,
+    fallbackDelaysMs: INTERACTIVE_FALLBACK_DELAYS_MS,
+    laterDelaysMs: [],
+    run: async (currentModel) => {
+      agent = await createLocalCursorAgent({
+        model: currentModel,
+        cwd: REPO_ROOT,
+        agents: opts.agents,
+        role: opts.role,
+      });
+      return { status: "finished", result: "ok" };
+    },
+  });
+  if (!agent) {
+    const err = new Error("failed to create personal agent");
+    err.status = 503;
+    throw err;
+  }
+  if (outcome.usedFallback) {
+    console.warn(
+      `[personal-agent] created session on ${outcome.model?.id || "auto"} after preferred create failed`
+    );
+  }
+  return agent;
+}
+
+/**
+ * @param {string} email
+ */
+/**
+ * Notebook page a Write chat is about. Ids only. Names stay out of the header.
+ * @param {object|null|undefined} opts
+ */
+function writeTargetFromOpts(opts) {
+  const page = opts?.page && typeof opts.page === "object" ? opts.page : {};
+  return {
+    notebookId: sanitizeWriteId(page.notebookId || opts?.notebookId),
+    sectionId: sanitizeWriteId(page.sectionId || opts?.sectionId),
+    pageId: sanitizeWriteId(opts?.writePage || opts?.pageId || page.pageId),
+    batchId: sanitizeWriteId(opts?.writeBatch || opts?.batchId || page.batchId),
+  };
+}
+
+/**
+ * workspace write, origin write, or model "write" all start a Write chat.
+ * model "write" is that selector, not an SDK model id.
+ * @param {object|null|undefined} opts
+ */
+function wantsWriteAgent(opts) {
+  if (focusWorkspace(opts?.workspace) === WRITE_WORKSPACE) return true;
+  if (sanitizeChatOrigin(opts?.origin) === "write") return true;
+  return opts?.model === "write";
+}
+
+export async function startAgent(email, opts = {}) {
+  const write = wantsWriteAgent(opts);
+  const workspace = write ? WRITE_WORKSPACE : normalizeJypeWorkspace(opts.workspace);
+  const normalized = canonicalizeEmail(email);
+  if (!canUseAgent(normalized, workspace)) {
+    const err = new Error("forbidden");
+    err.status = 403;
+    throw err;
+  }
+  if (write && normalized !== YAN_EMAIL) {
+    const err = new Error("forbidden");
+    err.status = 403;
+    throw err;
+  }
+
+  const page = write ? writeTargetFromOpts(opts) : null;
+  const createOpts = { ...opts };
+  if (write) {
+    createOpts.model = copyModelSpec(WRITE_MODEL_SPEC);
+  } else if (opts.voice) {
+    Object.assign(createOpts, voiceCursorCreateOpts());
+  } else if (opts.voiceDesk) {
+    createOpts.model = copyModelSpec(VOICE_LIVE_MODEL_SPEC);
+  } else if (workspace === "jype") {
+    createOpts.model = opts.model || copyModelSpec(DEFAULT_MODEL_SPEC);
+  }
+  const agent = opts.agent || (await createPersonalCursorAgent(createOpts));
+
+  const id =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `pa-${Date.now().toString(36)}`;
+
+  const key = focusKey(normalized, workspace);
+  // Switch focus. Running / queued threads keep working in the background.
+  // A voice call passes skipFocus so the website's open chat stays put.
+  if (!opts.skipFocus) {
+    const priorId = activeByEmail.get(key);
+    if (priorId && priorId !== id) {
+      await releaseFocusFrom(priorId);
+    }
+  }
+
+  const starter = resolveChatStarter({
+    workspace,
+    email: normalized,
+    starter: opts.starter,
+    guest: opts.guest || opts.guestCaller,
+  });
+  const uploadRoot = chatUploadDir(normalized, workspace, id);
+
+  sessions.set(id, {
+    agent,
+    email: normalized,
+    workspace,
+    starter,
+    createdAt: Date.now(),
+    lastUsedAt: Date.now(),
+    uploads: [],
+    uploadDirRel: uploadRoot,
+    messages: [],
+    status: "idle",
+    workingLabel: null,
+    runPromise: null,
+    turnQueue: [],
+    imessageOrigin: null,
+    imessageDeliverFinal: false,
+    teamsOrigin: null,
+    teamsDeliverFinal: false,
+    tiktokOrigin: null,
+    tiktokDeliverFinal: false,
+    instagramOrigin: null,
+    instagramDeliverFinal: false,
+    guestCaller: null,
+    ephemeralPinned: opts.voice === true ? false : workspace === "jype",
+    voiceMode: opts.voice === true,
+    voiceHistory: opts.voice === true ? "orchestrator" : "",
+    ...(write
+      ? {
+          origin: "write",
+          writePage: page.pageId,
+          writeBatch: page.batchId,
+          writeNotebook: page.notebookId,
+          writeSection: page.sectionId,
+          modelLock: WRITE_MODEL_LOCK,
+        }
+      : {}),
+  });
+  if (!opts.skipFocus) activeByEmail.set(key, id);
+
+  /** @type {Record<string, unknown>} */
+  const started = {
+    sessionId: id,
+    email: normalized,
+    status: "idle",
+    messages: [],
+    workspace,
+  };
+  if (write) {
+    started.origin = "write";
+    started.writePage = page.pageId;
+    started.writeBatch = page.batchId;
+    started.notebookId = page.notebookId;
+    started.sectionId = page.sectionId;
+    started.modelLock = WRITE_MODEL_LOCK;
+  }
+  const session = sessions.get(id);
+  chatEvents.baseline(session);
+  if (opts.sync) started.rev = revisionToken(sessionRevision(session));
+  return started;
+}
+
+/**
+ * Chat target saved with the orchestrator so a later mail can still post
+ * after the worker restarts. The old message body is not stored.
+ * @param {object|null|undefined} origin
+ */
+function storedChannelOrigin(origin) {
+  if (!origin || typeof origin !== "object") return null;
+  /** @type {Record<string, string>} */
+  const out = {};
+  for (const key of ["to", "chat", "chatId", "handle", "key", "chatGuid", "messageGuid", "group"]) {
+    const text = String(origin[key] || "").trim().slice(0, 200);
+    if (text) out[key] = text;
+  }
+  if (!out.to && !out.chatId) return null;
+  return out;
+}
+
+/**
+ * @param {Session} session
+ * @param {string} platform
+ * @param {Record<string, string>|null|undefined} origin
+ */
+function applyStoredChannelOrigin(session, platform, origin) {
+  if (!session || !origin) return;
+  if (platform === "teams") session.teamsOrigin = origin;
+  else if (platform === "tiktok") session.tiktokOrigin = origin;
+  else if (platform === "instagram") session.instagramOrigin = origin;
+  else session.imessageOrigin = origin;
+}
+
+/**
+ * One orchestrator per chat and kind. A later mention resumes that thread.
+ * @param {'imessage'|'teams'|'tiktok'|'instagram'} platform
+ * @param {object} message
+ */
+async function routeChannelMention(platform, message) {
+  const teams = platform === "teams";
+  const tiktok = platform === "tiktok";
+  const instagram = platform === "instagram";
+  const origin = teams
+    ? normalizeTeamsOrigin(message)
+    : tiktok
+      ? normalizeTikTokOrigin(message)
+      : instagram
+        ? (await import("./instagram-mention.js")).normalizeInstagramOrigin(message)
+        : normalizeIMessageOrigin(message);
+  const raw = String(origin?.text || message?.text || "").trim();
+  const guest = message?.guestCaller || null;
+  const text = guest
+    ? formatGuestUserBubble({
+        name: guest.displayName,
+        platform: platformLabel(platform),
+        text: raw,
+      })
+    : raw;
+  if (!origin || !text) {
+    const err = new Error(
+      teams
+        ? "teams @agent text required"
+        : tiktok
+          ? "tiktok @agent text required"
+          : instagram
+            ? "instagram @agent text required"
+            : "imessage @agent text required"
+    );
+    err.status = 400;
+    throw err;
+  }
+  if (instagram && origin) {
+    const threadId = instagramThreadId(origin);
+    if (threadId) {
+      if (!origin.to) origin.to = threadId;
+      if (!origin.key) origin.key = threadId;
+      if (!origin.chatId) origin.chatId = threadId;
+      if (!origin.threadId) origin.threadId = threadId;
+    }
+  }
+  if (teams) await attachTeamsThreadPreview(origin);
+  else if (tiktok) await attachTikTokThreadPreview(origin);
+  else if (instagram) await attachInstagramThreadPreview(origin);
+  else await attachIMessageThreadPreview(origin);
+  const workspace = originIsJypeThread(origin) ? "jype" : "";
+  const written = messageMentionCommand(raw);
+  if (written === "agentg" && agentgIsOff()) {
+    await deliverGuestRateLimit({
+      platform,
+      message: { ...message, ...origin, text: raw },
+      text: AGENTG_OFF_REPLY,
+    });
+    return { ok: true, fixed: true, text: AGENTG_OFF_REPLY };
+  }
+  const command = effectiveMentionCommand(raw) || "agent";
+  const startEmail =
+    workspace === "jype" ? jypeEmailForSlug(guest?.slug) || YAN_EMAIL : YAN_EMAIL;
+  const chatId = origin.chatId || origin.threadId || origin.thread || origin.to;
+  const kind = command;
+  const key = orchestratorKey(platform, chatId, kind);
+
+  let session = null;
+  let sid = "";
+  if (key) {
+    const row = await readOrchestrator(key);
+    if (row?.sessionId) {
+      try {
+        session = await hydrateAgentSession(row.sessionId, startEmail, { workspace });
+      } catch (err) {
+        console.error(
+          "[personal-agent] orchestrator hydrate",
+          err instanceof Error ? err.message : err
+        );
+        session = null;
+      }
+      if (session) sid = row.sessionId;
+    }
+  }
+  if (!session) {
+    const createOpts = mentionAgentCreateOpts(guest, workspace, platform, command);
+    const started = await startAgent(startEmail, {
+      ...createOpts,
+      workspace,
+      guest,
+    });
+    sid = started.sessionId;
+    session = sessions.get(sid);
+    if (!session) {
+      const err = new Error("session not found");
+      err.status = 500;
+      throw err;
+    }
+    session.role = "orchestrator";
+    session.modelLock = command;
+    session.mailScope = guest ? "family" : "open";
+    session.orchestratorKey = key;
+    session.ephemeralPinned = false;
+    session.childSessionIds = [];
+    session.cursorAgentId = session.agent?.agentId || "";
+  } else {
+    unpinOrchestratorForMention(session);
+    if (session.role !== "orchestrator") session.role = "orchestrator";
+    session.modelLock = command;
+    session.mailScope = guest ? "family" : "open";
+    if (key) session.orchestratorKey = key;
+    await ensureCursorAgent(session, guestTurnModelSpec(session, false));
+  }
+  const personLabel =
+    channelOriginIsGroup(platform, origin) === false
+      ? personLabelForHandle(getCachedPeople(), origin.chat || origin.to || "")
+      : "";
+  session.listTitle = orchestratorListTitle(
+    platform,
+    orchestratorTitleOrigin(platform, origin, personLabel),
+    kind
+  );
+  session.forceListTitle = true;
+
+  if (teams) session.teamsOrigin = origin;
+  else if (tiktok) session.tiktokOrigin = origin;
+  else if (instagram) session.instagramOrigin = origin;
+  else session.imessageOrigin = origin;
+  session.teamsDeliverFinal = false;
+  session.imessageDeliverFinal = false;
+  session.tiktokDeliverFinal = false;
+  session.instagramDeliverFinal = false;
+  await registerCallingThread(origin).catch((err) => {
+    console.error("[personal-agent] calling thread", err);
+  });
+  if (key) {
+    await writeOrchestrator(key, {
+      sessionId: sid,
+      cursorAgentId: session.cursorAgentId || "",
+      workspace: sessionWorkspace(session) || workspace,
+      email: session.email || startEmail,
+      platform,
+      origin: storedChannelOrigin(origin),
+    });
+  }
+  session.guestCaller = guest;
+  session.forceGrok = command === "agent+";
+  const interrupt = session.status === "running";
+  const speaker = guest?.displayName || "Yan";
+  return messageAgent(
+    sid,
+    session.email || startEmail,
+    text,
+    [],
+    { client: platform, workspace: sessionWorkspace(session) || workspace },
+    interrupt,
+    {
+      mentionForwardText: formatGuestUserBubble({
+        name: speaker,
+        platform: platformLabel(platform),
+        text: raw,
+      }),
+    }
+  );
+}
+
+/**
+ * New Personal Agent thread whose first user message is an iMessage that
+ * mentioned @agent. Listed in the app/website for 10 minutes after the
+ * reply finishes, then dropped unless Yan continues from web or iOS.
+ * Later mentions in the same chat resume the orchestrator.
+ * @param {object} message
+ */
+export async function startAgentFromIMessageMention(message) {
+  return routeChannelMention("imessage", message);
+}
+
+/**
+ * TikTok @agent or @agentg. One orchestrator per chat id and kind.
+ * A later mention in that DM or group resumes it. The worker sends.
+ * @param {object} message
+ */
+export async function startAgentFromTikTokMention(message) {
+  return routeChannelMention("tiktok", message);
+}
+
+/**
+ * Instagram @agent or @agentg. One orchestrator per thread id and kind.
+ * A later mention in that DM or group resumes it. The worker sends.
+ * @param {object} message
+ */
+export async function startAgentFromInstagramMention(message) {
+  return routeChannelMention("instagram", message);
+}
+
+/**
+ * Recent TikTok lines for the orchestrator. A failed read is logged.
+ * The mention still starts.
+ * @param {object} origin
+ */
+async function attachTikTokThreadPreview(origin) {
+  const conversationId = String(origin?.chatId || origin?.to || "").trim();
+  const sourceId = String(origin?.key || "").trim();
+  if (!origin || !conversationId || origin.threadPreview) return;
+  try {
+    const rows = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("timed out")), 8000);
+      import("./tiktok-read.js")
+        .then(({ threadMessages }) => threadMessages({ conversationId, sourceId }))
+        .then(
+          (value) => {
+            clearTimeout(timer);
+            resolve(value);
+          },
+          (err) => {
+            clearTimeout(timer);
+            reject(err);
+          }
+        );
+    });
+    const list = Array.isArray(rows) ? rows : rows?.messages;
+    const preview = formatTikTokThreadPreview(list);
+    if (preview) origin.threadPreview = preview;
+  } catch (err) {
+    console.error(
+      "[personal-agent] tiktok thread preview",
+      err instanceof Error ? err.message : err
+    );
+  }
+}
+
+function instagramThreadId(origin) {
+  return String(
+    origin?.to || origin?.key || origin?.threadId || origin?.thread || origin?.chatId || ""
+  ).trim();
+}
+
+/**
+ * Recent Instagram lines for the orchestrator. A failed read is logged.
+ * The mention still starts.
+ * @param {object} origin
+ */
+async function attachInstagramThreadPreview(origin) {
+  const threadId = instagramThreadId(origin);
+  if (!origin || !threadId || origin.threadPreview) return;
+  try {
+    const rows = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("timed out")), 8000);
+      import("./instagram-read.js")
+        .then(({ threadMessages }) => threadMessages({ threadId }))
+        .then(
+          (value) => {
+            clearTimeout(timer);
+            resolve(value);
+          },
+          (err) => {
+            clearTimeout(timer);
+            reject(err);
+          }
+        );
+    });
+    const { formatInstagramThreadPreview } = await import("./instagram-mention.js");
+    const list = Array.isArray(rows) ? rows : rows?.messages;
+    const preview = formatInstagramThreadPreview(list);
+    if (preview) origin.threadPreview = preview;
+  } catch (err) {
+    console.error(
+      "[personal-agent] instagram thread preview",
+      err instanceof Error ? err.message : err
+    );
+  }
+}
+
+/**
+ * Recent iMessage lines for the orchestrator. The worker still reads the
+ * thread itself. A chat id keeps this to that chat, so a phone number
+ * does not pull the same person out of other groups.
+ * @param {object} origin
+ */
+async function attachIMessageThreadPreview(origin) {
+  const chatId = String(origin?.chatId || "").trim();
+  const person = String(
+    chatId || origin?.handle || origin?.chat || origin?.to || ""
+  ).trim();
+  if (!origin || person.length < 2 || origin.threadPreview) return;
+  try {
+    const rows = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("timed out")), 8000);
+      recentThread(person, {
+        limit: chatId ? 16 : 80,
+        previewStills: 0,
+        ...(chatId ? { chatId } : {}),
+      }).then(
+        (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        (err) => {
+          clearTimeout(timer);
+          reject(err);
+        }
+      );
+    });
+    const preview = formatIMessageThreadPreview(messagesInOriginChat(rows, origin));
+    if (preview) origin.threadPreview = preview;
+  } catch (err) {
+    console.error(
+      "[personal-agent] imessage thread preview",
+      err instanceof Error ? err.message : err
+    );
+  }
+}
+
+/**
+ * The Nov 5 agent worker writes a big shell result to a file. Composer reads
+ * the start of that file, which is the people card, and answers before it
+ * sees the thread. Put the recent messages in the prompt first.
+ * @param {object} origin
+ */
+async function attachTeamsThreadPreview(origin) {
+  const chatId = String(origin?.chatId || origin?.to || "").trim();
+  if (!chatId || origin.threadPreview) return;
+  try {
+    const result = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("timed out")), 8000);
+      runSchoolTeams(["thread", "--chat", chatId, "--limit", "16"]).then(
+        (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        (err) => {
+          clearTimeout(timer);
+          reject(err);
+        }
+      );
+    });
+    const preview = formatTeamsThreadPreview(result?.messages);
+    if (preview) origin.threadPreview = preview;
+  } catch (err) {
+    console.error(
+      "[personal-agent] teams thread preview",
+      err instanceof Error ? err.message : err
+    );
+  }
+}
+
+/**
+ * New Personal Agent thread whose first user message is a Teams chat that
+ * mentioned @agent. Same 10-minute UI hide as iMessage @agent unless Yan
+ * continues from web or iOS.
+ * Later mentions in the same chat resume the orchestrator.
+ * @param {object} message
+ */
+export async function startAgentFromTeamsMention(message) {
+  return routeChannelMention("teams", message);
+}
+
+/**
+ * List this user's persisted threads. Enqueues untitled files for titles.
+ * @param {string} email
+ */
+export async function listAgentChats(email, opts = {}) {
+  const workspace = normalizeJypeWorkspace(opts.workspace);
+  const origin = sanitizeChatOrigin(opts.origin);
+  const normalized = canonicalizeEmail(email);
+  if (!canUseAgent(normalized, workspace)) {
+    const err = new Error("forbidden");
+    err.status = 403;
+    throw err;
+  }
+  const workingIds = new Set();
+  for (const [sid, session] of sessions) {
+    if (!sessionHasBackgroundWork(session)) continue;
+    if (workspace === "jype") {
+      if (sessionWorkspace(session) === "jype") workingIds.add(sid);
+      continue;
+    }
+    if (session?.email === normalized && sessionWorkspace(session) !== "jype") {
+      workingIds.add(sid);
+    }
+  }
+  const chats = await listChatHistory({
+    email: normalized,
+    workingIds,
+    workspace,
+    origin,
+    root: opts.root,
+  });
+  for (const row of chats) {
+    if (
+      row?.sessionId &&
+      (!row.title || isStubChatTitle(row.title, row.preview))
+    ) {
+      enqueueChatTitle({
+        email: normalized,
+        sessionId: row.sessionId,
+        workspace,
+        ...(opts.root ? { root: opts.root } : {}),
+      });
+    }
+  }
+  const focus = origin === "write" ? WRITE_WORKSPACE : workspace;
+  /** @type {Record<string, unknown>} */
+  const listed = {
+    ok: true,
+    sessionId: activeByEmail.get(focusKey(normalized, focus)) || null,
+    workspace,
+    chats: applyChatWorkingStatus(chats, workingIds),
+  };
+  if (origin) listed.origin = origin;
+  return listed;
+}
+
+/**
+ * Mark a thread as read for the history unread dot.
+ * @param {unknown} sessionId
+ * @param {string} email
+ */
+export async function markAgentChatRead(sessionId, email, opts = {}) {
+  const workspace = normalizeJypeWorkspace(opts.workspace);
+  const normalized = canonicalizeEmail(email);
+  if (!canUseAgent(normalized, workspace)) {
+    const err = new Error("forbidden");
+    err.status = 403;
+    throw err;
+  }
+  const sid = sanitizeSessionId(sessionId);
+  if (!sid) {
+    const err = new Error("sessionId required");
+    err.status = 400;
+    throw err;
+  }
+  const lastRead = await markChatHistoryRead({
+    email: normalized,
+    sessionId: sid,
+    workspace,
+  });
+  notifyHomeClients(normalized, "change", {
+    source: "agent",
+    sessionId: sid,
+    status: "read",
+    ...(workspace ? { workspace } : {}),
+  });
+  return { ok: true, sessionId: sid, lastRead };
+}
+
+/**
+ * Hydrate a persisted thread as the live session so the user can continue it.
+ * @param {string} sessionId
+ * @param {string} email
+ */
+export async function resumeAgent(sessionId, email, opts = {}) {
+  const callerFocus = focusWorkspace(opts.workspace);
+  const fileWorkspace =
+    callerFocus === WRITE_WORKSPACE ? "" : normalizeJypeWorkspace(opts.workspace);
+  const normalized = canonicalizeEmail(email);
+  if (!canUseAgent(normalized, fileWorkspace)) {
+    const err = new Error("forbidden");
+    err.status = 403;
+    throw err;
+  }
+  const sid = sanitizeSessionId(sessionId);
+  if (!sid) {
+    const err = new Error("sessionId required");
+    err.status = 400;
+    throw err;
+  }
+
+  const live = sessions.get(sid);
+  if (live) {
+    if (!canAccessSession(live, normalized)) {
+      const err = new Error("forbidden");
+      err.status = 403;
+      throw err;
+    }
+    live.lastUsedAt = Date.now();
+    const focus = resumeFocusTarget(opts.workspace, live.workspace);
+    activeByEmail.set(focusKey(normalized, focus), sid);
+    const historyWorkspace = chatFileWorkspace(live.workspace || fileWorkspace);
+    await markChatHistoryRead({
+      email: normalized,
+      sessionId: sid,
+      workspace: historyWorkspace,
+      root: opts.root,
+    });
+    enqueueChatTitle({
+      email: normalized,
+      sessionId: sid,
+      workspace: historyWorkspace,
+      ...(opts.root ? { root: opts.root } : {}),
+    });
+    const liveWorkspace = sessionWorkspace(live);
+    notifyHomeClients(normalized, "change", {
+      source: "agent",
+      sessionId: sid,
+      status: live.status || "idle",
+      ...(liveWorkspace ? { workspace: liveWorkspace } : {}),
+    });
+    if (opts.sync) {
+      checkTailSoon(sid, live);
+      return syncedState(sid, live, opts.sync);
+    }
+    return {
+      ok: true,
+      sessionId: sid,
+      status: live.status || "idle",
+      messages: snapshotMessages(live),
+      queueLength: queuedTurnCount(live),
+      ...(isWriteSession(live)
+        ? {
+            origin: "write",
+            workspace: WRITE_WORKSPACE,
+            writePage: live.writePage || "",
+            writeBatch: live.writeBatch || "",
+            modelLock: WRITE_MODEL_LOCK,
+          }
+        : {}),
+    };
+  }
+
+  const loaded = await loadChatHistory({
+    email: normalized,
+    sessionId: sid,
+    workspace: fileWorkspace,
+    root: opts.root,
+  });
+  if (!loaded) {
+    const err = new Error("session not found");
+    err.status = 404;
+    throw err;
+  }
+
+  const loadedIsWrite =
+    sanitizeChatOrigin(loaded.origin) === "write" ||
+    loaded.modelLock === WRITE_MODEL_LOCK;
+  const sessionWs = loadedIsWrite ? WRITE_WORKSPACE : fileWorkspace;
+  const focus = resumeFocusTarget(opts.workspace, null);
+  const priorId = activeByEmail.get(focusKey(normalized, focus));
+  if (priorId && priorId !== sid) {
+    await releaseFocusFrom(priorId);
+  }
+
+  const record = loaded.scheduled ? await readFutureAgent(sid) : null;
+  // A message or a state poll can load this chat while the reads above run.
+  // That session may already have a turn, so it wins.
+  if (sessions.has(sid)) return resumeAgent(sessionId, email, opts);
+
+  /** @type {ChatMessage[]} */
+  const messages = (loaded.messages || []).map((m) => messageFromHistory(m));
+  applySendEventTimes(messages, loadT3ChatSendEvents(loaded.cursorAgent || ""));
+
+  const uploadRoot = chatUploadDir(normalized, sessionWs, sid);
+  const resumedRole = loaded.role || "";
+
+  sessions.set(sid, {
+    // The agent starts with the first message, so reading a chat never waits
+    // for one. No awaits from the check above to here.
+    agent: opts.agent || null,
+    freshAgent: !opts.agent,
+    email: normalized,
+    workspace: sessionWs,
+    starter: resolveChatStarter({
+      workspace: sessionWs,
+      email: normalized,
+      starter: loaded.starter,
+      firstUserMessage: messages.find((m) => m.role === "user")?.content,
+    }),
+    createdAt: Date.parse(loaded.started) || Date.now(),
+    lastUsedAt: Date.now(),
+    uploads: [],
+    uploadDirRel: uploadRoot,
+    messages,
+    status: "idle",
+    workingLabel: null,
+    runPromise: null,
+    turnQueue: [],
+    replayUiTranscript: true,
+    imessageOrigin: null,
+    imessageDeliverFinal: false,
+    teamsOrigin: null,
+    teamsDeliverFinal: false,
+    tiktokOrigin: null,
+    tiktokDeliverFinal: false,
+    instagramOrigin: null,
+    instagramDeliverFinal: false,
+    guestCaller: null,
+    ephemeralPinned:
+      resumedRole === "orchestrator" || resumedRole === "subagent"
+        ? !loaded.ephemeral
+        : sessionWs === "jype"
+          ? true
+          : !loaded.ephemeral,
+    appSpoke: delegatedAppSpokeFromHistory(loaded),
+    role: resumedRole,
+    cursorAgentId: loaded.cursorAgent || "",
+    parentSessionId: loaded.parentSession || "",
+    mailScope: loaded.mailScope || "",
+    orchestratorKey: loaded.orchestratorKey || "",
+    relayOrigin: loaded.relayOrigin || null,
+    childSessionIds: Array.isArray(loaded.children) ? [...loaded.children] : [],
+    modelLock: loadedIsWrite ? WRITE_MODEL_LOCK : loaded.modelLock || "",
+    origin: loadedIsWrite ? "write" : "",
+    writePage: loaded.writePage || "",
+    writeBatch: loaded.writeBatch || "",
+    ...(opts.root ? { historyRoot: opts.root } : {}),
+  });
+  if (loaded.scheduled) {
+    const resumed = sessions.get(sid);
+    if (record && resumed) attachScheduledToSession(resumed, record);
+    else if (resumed) {
+      resumed.scheduled = true;
+      resumed.scheduledRunAt = loaded.scheduledRunAt || "";
+      resumed.scheduledStatus = loaded.scheduledStatus || "pending";
+      resumed.forceGrok = false;
+      resumed.modelLock = resumed.modelLock || "sonnet";
+    }
+  }
+  chatEvents.baseline(sessions.get(sid));
+  activeByEmail.set(focusKey(normalized, focus), sid);
+  const historyWorkspace = chatFileWorkspace(sessionWs);
+  await markChatHistoryRead({
+    email: normalized,
+    sessionId: sid,
+    workspace: historyWorkspace,
+    root: opts.root,
+  });
+  const firstUser =
+    loaded.messages?.find((m) => m.role === "user")?.content ||
+    loaded.preview ||
+    "";
+  if (!loaded.title || isStubChatTitle(loaded.title, firstUser)) {
+    enqueueChatTitle({
+      email: normalized,
+      sessionId: sid,
+      workspace: historyWorkspace,
+      ...(opts.root ? { root: opts.root } : {}),
+    });
+  }
+  notifyHomeClients(normalized, "change", {
+    source: "agent",
+    sessionId: sid,
+    status: "idle",
+    ...(sessionWs ? { workspace: sessionWs } : {}),
+  });
+  // A message may have come in while the read mark was saved.
+  const opened = sessions.get(sid);
+  if (!opened) return resumeAgent(sessionId, email, opts);
+  if (opts.sync) {
+    checkTailSoon(sid, opened);
+    return syncedState(sid, opened, opts.sync);
+  }
+  return {
+    ok: true,
+    sessionId: sid,
+    status: opened.status || "idle",
+    messages: snapshotMessages(opened),
+    queueLength: queuedTurnCount(opened),
+    ...(loadedIsWrite
+      ? {
+          origin: "write",
+          workspace: WRITE_WORKSPACE,
+          writePage: loaded.writePage || "",
+          writeBatch: loaded.writeBatch || "",
+          modelLock: WRITE_MODEL_LOCK,
+        }
+      : {}),
+  };
+}
+
+/**
+ * Names shown on the sent-message tiles. Bytes stay on disk.
+ * @param {StagedFile[]} staged
+ * @returns {{ name: string, mimeType: string }[]}
+ */
+function chatFilesForBubble(staged) {
+  return normalizeChatFiles(
+    (staged || []).map((f) => ({ name: f.name, mimeType: f.mimeType || "" }))
+  );
+}
+
+/**
+ * Run Cursor send/wait in the background; mutate session when done.
+ * @param {string} sid
+ * @param {Session} session
+ * @param {object} opts
+ * @param {string} opts.prompt
+ * @param {{ data: string, mimeType: string }[]} opts.images
+ * @param {ModelSelection} opts.model
+ * @param {string} opts.normalized
+ * @param {object|null} opts.nowContext
+ * @param {number} opts.attachmentCount
+ * @param {number} opts.sessionAttachmentCount
+ */
+async function executeAgentTurn(sid, session, opts) {
+  const {
+    prompt,
+    images,
+    model,
+    normalized,
+    nowContext,
+    attachmentCount,
+    sessionAttachmentCount,
+  } = opts;
+
+  session.pendingNavigate = null;
+  const usageStartedAt = new Date().toISOString();
+  const turnId = mintNavigateId();
+  session.activeTurnId = turnId;
+  session.projectedTailSynced = false;
+  session.channelProgress = "";
+  if (!opts.channelWatchSince) opts.channelWatchSince = Date.now();
+  session.lastChannelProgressText = "";
+
+  /** @type {ReturnType<typeof composeTurnPrompt>["sent"]|null} */
+  let pendingSent = null;
+  try {
+    /** @type {string[]} */
+    const chunks = [];
+    const outcome = await runWithModelFallback({
+      prefix: "personal-agent",
+      preferredModel: model,
+      delaysMs: INTERACTIVE_MODEL_DELAYS_MS,
+      fallbackModel: guestTurnFallback(session),
+      fallbackDelaysMs: INTERACTIVE_FALLBACK_DELAYS_MS,
+      laterDelaysMs: [],
+      shouldAbort: () =>
+        !sessions.has(sid) ||
+        sessions.get(sid) !== session ||
+        Boolean(session.interrupting),
+      onBeforeAttempt: async ({ model: nextModel, recreate, isFallback }) => {
+        setSessionWorkingLabel(
+          session,
+          sid,
+          workingLabelForAttempt({
+            model: nextModel,
+            isFallback,
+            recreate,
+          })
+        );
+        if (recreate) {
+          // The SDK keeps one local executor per cwd and key. Replacing this
+          // chat's handle leaves that executor up while any other chat still
+          // holds it, so an auth failure repeats. Drop every handle first
+          // unless a scheduled job is using the executor.
+          await evictLocalCursorExecutor({
+            skipIfScheduledAtLeast: 1,
+            waitMs: 25_000,
+          });
+          await replaceSessionAgent(session, nextModel);
+        } else {
+          const beforeId = session.cursorAgentId || "";
+          await ensureCursorAgent(session, nextModel);
+          if (sessions.get(sid) === session && session.cursorAgentId !== beforeId) {
+            persistSessionHistory(sid, session);
+          }
+        }
+      },
+      run: async (nextModel) => {
+        const beforeId = session.cursorAgentId || "";
+        const canSend = typeof session.agent?.send === "function";
+        const canWatch = opts.delegateWatch && typeof session.agent?.watch === "function";
+        if (!session.agent || (!canSend && !canWatch)) {
+          await ensureCursorAgent(session, nextModel);
+        }
+        const liveId = String(session.agent?.agentId || "");
+        if (liveId && liveId !== beforeId) {
+          session.cursorAgentId = liveId;
+          persistSessionHistory(sid, session);
+        }
+        const sendOpts = {
+          model: nextModel,
+          role: session.role || "",
+          local: {
+            customTools: sessionCustomTools(sid, session),
+            allowCua: browserActorIsYan(session),
+          },
+        };
+        const history = session.replayUiTranscript
+          ? formatVisibleTranscript(session, opts.bubble)
+          : "";
+        let turnPrompt = prompt;
+        pendingSent = null;
+        if (opts.voiceUtteranceId && opts.promptPlan) {
+          const live = takeVoiceTextBeforeSend(opts.voiceUtteranceId);
+          if (live && live !== opts.bubble) {
+            opts.bubble = live;
+            opts.promptPlan.turn = replaceVoiceUserText(opts.promptPlan.turn, live);
+          }
+        }
+        if (opts.promptPlan) {
+          const composed = composeTurnPrompt(
+            opts.promptPlan,
+            session.lastSentContext || null,
+            session.agent
+          );
+          turnPrompt = composed.text;
+          pendingSent = composed.sent;
+        } else {
+          session.lastSentContext = null;
+        }
+        const text = history ? `${history}\n\n${turnPrompt}` : turnPrompt;
+        const sendPayload = images.length > 0 ? { text, images } : text;
+        chunks.length = 0;
+        let run;
+        if (opts.delegateWatch && typeof session.agent?.watch === "function") {
+          run = await session.agent.watch();
+        } else try {
+          run = await sendLocalAgentTurn({
+            agent: session.agent,
+            payload: sendPayload,
+            sendOpts,
+            agentId: session.cursorAgentId || liveId,
+            cwd: REPO_ROOT,
+          });
+        } catch (err) {
+          if (!isAgentBusyError(err)) throw err;
+          console.warn(
+            `[personal-agent] stale run still blocking ${session.cursorAgentId}; starting a new agent`
+          );
+          await replaceSessionAgent(session, nextModel);
+          persistSessionHistory(sid, session);
+          const replay = formatVisibleTranscript(session, opts.bubble);
+          const retryText = replay ? `${replay}\n\n${turnPrompt}` : turnPrompt;
+          const retryPayload = images.length > 0 ? { text: retryText, images } : retryText;
+          chunks.length = 0;
+          run = await session.agent.send(retryPayload, sendOpts);
+        }
+        session.activeRun = run;
+        if (session.interrupting && typeof run.cancel === "function") {
+          await run.cancel().catch(() => {});
+        }
+        try {
+          if (typeof run.stream === "function") {
+            for await (const event of run.stream()) {
+              if (session.interrupting) break;
+              if (
+                session.role === "orchestrator" &&
+                event?.type === "tool_call" &&
+                (event.status === "running" || event.status === "completed")
+              ) {
+                const toolName = String(event.name || "");
+                console.log("[personal-agent] orchestrator tool", toolName, event.status);
+                if (event.status === "running" && !orchestratorToolAllowed(toolName)) {
+                  console.error("[personal-agent] orchestrator blocked tool", toolName);
+                  if (typeof run.cancel === "function") await run.cancel().catch(() => {});
+                  break;
+                }
+              }
+              if (event?.type === "assistant" && event.message?.content) {
+                for (const block of event.message.content) {
+                  if (block?.type === "text" && typeof block.text === "string") {
+                    chunks.push(block.text);
+                    noteStreamedAssistant(session, sid, block.text, event.startedAt);
+                  }
+                }
+              }
+            }
+          }
+        } catch (err) {
+          if (!session.interrupting) {
+            console.error("[personal-agent] stream", err);
+          }
+        }
+        if (session.interrupting) {
+          const err = new Error("interrupted");
+          throw err;
+        }
+        return run.wait();
+      },
+    });
+    if (outcome.aborted || session.interrupting) {
+      if (sessions.get(sid) !== session && session.agent) {
+        // Stopped while its agent was starting. Nothing else holds that agent.
+        const orphan = session.agent;
+        session.agent = null;
+        await disposeCursorAgent(orphan);
+      }
+      session.pendingNavigate = null;
+      if (session.interrupting) releaseTurnRun(session);
+      if (opts.voiceUtteranceId) onVoiceUtteranceDropped(sid, opts.voiceUtteranceId);
+      return;
+    }
+    if (!sessions.has(sid) || sessions.get(sid) !== session) return;
+    const result = outcome.result;
+    const shownPrompt =
+      opts.scheduledKickoff && session.futureAgentRecord?.prompt
+        ? session.futureAgentRecord.prompt
+        : opts.bubble || prompt;
+    // Not awaited here. The reply goes on disk before the usage file, which
+    // can be slow. Both are done before the turn counts as finished.
+    const usageLogged = logSdkResult({
+      person: usagePerson(session),
+      kind: usageKind(session, opts),
+      threadId: sid,
+      conversationId: session.cursorAgentId || "",
+      prompt: shownPrompt,
+      model: outcome.model || model,
+      result,
+      startedAt: usageStartedAt,
+      always: true,
+    }).catch((err) => console.error("[usage] turn log failed", err));
+    if (outcome.usedFallback) {
+      console.warn(
+        `[personal-agent] turn used ${outcome.model?.id || "auto"} after grok/auto retries`
+      );
+    }
+
+    if (opts.scheduledKickoff) {
+      const existing = await readFutureAgent(sid).catch(() => null);
+      session.scheduledKickoff = false;
+      if (existing?.status === "canceled") {
+        session.scheduledStatus = "canceled";
+      } else {
+        session.scheduledStatus = result?.status === "error" ? "failed" : "done";
+        await markFutureAgentStatus(sid, session.scheduledStatus).catch((err) => {
+          console.error("[future-agents] status", err);
+        });
+        if (session.scheduledStatus === "done") {
+          await continueRepeatedFutureAgent(session.futureAgentRecord).catch((err) => {
+            console.error("[future-agents] repeat", err);
+          });
+        }
+      }
+      if (session.futureAgentRecord) {
+        session.futureAgentRecord = {
+          ...session.futureAgentRecord,
+          status: session.scheduledStatus,
+        };
+      }
+    }
+
+    let content =
+      result && typeof result.result === "string" ? result.result.trim() : "";
+    if (!content) {
+      for (let i = chunks.length - 1; i >= 0; i--) {
+        const piece = String(chunks[i] || "").trim();
+        if (piece) {
+          content = piece;
+          break;
+        }
+      }
+    }
+    if (!content && opts.delegateWatch) {
+      await usageLogged;
+      forgetDelegateWatch(sid);
+      releaseTurnRun(session);
+      session.lastResult = {
+        content: "",
+        status: result?.status || "finished",
+        model: outcome.model?.id || model.id,
+        attachmentCount,
+        sessionAttachmentCount,
+        nowContext: null,
+      };
+      if (!Array.isArray(session.turnQueue)) session.turnQueue = [];
+      if (session.turnQueue.length > 0) {
+        const next = session.turnQueue.shift();
+        appendPromotedUserMessage(session, next);
+        persistSessionHistory(sid, session);
+        session.status = "running";
+        notifyTurnFinished(session, sid, { status: "running" });
+        kickoffTurn(sid, session, next);
+      } else {
+        session.status = "idle";
+        notifyTurnFinished(session, sid, { status: "idle" });
+      }
+      return;
+    }
+    if (!content) {
+      content =
+        result?.status === "error"
+          ? PA_ERROR_REPLY
+          : EMPTY_TURN_REPLY;
+    }
+
+    const parsed = parseAgentReply(content);
+    content = stripAgentSentFooter(
+      parsed.content || (parsed.widgets.length ? "" : EMPTY_TURN_REPLY)
+    );
+    if (!content && !parsed.widgets.length) content = EMPTY_TURN_REPLY;
+    const routeLine = String(session.voiceRouteReply || "").trim();
+    const historyContent = routeLine || content;
+    const historyWidgets = routeLine ? undefined : parsed.widgets;
+    const placed = placeWebsiteAssistantBubble(session.messages, historyContent, {
+      widgets: historyWidgets,
+      endOfTurn: true,
+      channel: sessionHasChannel(session),
+    });
+    if (placed === "skip" && routeLine) {
+      applyVoiceOrchestratorHistoryReply(session);
+    } else if (placed === "skip") {
+      const last = session.messages[session.messages.length - 1];
+      if (last && last.role === "assistant") last.endOfTurn = true;
+    }
+    await persistSessionHistory(sid, session);
+    await usageLogged;
+    session.lastUsedAt = Date.now();
+    if (String(result?.status || "").toLowerCase() !== "error") {
+      session.replayUiTranscript = false;
+      if (pendingSent && pendingSent.agent === session.agent) {
+        session.lastSentContext = pendingSent;
+      }
+    } else {
+      session.lastSentContext = null;
+    }
+    const finishedStatus = result?.status === "error" ? "error" : "idle";
+    if (finishedStatus === "idle" && !session.interrupting) {
+      content = await settleOutboundSend(
+        session,
+        sid,
+        content,
+        opts,
+        outcome.model || model
+      );
+    }
+    if (session.interrupting) {
+      releaseTurnRun(session);
+      if (opts.voiceUtteranceId) onVoiceUtteranceDropped(sid, opts.voiceUtteranceId);
+      return;
+    }
+    await ensureOrchestratorRouted(sid, session);
+    if (applyVoiceOrchestratorHistoryReply(session)) {
+      await persistSessionHistory(sid, session);
+    }
+    const projected = syncProjectedTail(session);
+    if (projected) {
+      content = projected;
+      await persistSessionHistory(sid, session);
+    }
+    session.projectedTailSynced = true;
+    const heard = content;
+    if (session.voiceRouteReply) content = session.voiceRouteReply;
+    if (opts.voiceUtteranceId) {
+      onVoiceGrokFinished({
+        sessionId: sid,
+        utteranceId: opts.voiceUtteranceId,
+        content: heard,
+      });
+    }
+    releaseTurnRun(session);
+    session.lastResult = {
+      content,
+      widgets: parsed.widgets,
+      status: result?.status || "finished",
+      model: outcome.model?.id || model.id,
+      attachmentCount,
+      sessionAttachmentCount,
+      nowContext: nowContext
+        ? {
+            inClass: nowContext.inClass,
+            currentClass: nowContext.currentClass,
+            dateKey: nowContext.dateKey,
+            localTime: nowContext.localTime,
+          }
+        : null,
+    };
+    if (isHomeUser(normalized)) {
+      gitAddCommitPush({
+        paths: [`home/${normalized}`],
+        message: `home: agent update for ${normalized}`,
+      }).catch((err) => console.error("[personal-agent] git publish", err));
+    }
+
+    if (finishedStatus === "idle") {
+      enqueueBrainExtraction({
+        email: normalized,
+        sessionId: sid,
+        userText: opts.bubble,
+        assistantText: content,
+      });
+    }
+
+    if (session.interrupting) return;
+    if (!Array.isArray(session.turnQueue)) session.turnQueue = [];
+    if (session.interrupting) return;
+    const voiceCard = claimVoiceWorkerReply(session);
+    if (session.turnQueue.length > 0) {
+      const next = session.turnQueue.shift();
+      appendPromotedUserMessage(session, next);
+      persistSessionHistory(sid, session);
+      session.status = "running";
+      notifyTurnFinished(session, sid, { status: "running" });
+      kickoffTurn(sid, session, next);
+    } else {
+      session.status = finishedStatus;
+      notifyTurnFinished(session, sid, { status: session.status });
+    }
+    if (voiceCard) void publishClaimedVoiceReply(session, voiceCard);
+  } catch (err) {
+    if (
+      session.interrupting ||
+      (err instanceof Error && err.message === "interrupted")
+    ) {
+      session.pendingNavigate = null;
+      releaseTurnRun(session);
+      if (opts.voiceUtteranceId) onVoiceUtteranceDropped(sid, opts.voiceUtteranceId);
+      return;
+    }
+    console.error("[personal-agent] run", err);
+    if (!sessions.has(sid) || sessions.get(sid) !== session) return;
+    await ensureOrchestratorRouted(sid, session);
+    session.lastSentContext = null;
+    if (opts.scheduledKickoff) {
+      session.scheduledStatus = "failed";
+      session.scheduledKickoff = false;
+      if (session.futureAgentRecord) {
+        session.futureAgentRecord = {
+          ...session.futureAgentRecord,
+          status: "failed",
+        };
+      }
+      await markFutureAgentStatus(sid, "failed").catch((statusErr) => {
+        console.error("[future-agents] status", statusErr);
+      });
+    }
+    const fallback = session.voiceRouteReply || PA_ERROR_REPLY;
+    if (session.voiceRouteReply) {
+      applyVoiceOrchestratorHistoryReply(session);
+    } else {
+      session.messages.push(
+        stampMessage("assistant", fallback, undefined, {
+          endOfTurn: true,
+        })
+      );
+    }
+    await persistSessionHistory(sid, session);
+    session.lastUsedAt = Date.now();
+    releaseTurnRun(session);
+    if (opts.voiceUtteranceId) {
+      onVoiceGrokFinished({
+        sessionId: sid,
+        utteranceId: opts.voiceUtteranceId,
+        content: fallback,
+      });
+    }
+    session.lastResult = {
+      content: fallback,
+      status: "error",
+      model: model.id,
+      attachmentCount,
+      sessionAttachmentCount,
+      nowContext: null,
+    };
+
+    if (session.interrupting) return;
+    if (!Array.isArray(session.turnQueue)) session.turnQueue = [];
+    if (session.interrupting) return;
+    const voiceCard = claimVoiceWorkerReply(session);
+    if (session.turnQueue.length > 0) {
+      const next = session.turnQueue.shift();
+      appendPromotedUserMessage(session, next);
+      persistSessionHistory(sid, session);
+      session.status = "running";
+      notifyTurnFinished(session, sid, { status: "running" });
+      kickoffTurn(sid, session, next);
+    } else {
+      session.status = "error";
+      notifyTurnFinished(session, sid, { status: "error" });
+    }
+    if (voiceCard) void publishClaimedVoiceReply(session, voiceCard);
+  } finally {
+    if (session.activeTurnId === turnId) session.channelProgress = "";
+    if (session.status !== "running") forgetDelegateWatch(sid);
+    if (session.status !== "running") {
+      let otherRunning = false;
+      for (const [id, s] of sessions.entries()) {
+        if (id === sid) continue;
+        if (s.status === "running") otherRunning = true;
+      }
+      if (!otherRunning) {
+        await closeAgentBrowser().catch(() => {});
+      }
+    }
+  }
+}
+
+/**
+ * @param {string} sessionId
+ * @param {string} email
+ * @param {string} message
+ * @param {unknown} [attachmentsRaw]
+ * @param {unknown} [uiContextRaw]
+ * @param {unknown} [interruptRaw]
+ * @param {{ files?: AttachmentSource[], mail?: { fromSessionId?: string } }} [opts] files: pre-uploaded draft files on disk. mail skips focus, pin, and channel delivery.
+ */
+export async function messageAgent(
+  sessionId,
+  email,
+  message,
+  attachmentsRaw,
+  uiContextRaw,
+  interruptRaw,
+  opts = {}
+) {
+  const sid = String(sessionId || "").trim();
+  const send = () =>
+    acceptMessage(sessionId, email, message, attachmentsRaw, uiContextRaw, interruptRaw, opts);
+  const clientId = /^[\w.-]{8,80}$/.test(String(opts?.clientId || "")) ? String(opts.clientId) : "";
+  if (!clientId) {
+    try {
+      return await send();
+    } finally {
+      chatEvents.touch(sid);
+    }
+  }
+  const key = `${canonicalizeEmail(email)}\n${sid}\n${clientId}`;
+  const earlier = acceptedSends.get(key);
+  if (earlier) {
+    // The same tap again, after its answer was lost. It already has its turn.
+    const first = await earlier;
+    const session = sessions.get(sid);
+    if (opts.sync && session) {
+      return { ...syncedState(sid, session, opts.sync, { always: true }), queued: first.queued, duplicate: true };
+    }
+    return { ...first, duplicate: true };
+  }
+  const job = send();
+  acceptedSends.set(key, job);
+  if (acceptedSends.size > ACCEPTED_SENDS_MAX) {
+    acceptedSends.delete(acceptedSends.keys().next().value);
+  }
+  try {
+    return await job;
+  } catch (err) {
+    acceptedSends.delete(key);
+    throw err;
+  } finally {
+    chatEvents.touch(sid);
+  }
+}
+
+/** Sends this process accepted, by the id the client made for each. */
+/** @type {Map<string, Promise<any>>} */
+const acceptedSends = new Map();
+const ACCEPTED_SENDS_MAX = 500;
+
+async function acceptMessage(
+  sessionId,
+  email,
+  message,
+  attachmentsRaw,
+  uiContextRaw,
+  interruptRaw,
+  opts = {}
+) {
+  const normalized = canonicalizeEmail(email);
+  const sid = String(sessionId || "").trim();
+  const text = String(message || "").trim();
+  const attachments = normalizeAttachments(attachmentsRaw, opts?.files);
+  const uiContext = normalizeUiContext(uiContextRaw);
+  const wantInterrupt = isTruthyFlag(interruptRaw);
+  if (!sid || (!text && !attachments.length)) {
+    const err = new Error("sessionId and message or attachments required");
+    err.status = 400;
+    throw err;
+  }
+
+  let session = sessions.get(sid);
+  if (!session) {
+    session = await hydrateAgentSession(sid, normalized, {
+      workspace: focusWorkspace(uiContext?.workspace) || normalizeJypeWorkspace(uiContext?.workspace),
+    });
+  }
+  if (!session) {
+    const err = new Error("session not found");
+    err.status = 404;
+    throw err;
+  }
+  if (!canAccessSession(session, normalized)) {
+    const err = new Error("forbidden");
+    err.status = 403;
+    throw err;
+  }
+
+  const mail = opts?.mail && typeof opts.mail === "object" ? opts.mail : null;
+  const mentionForward = opts?.mentionForward === true;
+  const reuseLastUser =
+    opts?.reuseLastUser === true &&
+    Array.isArray(session.messages) &&
+    session.messages.length > 0 &&
+    session.messages[session.messages.length - 1]?.role === "user" &&
+    String(session.messages[session.messages.length - 1].content || "").trim() === text;
+  const mailEffects = incomingMailEffects(mail);
+  const mailFrom = mail?.fromSessionId ? String(mail.fromSessionId) : "";
+  if (session.role === "orchestrator" && mail) {
+    session.pendingMention = "";
+    session.mentionRouted = true;
+  } else if (session.role === "orchestrator" && !mentionForward) {
+    if (!orchestratorRetryingSameMention(session, text)) {
+      await ensureOrchestratorRouted(sid, session);
+    }
+    session.pendingMention = text;
+    const forwarded = String(opts?.mentionForwardText || "").trim();
+    session.pendingForward = forwarded || text;
+    session.mentionRouted = false;
+    const client = String(uiContext?.client || "");
+    const fromApp = client === "web" || client === "ios";
+    session.mentionPostsToChannel = !fromApp || channelReplyStillOwed(session);
+    if (session.voiceHistory === "orchestrator" || session.voiceHistory === "transcript") {
+      session.mentionPostsToChannel = false;
+    }
+  }
+  if (mailEffects.pin) pinEphemeralChatIfUiClient(session, uiContext, sid);
+  noteDelegatedAppMessage(session, uiContext, mail);
+
+  if (!Array.isArray(session.turnQueue)) session.turnQueue = [];
+  if (!Array.isArray(session.uploads)) session.uploads = [];
+  if (!Array.isArray(session.messages)) session.messages = [];
+
+  // Claim the run slot early so concurrent idle POSTs queue instead of
+  // both calling agent.send. Queued turns stay behind status === "running".
+  // Hold-to-interrupt cancels the live run and does not use a queue slot.
+  let willQueue = false;
+  let claimedIdleSlot = false;
+  let interrupting = false;
+  const mode = resolveIncomingTurnMode(
+    session.status,
+    wantInterrupt,
+    queuedTurnCount(session)
+  );
+  willQueue = mode.willQueue;
+  interrupting = mode.interrupt;
+  if (!willQueue && !interrupting) {
+    session.status = "running";
+    claimedIdleSlot = true;
+  }
+
+  // Cancel before the prompt is built. Otherwise the live @agent can deliver
+  // while this clarification is still being assembled, or the prompt is
+  // written as a later app turn and the chat never gets a reply.
+  if (interrupting) {
+    session.interrupting = true;
+    try {
+      await cancelActiveRun(session);
+    } finally {
+      session.interrupting = false;
+    }
+    if (mailEffects.channel) restoreOwedChannelDelivery(session);
+  }
+
+  session.lastUsedAt = Date.now();
+
+  let newFiles;
+  try {
+    await hydrateUploads(session);
+    newFiles = await stageAttachments(session, sid, attachments);
+  } catch (err) {
+    if (claimedIdleSlot || interrupting) session.status = "idle";
+    throw err;
+  }
+  const sessionFiles = session.uploads;
+  const hasSessionFiles = sessionFiles.length > 0;
+  const hasNewAttachments = newFiles.length > 0;
+  const isOwner = normalized === "you@example.com";
+
+  let nowContext = null;
+  if (isHomeUser(normalized)) {
+    try {
+      nowContext = await resolveNowScheduleContext(normalized);
+    } catch (err) {
+      console.error("[personal-agent] nowContext", err);
+    }
+  }
+
+  const apiKey = requireKey();
+  let model;
+  try {
+    model = await resolveModelSelection(
+      apiKey,
+      guestTurnModelSpec(session, hasSessionFiles)
+    );
+  } catch (err) {
+    if (claimedIdleSlot || interrupting) session.status = "idle";
+    throw err;
+  }
+  if (isWriteSession(session)) {
+    console.log(writeTurnModelLog(model, sessionFiles.length));
+  }
+
+  const orchestrator = session.role === "orchestrator";
+  let promptSystem = orchestrator
+    ? rolePrompt(session)
+    : systemPrompt(normalized, {
+        workspace: sessionWorkspace(session),
+        origin: isWriteSession(session) ? "write" : "",
+      });
+  if (!orchestrator && session.teamsOrigin) {
+    promptSystem = teamsVoicePrompt(promptSystem);
+  }
+  const live = liveContextSections(
+    nowContext,
+    orchestrator ? null : uiContext,
+    orchestrator ? "" : await buildYanLiveAppendix(normalized, nowContext?.timezone)
+  );
+  if (orchestrator) {
+    live.schedule = "";
+    live.client = "";
+    live.appendix = "";
+  }
+  /** @type {string[]} */
+  const channelParts = [];
+  /** @type {string[]} */
+  const promptParts = [];
+  if (orchestrator) {
+    const chatName =
+      session.teamsOrigin?.chat ||
+      session.imessageOrigin?.chat ||
+      session.tiktokOrigin?.chat ||
+      session.instagramOrigin?.chat ||
+      "this chat";
+    const where = session.teamsOrigin
+      ? "Teams"
+      : session.imessageOrigin
+        ? "iMessage"
+        : session.tiktokOrigin
+          ? "TikTok"
+          : session.instagramOrigin
+            ? "Instagram"
+            : "chat";
+    const client = String(uiContext?.client || "");
+    promptParts.push(`The people are in ${chatName} on ${where}.`);
+    const roster = await workerRosterLines(session);
+    promptParts.push(
+      roster
+        ? `Workers on this chat whose last work is less than 24 hours old:\n${roster}`
+        : "No worker on this chat has worked in the last 24 hours."
+    );
+    const showedThread =
+      !mail &&
+      Boolean(
+        session.teamsOrigin ||
+          session.imessageOrigin ||
+          session.tiktokOrigin ||
+          session.instagramOrigin
+      );
+    if (showedThread) {
+      const preview = String(
+        session.teamsOrigin?.threadPreview ||
+          session.imessageOrigin?.threadPreview ||
+          session.tiktokOrigin?.threadPreview ||
+          session.instagramOrigin?.threadPreview ||
+          ""
+      );
+      promptParts.push(orchestratorThreadLines(preview));
+      promptParts.push("");
+    }
+    const readThread = showedThread ? "Read the recent messages above. " : "";
+    const sameJob =
+      "message_agent only when this mention continues that worker's job, and that worker's last work is less than 24 hours old. Do that even if the worker already finished. A shared word, a person's name, or this chat is not the same job. A different job is start_subagent once, even when a worker is recent. If every match is older than 24 hours, start_subagent once even when the topic is the same. If nothing recent matches, start_subagent once.";
+    if (mail) {
+      promptParts.push(
+        "This is mail from another thread, not a new mention. Do not post it. Do not start a worker. Do not answer it."
+      );
+    } else if (client === "web" || client === "ios") {
+      promptParts.push(
+        `This was typed in the app before the chat reply went out. ${readThread}${sameJob} Do not answer. Do not post.`
+      );
+    } else {
+      promptParts.push(
+        `This is a mention. ${readThread}${sameJob} Do not answer. Do not post. Do not split this message.`
+      );
+    }
+    promptParts.push("");
+  }
+  const imessageBlock = orchestrator
+    ? ""
+    : formatIMessageOriginBlock(session.imessageOrigin, {
+    deliverFinal: Boolean(session.imessageDeliverFinal),
+    guestCaller: session.guestCaller,
+  });
+  if (imessageBlock) {
+    channelParts.push(imessageBlock);
+  }
+  const teamsBlock = orchestrator
+    ? ""
+    : formatTeamsOriginBlock(session.teamsOrigin, {
+        deliverFinal: Boolean(session.teamsDeliverFinal),
+        guestCaller: session.guestCaller,
+      });
+  if (teamsBlock) {
+    channelParts.push(teamsBlock);
+  }
+  const tiktokBlock = orchestrator ? "" : formatTikTokOriginBlock(session.tiktokOrigin);
+  if (tiktokBlock) {
+    channelParts.push(tiktokBlock);
+    if (!session.tiktokDeliverFinal) channelParts.push(OWED_CHANNEL_LATER.tiktok);
+  }
+  let instagramBlock = "";
+  if (!orchestrator && session.instagramOrigin) {
+    const { formatInstagramOriginBlock } = await import("./instagram-mention.js");
+    instagramBlock = formatInstagramOriginBlock(session.instagramOrigin) || "";
+  }
+  if (instagramBlock) {
+    channelParts.push(instagramBlock);
+    if (!session.instagramDeliverFinal) channelParts.push(OWED_CHANNEL_LATER.instagram);
+  }
+  const composerSchedule = orchestrator
+    ? ""
+    : jypeComposerScheduleLine(model, session.teamsOrigin);
+  if (composerSchedule) {
+    channelParts.push(composerSchedule);
+  }
+  if (!orchestrator && session.futureAgentRecord) {
+    channelParts.push(
+      formatScheduledSystemBlock(session.futureAgentRecord, { kickoff: false })
+    );
+  }
+  if (interrupting && orchestrator && !mail) {
+    const readThread =
+      session.teamsOrigin ||
+      session.imessageOrigin ||
+      session.tiktokOrigin ||
+      session.instagramOrigin
+        ? "Read the recent messages above. "
+        : "";
+    promptParts.push(
+      `This mention arrived while you were still routing. ${readThread}message_agent only when this mention continues that worker's job, and that worker's last work is less than 24 hours old. Do that even if the worker already finished. A shared word, a person's name, or this chat is not the same job. A different job is start_subagent once, even when a worker is recent. If every match is older than 24 hours, start_subagent once even when the topic is the same. If nothing recent matches, start_subagent once. Do not answer it.`,
+      ""
+    );
+  } else if (interrupting && !mentionForward) {
+    promptParts.push(interruptClarificationNote(session.channelReplyOwed), "");
+  }
+  if (mail && !orchestrator) {
+    promptParts.push(mailTurnNote(mail.fromSessionId), "");
+  }
+  if (session.voiceMode) {
+    // Sonnet is the voice on this call. It talks and does the work.
+    promptParts.push(VOICE_TURN_NOTE, "");
+  }
+  if (session.voiceHistory === "subagent") {
+    for (const line of voiceWorkerTurnLines()) {
+      promptParts.push(line, "");
+    }
+  }
+  if (
+    session.role === "orchestrator" &&
+    (session.voiceHistory === "orchestrator" || session.voiceHistory === "transcript") &&
+    !mail
+  ) {
+    promptParts.push(VOICE_ORCHESTRATOR_ROUTE_NOTE, "");
+  }
+  promptParts.push("User:", text || "(no text — see attachments)");
+
+  if (hasSessionFiles) {
+    promptParts.push(
+      "",
+      hasNewAttachments
+        ? "Chat attachments available this session (still on disk, copy from these paths when storing context; earlier files remain usable on later turns):"
+        : "Previously attached files still available this session (still on disk, copy from these paths; do not ask the user to re-send):"
+    );
+    for (const f of sessionFiles) {
+      const tag = newFiles.some((n) => n.relPath === f.relPath)
+        ? " [new this turn]"
+        : " [earlier in this chat]";
+      promptParts.push(
+        `- ${f.name} (${f.mimeType}, ${f.bytes} bytes)${tag} → ${f.relPath}`
+      );
+    }
+    promptParts.push(
+      `When storing long-term dashboard context, Read ${PERSONAL_SKILL_PATHS.homeDashboard} then copy identical bytes into the matching object folder.`,
+      `Yan class files: that class's OneDrive todo/date folder (meta.json onedriveRoot + gradeFolder + onedriveFolder). Do not write class files under home/${normalized}/ except .chat-uploads. A new Word, Excel, or PowerPoint file can be stored. If that Office file already exists, edit it in the app with cua_click, cua_type, and cua_key. Do not run server/computer-use.js. Do not store over it. Turn in / submit / upload to Canvas: identify the assignment (Live context first), name the file from the Canvas assignment title (or the todo name if there is no Canvas title; do not use the header printed on the sheet), store, then node --env-file=server/.env server/canvas-files.js submit --canvas-id <id> --file <path>. Save / put this in / handle the file: same store path (node --env-file=server/.env server/canvas-files.js store --src <path> --class <id> --todo "<Finder folder>"), do not submit. Ask only if the assignment is unclear.`
+    );
+  }
+
+  const promptPlan = {
+    system: promptSystem,
+    channel: channelParts.join("\n\n"),
+    live,
+    turn: promptParts.join("\n"),
+    verbatim: mentionForward,
+  };
+  const prompt = composeTurnPrompt(promptPlan, null, null).text;
+
+  /** @type {{ data: string, mimeType: string }[]} */
+  const images = [];
+  const imageSources = hasNewAttachments ? newFiles : sessionFiles;
+  if (imageSources.length) {
+    const { readFile, access } = await import("node:fs/promises");
+    for (const f of imageSources) {
+      if (!f.isImage || images.length >= 5) continue;
+      try {
+        await access(f.absPath, fsConstants.R_OK);
+        const diskBuf = await readFile(f.absPath);
+        if (diskBuf.length > MAX_GROK_IMAGE_BYTES) continue;
+        images.push({
+          data: diskBuf.toString("base64"),
+          mimeType: f.mimeType === "image/jpg" ? "image/jpeg" : f.mimeType,
+        });
+      } catch {
+        /* skip missing */
+      }
+    }
+  }
+
+  const files = chatFilesForBubble(newFiles);
+  const bubble = String(text || "").trim();
+  /** @type {TurnOpts} */
+  const turnOpts = {
+    prompt,
+    promptPlan,
+    images,
+    model,
+    normalized,
+    nowContext,
+    attachmentCount: newFiles.length,
+    sessionAttachmentCount: sessionFiles.length,
+    bubble,
+    files,
+    interrupted: interrupting,
+    voiceUtteranceId: uiContext?.voiceUtteranceId
+      ? String(uiContext.voiceUtteranceId)
+      : "",
+    ...(mailFrom ? { mailFrom } : {}),
+  };
+  if (mailEffects.channel && session.role !== "orchestrator") {
+    claimChannelDelivery(session, turnOpts);
+  }
+
+  if (mailEffects.focus && claimsChatFocus(session)) {
+    activeByEmail.set(focusKey(normalized, sessionWorkspace(session)), sid);
+  }
+
+  if (interrupting) session.status = "running";
+
+  if (willQueue) {
+    // Keep queued user bubbles out of session.messages until their turn
+    // starts, so assistant replies stay interleaved (u1,a1,u2,a2,…).
+    turnOpts.queueId = randomUUID();
+    session.turnQueue.push(turnOpts);
+    if (turnOpts.voiceUtteranceId) {
+      bindVoiceUtterance(turnOpts.voiceUtteranceId, { turnOpts, userMessage: null });
+    }
+    persistSessionHistory(sid, session);
+    notifyHomeClients(normalized, "change", {
+      source: "agent",
+      sessionId: sid,
+      status: "running",
+      queued: true,
+      queueLength: queuedTurnCount(session),
+    });
+  } else {
+    /** @type {{ files: { name: string, mimeType: string }[], scratch?: boolean, mailFrom?: string }} */
+    const stamped = { files };
+    if (mailFrom) stamped.mailFrom = mailFrom;
+    if (!reuseLastUser) {
+      const userRow = stampMessage(
+        "user",
+        bubble || (files.length ? "" : "(attachment)"),
+        null,
+        stamped
+      );
+      session.messages.push(userRow);
+      if (turnOpts.voiceUtteranceId) {
+        bindVoiceUtterance(turnOpts.voiceUtteranceId, { turnOpts, userMessage: userRow });
+      }
+    }
+    // Awaited so a brand-new chat's .md exists before the 202 and the SSE
+    // change; a /chats refresh right after send must already list it.
+    await persistSessionHistory(sid, session);
+    session.workingLabel = WORKING_LABEL_DEFAULT;
+    notifyHomeClients(normalized, "change", {
+      source: "agent",
+      sessionId: sid,
+      status: "running",
+      workingLabel: session.workingLabel,
+    });
+    kickoffTurn(sid, session, turnOpts);
+  }
+
+  if (opts?.sync) {
+    return {
+      ...syncedState(sid, session, opts.sync, { always: true }),
+      queued: willQueue,
+      attachmentCount: newFiles.length,
+    };
+  }
+  return {
+    ok: true,
+    sessionId: sid,
+    status: "running",
+    queued: willQueue,
+    queueLength: queuedTurnCount(session),
+    messages: snapshotMessages(session),
+    workingLabel: session.workingLabel || null,
+    // Keep content null while running — clients poll /agent/state.
+    content: null,
+    attachmentCount: newFiles.length,
+    sessionAttachmentCount: sessionFiles.length,
+    nowContext: nowContext
+      ? {
+          inClass: nowContext.inClass,
+          currentClass: nowContext.currentClass,
+          dateKey: nowContext.dateKey,
+          localTime: nowContext.localTime,
+        }
+      : null,
+  };
+}
+
+/**
+ * Pull a waiting turn out of the queue and run it now.
+ * Cancels the live turn when one is running. Other queued turns stay behind it.
+ * @param {string} sessionId
+ * @param {string} email
+ * @param {unknown} queueIdRaw
+ */
+export async function promoteQueuedTurn(sessionId, email, queueIdRaw, opts = {}) {
+  const normalized = canonicalizeEmail(email);
+  const sid = String(sessionId || "").trim();
+  const queueId = String(queueIdRaw || "").trim();
+  if (!sid || !queueId) {
+    const err = new Error("sessionId and queueId required");
+    err.status = 400;
+    throw err;
+  }
+
+  const session = sessions.get(sid);
+  if (!session) {
+    const err = new Error("session not found");
+    err.status = 404;
+    throw err;
+  }
+  if (!canAccessSession(session, normalized)) {
+    const err = new Error("forbidden");
+    err.status = 403;
+    throw err;
+  }
+
+  if (!Array.isArray(session.turnQueue)) session.turnQueue = [];
+  const queued = session.turnQueue.some((turn) => turn && turn.queueId === queueId);
+  if (!queued) {
+    const err = new Error("queued message not found");
+    err.status = 404;
+    throw err;
+  }
+
+  const wasRunning = session.status === "running";
+  // Block the live turn's finish path from also shifting the queue.
+  if (wasRunning) session.interrupting = true;
+  const turn = detachQueuedTurn(session, queueId);
+  if (!turn) {
+    if (wasRunning) session.interrupting = false;
+    const err = new Error("queued message not found");
+    err.status = 404;
+    throw err;
+  }
+
+  if (wasRunning) {
+    try {
+      await cancelActiveRun(session);
+    } finally {
+      session.interrupting = false;
+    }
+    const owed = session.channelReplyOwed || "";
+    turn.prompt = rewritePromptForOwedChannel(turn.prompt, owed);
+    turn.prompt = withInterruptNote(turn.prompt, owed);
+    if (turn.promptPlan) {
+      const plan = turn.promptPlan;
+      plan.channel = rewritePromptForOwedChannel(plan.channel, owed);
+      plan.turn = withInterruptNote(`\n\n${plan.turn}`, owed).replace(/^\n\n/, "");
+    }
+    if (owed) handOffOwedChannel(session, turn);
+    turn.interrupted = true;
+  }
+
+  session.lastUsedAt = Date.now();
+  appendPromotedUserMessage(session, turn);
+  persistSessionHistory(sid, session);
+  session.workingLabel = WORKING_LABEL_DEFAULT;
+  notifyAgentClients(session, normalized, {
+    source: "agent",
+    sessionId: sid,
+    status: "running",
+    workingLabel: session.workingLabel,
+  });
+  kickoffTurn(sid, session, turn);
+
+  if (opts?.sync) return { ...syncedState(sid, session, opts.sync, { always: true }), queued: false };
+  return {
+    ok: true,
+    sessionId: sid,
+    status: "running",
+    queued: false,
+    queueLength: queuedTurnCount(session),
+    messages: snapshotMessages(session),
+    workingLabel: session.workingLabel || null,
+    content: null,
+  };
+}
+
+/**
+ * Worker restart and the one-hour idle prune drop the in-memory session.
+ * The transcript is still on disk. A state poll that 404s makes the app
+ * wipe the open chat, so load the file instead of creating a Cursor agent.
+ * The agent is created on the next send.
+ * @param {string} sid
+ * @param {string} email
+ * @param {{ workspace?: string, root?: string }} [opts]
+ */
+async function hydrateAgentSession(sid, email, opts = {}) {
+  const normalized = canonicalizeEmail(email);
+  const live = sessions.get(sid);
+  if (live) return live;
+  const hintedFocus = focusWorkspace(opts.workspace);
+  const hinted = hintedFocus === WRITE_WORKSPACE ? "" : normalizeJypeWorkspace(opts.workspace);
+  /** @type {string[]} */
+  const workspaces = [];
+  if (hinted) workspaces.push(hinted);
+  if (!workspaces.includes("")) workspaces.push("");
+  if (!workspaces.includes("jype")) workspaces.push("jype");
+  let loaded = null;
+  for (const ws of workspaces) {
+    loaded = await loadChatHistory({
+      email: normalized,
+      sessionId: sid,
+      workspace: ws,
+      root: opts.root,
+    });
+    if (loaded) break;
+  }
+  if (!loaded) return null;
+  const again = sessions.get(sid);
+  if (again) return again;
+  const loadedIsWrite =
+    sanitizeChatOrigin(loaded.origin) === "write" ||
+    loaded.modelLock === WRITE_MODEL_LOCK;
+  const workspace = loadedIsWrite
+    ? WRITE_WORKSPACE
+    : normalizeJypeWorkspace(loaded.workspace || hinted);
+  const messages = (loaded.messages || []).map((m) => messageFromHistory(m));
+  applySendEventTimes(messages, loadT3ChatSendEvents(loaded.cursorAgent || ""));
+  const role = loaded.role || "";
+  let lastMailFromSessionId = "";
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.role === "user" && messages[i].mailFrom) {
+      lastMailFromSessionId = String(messages[i].mailFrom);
+      break;
+    }
+  }
+  const session = {
+    agent: null,
+    email: normalized,
+    workspace,
+    starter: resolveChatStarter({
+      workspace,
+      email: normalized,
+      starter: loaded.starter,
+      firstUserMessage: messages.find((m) => m.role === "user")?.content,
+    }),
+    createdAt: Date.parse(loaded.started) || Date.now(),
+    lastUsedAt: Date.now(),
+    uploads: [],
+    uploadDirRel: chatUploadDir(normalized, workspace, sid),
+    messages,
+    status: "idle",
+    workingLabel: null,
+    runPromise: null,
+    turnQueue: [],
+    replayUiTranscript: true,
+    imessageOrigin: null,
+    imessageDeliverFinal: false,
+    teamsOrigin: null,
+    teamsDeliverFinal: false,
+    tiktokOrigin: null,
+    tiktokDeliverFinal: false,
+    instagramOrigin: null,
+    instagramDeliverFinal: false,
+    guestCaller: null,
+    ephemeralPinned:
+      role === "orchestrator" || role === "subagent"
+        ? !loaded.ephemeral
+        : workspace === "jype"
+          ? true
+          : !loaded.ephemeral,
+    appSpoke: delegatedAppSpokeFromHistory(loaded),
+    role,
+    cursorAgentId: loaded.cursorAgent || "",
+    parentSessionId: loaded.parentSession || "",
+    mailScope: loaded.mailScope || "open",
+    modelLock: loadedIsWrite ? WRITE_MODEL_LOCK : loaded.modelLock || "",
+    origin: loadedIsWrite ? "write" : "",
+    writePage: loaded.writePage || "",
+    writeBatch: loaded.writeBatch || "",
+    orchestratorKey: loaded.orchestratorKey || "",
+    relayOrigin: loaded.relayOrigin || null,
+    childSessionIds: Array.isArray(loaded.children) ? [...loaded.children] : [],
+    lastMailFromSessionId,
+    listTitle: loaded.title || "",
+    voiceHistory: loaded.voice || "",
+    voiceKeep: loaded.voice === "subagent" ? loaded.ephemeral === false : false,
+  };
+  applyStoredWorkerChannel(session, loaded.channelOrigin);
+  if (loaded.scheduled) {
+    session.scheduled = true;
+    session.scheduledRunAt = loaded.scheduledRunAt || "";
+    session.scheduledStatus = loaded.scheduledStatus || "pending";
+    session.forceGrok = false;
+    session.modelLock = session.modelLock || "sonnet";
+  }
+  if (
+    session.role === "orchestrator" &&
+    session.orchestratorKey &&
+    !session.imessageOrigin &&
+    !session.teamsOrigin &&
+    !session.tiktokOrigin &&
+    !session.instagramOrigin
+  ) {
+    const row = await readOrchestrator(session.orchestratorKey);
+    if (row?.origin) applyStoredChannelOrigin(session, row.platform || "", row.origin);
+  }
+  if (session.role === "orchestrator") {
+    await registerCallingThread(
+      session.teamsOrigin || session.imessageOrigin || session.tiktokOrigin || session.instagramOrigin
+    ).catch((err) => {
+      console.error("[personal-agent] calling thread", err);
+    });
+  }
+  const raced = sessions.get(sid);
+  if (raced) return raced;
+  sessions.set(sid, session);
+  chatEvents.baseline(session);
+  return session;
+}
+
+/** Running or queued turns across every chat. Worker /health reports it. */
+export function busySessionCount() {
+  let n = 0;
+  for (const s of sessions.values()) {
+    if (s.status === "running" || (s.turnQueue || []).length > 0) n += 1;
+  }
+  return n;
+}
+
+/**
+ * @param {string} sessionId
+ * @param {string} email
+ */
+export async function getAgentState(sessionId, email, opts = {}) {
+  const normalized = canonicalizeEmail(email);
+  const sid = String(sessionId || "").trim();
+  if (!sid) {
+    const err = new Error("sessionId required");
+    err.status = 400;
+    throw err;
+  }
+  let session = sessions.get(sid);
+  if (!session) {
+    session = await hydrateAgentSession(sid, normalized, opts);
+  }
+  if (!session) {
+    const err = new Error("session not found");
+    err.status = 404;
+    throw err;
+  }
+  if (!canAccessSession(session, normalized)) {
+    const err = new Error("forbidden");
+    err.status = 403;
+    throw err;
+  }
+  session.lastUsedAt = Date.now();
+  if (opts.sync) {
+    checkTailSoon(sid, session);
+    return syncedState(sid, session, opts.sync);
+  }
+  if (session.status !== "running") {
+    const added = syncProjectedTail(session);
+    session.projectedTailSynced = true;
+    if (added) await persistSessionHistory(sid, session);
+  }
+  /** @type {Record<string, unknown>} */
+  const out = {
+    ok: true,
+    sessionId: sid,
+    status: session.status || "idle",
+    workingLabel:
+      session.status === "running" ? session.workingLabel || null : null,
+    messages: snapshotMessages(session),
+    queueLength: queuedTurnCount(session),
+  };
+  if (session.status !== "running" && session.lastResult?.content) {
+    out.content = session.lastResult.content;
+  }
+  const navigate = sessionNavigatePayload(session);
+  if (navigate) out.navigate = navigate;
+  if (isWriteSession(session)) {
+    out.origin = "write";
+    out.workspace = WRITE_WORKSPACE;
+    out.modelLock = WRITE_MODEL_LOCK;
+    if (session.writePage) out.writePage = session.writePage;
+    if (session.writeBatch) out.writeBatch = session.writeBatch;
+    if (session.writeNotebook) out.notebookId = session.writeNotebook;
+    if (session.writeSection) out.sectionId = session.writeSection;
+  }
+  return out;
+}
+
+/**
+ * @param {string} email
+ */
+export function getActiveAgent(email, opts = {}) {
+  const focus = focusWorkspace(opts.workspace);
+  const accessWorkspace = focus === WRITE_WORKSPACE ? "" : focus;
+  const normalized = canonicalizeEmail(email);
+  if (!canUseAgent(normalized, accessWorkspace)) {
+    const err = new Error("forbidden");
+    err.status = 403;
+    throw err;
+  }
+  const key = focusKey(normalized, focus);
+  const sid = activeByEmail.get(key) || null;
+  if (!sid) {
+    return { ok: true, sessionId: null, status: null, messages: [] };
+  }
+  const session = sessions.get(sid);
+  if (!session) {
+    activeByEmail.delete(key);
+    return { ok: true, sessionId: null, status: null, messages: [] };
+  }
+  session.lastUsedAt = Date.now();
+  if (opts.sync) {
+    checkTailSoon(sid, session);
+    return syncedState(sid, session, opts.sync);
+  }
+  /** @type {Record<string, unknown>} */
+  const out = {
+    ok: true,
+    sessionId: sid,
+    status: session.status || "idle",
+    workingLabel:
+      session.status === "running" ? session.workingLabel || null : null,
+    messages: snapshotMessages(session),
+    queueLength: queuedTurnCount(session),
+    content:
+      session.status !== "running" && session.lastResult?.content
+        ? session.lastResult.content
+        : null,
+  };
+  const navigate = sessionNavigatePayload(session);
+  if (navigate) out.navigate = navigate;
+  return out;
+}
+
+/**
+ * Personal Agent threads that still have work (running or queued).
+ * @param {string} email
+ */
+export async function getRunningAgents(email, opts = {}) {
+  const workspace = normalizeJypeWorkspace(opts.workspace);
+  const normalized = canonicalizeEmail(email);
+  if (!canUseAgent(normalized, workspace)) {
+    const err = new Error("forbidden");
+    err.status = 403;
+    throw err;
+  }
+  /** @type {{ sessionId: string, status: string, workingLabel: string, queueLength: number, lastUsedAt: number }[]} */
+  const live = [];
+  for (const [sid, session] of sessions) {
+    if (workspace === "jype") {
+      if (sessionWorkspace(session) !== "jype") continue;
+    } else if (session?.email !== normalized || sessionWorkspace(session) === "jype") {
+      continue;
+    }
+    if (!sessionHasBackgroundWork(session)) continue;
+    live.push({
+      sessionId: sid,
+      status: session.status || "idle",
+      workingLabel:
+        session.status === "running"
+          ? session.workingLabel || WORKING_LABEL_DEFAULT
+          : "Queued",
+      queueLength: queuedTurnCount(session),
+      lastUsedAt: session.lastUsedAt || session.createdAt || 0,
+    });
+  }
+  live.sort((a, b) => (b.lastUsedAt || 0) - (a.lastUsedAt || 0));
+  const workingIds = new Set(live.map((row) => row.sessionId));
+  const chats = live.length
+    ? await listChatHistory({
+        email: normalized,
+        workingIds,
+        workspace,
+        includeOrchestrators: true,
+      })
+    : [];
+  const titleById = new Map(
+    (chats || []).map((row) => [
+      String(row.sessionId || ""),
+      row.title || row.preview || "",
+    ])
+  );
+  return {
+    ok: true,
+    agents: live.map((row) => {
+      const raw = String(titleById.get(row.sessionId) || "").trim();
+      return {
+        sessionId: row.sessionId,
+        title: raw || "Chat",
+        workingLabel: row.workingLabel,
+        status: row.status,
+        queueLength: row.queueLength,
+      };
+    }),
+  };
+}
+
+/**
+ * @param {string} sessionId
+ * @param {string} email
+ */
+export async function stopAgent(sessionId, email, opts = {}) {
+  const workspace = normalizeJypeWorkspace(opts.workspace);
+  const normalized = canonicalizeEmail(email);
+  const sid = String(sessionId || "").trim();
+  const session = sessions.get(sid);
+  const key = focusKey(normalized, workspace || sessionWorkspace(session));
+  if (!session) {
+    if (activeByEmail.get(key) === sid) {
+      activeByEmail.delete(key);
+    }
+    notifyHomeClients(normalized, "change", {
+      source: "agent",
+      sessionId: sid || null,
+      status: "stopped",
+      ...(workspace ? { workspace } : {}),
+    });
+    return { ok: true, stopped: false };
+  }
+  if (!canAccessSession(session, normalized)) {
+    const err = new Error("forbidden");
+    err.status = 403;
+    throw err;
+  }
+  await disposeSession(sid);
+  notifyHomeClients(normalized, "change", {
+    source: "agent",
+    sessionId: sid,
+    status: "stopped",
+    ...(sessionWorkspace(session) ? { workspace: sessionWorkspace(session) } : {}),
+  });
+  return { ok: true, stopped: true };
+}
+
+/** @type {Set<string>} */
+const scheduledInflight = new Set();
+
+/**
+ * Schedule from a live session or the local socket. Arms the timer and
+ * tells open history drawers the thread exists.
+ * @param {object} input
+ */
+async function continueRepeatedFutureAgent(record) {
+  const minutes = cleanRepeatMinutes(record?.repeatMinutes);
+  if (!minutes || !record?.email || !record?.prompt) return null;
+  const disk = await readFutureAgent(record.sessionId).catch(() => null);
+  const prompt = String(disk?.prompt || record.prompt || "").trim();
+  const context = disk ? String(disk.context || "") : String(record.context || "");
+  const repeatMinutes = cleanRepeatMinutes(disk?.repeatMinutes) || minutes;
+  const modelLock = cleanModelLock(disk?.modelLock || record.modelLock);
+  if (!prompt) return null;
+  const runAt = new Date(Date.now() + repeatMinutes * 60 * 1000).toISOString();
+  return scheduleFutureAgentLive({
+    runAt,
+    prompt,
+    context,
+    modelLock,
+    workspace: record.workspace,
+    email: record.email,
+    person: record.person,
+    origin: record.origin,
+    ephemeral: record.ephemeral === true,
+    listHidden: inheritListHidden(record, disk),
+    repeatMinutes,
+    askedBy: record.askedBy || disk?.askedBy || null,
+  });
+}
+
+export async function scheduleFutureAgentLive(input) {
+  const result = await scheduleFutureAgent(input);
+  armFutureAgentTimer(result.record, (record) => runScheduledAgent(record));
+  notifyScheduledThread(
+    result.record.email,
+    result.record.workspace,
+    result.sessionId,
+    "idle"
+  );
+  if (result.record.ephemeral) {
+    armEphemeralListRefresh(result.record.email, result.sessionId);
+  }
+  return result;
+}
+
+/**
+ * @param {string} sessionId
+ * @param {Session|null} [session]
+ */
+export async function cancelFutureAgentLive(sessionId, session = null) {
+  const sid = String(sessionId || "").trim();
+  const record = await readFutureAgent(sid);
+  if (!record) {
+    const err = new Error("scheduled agent not found");
+    err.status = 404;
+    throw err;
+  }
+  if (session && !canManageFutureAgent(record, session)) {
+    const err = new Error("forbidden");
+    err.status = 403;
+    throw err;
+  }
+  const result = await cancelFutureAgent(sid);
+  clearFutureAgentTimer(sid);
+  notifyScheduledThread(record.email, record.workspace, sid, "idle");
+  return result;
+}
+
+/**
+ * @param {Session} session
+ * @param {object} record
+ * @param {boolean} kickoff
+ */
+async function scheduledTurnPrompt(session, record, kickoff) {
+  const email = record?.email || session.email;
+  const workspace = record?.workspace || sessionWorkspace(session);
+  let nowContext = null;
+  if (isHomeUser(email)) {
+    try {
+      nowContext = await resolveNowScheduleContext(email);
+    } catch (err) {
+      console.error("[future-agents] nowContext", err);
+    }
+  }
+  const model = scheduledAgentModelSpec(record);
+  /** @type {string[]} */
+  const parts = [
+    systemPrompt(email, { workspace }),
+    "",
+    formatLiveContextBlock(
+      nowContext,
+      {},
+      await buildYanLiveAppendix(email, nowContext?.timezone)
+    ),
+  ];
+  if (kickoff && record.origin?.kind === "teams") {
+    session.teamsDeliverFinal = true;
+  }
+  if (kickoff && record.origin?.kind === "imessage") {
+    session.imessageDeliverFinal = true;
+  }
+  if (kickoff && record.origin?.kind === "tiktok") {
+    session.tiktokDeliverFinal = true;
+  }
+  if (kickoff && record.origin?.kind === "instagram") {
+    session.instagramDeliverFinal = true;
+  }
+  const askedGuest = record?.askedBy?.name
+    ? {
+        displayName: record.askedBy.name,
+        audience: {
+          kind: record.askedBy.kind || "",
+          threadLabel: record.askedBy.chat || record.origin?.chat || "",
+        },
+      }
+    : null;
+  const imessageBlock = formatIMessageOriginBlock(session.imessageOrigin, {
+    deliverFinal: Boolean(session.imessageDeliverFinal),
+    guestCaller: askedGuest,
+  });
+  if (imessageBlock) parts.push("", imessageBlock);
+  const teamsBlock = formatTeamsOriginBlock(session.teamsOrigin, {
+    deliverFinal: Boolean(session.teamsDeliverFinal),
+    guestCaller: askedGuest,
+  });
+  if (teamsBlock) parts.push("", teamsBlock);
+  const tiktokBlock = formatTikTokOriginBlock(session.tiktokOrigin);
+  if (tiktokBlock) parts.push("", tiktokBlock);
+  if (session.instagramOrigin) {
+    const { formatInstagramOriginBlock } = await import("./instagram-mention.js");
+    const instagramBlock = formatInstagramOriginBlock(session.instagramOrigin);
+    if (instagramBlock) parts.push("", instagramBlock);
+  }
+  parts.push("", formatScheduledSystemBlock(record, { kickoff }));
+  if (kickoff) {
+    parts.push(
+      "",
+      "It is now the scheduled time. Do the task. The first user message is already in the thread."
+    );
+  }
+  return { prompt: parts.join("\n"), nowContext, model };
+}
+
+/**
+ * Model for a future-agent kickoff.
+ * Player watches used to stay on Composer. They now use
+ * the same Sonnet default as other watches.
+ * @param {object|null|undefined} record
+ */
+export function scheduledAgentModelSpec(record) {
+  const lock = cleanModelLock(record?.modelLock);
+  if (lock === "opus" || lock === "grok" || lock === "grok-fast") {
+    return copyModelSpec(OPUS_56_HIGH_SPEC);
+  }
+  return copyModelSpec(SONNET_MEDIUM_SPEC);
+}
+
+/**
+ * Lock stored on a scheduled session so a later turn does not inherit
+ * the Opus chat default.
+ * @param {object|null|undefined} record
+ */
+function scheduledModelLock(record) {
+  const spec = scheduledAgentModelSpec(record);
+  if (spec.id === "claude-opus-5-6") return "opus";
+  return "sonnet";
+}
+
+/**
+ * Start the scheduled run on the existing thread. Does not take UI focus.
+ * @param {object} record
+ */
+export async function runScheduledAgent(record) {
+  const sid = String(record?.sessionId || "").trim();
+  if (!sid) return;
+  if (scheduledInflight.has(sid)) return;
+  const fresh = await readFutureAgent(sid);
+  if (!fresh) return;
+  if (fresh.status === "done" || fresh.status === "canceled" || fresh.status === "failed") {
+    return;
+  }
+  const live = sessions.get(sid);
+  if (live?.status === "running" && live.runPromise) {
+    live.runPromise.finally(() => {
+      runScheduledAgent(fresh).catch((err) => {
+        console.error("[future-agents] retry", err);
+      });
+    });
+    return;
+  }
+
+  scheduledInflight.add(sid);
+  try {
+    const email = fresh.email;
+    const workspace = fresh.workspace;
+    let session = sessions.get(sid);
+    if (!session) {
+      const loaded = await loadChatHistory({
+        email,
+        sessionId: sid,
+        workspace,
+      });
+      if (!loaded) {
+        await markFutureAgentStatus(sid, "failed");
+        scheduledInflight.delete(sid);
+        return;
+      }
+      const messages = (loaded.messages || []).map((m) => messageFromHistory(m));
+      applySendEventTimes(messages, loadT3ChatSendEvents(loaded.cursorAgent || ""));
+      const uploadRoot = chatUploadDir(email, workspace, sid);
+      session = {
+        agent: null,
+        email,
+        workspace,
+        starter: loaded.starter || "",
+        createdAt: Date.parse(loaded.started) || Date.now(),
+        lastUsedAt: Date.now(),
+        uploads: [],
+        uploadDirRel: uploadRoot,
+        messages,
+        status: "idle",
+        workingLabel: null,
+        runPromise: null,
+        turnQueue: [],
+        replayUiTranscript: true,
+        imessageOrigin: null,
+        imessageDeliverFinal: false,
+        teamsOrigin: null,
+        teamsDeliverFinal: false,
+        tiktokOrigin: null,
+        tiktokDeliverFinal: false,
+        instagramOrigin: null,
+        instagramDeliverFinal: false,
+        guestCaller: null,
+        usagePerson: fresh.person || personFromEmail(email),
+        ephemeralPinned: workspace === "jype" ? true : !loaded.ephemeral,
+      };
+      sessions.set(sid, session);
+    }
+    session.usagePerson = fresh.person || personFromEmail(email);
+    attachScheduledToSession(session, fresh);
+    session.scheduledStatus = "running";
+    session.futureAgentRecord = { ...fresh, status: "running" };
+    session.scheduledKickoff = true;
+    session.replayUiTranscript = true;
+    await markFutureAgentStatus(sid, "running");
+    const built = await scheduledTurnPrompt(session, session.futureAgentRecord, true);
+    const apiKey = requireKey();
+    const model = await resolveModelSelection(apiKey, built.model);
+    /** @type {TurnOpts} */
+    const turnOpts = {
+      prompt: built.prompt,
+      images: [],
+      model,
+      normalized: email,
+      nowContext: built.nowContext,
+      attachmentCount: 0,
+      sessionAttachmentCount: 0,
+      bubble: "",
+      scheduledKickoff: true,
+    };
+    claimChannelDelivery(session, turnOpts);
+    session.lastUsedAt = Date.now();
+    session.workingLabel = WORKING_LABEL_DEFAULT;
+    notifyScheduledThread(email, workspace, sid, "running");
+    kickoffTurn(sid, session, turnOpts);
+    const pending = session.runPromise;
+    if (pending) {
+      pending.finally(() => {
+        scheduledInflight.delete(sid);
+        notifyScheduledThread(email, workspace, sid, session.status || "idle");
+      });
+    } else {
+      scheduledInflight.delete(sid);
+    }
+  } catch (err) {
+    scheduledInflight.delete(sid);
+    console.error("[future-agents] run", err);
+    await markFutureAgentStatus(sid, "failed").catch(() => {});
+  }
+}
+
+export function startFutureAgentScheduler() {
+  armStoredFutureAgents((record) => runScheduledAgent(record))
+    .then(() => backfillInheritedScheduledHides())
+    .then((rows) => rearmInheritedEphemeralHides(rows))
+    .catch((err) => {
+      console.error("[future-agents] scheduler", err);
+    });
+}
+
+function gitCapture(args) {
+  return new Promise((resolve) => {
+    execFile("git", args, { cwd: REPO_ROOT }, (err, stdout) => {
+      if (err) resolve(null);
+      else resolve(String(stdout || ""));
+    });
+  });
+}
+
+async function gitDirtySet() {
+  const out = await gitCapture(["status", "--porcelain"]);
+  if (out == null) return null;
+  const set = new Set();
+  for (const line of out.split("\n")) {
+    if (!line.trim()) continue;
+    set.add(line.slice(3).trim());
+  }
+  return set;
+}
+
+async function restoreGitDirty(before) {
+  if (!before) return;
+  const after = await gitDirtySet();
+  if (!after) return;
+  const added = [...after].filter((path) => path && !before.has(path));
+  if (!added.length) return;
+  await new Promise((resolve) => {
+    execFile("git", ["checkout", "--", ...added], { cwd: REPO_ROOT }, () => resolve());
+  });
+}
+
+async function hiddenAgentText(session, prompt) {
+  const model = copyModelSpec(DEFAULT_MODEL_SPEC);
+  if (!session.agent || typeof session.agent.send !== "function") {
+    await ensureCursorAgent(session, model);
+  }
+  const chunks = [];
+  // Same send shape as a normal turn, without the extra chat tools.
+  // This checkout has no SDK types that show a tools-off flag, so none is passed.
+  // Tracked file edits from this turn are checked out. Tool bubbles are dropped.
+  // Voice summary stays on the slow default. Do not pass the live voice spec.
+  const run = await sendLocalAgentTurn({
+    agent: session.agent,
+    payload: prompt,
+    sendOpts: { model },
+    agentId: session.cursorAgentId || session.agent?.agentId || "",
+    cwd: REPO_ROOT,
+  });
+  session.activeRun = run;
+  if (typeof run.stream === "function") {
+    for await (const event of run.stream()) {
+      if (event?.type === "assistant" && event.message?.content) {
+        for (const block of event.message.content) {
+          if (block?.type === "text" && typeof block.text === "string") {
+            chunks.push(block.text);
+          }
+        }
+      }
+    }
+  }
+  const result = await run.wait();
+  session.activeRun = null;
+  let content = result && typeof result.result === "string" ? result.result.trim() : "";
+  if (!content) {
+    for (let i = chunks.length - 1; i >= 0; i--) {
+      const piece = String(chunks[i] || "").trim();
+      if (piece) {
+        content = piece;
+        break;
+      }
+    }
+  }
+  return content;
+}
+
+/**
+ * Hidden Grok turn for the voice summary. Does not take website focus.
+ * @param {string} sid
+ * @param {string} email
+ * @param {string} prompt
+ */
+export async function sendVoiceSummaryTurn(sid, email, prompt) {
+  const normalized = canonicalizeEmail(email);
+  let session = sessions.get(sid);
+  if (!session) {
+    session = {
+      agent: null,
+      email: normalized,
+      workspace: "",
+      messages: [],
+      status: "idle",
+      turnQueue: [],
+      voiceMode: true,
+      createdAt: Date.now(),
+      lastUsedAt: Date.now(),
+      uploads: [],
+      uploadDirRel: null,
+    };
+    sessions.set(sid, session);
+  }
+  if (!canAccessSession(session, normalized)) {
+    const err = new Error("forbidden");
+    err.status = 403;
+    throw err;
+  }
+  const beforeLen = session.messages.length;
+  const beforeGit = await gitDirtySet();
+  let text = "";
+  try {
+    text = await hiddenAgentText(session, String(prompt || ""));
+  } catch (err) {
+    console.error("[voice] summary turn", err);
+    text = "";
+  } finally {
+    if (session.messages.length > beforeLen) session.messages.length = beforeLen;
+    session.activeRun = null;
+    await restoreGitDirty(beforeGit);
+  }
+  return { text };
+}
+
+/**
+ * Keep the spoken transcript on the 10-minute list. Summary bubbles are
+ * only a stand-in when the session has no transcript yet.
+ * @param {string} sid
+ * @param {string} email
+ * @param {{ role: "user"|"assistant", text: string }[]} bubbles
+ */
+export async function commitVoiceSummary(sid, email, bubbles) {
+  const normalized = canonicalizeEmail(email);
+  const rows = (bubbles || []).map((b) => stampMessage(b.role, b.text));
+  const session = sessions.get(sid);
+  if (!session) {
+    const first = rows.find((row) => row.role === "user");
+    await persistChatHistory({
+      email: normalized,
+      sessionId: sid,
+      messages: rows,
+      ephemeral: true,
+      voice: "orchestrator",
+      title: withVoiceTitlePrefix(fallbackChatTitle(first?.content || ""), "orchestrator"),
+    });
+    return { ok: true, rebuilt: true };
+  }
+  if (!canAccessSession(session, normalized)) {
+    const err = new Error("forbidden");
+    err.status = 403;
+    throw err;
+  }
+  const kept = (session.messages || []).filter(
+    (row) => row && (row.role === "user" || row.role === "assistant")
+  );
+  for (const row of kept) delete row.scratch;
+  session.messages = kept.length ? kept : rows;
+  session.voiceHistory = session.voiceHistory || "orchestrator";
+  session.voiceMode = false;
+  session.replayUiTranscript = true;
+  session.turnQueue = [];
+  session.status = "idle";
+  await persistSessionHistory(sid, session);
+  return { ok: true, rebuilt: false };
+}
+
+/**
+ * Stop a live voice turn without starting another Grok send.
+ * @param {string} sid
+ * @param {string} email
+ */
+export async function cancelVoiceAgentTurn(sid, email) {
+  const normalized = canonicalizeEmail(email);
+  const session = sessions.get(String(sid || ""));
+  if (!session) return { cancelled: false };
+  if (!canAccessSession(session, normalized)) {
+    const err = new Error("forbidden");
+    err.status = 403;
+    throw err;
+  }
+  const running = session.status === "running" || (session.turnQueue || []).length > 0;
+  if (!running) return { cancelled: false };
+  session.interrupting = true;
+  try {
+    await cancelActiveRun(session);
+    session.turnQueue = [];
+    session.status = "idle";
+    releaseTurnRun(session);
+  } finally {
+    session.interrupting = false;
+  }
+  return { cancelled: true };
+}
+
+function lastVoiceAssistant(session) {
+  const rows = Array.isArray(session?.messages) ? session.messages : [];
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    if (rows[i]?.role !== "assistant") continue;
+    const text = String(rows[i].content || "").trim();
+    if (text) return text;
+  }
+  return "";
+}
+
+/**
+ * What still needs a reply card after the worker finishes.
+ * Lines already spoken with voice_card stay on the phone.
+ * A new final sentence gets its own card.
+ * @param {Session|null|undefined} child
+ */
+export function pendingVoiceReply(child) {
+  const published = (Array.isArray(child?.voicePublished) ? child.voicePublished : [])
+    .map((line) => speakableText(line))
+    .filter(Boolean);
+  const lastPub = published.length ? published[published.length - 1] : "";
+  const assistant = speakableText(lastVoiceAssistant(child));
+  const card = speakableText(child?.voiceSpoken || "");
+  let spoken = "";
+  if (assistant && assistant !== lastPub) spoken = assistant;
+  else if (card && !published.includes(card)) spoken = card;
+  if (!spoken) return { spoken: "", summary: "", published };
+  const summary =
+    spoken === card && String(child?.voiceSummary || "").trim()
+      ? voiceSummaryLine(child.voiceSummary)
+      : voiceSummaryLine(spoken);
+  return { spoken, summary, published };
+}
+
+/**
+ * True while this email's voice orchestrator, a voice worker, or a
+ * subagent of one of those is still in a turn. The recording desk's
+ * own busy flag does not stay up for that worker.
+ * @param {string} email
+ */
+export function voiceAgentsBusy(email) {
+  const normalized = canonicalizeEmail(email);
+  if (!normalized) return false;
+  /** @type {Set<string>} */
+  const voice = new Set();
+  for (const [sid, session] of sessions) {
+    if (!session || canonicalizeEmail(session.email) !== normalized) continue;
+    const kind = String(session.voiceHistory || "");
+    if (kind === "orchestrator" || kind === "transcript" || kind === "subagent") {
+      voice.add(sid);
+    }
+  }
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const [sid, session] of sessions) {
+      if (!session || voice.has(sid) || canonicalizeEmail(session.email) !== normalized) continue;
+      const parent = String(session.parentSessionId || "");
+      if (parent && voice.has(parent)) {
+        voice.add(sid);
+        grew = true;
+      }
+    }
+  }
+  for (const sid of voice) {
+    const session = sessions.get(sid);
+    if (!session) continue;
+    if (sessionHasBackgroundWork(session) || session.runPromise) return true;
+  }
+  return false;
+}
+
+/**
+ * Card to return from a voice route. A worker that is still going does
+ * not hold the next recording. That card is spoken when the turn ends.
+ * @param {Session|null|undefined} child
+ */
+export function voiceRouteResult(child) {
+  if (
+    child &&
+    (child.status === "running" ||
+      child.runPromise ||
+      (Array.isArray(child.turnQueue) && child.turnQueue.length > 0))
+  ) {
+    return { spoken: "", summary: "", published: [] };
+  }
+  return pendingVoiceReply(child);
+}
+
+/**
+ * Reserve the final spoken line before the session goes idle, so a
+ * second route does not speak it again.
+ * @param {Session|null|undefined} session
+ */
+function claimVoiceWorkerReply(session) {
+  if (String(session?.voiceHistory || "") !== "subagent") return null;
+  if (session.interrupting) return null;
+  const pending = pendingVoiceReply(session);
+  if (!pending.spoken) return null;
+  if (!Array.isArray(session.voicePublished)) session.voicePublished = [];
+  session.voicePublished.push(pending.spoken);
+  session.voiceSpoken = pending.spoken;
+  session.voiceSummary = pending.summary;
+  return pending;
+}
+
+/**
+ * @param {Session} session
+ * @param {{ spoken: string, summary: string }} pending
+ */
+async function publishClaimedVoiceReply(session, pending) {
+  try {
+    const result = await publishVoiceReply(session.email, pending.spoken, pending.summary);
+    if (result?.error) console.error("[voice] final card", result.error);
+  } catch (err) {
+    console.error("[voice] final card", err);
+  }
+}
+
+/**
+ * Hand a transcript to the voice orchestrator and wait until it routes.
+ * Does not wait for the worker, and does not take the website's open chat.
+ * The next recording can message that worker, or start another one, while
+ * the first worker is still going. Same handoff as Teams and iMessage.
+ * @param {string} email
+ * @param {{ transcript?: string, audioPath?: string, orchestratorId?: string }} info
+ */
+export async function speakVoiceTranscript(email, info = {}) {
+  const normalized = canonicalizeEmail(email);
+  const transcript = String(info.transcript || "").trim();
+  const audioPath = String(info.audioPath || "").trim();
+  if (!transcript) return { spoken: "", summary: "", orchestratorId: "" };
+  let sid = String(info.orchestratorId || "").trim();
+  let session = sid ? sessions.get(sid) : null;
+  if (!session && sid) {
+    session = await hydrateAgentSession(sid, normalized, { workspace: "" });
+  }
+  if (!session || session.email !== normalized) {
+    const started = await startAgent(normalized, { skipFocus: true, voiceDesk: true });
+    sid = started.sessionId;
+    session = sessions.get(sid);
+  }
+  if (!session) {
+    const err = new Error("voice orchestrator missing");
+    err.status = 500;
+    throw err;
+  }
+  session.role = "orchestrator";
+  session.voiceHistory = "orchestrator";
+  session.voiceMode = false;
+  session.voiceModelSpec = copyModelSpec(VOICE_LIVE_MODEL_SPEC);
+  session.ephemeralPinned = false;
+  session.teamsDeliverFinal = false;
+  session.imessageDeliverFinal = false;
+  session.tiktokDeliverFinal = false;
+  session.instagramDeliverFinal = false;
+  const line = voiceRecordingLine(audioPath);
+  const forward = line ? `${transcript}\n\n${line}` : transcript;
+  const before = new Set(Array.isArray(session.childSessionIds) ? session.childSessionIds : []);
+  await messageAgent(
+    sid,
+    normalized,
+    transcript,
+    [],
+    { client: "voice", view: "voice" },
+    session.status === "running",
+    { mentionForwardText: forward }
+  );
+  if (session.runPromise) await session.runPromise.catch(() => {});
+  let child = null;
+  for (const id of session.childSessionIds || []) {
+    if (!before.has(id)) child = sessions.get(id) || child;
+  }
+  if (!child) {
+    let best = 0;
+    for (const id of session.childSessionIds || []) {
+      const row = sessions.get(id);
+      const at = Number(row?.lastUsedAt) || 0;
+      if (row && at >= best) {
+        best = at;
+        child = row;
+      }
+    }
+  }
+  const pending = voiceRouteResult(child);
+  return {
+    spoken: pending.spoken,
+    summary: pending.summary,
+    published: pending.published,
+    orchestratorId: sid,
+  };
+}
+
+/** @param {string} id @param {Session} session */
+export function installAgentSessionForTests(id, session) {
+  sessions.set(id, session);
+}
+
+/** @param {string} id */
+export function discardAgentSessionForTests(id) {
+  const session = sessions.get(id);
+  sessions.delete(id);
+  if (session?.email && activeByEmail.get(focusKey(session.email, session.workspace)) === id) {
+    activeByEmail.delete(focusKey(session.email, session.workspace));
+  }
+}
+
+/** True while the 10 minute list refresh is waiting on this chat. */
+export function ephemeralHideArmedForTests(sid) {
+  return ephemeralHideTimers.has(String(sid || ""));
+}
+
+/**
+ * Start a turn on a session installed for tests. The promise is the turn.
+ * @param {string} sid
+ * @param {object} opts
+ */
+export function beginAgentTurnForTests(sid, opts) {
+  const session = sessions.get(sid);
+  if (!session) throw new Error("session missing");
+  kickoffTurn(sid, session, opts);
+  return session.runPromise;
+}
+
+/** @param {string} sid */
+export function persistSessionHistoryForTests(sid, opts = {}) {
+  const session = sessions.get(sid);
+  if (!session) throw new Error("session missing");
+  if (opts.root) session.historyRoot = opts.root;
+  return persistSessionHistory(sid, session);
+}
+
+setVoiceWorkersProbe(voiceAgentsBusy);
+
+setT3DelegateHoldHook((threadId) => {
+  const id = String(threadId || "");
+  if (!id) return;
+  for (const [sid, session] of sessions) {
+    if (
+      String(session?.cursorAgentId || "") === id ||
+      String(session?.agent?.agentId || "") === id
+    ) {
+      rememberDelegateWatch({ sessionId: sid, email: session.email || "" });
+    }
+  }
+});
+
+export {
+  postVoiceRecording,
+  voiceState,
+  voiceAudio,
+  voicePlayed,
+  voiceDismiss,
+} from "./voice-agent.js";

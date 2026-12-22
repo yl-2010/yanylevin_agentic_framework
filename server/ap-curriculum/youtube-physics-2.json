@@ -1,0 +1,876 @@
+{
+  "exam": "physics-2",
+  "primaryChannel": "Khan Academy",
+  "backupChannels": [
+    "Flipping Physics",
+    "Dan Fullerton / APlusPhysics"
+  ],
+  "maxSeconds": 1200,
+  "topics": {
+    "9.1": {
+      "title": "Kinetic theory of temperature and pressure",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Kinetic molecular theory of gases | Physics | Khan Academy",
+          "youtubeId": "UMXSNjjUVt4",
+          "url": "https://www.youtube.com/watch?v=UMXSNjjUVt4",
+          "seconds": 900
+        },
+        {
+          "role": "backup",
+          "channel": "Dan Fullerton (APlusPhysics)",
+          "title": "AP Physics 2 - Temperature",
+          "youtubeId": "Zo7fW619TIM",
+          "url": "https://www.youtube.com/watch?v=Zo7fW619TIM",
+          "seconds": 456
+        }
+      ]
+    },
+    "9.2": {
+      "title": "The ideal gas law",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Definition of an ideal gas, ideal gas law | Physical Processes | MCAT | Khan Academy",
+          "youtubeId": "88uEsGgXJrU",
+          "url": "https://www.youtube.com/watch?v=88uEsGgXJrU",
+          "seconds": 342
+        },
+        {
+          "role": "backup",
+          "channel": "Dan Fullerton (APlusPhysics)",
+          "title": "AP Physics 2 - Ideal Gases",
+          "youtubeId": "Vs2V2KTUdE0",
+          "url": "https://www.youtube.com/watch?v=Vs2V2KTUdE0",
+          "seconds": 1172
+        }
+      ]
+    },
+    "9.3": {
+      "title": "Thermal energy transfer and equilibrium",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Thermal energy, temperature, and heat | Khan Academy",
+          "youtubeId": "-7Gl-yKF6Y4",
+          "url": "https://www.youtube.com/watch?v=-7Gl-yKF6Y4",
+          "seconds": 692
+        },
+        {
+          "role": "backup",
+          "channel": "Dan Fullerton (APlusPhysics)",
+          "title": "AP Physics 2 - Heat Transfer",
+          "youtubeId": "pEBwctL490M",
+          "url": "https://www.youtube.com/watch?v=pEBwctL490M",
+          "seconds": 306
+        }
+      ]
+    },
+    "9.4": {
+      "title": "The first law of thermodynamics (PV diagrams)",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "PV diagrams - part 1: Work and isobaric processes | Chemical Processes | MCAT | Khan Academy",
+          "youtubeId": "Xcrco59p40o",
+          "url": "https://www.youtube.com/watch?v=Xcrco59p40o",
+          "seconds": 714
+        },
+        {
+          "role": "part2",
+          "channel": "Khan Academy",
+          "title": "PV diagrams - part 2: Isothermal, isometric, adiabatic processes | MCAT | Khan Academy",
+          "youtubeId": "nkOtOMNS5bQ",
+          "url": "https://www.youtube.com/watch?v=nkOtOMNS5bQ",
+          "seconds": 779
+        },
+        {
+          "role": "backup",
+          "channel": "Dan Fullerton (APlusPhysics)",
+          "title": "AP Physics 2 - Thermodynamics and PV Diagrams",
+          "youtubeId": "aqQF_aX2naQ",
+          "url": "https://www.youtube.com/watch?v=aqQF_aX2naQ",
+          "seconds": 776
+        }
+      ],
+      "note": "Primary is Khan Part 1. Part 2 is the next STEM day if 9.4 is still new."
+    },
+    "9.5": {
+      "title": "Specific heat and thermal conductivity",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Specific heat capacity | Khan Academy",
+          "youtubeId": "GNelfJ6IAJw",
+          "url": "https://www.youtube.com/watch?v=GNelfJ6IAJw",
+          "seconds": 828
+        }
+      ]
+    },
+    "9.6": {
+      "title": "Entropy and the second law",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Entropy intuition | Thermodynamics | Physics | Khan Academy",
+          "youtubeId": "xJf6pHqLzs0",
+          "url": "https://www.youtube.com/watch?v=xJf6pHqLzs0",
+          "seconds": 1154
+        },
+        {
+          "role": "backup",
+          "channel": "Khan Academy",
+          "title": "First and second laws of thermodynamics | Khan Academy",
+          "youtubeId": "f1OokOgtcqg",
+          "url": "https://www.youtube.com/watch?v=f1OokOgtcqg",
+          "seconds": 740
+        }
+      ]
+    },
+    "10.1": {
+      "title": "Electric charge and electric force",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Electric charge and electric force | AP Physics | Khan Academy",
+          "youtubeId": "lU8qZ0UyZUk",
+          "url": "https://www.youtube.com/watch?v=lU8qZ0UyZUk",
+          "seconds": 719
+        },
+        {
+          "role": "backup",
+          "channel": "Flipping Physics",
+          "title": "Introduction to Coulomb's Law or the Electric Force",
+          "youtubeId": "4ubqby1Id4g",
+          "url": "https://www.youtube.com/watch?v=4ubqby1Id4g",
+          "seconds": 730
+        }
+      ]
+    },
+    "10.2": {
+      "title": "Conservation of charge and charging",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Conservation of electric charge | AP Physics | Khan Academy",
+          "youtubeId": "1IXsgu44pMs",
+          "url": "https://www.youtube.com/watch?v=1IXsgu44pMs",
+          "seconds": 796
+        },
+        {
+          "role": "backup",
+          "channel": "Flipping Physics",
+          "title": "Charging by Conduction and Induction",
+          "youtubeId": "s_orzrBRan4",
+          "url": "https://www.youtube.com/watch?v=s_orzrBRan4",
+          "seconds": 795
+        }
+      ]
+    },
+    "10.3": {
+      "title": "Electric fields",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Electric fields (part 1) | AP Physics | Khan Academy",
+          "youtubeId": "D2Lh7Dlqn1o",
+          "url": "https://www.youtube.com/watch?v=D2Lh7Dlqn1o",
+          "seconds": 725
+        },
+        {
+          "role": "part2",
+          "channel": "Khan Academy",
+          "title": "Electric fields (part 2) | AP Physics | Khan Academy",
+          "youtubeId": "UypFZ2GNoKg",
+          "url": "https://www.youtube.com/watch?v=UypFZ2GNoKg",
+          "seconds": 592
+        },
+        {
+          "role": "backup",
+          "channel": "Flipping Physics",
+          "title": "Electric Fields",
+          "youtubeId": "nQXFueA1sMY",
+          "url": "https://www.youtube.com/watch?v=nQXFueA1sMY",
+          "seconds": 538
+        }
+      ],
+      "note": "Primary is Khan Part 1. Part 2 is the next STEM day if 10.3 is still new."
+    },
+    "10.4": {
+      "title": "Electric potential energy",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Electric potential energy | AP Physics | Khan Academy",
+          "youtubeId": "CNNLv7COpyY",
+          "url": "https://www.youtube.com/watch?v=CNNLv7COpyY",
+          "seconds": 671
+        },
+        {
+          "role": "backup",
+          "channel": "Flipping Physics",
+          "title": "Electric Potential Energy Explained",
+          "youtubeId": "yy1jXkzKqkM",
+          "url": "https://www.youtube.com/watch?v=yy1jXkzKqkM",
+          "seconds": 658
+        }
+      ]
+    },
+    "10.5": {
+      "title": "Electric potential",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Electric potential | AP Physics | Khan Academy",
+          "youtubeId": "Fj_G5tN84Eg",
+          "url": "https://www.youtube.com/watch?v=Fj_G5tN84Eg",
+          "seconds": 740
+        },
+        {
+          "role": "backup",
+          "channel": "Flipping Physics",
+          "title": "Understanding Electric Potential",
+          "youtubeId": "hMoMw3NzCr8",
+          "url": "https://www.youtube.com/watch?v=hMoMw3NzCr8",
+          "seconds": 501
+        }
+      ]
+    },
+    "10.6": {
+      "title": "Capacitors",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Capacitors and capacitance | Circuits | Physics | Khan Academy",
+          "youtubeId": "u-jigaMJT10",
+          "url": "https://www.youtube.com/watch?v=u-jigaMJT10",
+          "seconds": 343
+        },
+        {
+          "role": "backup",
+          "channel": "Flipping Physics",
+          "title": "Parallel Plate Capacitors",
+          "youtubeId": "m8ZWnK2U7xA",
+          "url": "https://www.youtube.com/watch?v=m8ZWnK2U7xA",
+          "seconds": 467
+        }
+      ]
+    },
+    "10.7": {
+      "title": "Conservation of electric energy",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Conservation of electric energy | AP Physics | Khan Academy",
+          "youtubeId": "cPxnWRp4oPo",
+          "url": "https://www.youtube.com/watch?v=cPxnWRp4oPo",
+          "seconds": 825
+        },
+        {
+          "role": "backup",
+          "channel": "Flipping Physics",
+          "title": "Speed of a Proton in a Uniform Electric Field",
+          "youtubeId": "gGnm168MdiQ",
+          "url": "https://www.youtube.com/watch?v=gGnm168MdiQ",
+          "seconds": 299
+        }
+      ]
+    },
+    "11.1": {
+      "title": "Electric current",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Electric current | Physics | Khan Academy",
+          "youtubeId": "6K1Bl0cqecE",
+          "url": "https://www.youtube.com/watch?v=6K1Bl0cqecE",
+          "seconds": 809
+        },
+        {
+          "role": "backup",
+          "channel": "Flipping Physics",
+          "title": "Introduction to Conventional Current and Direct Current with an Example Problem",
+          "youtubeId": "GybCRgt8zmQ",
+          "url": "https://www.youtube.com/watch?v=GybCRgt8zmQ",
+          "seconds": 613
+        }
+      ]
+    },
+    "11.2": {
+      "title": "Simple circuits",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Intro to electric circuits | Physics | Khan Academy",
+          "youtubeId": "Nbb5Lw14wvo",
+          "url": "https://www.youtube.com/watch?v=Nbb5Lw14wvo",
+          "seconds": 717
+        },
+        {
+          "role": "backup",
+          "channel": "Flipping Physics",
+          "title": "Electric Circuit Basics",
+          "youtubeId": "coDW6I2L20Y",
+          "url": "https://www.youtube.com/watch?v=coDW6I2L20Y",
+          "seconds": 378
+        }
+      ]
+    },
+    "11.3": {
+      "title": "Resistance, resistivity, and Ohm's law",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Ohm's law | Physics | Khan Academy",
+          "youtubeId": "FuIn1L3qeqI",
+          "url": "https://www.youtube.com/watch?v=FuIn1L3qeqI",
+          "seconds": 737
+        },
+        {
+          "role": "backup",
+          "channel": "Flipping Physics",
+          "title": "Resistivity",
+          "youtubeId": "ozJemfZW0Es",
+          "url": "https://www.youtube.com/watch?v=ozJemfZW0Es",
+          "seconds": 726
+        }
+      ]
+    },
+    "11.4": {
+      "title": "Electric power",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Electric power | Circuits | Physics | Khan Academy",
+          "youtubeId": "3zt7DWUiaDE",
+          "url": "https://www.youtube.com/watch?v=3zt7DWUiaDE",
+          "seconds": 642
+        }
+      ]
+    },
+    "11.5": {
+      "title": "Compound DC circuits",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Series and parallel circuits | Physics | Khan Academy",
+          "youtubeId": "1ASc6piVKhQ",
+          "url": "https://www.youtube.com/watch?v=1ASc6piVKhQ",
+          "seconds": 852
+        },
+        {
+          "role": "backup",
+          "channel": "Flipping Physics",
+          "title": "Resistor Series and Parallel Circuits",
+          "youtubeId": "OKCCVEOPpVE",
+          "url": "https://www.youtube.com/watch?v=OKCCVEOPpVE",
+          "seconds": 646
+        }
+      ]
+    },
+    "11.6": {
+      "title": "Kirchhoff's loop rule",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Kirchhoff's voltage law | Circuit analysis | Electrical engineering | Khan Academy",
+          "youtubeId": "Bt6V7D5av9A",
+          "url": "https://www.youtube.com/watch?v=Bt6V7D5av9A",
+          "seconds": 410
+        },
+        {
+          "role": "backup",
+          "channel": "Flipping Physics",
+          "title": "Kirchhoff's Rules of Electrical Circuits",
+          "youtubeId": "d0O-KUKP4nM",
+          "url": "https://www.youtube.com/watch?v=d0O-KUKP4nM",
+          "seconds": 884
+        }
+      ]
+    },
+    "11.7": {
+      "title": "Kirchhoff's junction rule",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Kirchhoff's current law | Circuit analysis | Electrical engineering | Khan Academy",
+          "youtubeId": "OYerdzZPSI0",
+          "url": "https://www.youtube.com/watch?v=OYerdzZPSI0",
+          "seconds": 363
+        },
+        {
+          "role": "backup",
+          "channel": "Flipping Physics",
+          "title": "Kirchhoff's Rules of Electrical Circuits",
+          "youtubeId": "d0O-KUKP4nM",
+          "url": "https://www.youtube.com/watch?v=d0O-KUKP4nM",
+          "seconds": 884
+        }
+      ]
+    },
+    "11.8": {
+      "title": "RC circuits",
+      "videos": [
+        {
+          "role": "backup",
+          "channel": "Flipping Physics",
+          "title": "RC Circuit Basics",
+          "youtubeId": "uo4HYgRaMHA",
+          "url": "https://www.youtube.com/watch?v=uo4HYgRaMHA",
+          "seconds": 401
+        }
+      ],
+      "note": "No Khan Academy AP Physics RC lesson verified at or under 20:00. Flipping Physics RC Circuit Basics is the first lesson."
+    },
+    "12.1": {
+      "title": "Magnetic fields and materials",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Introduction to magnetism | Physics | Khan Academy",
+          "youtubeId": "8Y4JSp5U82I",
+          "url": "https://www.youtube.com/watch?v=8Y4JSp5U82I",
+          "seconds": 644
+        }
+      ]
+    },
+    "12.2": {
+      "title": "Magnetism and moving charges",
+      "videos": [
+        {
+          "role": "backup",
+          "channel": "Flipping Physics",
+          "title": "Magnetic Fields and Magnetic Forces on Moving Charges",
+          "youtubeId": "URPKNQ69XdA",
+          "url": "https://www.youtube.com/watch?v=URPKNQ69XdA",
+          "seconds": 569
+        }
+      ],
+      "note": "No Khan Academy AP Physics moving-charge video verified. Flipping Physics backup is the first lesson."
+    },
+    "12.3": {
+      "title": "Magnetism and current-carrying wires",
+      "videos": [
+        {
+          "role": "backup",
+          "channel": "Flipping Physics",
+          "title": "Biot-Savart Law and Magnetic Field around a Current Carrying Wire",
+          "youtubeId": "zmZhA8YU1So",
+          "url": "https://www.youtube.com/watch?v=zmZhA8YU1So",
+          "seconds": 587
+        }
+      ],
+      "note": "No Khan Academy AP Physics current-wire video verified. Flipping Physics Biot-Savart backup is the first lesson."
+    },
+    "12.4": {
+      "title": "Electromagnetic induction and Faraday's law",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Faraday's Law Introduction | Physics | Khan Academy",
+          "youtubeId": "vcStzn55MG0",
+          "url": "https://www.youtube.com/watch?v=vcStzn55MG0",
+          "seconds": 336
+        }
+      ]
+    },
+    "13.1": {
+      "title": "Reflection",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Specular and diffuse reflection | Geometric optics | Physics | Khan Academy",
+          "youtubeId": "sd0BOnN6aNY",
+          "url": "https://www.youtube.com/watch?v=sd0BOnN6aNY",
+          "seconds": 660
+        }
+      ]
+    },
+    "13.2": {
+      "title": "Images formed by mirrors",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Derivation of the mirror equation | Geometric optics | Physics | Khan Academy",
+          "youtubeId": "OIkD1viOMWk",
+          "url": "https://www.youtube.com/watch?v=OIkD1viOMWk",
+          "seconds": 872
+        },
+        {
+          "role": "backup",
+          "channel": "Dan Fullerton (APlusPhysics)",
+          "title": "AP Physics 2 - Mirrors",
+          "youtubeId": "_i2aO9aL6Jc",
+          "url": "https://www.youtube.com/watch?v=_i2aO9aL6Jc",
+          "seconds": 893
+        }
+      ]
+    },
+    "13.3": {
+      "title": "Refraction",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Refraction and Snell's law | Geometric optics | Physics | Khan Academy",
+          "youtubeId": "y55tzg_jW9I",
+          "url": "https://www.youtube.com/watch?v=y55tzg_jW9I",
+          "seconds": 864
+        },
+        {
+          "role": "backup",
+          "channel": "Dan Fullerton (APlusPhysics)",
+          "title": "High School Physics - Refraction",
+          "youtubeId": "mH9VwivqjmE",
+          "url": "https://www.youtube.com/watch?v=mH9VwivqjmE",
+          "seconds": 823
+        }
+      ]
+    },
+    "13.4": {
+      "title": "Images formed by lenses",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Convex lenses | Geometric optics | Physics | Khan Academy",
+          "youtubeId": "K0sjZ5nqQ7g",
+          "url": "https://www.youtube.com/watch?v=K0sjZ5nqQ7g",
+          "seconds": 563
+        },
+        {
+          "role": "backup",
+          "channel": "Khan Academy",
+          "title": "Thin lens equation and problem solving | Geometric optics | Physics | Khan Academy",
+          "youtubeId": "7GV1UZSTNJg",
+          "url": "https://www.youtube.com/watch?v=7GV1UZSTNJg",
+          "seconds": 776
+        }
+      ]
+    },
+    "14.1": {
+      "title": "Properties of wave pulses and waves",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Introduction to waves | Mechanical waves and sound | Physics | Khan Academy",
+          "youtubeId": "c38H6UKt3_I",
+          "url": "https://www.youtube.com/watch?v=c38H6UKt3_I",
+          "seconds": 782
+        },
+        {
+          "role": "backup",
+          "channel": "Flipping Physics",
+          "title": "Introduction to Waves",
+          "youtubeId": "drOnyIIe5Eg",
+          "url": "https://www.youtube.com/watch?v=drOnyIIe5Eg",
+          "seconds": 503
+        }
+      ]
+    },
+    "14.2": {
+      "title": "Periodic waves",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Amplitude, period, frequency and wavelength of periodic waves | Physics | Khan Academy",
+          "youtubeId": "tJW_a6JeXD8",
+          "url": "https://www.youtube.com/watch?v=tJW_a6JeXD8",
+          "seconds": 866
+        },
+        {
+          "role": "backup",
+          "channel": "Flipping Physics",
+          "title": "Understanding Longitudinal and Transverse Waves, Wavelength, and Period using Graphs",
+          "youtubeId": "4d4h3RT-lO4",
+          "url": "https://www.youtube.com/watch?v=4d4h3RT-lO4",
+          "seconds": 653
+        }
+      ]
+    },
+    "14.3": {
+      "title": "Boundary behavior of waves and polarization",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Polarization of light, linear and circular | Light waves | Physics | Khan Academy",
+          "youtubeId": "HH58VmUbOKM",
+          "url": "https://www.youtube.com/watch?v=HH58VmUbOKM",
+          "seconds": 869
+        }
+      ]
+    },
+    "14.4": {
+      "title": "Electromagnetic waves",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Electromagnetic waves | Physics | Khan Academy",
+          "youtubeId": "Je_f4RimfKI",
+          "url": "https://www.youtube.com/watch?v=Je_f4RimfKI",
+          "seconds": 852
+        }
+      ]
+    },
+    "14.5": {
+      "title": "The Doppler effect",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Introduction to the doppler effect | Mechanical waves and sound | Physics | Khan Academy",
+          "youtubeId": "dc7l7Qqa8xk",
+          "url": "https://www.youtube.com/watch?v=dc7l7Qqa8xk",
+          "seconds": 636
+        },
+        {
+          "role": "backup",
+          "channel": "Flipping Physics",
+          "title": "Doppler Effect Demonstrations and Animations",
+          "youtubeId": "SqGtp6RQy_8",
+          "url": "https://www.youtube.com/watch?v=SqGtp6RQy_8",
+          "seconds": 444
+        }
+      ]
+    },
+    "14.6": {
+      "title": "Wave interference and standing waves",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Standing waves on strings | Physics | Khan Academy",
+          "youtubeId": "gT0IqL1dyyk",
+          "url": "https://www.youtube.com/watch?v=gT0IqL1dyyk",
+          "seconds": 805
+        },
+        {
+          "role": "backup",
+          "channel": "Flipping Physics",
+          "title": "Standing Waves Introduction",
+          "youtubeId": "DUPLRe5PHvE",
+          "url": "https://www.youtube.com/watch?v=DUPLRe5PHvE",
+          "seconds": 691
+        }
+      ]
+    },
+    "14.7": {
+      "title": "Diffraction",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Single slit interference | Light waves | Physics | Khan Academy",
+          "youtubeId": "7CmbItRjM-Y",
+          "url": "https://www.youtube.com/watch?v=7CmbItRjM-Y",
+          "seconds": 899
+        }
+      ]
+    },
+    "14.8": {
+      "title": "Double-slit interference and diffraction gratings",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Young's double slit introduction | Light waves | Physics | Khan Academy",
+          "youtubeId": "Pk6s2OlKzKQ",
+          "url": "https://www.youtube.com/watch?v=Pk6s2OlKzKQ",
+          "seconds": 573
+        }
+      ]
+    },
+    "14.9": {
+      "title": "Thin-film interference",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Thin Film Interference part 1 | Light waves | Physics | Khan Academy",
+          "youtubeId": "oXowkdgJPO4",
+          "url": "https://www.youtube.com/watch?v=oXowkdgJPO4",
+          "seconds": 723
+        },
+        {
+          "role": "part2",
+          "channel": "Khan Academy",
+          "title": "Thin Film Interference part 2 | Light waves | Physics | Khan Academy",
+          "youtubeId": "yWkga94iBzU",
+          "url": "https://www.youtube.com/watch?v=yWkga94iBzU",
+          "seconds": 723
+        }
+      ],
+      "note": "Primary is Khan Part 1. Part 2 is the next STEM day if 14.9 is still new."
+    },
+    "15.1": {
+      "title": "Quantum theory and wave-particle duality",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "De Broglie wavelength  | Physics | Khan Academy",
+          "youtubeId": "iTRxuBxttj8",
+          "url": "https://www.youtube.com/watch?v=iTRxuBxttj8",
+          "seconds": 680
+        },
+        {
+          "role": "backup",
+          "channel": "Dan Fullerton (APlusPhysics)",
+          "title": "High School Physics - de Broglie Wavelength",
+          "youtubeId": "IHNz_cTOhN8",
+          "url": "https://www.youtube.com/watch?v=IHNz_cTOhN8",
+          "seconds": 279
+        }
+      ]
+    },
+    "15.2": {
+      "title": "The Bohr model of atomic structure",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Bohr model energy levels (derivation using physics) | Chemistry | Khan Academy",
+          "youtubeId": "7Zin8hG9Nhw",
+          "url": "https://www.youtube.com/watch?v=7Zin8hG9Nhw",
+          "seconds": 728
+        }
+      ]
+    },
+    "15.3": {
+      "title": "Emission and absorption spectra",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Atomic spectra | Physics | Khan Academy",
+          "youtubeId": "N0lBsW3ZzN8",
+          "url": "https://www.youtube.com/watch?v=N0lBsW3ZzN8",
+          "seconds": 883
+        }
+      ]
+    },
+    "15.4": {
+      "title": "Blackbody radiation",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Blackbody radiation | Physics | Khan Academy",
+          "youtubeId": "DHG61XPuWyk",
+          "url": "https://www.youtube.com/watch?v=DHG61XPuWyk",
+          "seconds": 857
+        }
+      ]
+    },
+    "15.5": {
+      "title": "The photoelectric effect",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "The photoelectric and photovoltaic effects | Physics | Khan Academy",
+          "youtubeId": "HCCm0lFwqNw",
+          "url": "https://www.youtube.com/watch?v=HCCm0lFwqNw",
+          "seconds": 860
+        },
+        {
+          "role": "backup",
+          "channel": "Dan Fullerton (APlusPhysics)",
+          "title": "High School Physics - Photoelectric Effect",
+          "youtubeId": "jXNKGk4LLDw",
+          "url": "https://www.youtube.com/watch?v=jXNKGk4LLDw",
+          "seconds": 610
+        }
+      ]
+    },
+    "15.6": {
+      "title": "Compton scattering",
+      "videos": [],
+      "note": "No Khan Academy or Dan Fullerton Compton scattering lesson verified at or under 20:00."
+    },
+    "15.7": {
+      "title": "Fission, fusion, and nuclear decay",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Nuclear fission | Physics | Khan Academy",
+          "youtubeId": "5jDFqpoTgDo",
+          "url": "https://www.youtube.com/watch?v=5jDFqpoTgDo",
+          "seconds": 627
+        },
+        {
+          "role": "part2",
+          "channel": "Khan Academy",
+          "title": "Nuclear fusion | Physics | Khan Academy",
+          "youtubeId": "b9qxAFLpz9U",
+          "url": "https://www.youtube.com/watch?v=b9qxAFLpz9U",
+          "seconds": 825
+        }
+      ],
+      "note": "Primary is fission. Fusion is Part 2 on the next STEM day if 15.7 is still new. Nuclear decay is 15.8."
+    },
+    "15.8": {
+      "title": "Types of radioactive decay and half-life",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Intro to radioactive decay | Physics | Khan Academy",
+          "youtubeId": "P_SD5Rt6XMk",
+          "url": "https://www.youtube.com/watch?v=P_SD5Rt6XMk",
+          "seconds": 481
+        }
+      ]
+    },
+    "X.1": {
+      "title": "Mathematical routines FRQ",
+      "videos": [],
+      "note": "Exam skill, not a first-lesson content video."
+    },
+    "X.2": {
+      "title": "Translation between representations FRQ",
+      "videos": [],
+      "note": "Exam skill, not a first-lesson content video."
+    },
+    "X.3": {
+      "title": "Experimental design and analysis FRQ",
+      "videos": [],
+      "note": "Exam skill, not a first-lesson content video."
+    },
+    "X.4": {
+      "title": "Qualitative/quantitative translation FRQ",
+      "videos": [],
+      "note": "Exam skill, not a first-lesson content video."
+    }
+  }
+}

@@ -1,0 +1,264 @@
+name: YanLevin
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    iOS: "18.0"
+    watchOS: "26.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "2"
+    # Personal Team (Yan Levin) — swap for paid team when enabling Sign In with Apple
+    DEVELOPMENT_TEAM: "YOUR_TEAM_ID"
+    CODE_SIGN_STYLE: Automatic
+    # Same identity on the app, widget, and watch. A mismatch signs the widget ad hoc and the embed check fails.
+    CODE_SIGN_IDENTITY: "Apple Development"
+targets:
+  YanLevin:
+    type: application
+    platform: iOS
+    sources:
+      - path: YanLevin
+        excludes:
+          - "**/.DS_Store"
+          - "My Logo.icon"
+          - "My Logo.icon/**"
+          - "Resources/Logo/**"
+    resources:
+      - path: YanLevin/Assets.xcassets
+      - path: "YanLevin/My Logo.icon"
+      - path: YanLevin/Resources/Logo
+        buildPhase: resources
+      - path: YanLevin/Resources/Katex
+        type: folder
+        buildPhase: resources
+    info:
+      path: YanLevin/Info.plist
+      properties:
+        CFBundleDisplayName: Yan Levin
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        UILaunchStoryboardName: LaunchScreen
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        "UISupportedInterfaceOrientations~ipad":
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIRequiresFullScreen: false
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: PDF
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.adobe.pdf
+        LSSupportsOpeningDocumentsInPlace: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: false
+        GIDClientID: "$(GOOGLE_IOS_CLIENT_ID)"
+        CFBundleURLTypes:
+          - CFBundleURLSchemes:
+              - "$(GOOGLE_URL_SCHEME)"
+              - personalagent
+        # Query only. Opening canvas-courses:// does not need a paid Apple team.
+        LSApplicationQueriesSchemes:
+          - canvas-courses
+          - ms-word
+          - ms-excel
+          - ms-powerpoint
+          - onenote
+        YanSiteBaseURL: https://yanylevin.com
+        YanApiBaseURL: https://api.yanylevin.com
+        ITSAppUsesNonExemptEncryption: false
+        UIBackgroundModes:
+          - location
+        "UIBackgroundModes~ipad": []
+        NSLocationWhenInUseUsageDescription: "This app uses your location on chat maps. On iPhone it may also send location to the Personal Agent so it knows where you are, including when you chat from the website or iPad."
+        "NSLocationWhenInUseUsageDescription~ipad": "Yan Levin uses your location on chat maps. The iPad app does not send location to the Personal Agent and does not run a background heartbeat."
+        NSLocationAlwaysAndWhenInUseUsageDescription: "This app uses your iPhone location in the background so the Personal Agent can see where you are when you chat from the web or a computer. On iPhone it also sends a location update about every 5 minutes, plus when you move a significant distance."
+        "NSLocationAlwaysAndWhenInUseUsageDescription~ipad": "Yan Levin uses location on chat maps. The iPad app does not send location to the Personal Agent and does not run a 5-minute heartbeat. That is iPhone only."
+        NSMicrophoneUsageDescription: "Yan Levin uses the microphone so you can talk to the Personal Agent. Audio goes to your Mac and is not sent to a speech service."
+        NSSpeechRecognitionUsageDescription: "Yan Levin uses on-device speech recognition for the live caption while you talk. Recognition stays on this iPhone or iPad."
+        NSSupportsLiveActivities: true
+        NSSupportsLiveActivitiesFrequentUpdates: true
+    entitlements:
+      path: YanLevin/YanLevin.entitlements
+      properties:
+        # Sign In with Apple — re-enable with paid Apple Developer team (not Personal Team):
+        # com.apple.developer.applesignin:
+        #   - Default
+        # Also set AccountView.signInWithAppleEnabled = true
+        com.apple.security.application-groups:
+          - group.com.example.personalagent
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.personalagent
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.education
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GOOGLE_IOS_CLIENT_ID: ""
+        GOOGLE_URL_SCHEME: com.googleusercontent.apps.PLACEHOLDER
+    dependencies:
+      - package: GoogleSignIn
+        product: GoogleSignIn
+      - package: ThinkingOrbsKit
+        product: ThinkingOrbsKit
+      - target: YanLevinWidgets
+        embed: true
+      - target: YanLevinWatch
+        embed: true
+  YanLevinWatch:
+    type: application
+    platform: watchOS
+    sources:
+      - path: YanLevinWatch
+        excludes:
+          - "**/.DS_Store"
+      - path: YanLevin/Design/VoiceOrbDrawing.swift
+      - path: YanLevin/Design/VoiceOrbGeometry.swift
+      - path: YanLevin/Design/BrandPalette.generated.swift
+      - path: YanLevin/Networking/APIClient.swift
+      - path: YanLevin/Networking/APIClient+URL.swift
+    info:
+      path: YanLevinWatch/Info.plist
+      properties:
+        CFBundleDisplayName: Yan Levin
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        MinimumOSVersion: "26.0"
+        WKCompanionAppBundleIdentifier: com.example.personalagent
+        NSMicrophoneUsageDescription: "Yan Levin uses the microphone so you can talk to the Personal Agent. Audio goes to your Mac and is not sent to a speech service."
+        YanApiBaseURL: https://api.yanylevin.com
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.personalagent.watchkitapp
+        # Xcode 27's installed watchOS SDK. Unversioned `watchos` is watchOS 27.
+        # Deployment 26.0 plus arm64_32 is the Series 8 slice in that SDK.
+        SDKROOT: watchos
+        SUPPORTED_PLATFORMS: "watchos watchsimulator"
+        WATCHOS_DEPLOYMENT_TARGET: "26.0"
+        ONLY_ACTIVE_ARCH: NO
+        "ARCHS[sdk=watchos*]": arm64_32
+        "ARCHS[sdk=watchsimulator*]": arm64
+        TARGETED_DEVICE_FAMILY: "4"
+        SKIP_INSTALL: YES
+        DEVELOPMENT_TEAM: "YOUR_TEAM_ID"
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: "Apple Development"
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+    dependencies:
+      - package: ThinkingOrbsKit
+        product: ThinkingOrbsKit
+  YanLevinWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: YanLevinWidgets
+        excludes:
+          - "**/.DS_Store"
+          - "Assets.xcassets"
+          - "Assets.xcassets/**"
+      - path: YanLevin/Networking/APIClient.swift
+      - path: YanLevin/Networking/APIClient+URL.swift
+      - path: YanLevin/Networking/AppGroupStore.swift
+      - path: YanLevin/Networking/EducationModels.swift
+      - path: YanLevin/Networking/EducationSchedule.swift
+      - path: YanLevin/Design/NaturalWhen.swift
+      - path: YanLevin/Design/Theme.swift
+      - path: YanLevin/Design/BrandPalette.generated.swift
+      - path: YanLevin/App/OpenChatIntent.swift
+      - path: YanLevin/App/OpenTodoIntent.swift
+      - path: YanLevin/App/OpenClassIntent.swift
+      - path: YanLevin/App/OpenAgentChatIntent.swift
+      - path: YanLevin/App/CompleteTodoIntent.swift
+      - path: YanLevin/LiveActivities
+        excludes:
+          - LiveActivityCoordinator.swift
+          - "**/.DS_Store"
+      - path: YanLevinWidgets/Assets.xcassets
+        type: folder.assetcatalog
+        buildPhase: resources
+    info:
+      path: YanLevinWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Yan Levin
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        YanSiteBaseURL: https://yanylevin.com
+        YanApiBaseURL: https://api.yanylevin.com
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: YanLevinWidgets/YanLevinWidgets.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.example.personalagent
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.personalagent.widgets
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) WIDGET_EXTENSION"
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+          - "@executable_path/../../Frameworks"
+        SKIP_INSTALL: true
+  YanLevinTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: YanLevinTests
+    dependencies:
+      - target: YanLevin
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.personalagent.tests
+        GENERATE_INFOPLIST_FILE: YES
+  YanLevinUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: YanLevinUITests
+    dependencies:
+      - target: YanLevin
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.personalagent.uitests
+        GENERATE_INFOPLIST_FILE: YES
+packages:
+  GoogleSignIn:
+    url: https://github.com/google/GoogleSignIn-iOS
+    from: "8.0.0"
+  # MIT. Local copy of Libraries.dev revision bad63221, with watchOS 11 added.
+  ThinkingOrbsKit:
+    path: ThinkingOrbsKit
+schemes:
+  YanLevin:
+    build:
+      targets:
+        YanLevin: all
+        YanLevinWidgets: all
+        YanLevinWatch: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - YanLevinTests
+        - YanLevinUITests
+    archive:
+      config: Release
+  YanLevinWatch:
+    build:
+      targets:
+        YanLevinWatch: all
+    run:
+      config: Debug

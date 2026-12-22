@@ -1,0 +1,809 @@
+{
+  "exam": "physics-c-mech",
+  "primaryChannel": "Flipping Physics",
+  "backupChannels": [
+    "Khan Academy"
+  ],
+  "maxSeconds": 1200,
+  "topics": {
+    "1.1": {
+      "title": "Scalars and vectors in one dimension",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Introduction to Displacement and the Difference between Displacement and Distance",
+          "youtubeId": "uTQ4_AOae1g",
+          "url": "https://www.youtube.com/watch?v=uTQ4_AOae1g",
+          "seconds": 702
+        },
+        {
+          "role": "backup",
+          "channel": "Khan Academy",
+          "title": "Position, velocity, and speed | AP Physics | Khan Academy",
+          "youtubeId": "vOipqtdR23s",
+          "url": "https://www.youtube.com/watch?v=vOipqtdR23s",
+          "seconds": 624
+        }
+      ]
+    },
+    "1.2": {
+      "title": "Displacement, velocity, and acceleration (calculus)",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Derivative Introduction",
+          "youtubeId": "2Efn8ruX60Q",
+          "url": "https://www.youtube.com/watch?v=2Efn8ruX60Q",
+          "seconds": 797
+        },
+        {
+          "role": "backup",
+          "channel": "Khan Academy",
+          "title": "Kinematic quantities: Rates of change | AP Physics | Khan Academy",
+          "youtubeId": "8bHhZ66tvfo",
+          "url": "https://www.youtube.com/watch?v=8bHhZ66tvfo",
+          "seconds": 924
+        }
+      ]
+    },
+    "1.3": {
+      "title": "Representing motion",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Understanding and Walking Position as a function of Time Graphs",
+          "youtubeId": "Mjnu5ePzXDM",
+          "url": "https://www.youtube.com/watch?v=Mjnu5ePzXDM",
+          "seconds": 759
+        },
+        {
+          "role": "backup",
+          "channel": "Khan Academy",
+          "title": "Kinematic quantities: Accumulations of change | AP Physics | Khan Academy",
+          "youtubeId": "ClCSbLcKDyE",
+          "url": "https://www.youtube.com/watch?v=ClCSbLcKDyE",
+          "seconds": 1030
+        }
+      ]
+    },
+    "1.4": {
+      "title": "Reference frames and relative motion",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Introduction to Relative Motion using a Quadcopter Drone (UAV)",
+          "youtubeId": "jYMU6bn5GHY",
+          "url": "https://www.youtube.com/watch?v=jYMU6bn5GHY",
+          "seconds": 597
+        }
+      ]
+    },
+    "1.5": {
+      "title": "Vectors and motion in two dimensions",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Component, Unit, and R Position Vectors",
+          "youtubeId": "dkECR_x5iw0",
+          "url": "https://www.youtube.com/watch?v=dkECR_x5iw0",
+          "seconds": 751
+        },
+        {
+          "role": "backup",
+          "channel": "Flipping Physics",
+          "title": "Using the R Position Vector to find Velocity and Acceleration",
+          "youtubeId": "gzlTARA6468",
+          "url": "https://www.youtube.com/watch?v=gzlTARA6468",
+          "seconds": 286
+        }
+      ],
+      "note": "Primary is the calculus-based C vector lesson. Backup is the Flipping Physics R-vector velocity and acceleration lesson."
+    },
+    "2.1": {
+      "title": "Systems and center of mass",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Center of Mass Introduction",
+          "youtubeId": "nyJeaUe7wXM",
+          "url": "https://www.youtube.com/watch?v=nyJeaUe7wXM",
+          "seconds": 425
+        }
+      ]
+    },
+    "2.2": {
+      "title": "Forces and free-body diagrams",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Introduction to Free Body Diagrams",
+          "youtubeId": "29YPIvj1zjc",
+          "url": "https://www.youtube.com/watch?v=29YPIvj1zjc",
+          "seconds": 416
+        },
+        {
+          "role": "backup",
+          "channel": "Khan Academy",
+          "title": "Forces and free-body diagrams | AP Physics | Khan Academy",
+          "youtubeId": "i447NWNpScM",
+          "url": "https://www.youtube.com/watch?v=i447NWNpScM",
+          "seconds": 734
+        }
+      ]
+    },
+    "2.3": {
+      "title": "Newton's third law",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Introduction to Newton\u2019s Third Law of Motion",
+          "youtubeId": "bAevUhFUhV4",
+          "url": "https://www.youtube.com/watch?v=bAevUhFUhV4",
+          "seconds": 357
+        }
+      ]
+    },
+    "2.4": {
+      "title": "Newton's first law",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Introduction to Newton\u2019s First Law of Motion",
+          "youtubeId": "7kPRD0ow-hM",
+          "url": "https://www.youtube.com/watch?v=7kPRD0ow-hM",
+          "seconds": 329
+        }
+      ]
+    },
+    "2.5": {
+      "title": "Newton's second law",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Introduction to Newton\u2019s Second Law of Motion with Example Problem",
+          "youtubeId": "j1TUpbGzPBQ",
+          "url": "https://www.youtube.com/watch?v=j1TUpbGzPBQ",
+          "seconds": 581
+        }
+      ]
+    },
+    "2.6": {
+      "title": "Gravitational force",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Newton's Universal Law of Gravitation Introduction (The Big G Equation)",
+          "youtubeId": "LspI56OPmqA",
+          "url": "https://www.youtube.com/watch?v=LspI56OPmqA",
+          "seconds": 440
+        },
+        {
+          "role": "backup",
+          "channel": "Khan Academy",
+          "title": "Gravitational forces and fields | AP Physics | Khan Academy",
+          "youtubeId": "CJV7RZNCN28",
+          "url": "https://www.youtube.com/watch?v=CJV7RZNCN28",
+          "seconds": 734
+        }
+      ]
+    },
+    "2.7": {
+      "title": "Kinetic and static friction",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Introduction to Static and Kinetic Friction by Bobby",
+          "youtubeId": "i-DdiI7gFoM",
+          "url": "https://www.youtube.com/watch?v=i-DdiI7gFoM",
+          "seconds": 243
+        },
+        {
+          "role": "backup",
+          "channel": "Khan Academy",
+          "title": "Motion as a function of time: Friction example | AP Physics | Khan Academy",
+          "youtubeId": "T3UBiY4sHKA",
+          "url": "https://www.youtube.com/watch?v=T3UBiY4sHKA",
+          "seconds": 769
+        }
+      ]
+    },
+    "2.8": {
+      "title": "Spring forces",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Hooke's Law Introduction - Force of a Spring",
+          "youtubeId": "EbVeoJBjHTw",
+          "url": "https://www.youtube.com/watch?v=EbVeoJBjHTw",
+          "seconds": 574
+        }
+      ]
+    },
+    "2.9": {
+      "title": "Resistive forces (differential equations)",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Effects of Drag Force on Free Fall",
+          "youtubeId": "huSIx2DvVIc",
+          "url": "https://www.youtube.com/watch?v=huSIx2DvVIc",
+          "seconds": 753
+        },
+        {
+          "role": "backup",
+          "channel": "Khan Academy",
+          "title": "Motion as a function of time: Resistive force example (part 1) | AP Physics | Khan Academy",
+          "youtubeId": "d5BNFRylOZE",
+          "url": "https://www.youtube.com/watch?v=d5BNFRylOZE",
+          "seconds": 899
+        },
+        {
+          "role": "part2",
+          "channel": "Khan Academy",
+          "title": "Motion as a function of time: Resistive force example (part 2) | AP Physics | Khan Academy",
+          "youtubeId": "F5Tg46DVWzo",
+          "url": "https://www.youtube.com/watch?v=F5Tg46DVWzo",
+          "seconds": 729
+        }
+      ],
+      "note": "Primary is the Flipping Physics drag lesson. If the Khan backup is used, Part 2 is the next STEM day if 2.9 is still new."
+    },
+    "2.10": {
+      "title": "Circular motion",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Centripetal Acceleration Introduction",
+          "youtubeId": "RHmrcxQCbwg",
+          "url": "https://www.youtube.com/watch?v=RHmrcxQCbwg",
+          "seconds": 379
+        }
+      ]
+    },
+    "3.1": {
+      "title": "Translational kinetic energy",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Introduction to Kinetic Energy with Example Problem",
+          "youtubeId": "TcIMFGLqt44",
+          "url": "https://www.youtube.com/watch?v=TcIMFGLqt44",
+          "seconds": 325
+        }
+      ]
+    },
+    "3.2": {
+      "title": "Work (line integrals of force)",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Work as the Dot Product",
+          "youtubeId": "2hmDGO1VF_8",
+          "url": "https://www.youtube.com/watch?v=2hmDGO1VF_8",
+          "seconds": 911
+        },
+        {
+          "role": "backup",
+          "channel": "Khan Academy",
+          "title": "Work done by forces (part 1) | AP Physics | Khan Academy",
+          "youtubeId": "Qf8hIBrsWZI",
+          "url": "https://www.youtube.com/watch?v=Qf8hIBrsWZI",
+          "seconds": 751
+        },
+        {
+          "role": "part2",
+          "channel": "Khan Academy",
+          "title": "Work done by forces (part 2) | AP Physics | Khan Academy",
+          "youtubeId": "gS2yei7d0_E",
+          "url": "https://www.youtube.com/watch?v=gS2yei7d0_E",
+          "seconds": 1151
+        }
+      ],
+      "note": "Primary is the Flipping Physics work lesson. If the Khan backup is used, Part 2 is the next STEM day if 3.2 is still new."
+    },
+    "3.3": {
+      "title": "Potential energy and conservative forces",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Conservative Force and Potential Energy",
+          "youtubeId": "qpiYSNLZ3Z0",
+          "url": "https://www.youtube.com/watch?v=qpiYSNLZ3Z0",
+          "seconds": 494
+        },
+        {
+          "role": "backup",
+          "channel": "Khan Academy",
+          "title": "Potential energy and conservative forces (part 1) | AP Physics | Khan Academy",
+          "youtubeId": "1eooA5q9GCs",
+          "url": "https://www.youtube.com/watch?v=1eooA5q9GCs",
+          "seconds": 1026
+        },
+        {
+          "role": "part2",
+          "channel": "Khan Academy",
+          "title": "Potential energy and conservative forces (part 2) | AP Physics | Khan Academy",
+          "youtubeId": "9o1WbcK7_-g",
+          "url": "https://www.youtube.com/watch?v=9o1WbcK7_-g",
+          "seconds": 852
+        }
+      ],
+      "note": "Primary is the Flipping Physics potential-energy lesson. If the Khan backup is used, Part 2 is the next STEM day if 3.3 is still new."
+    },
+    "3.4": {
+      "title": "Conservation of energy",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Introduction to Conservation of Mechanical Energy with Demonstrations",
+          "youtubeId": "AnuLW0ZX7-Q",
+          "url": "https://www.youtube.com/watch?v=AnuLW0ZX7-Q",
+          "seconds": 505
+        },
+        {
+          "role": "backup",
+          "channel": "Khan Academy",
+          "title": "Conservation of energy (part 1) | AP Physics | Khan Academy",
+          "youtubeId": "GdDrYgXzBew",
+          "url": "https://www.youtube.com/watch?v=GdDrYgXzBew",
+          "seconds": 1042
+        },
+        {
+          "role": "part2",
+          "channel": "Khan Academy",
+          "title": "Conservation of energy (part 2) | AP Physics | Khan Academy",
+          "youtubeId": "JrVd-czHl_g",
+          "url": "https://www.youtube.com/watch?v=JrVd-czHl_g",
+          "seconds": 639
+        }
+      ],
+      "note": "Primary is the Flipping Physics conservation lesson. If the Khan backup is used, Part 2 is the next STEM day if 3.4 is still new."
+    },
+    "3.5": {
+      "title": "Power",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Power and Calculus",
+          "youtubeId": "z6rEqsWQ-jY",
+          "url": "https://www.youtube.com/watch?v=z6rEqsWQ-jY",
+          "seconds": 322
+        }
+      ]
+    },
+    "4.1": {
+      "title": "Linear momentum",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "You Can't Run From Momentum! (a momentum introduction)",
+          "youtubeId": "K-lH-DoD6Tk",
+          "url": "https://www.youtube.com/watch?v=K-lH-DoD6Tk",
+          "seconds": 198
+        },
+        {
+          "role": "backup",
+          "channel": "Khan Academy",
+          "title": "Momentum | AP Physics | Khan Academy",
+          "youtubeId": "UoIIwzHug9M",
+          "url": "https://www.youtube.com/watch?v=UoIIwzHug9M",
+          "seconds": 600
+        }
+      ]
+    },
+    "4.2": {
+      "title": "Change in momentum and impulse",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Impulse Introduction or If You Don't Bend Your Knees When Stepping off a Wall",
+          "youtubeId": "6myC6S2TNHw",
+          "url": "https://www.youtube.com/watch?v=6myC6S2TNHw",
+          "seconds": 474
+        },
+        {
+          "role": "backup",
+          "channel": "Khan Academy",
+          "title": "Impulse | AP Physics | Khan Academy",
+          "youtubeId": "JlxJYSFPpQo",
+          "url": "https://www.youtube.com/watch?v=JlxJYSFPpQo",
+          "seconds": 763
+        }
+      ]
+    },
+    "4.3": {
+      "title": "Conservation of linear momentum",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Introduction to Conservation of Momentum with Demonstrations",
+          "youtubeId": "Kf0bBxmNeec",
+          "url": "https://www.youtube.com/watch?v=Kf0bBxmNeec",
+          "seconds": 238
+        },
+        {
+          "role": "backup",
+          "channel": "Khan Academy",
+          "title": "Conservation of linear momentum | AP Physics | Khan Academy",
+          "youtubeId": "zQLxbN8dxJg",
+          "url": "https://www.youtube.com/watch?v=zQLxbN8dxJg",
+          "seconds": 908
+        }
+      ]
+    },
+    "4.4": {
+      "title": "Elastic and inelastic collisions",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Introduction to Elastic and Inelastic Collisions",
+          "youtubeId": "53nDh4_GhA8",
+          "url": "https://www.youtube.com/watch?v=53nDh4_GhA8",
+          "seconds": 406
+        }
+      ]
+    },
+    "5.1": {
+      "title": "Rotational kinematics",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Angular Velocity Introduction",
+          "youtubeId": "ZzFtX14I9O8",
+          "url": "https://www.youtube.com/watch?v=ZzFtX14I9O8",
+          "seconds": 180
+        }
+      ]
+    },
+    "5.2": {
+      "title": "Connecting linear and rotational motion",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Differences between Angular, Tangential, & Centripetal Acceleration / A Tale of 3 Accelerations",
+          "youtubeId": "EQQZF2gVNKI",
+          "url": "https://www.youtube.com/watch?v=EQQZF2gVNKI",
+          "seconds": 320
+        }
+      ]
+    },
+    "5.3": {
+      "title": "Torque",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Torque Introduction",
+          "youtubeId": "Tu6e9_SrzBA",
+          "url": "https://www.youtube.com/watch?v=Tu6e9_SrzBA",
+          "seconds": 598
+        }
+      ]
+    },
+    "5.4": {
+      "title": "Rotational inertia (integrals, parallel axis)",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Using Integrals to Derive Rotational Inertia of a Long, Thin Rod with Demonstration",
+          "youtubeId": "1-IGPxoWofQ",
+          "url": "https://www.youtube.com/watch?v=1-IGPxoWofQ",
+          "seconds": 562
+        }
+      ]
+    },
+    "5.5": {
+      "title": "Rotational equilibrium",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Rotational Equilibrium Introduction (and Static Equilibrium too!!)",
+          "youtubeId": "zwZ6OLv4ksA",
+          "url": "https://www.youtube.com/watch?v=zwZ6OLv4ksA",
+          "seconds": 343
+        }
+      ]
+    },
+    "5.6": {
+      "title": "Newton's second law in rotational form",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Rotational Form of Newton's Second Law - Introduction",
+          "youtubeId": "Mt5p4S3g5S4",
+          "url": "https://www.youtube.com/watch?v=Mt5p4S3g5S4",
+          "seconds": 220
+        }
+      ]
+    },
+    "6.1": {
+      "title": "Rotational kinetic energy",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Moment of Inertia Introduction and Rotational Kinetic Energy Derivation",
+          "youtubeId": "C2qGOfCOUko",
+          "url": "https://www.youtube.com/watch?v=C2qGOfCOUko",
+          "seconds": 519
+        },
+        {
+          "role": "backup",
+          "channel": "Khan Academy",
+          "title": "Rotational kinetic energy of rigid systems | AP Physics | Khan Academy",
+          "youtubeId": "pY1rwEsdCRo",
+          "url": "https://www.youtube.com/watch?v=pY1rwEsdCRo",
+          "seconds": 758
+        }
+      ]
+    },
+    "6.2": {
+      "title": "Torque and work",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Rotational Work Introduction",
+          "youtubeId": "XCdzhtxduK0",
+          "url": "https://www.youtube.com/watch?v=XCdzhtxduK0",
+          "seconds": 713
+        }
+      ]
+    },
+    "6.3": {
+      "title": "Angular momentum and angular impulse",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Angular Momentum of a Rigid Object with Shape Introduction",
+          "youtubeId": "s9Yn9-P0UvY",
+          "url": "https://www.youtube.com/watch?v=s9Yn9-P0UvY",
+          "seconds": 358
+        },
+        {
+          "role": "backup",
+          "channel": "Khan Academy",
+          "title": "Angular momentum of rigid systems (with calculus) | AP Physics | Khan Academy",
+          "youtubeId": "UCREaEXFiIA",
+          "url": "https://www.youtube.com/watch?v=UCREaEXFiIA",
+          "seconds": 836
+        }
+      ]
+    },
+    "6.4": {
+      "title": "Conservation of angular momentum",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Conservation of Angular Momentum Introduction and Demonstrations",
+          "youtubeId": "oGzQflqf1VA",
+          "url": "https://www.youtube.com/watch?v=oGzQflqf1VA",
+          "seconds": 562
+        },
+        {
+          "role": "backup",
+          "channel": "Khan Academy",
+          "title": "Conservation of angular momentum | AP Physics | Khan Academy",
+          "youtubeId": "-7trrETEE7k",
+          "url": "https://www.youtube.com/watch?v=-7trrETEE7k",
+          "seconds": 859
+        }
+      ]
+    },
+    "6.5": {
+      "title": "Rolling",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Rolling Without Slipping Introduction and Demonstrations",
+          "youtubeId": "r_yqJ2HXoC0",
+          "url": "https://www.youtube.com/watch?v=r_yqJ2HXoC0",
+          "seconds": 337
+        }
+      ]
+    },
+    "6.6": {
+      "title": "Motion of orbiting satellites",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Mechanical Energy of a Satellite in Circular Orbit",
+          "youtubeId": "-Q5AAxX5TlI",
+          "url": "https://www.youtube.com/watch?v=-Q5AAxX5TlI",
+          "seconds": 262
+        },
+        {
+          "role": "backup",
+          "channel": "Khan Academy",
+          "title": "Angular momentum of satellites | AP Physics | Khan Academy",
+          "youtubeId": "inus3WE5eTI",
+          "url": "https://www.youtube.com/watch?v=inus3WE5eTI",
+          "seconds": 930
+        }
+      ]
+    },
+    "7.1": {
+      "title": "Defining simple harmonic motion",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Simple Harmonic Motion Introduction(SHM) via a Horizontal Mass-Spring System",
+          "youtubeId": "QVkfRELZpK0",
+          "url": "https://www.youtube.com/watch?v=QVkfRELZpK0",
+          "seconds": 240
+        },
+        {
+          "role": "backup",
+          "channel": "Khan Academy",
+          "title": "SHM of spring-mass oscillators | AP Physics | Khan Academy",
+          "youtubeId": "eRZSzGKDfwU",
+          "url": "https://www.youtube.com/watch?v=eRZSzGKDfwU",
+          "seconds": 913
+        }
+      ]
+    },
+    "7.2": {
+      "title": "Frequency and period of SHM",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Frequency vs. Period in Simple Harmonic Motion(SHM)",
+          "youtubeId": "YYroaY0Gd9Q",
+          "url": "https://www.youtube.com/watch?v=YYroaY0Gd9Q",
+          "seconds": 249
+        }
+      ]
+    },
+    "7.3": {
+      "title": "Representing and analyzing SHM",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Simple Harmonic Motion Derivations using Calculus (Mass-Spring System)",
+          "youtubeId": "K_R8WGnm5mU",
+          "url": "https://www.youtube.com/watch?v=K_R8WGnm5mU",
+          "seconds": 778
+        },
+        {
+          "role": "backup",
+          "channel": "Khan Academy",
+          "title": "Modeling spring-mass oscillators | AP Physics | Khan Academy",
+          "youtubeId": "-inpCcFh9qk",
+          "url": "https://www.youtube.com/watch?v=-inpCcFh9qk",
+          "seconds": 811
+        }
+      ]
+    },
+    "7.4": {
+      "title": "Energy of simple harmonic oscillators",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Total Mechanical Energy in Simple Harmonic Motion",
+          "youtubeId": "vhq4euTgu8E",
+          "url": "https://www.youtube.com/watch?v=vhq4euTgu8E",
+          "seconds": 430
+        },
+        {
+          "role": "backup",
+          "channel": "Khan Academy",
+          "title": "Energy of spring-mass oscillators | AP Physics | Khan Academy",
+          "youtubeId": "8dx1iJTZeGM",
+          "url": "https://www.youtube.com/watch?v=8dx1iJTZeGM",
+          "seconds": 894
+        }
+      ]
+    },
+    "7.5": {
+      "title": "Simple and physical pendulums",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Simple Pendulum - Simple Harmonic Motion Derivation using Calculus",
+          "youtubeId": "K3HC1S84jP8",
+          "url": "https://www.youtube.com/watch?v=K3HC1S84jP8",
+          "seconds": 809
+        },
+        {
+          "role": "part2",
+          "channel": "Flipping Physics",
+          "title": "Physical Pendulum - Period Derivation and Demonstration using Calculus",
+          "youtubeId": "ho3dtM0nCgM",
+          "url": "https://www.youtube.com/watch?v=ho3dtM0nCgM",
+          "seconds": 891
+        },
+        {
+          "role": "backup",
+          "channel": "Khan Academy",
+          "title": "SHM of simple pendulums | AP Physics | Khan Academy",
+          "youtubeId": "Dv5R543h3XM",
+          "url": "https://www.youtube.com/watch?v=Dv5R543h3XM",
+          "seconds": 733
+        }
+      ],
+      "note": "Primary is the simple pendulum calculus derivation. Physical pendulum is Part 2 on the next STEM day if 7.5 is still new."
+    },
+    "X.1": {
+      "title": "Mathematical routines FRQ",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "8 General Suggestions for the Free Response Questions of any AP Physics Exam",
+          "youtubeId": "sbDlNkr1rHk",
+          "url": "https://www.youtube.com/watch?v=sbDlNkr1rHk",
+          "seconds": 451
+        }
+      ]
+    },
+    "X.2": {
+      "title": "Translation between representations FRQ",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "QQT and PASA for AP Physics Explained",
+          "youtubeId": "UTKkOO0eW5o",
+          "url": "https://www.youtube.com/watch?v=UTKkOO0eW5o",
+          "seconds": 717
+        }
+      ]
+    },
+    "X.3": {
+      "title": "Experimental design and analysis FRQ",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Flipping Physics",
+          "title": "Experimental Design Questions for AP Physics Explained",
+          "youtubeId": "4dI5PGBwuYc",
+          "url": "https://www.youtube.com/watch?v=4dI5PGBwuYc",
+          "seconds": 743
+        }
+      ]
+    },
+    "X.4": {
+      "title": "Qualitative/quantitative translation FRQ",
+      "videos": [],
+      "note": "No verified first-lesson video for qualitative/quantitative translation."
+    }
+  }
+}

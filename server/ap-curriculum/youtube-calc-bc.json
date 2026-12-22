@@ -1,0 +1,2304 @@
+{
+  "exam": "calc-bc",
+  "primaryChannel": "Khan Academy",
+  "backupChannels": [
+    "The Algebros"
+  ],
+  "maxSeconds": 1200,
+  "topics": {
+    "1.1": {
+      "title": "Can change occur at an instant?",
+      "videos": [
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 1.1 Can Change Occur at an Instant?",
+          "youtubeId": "antLFMkVfXI",
+          "url": "https://www.youtube.com/watch?v=antLFMkVfXI",
+          "seconds": 538
+        }
+      ],
+      "note": "Khan Academy has no CED-titled 1.1 lesson. Algebros backup is the first lesson."
+    },
+    "1.2": {
+      "title": "Defining limits and limit notation",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Introduction to limits | Limits | Differential Calculus | Khan Academy",
+          "youtubeId": "riXcZT2ICjA",
+          "url": "https://www.youtube.com/watch?v=riXcZT2ICjA",
+          "seconds": 692
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 1.2 Defining Limits and Using Limit Notation",
+          "youtubeId": "V98KUHeyQWQ",
+          "url": "https://www.youtube.com/watch?v=V98KUHeyQWQ",
+          "seconds": 438
+        }
+      ]
+    },
+    "1.3": {
+      "title": "Estimating limits from graphs",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Limits from graphs | Limits and continuity | AP Calculus AB | Khan Academy",
+          "youtubeId": "mols6pMKrto",
+          "url": "https://www.youtube.com/watch?v=mols6pMKrto",
+          "seconds": 361
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 1.3 Estimating Limit Values from Graphs",
+          "youtubeId": "TXTGDlDr2JM",
+          "url": "https://www.youtube.com/watch?v=TXTGDlDr2JM",
+          "seconds": 590
+        }
+      ]
+    },
+    "1.4": {
+      "title": "Estimating limits from tables",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Estimating limits from tables | Limits and continuity | AP Calculus AB | Khan Academy",
+          "youtubeId": "zX49LocrXbg",
+          "url": "https://www.youtube.com/watch?v=zX49LocrXbg",
+          "seconds": 203
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 1.4 Estimating Limit Values from Tables",
+          "youtubeId": "qmzzZRr3-5k",
+          "url": "https://www.youtube.com/watch?v=qmzzZRr3-5k",
+          "seconds": 674
+        }
+      ]
+    },
+    "1.5": {
+      "title": "Limits using algebraic properties",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Limit properties | Limits and continuity | AP Calculus AB | Khan Academy",
+          "youtubeId": "lSwsAFgWqR8",
+          "url": "https://www.youtube.com/watch?v=lSwsAFgWqR8",
+          "seconds": 307
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 1.5 Determining Limits Using Algebraic Properties",
+          "youtubeId": "cqOHGzG01lo",
+          "url": "https://www.youtube.com/watch?v=cqOHGzG01lo",
+          "seconds": 557
+        }
+      ]
+    },
+    "1.6": {
+      "title": "Limits using algebraic manipulation",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Limits by factoring | Limits and continuity | AP Calculus AB | Khan Academy",
+          "youtubeId": "EAa3J_nDkoI",
+          "url": "https://www.youtube.com/watch?v=EAa3J_nDkoI",
+          "seconds": 344
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 1.6 Determining Limits Using Algebraic Manipulation",
+          "youtubeId": "b1jrYrWHVfw",
+          "url": "https://www.youtube.com/watch?v=b1jrYrWHVfw",
+          "seconds": 663
+        }
+      ]
+    },
+    "1.7": {
+      "title": "Selecting procedures for limits",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Strategy in finding limits | Limits and continuity | AP Calculus AB | Khan Academy",
+          "youtubeId": "ZaLw1cunN3s",
+          "url": "https://www.youtube.com/watch?v=ZaLw1cunN3s",
+          "seconds": 750
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 1.7 Selecting Procedures for Determining Limits",
+          "youtubeId": "-j2cEJYD7Zw",
+          "url": "https://www.youtube.com/watch?v=-j2cEJYD7Zw",
+          "seconds": 671
+        }
+      ]
+    },
+    "1.8": {
+      "title": "Squeeze theorem",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Squeeze theorem or sandwich theorem | Limits | Differential Calculus | Khan Academy",
+          "youtubeId": "WvxKwRcHGHg",
+          "url": "https://www.youtube.com/watch?v=WvxKwRcHGHg",
+          "seconds": 431
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 1.8 Determining Limits Using the Squeeze Theorem",
+          "youtubeId": "6IwCydD8IMQ",
+          "url": "https://www.youtube.com/watch?v=6IwCydD8IMQ",
+          "seconds": 705
+        }
+      ]
+    },
+    "1.9": {
+      "title": "Connecting representations of limits",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Connecting limits and graphical behavior | Limits and continuity | AP Calculus AB | Khan Academy",
+          "youtubeId": "l6FX_r_Tkls",
+          "url": "https://www.youtube.com/watch?v=l6FX_r_Tkls",
+          "seconds": 303
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 1.9 Connecting Multiple Representations of Limits",
+          "youtubeId": "dS4LwH2P_Nw",
+          "url": "https://www.youtube.com/watch?v=dS4LwH2P_Nw",
+          "seconds": 308
+        }
+      ]
+    },
+    "1.10": {
+      "title": "Types of discontinuities",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Types of discontinuities | Limits and continuity | AP Calculus AB | Khan Academy",
+          "youtubeId": "NVGBq_V-F6U",
+          "url": "https://www.youtube.com/watch?v=NVGBq_V-F6U",
+          "seconds": 435
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 1.10 Exploring Types of Discontinuities",
+          "youtubeId": "F6ydE70SeeU",
+          "url": "https://www.youtube.com/watch?v=F6ydE70SeeU",
+          "seconds": 675
+        }
+      ]
+    },
+    "1.11": {
+      "title": "Continuity at a point",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Continuity at a point | Limits and continuity | AP Calculus AB | Khan Academy",
+          "youtubeId": "3KMqU5j7irw",
+          "url": "https://www.youtube.com/watch?v=3KMqU5j7irw",
+          "seconds": 496
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 1.11 Defining Continuity at a Point",
+          "youtubeId": "ufcSuOwXirg",
+          "url": "https://www.youtube.com/watch?v=ufcSuOwXirg",
+          "seconds": 560
+        }
+      ]
+    },
+    "1.12": {
+      "title": "Continuity over an interval",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Continuity over an interval | Limits and continuity | AP Calculus AB | Khan Academy",
+          "youtubeId": "ENIQiqxFpBc",
+          "url": "https://www.youtube.com/watch?v=ENIQiqxFpBc",
+          "seconds": 540
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 1.12 Confirming Continuity Over an Interval",
+          "youtubeId": "LlMx3crSO-0",
+          "url": "https://www.youtube.com/watch?v=LlMx3crSO-0",
+          "seconds": 704
+        }
+      ]
+    },
+    "1.13": {
+      "title": "Removing discontinuities",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Defining a function at a point to make it continuous | Limits | Differential Calculus | Khan Academy",
+          "youtubeId": "oUgDaEwMbiU",
+          "url": "https://www.youtube.com/watch?v=oUgDaEwMbiU",
+          "seconds": 296
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 1.13 Removing Discontinuities",
+          "youtubeId": "WAp01hs6q2s",
+          "url": "https://www.youtube.com/watch?v=WAp01hs6q2s",
+          "seconds": 405
+        }
+      ]
+    },
+    "1.14": {
+      "title": "Infinite limits and vertical asymptotes",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Introduction to infinite limits | Limits and continuity | AP Calculus AB | Khan Academy",
+          "youtubeId": "WS-76fFFICY",
+          "url": "https://www.youtube.com/watch?v=WS-76fFFICY",
+          "seconds": 263
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 1.14 Infinite Limits and Vertical Asymptotes",
+          "youtubeId": "sxbRc50OfwM",
+          "url": "https://www.youtube.com/watch?v=sxbRc50OfwM",
+          "seconds": 474
+        }
+      ]
+    },
+    "1.15": {
+      "title": "Limits at infinity and horizontal asymptotes",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Introduction to limits at infinity | Limits and continuity | AP Calculus AB | Khan Academy",
+          "youtubeId": "eh_ATp0hbB0",
+          "url": "https://www.youtube.com/watch?v=eh_ATp0hbB0",
+          "seconds": 166
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 1.15 Limits at Infinity and Horizontal Asymptotes",
+          "youtubeId": "KWVlHJaDxkg",
+          "url": "https://www.youtube.com/watch?v=KWVlHJaDxkg",
+          "seconds": 806
+        }
+      ]
+    },
+    "1.16": {
+      "title": "Intermediate value theorem",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Intermediate value theorem | Existence theorems | AP Calculus AB | Khan Academy",
+          "youtubeId": "9xgO-EJ3sr0",
+          "url": "https://www.youtube.com/watch?v=9xgO-EJ3sr0",
+          "seconds": 484
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 1.16 Intermediate Value Theorem",
+          "youtubeId": "cHp3foku50g",
+          "url": "https://www.youtube.com/watch?v=cHp3foku50g",
+          "seconds": 668
+        }
+      ]
+    },
+    "2.1": {
+      "title": "Average and instantaneous rate of change",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Secant lines & average rate of change | Derivatives introduction | AP Calculus AB | Khan Academy",
+          "youtubeId": "0z_MDIWMBwU",
+          "url": "https://www.youtube.com/watch?v=0z_MDIWMBwU",
+          "seconds": 316
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 2.1 Defining Average and Instantaneous Rate of Change at a Point",
+          "youtubeId": "565kZuUBNr8",
+          "url": "https://www.youtube.com/watch?v=565kZuUBNr8",
+          "seconds": 1118
+        }
+      ]
+    },
+    "2.2": {
+      "title": "Definition of the derivative and notation",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Derivative as a concept | Derivatives introduction | AP Calculus AB | Khan Academy",
+          "youtubeId": "N2PpRnFqnqY",
+          "url": "https://www.youtube.com/watch?v=N2PpRnFqnqY",
+          "seconds": 436
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 2.2 Defining the Derivative of a Function and Using Derivative Notation",
+          "youtubeId": "tfdPnsp9bck",
+          "url": "https://www.youtube.com/watch?v=tfdPnsp9bck",
+          "seconds": 1097
+        }
+      ]
+    },
+    "2.3": {
+      "title": "Estimating derivatives at a point",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Estimating derivatives | Derivatives introduction | AP Calculus AB | Khan Academy",
+          "youtubeId": "jvYZNp5myXg",
+          "url": "https://www.youtube.com/watch?v=jvYZNp5myXg",
+          "seconds": 356
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 2.3 Estimating Derivatives of a Function at a Point",
+          "youtubeId": "NZb2Dk7aoh0",
+          "url": "https://www.youtube.com/watch?v=NZb2Dk7aoh0",
+          "seconds": 555
+        }
+      ]
+    },
+    "2.4": {
+      "title": "Differentiability and continuity",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Differentiability and continuity | Derivatives introduction | AP Calculus AB | Khan Academy",
+          "youtubeId": "xuAiQOzIkWY",
+          "url": "https://www.youtube.com/watch?v=xuAiQOzIkWY",
+          "seconds": 577
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 2.4 Connecting Differentiabilty and Continuity",
+          "youtubeId": "W3xgy5OrwtA",
+          "url": "https://www.youtube.com/watch?v=W3xgy5OrwtA",
+          "seconds": 482
+        }
+      ]
+    },
+    "2.5": {
+      "title": "Power rule",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Power rule | Derivative rules | AP Calculus AB | Khan Academy",
+          "youtubeId": "bRZmfc1YFsQ",
+          "url": "https://www.youtube.com/watch?v=bRZmfc1YFsQ",
+          "seconds": 233
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 2.5 Applying the Power Rule",
+          "youtubeId": "j7P7dNbNoME",
+          "url": "https://www.youtube.com/watch?v=j7P7dNbNoME",
+          "seconds": 759
+        }
+      ]
+    },
+    "2.6": {
+      "title": "Constant, sum, difference, constant multiple rules",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Basic derivative rules (Part 1) | Derivative rules | AP Calculus AB | Khan Academy",
+          "youtubeId": "OsPNBYmqxLo",
+          "url": "https://www.youtube.com/watch?v=OsPNBYmqxLo",
+          "seconds": 146
+        },
+        {
+          "role": "part2",
+          "channel": "Khan Academy",
+          "title": "Basic derivative rules (Part 2) | Derivative rules | AP Calculus AB | Khan Academy",
+          "youtubeId": "uCLZyTliZj0",
+          "url": "https://www.youtube.com/watch?v=uCLZyTliZj0",
+          "seconds": 396
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 2.6 Derivative Rules: Constant, Sum, Difference, and Constant Multiple",
+          "youtubeId": "KzBD9M4ETVs",
+          "url": "https://www.youtube.com/watch?v=KzBD9M4ETVs",
+          "seconds": 940
+        }
+      ],
+      "note": "Primary is Khan Part 1. Part 2 is the next STEM day if 2.6 is still new."
+    },
+    "2.7": {
+      "title": "Derivatives of cos x, sin x, e^x, ln x",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Derivatives of sin(x) and cos(x) | Derivative rules | AP Calculus AB | Khan Academy",
+          "youtubeId": "UwFlrPNf5ZE",
+          "url": "https://www.youtube.com/watch?v=UwFlrPNf5ZE",
+          "seconds": 221
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 2.7 Derivatives of cos(x), sin(x), e^x, and ln(x)",
+          "youtubeId": "8bTwuyLmzQ8",
+          "url": "https://www.youtube.com/watch?v=8bTwuyLmzQ8",
+          "seconds": 609
+        }
+      ]
+    },
+    "2.8": {
+      "title": "Product rule",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Product rule | Derivative rules | AP Calculus AB | Khan Academy",
+          "youtubeId": "79ngr0Bur38",
+          "url": "https://www.youtube.com/watch?v=79ngr0Bur38",
+          "seconds": 159
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 2.8 The Product Rule",
+          "youtubeId": "Qgdm04QqyDs",
+          "url": "https://www.youtube.com/watch?v=Qgdm04QqyDs",
+          "seconds": 700
+        }
+      ]
+    },
+    "2.9": {
+      "title": "Quotient rule",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Quotient rule | Derivative rules | AP Calculus AB | Khan Academy",
+          "youtubeId": "WqzY3xibFL8",
+          "url": "https://www.youtube.com/watch?v=WqzY3xibFL8",
+          "seconds": 232
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 2.9 The Quotient Rule",
+          "youtubeId": "qF96Ayj5mgE",
+          "url": "https://www.youtube.com/watch?v=qF96Ayj5mgE",
+          "seconds": 575
+        }
+      ]
+    },
+    "2.10": {
+      "title": "Derivatives of tan, cot, sec, csc",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Derivatives of tan(x) and cot(x) | Derivative rules | AP Calculus AB | Khan Academy",
+          "youtubeId": "Rr_1GQyiRYs",
+          "url": "https://www.youtube.com/watch?v=Rr_1GQyiRYs",
+          "seconds": 277
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 2.10 Derivatives of tan(x), cot(x), sec(x), csc(x)",
+          "youtubeId": "fWSKy8sJ5gs",
+          "url": "https://www.youtube.com/watch?v=fWSKy8sJ5gs",
+          "seconds": 841
+        }
+      ]
+    },
+    "3.1": {
+      "title": "Chain rule",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Chain rule | Derivative rules | AP Calculus AB | Khan Academy",
+          "youtubeId": "0T0QrHO56qg",
+          "url": "https://www.youtube.com/watch?v=0T0QrHO56qg",
+          "seconds": 307
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 3.1 The Chain Rule",
+          "youtubeId": "1w6t_LkyJFU",
+          "url": "https://www.youtube.com/watch?v=1w6t_LkyJFU",
+          "seconds": 920
+        }
+      ]
+    },
+    "3.2": {
+      "title": "Implicit differentiation",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Implicit differentiation | Advanced derivatives | AP Calculus AB | Khan Academy",
+          "youtubeId": "mSVrqKZDRF4",
+          "url": "https://www.youtube.com/watch?v=mSVrqKZDRF4",
+          "seconds": 481
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 3.2 Implicit Differentiation",
+          "youtubeId": "qCkUfBiWeX8",
+          "url": "https://www.youtube.com/watch?v=qCkUfBiWeX8",
+          "seconds": 885
+        }
+      ]
+    },
+    "3.3": {
+      "title": "Differentiating inverse functions",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Derivatives of inverse functions | Advanced derivatives | AP Calculus AB | Khan Academy",
+          "youtubeId": "XOs9vVmzE70",
+          "url": "https://www.youtube.com/watch?v=XOs9vVmzE70",
+          "seconds": 285
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 3.3 Differentiating Inverse Functions",
+          "youtubeId": "1dkGdEjXHZc",
+          "url": "https://www.youtube.com/watch?v=1dkGdEjXHZc",
+          "seconds": 621
+        }
+      ]
+    },
+    "3.4": {
+      "title": "Differentiating inverse trig functions",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Derivative of inverse sine | Taking derivatives | Differential Calculus | Khan Academy",
+          "youtubeId": "yIQUhXa-n-M",
+          "url": "https://www.youtube.com/watch?v=yIQUhXa-n-M",
+          "seconds": 296
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 3.4 Differentiating Inverse Trigonometric Functions",
+          "youtubeId": "OGRiQbphPfU",
+          "url": "https://www.youtube.com/watch?v=OGRiQbphPfU",
+          "seconds": 847
+        }
+      ]
+    },
+    "3.5": {
+      "title": "Selecting procedures for derivatives",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Differentiating using multiple rules: strategy | AP Calculus AB | Khan Academy",
+          "youtubeId": "Qgj2_4r3VBs",
+          "url": "https://www.youtube.com/watch?v=Qgj2_4r3VBs",
+          "seconds": 346
+        }
+      ]
+    },
+    "3.6": {
+      "title": "Higher-order derivatives",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Second derivatives | Advanced derivatives | AP Calculus AB | Khan Academy",
+          "youtubeId": "WC5VYKI807Q",
+          "url": "https://www.youtube.com/watch?v=WC5VYKI807Q",
+          "seconds": 146
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 3.6 Calculating Higher-Order Derivatives",
+          "youtubeId": "gzC-2D_I5U4",
+          "url": "https://www.youtube.com/watch?v=gzC-2D_I5U4",
+          "seconds": 463
+        }
+      ]
+    },
+    "4.1": {
+      "title": "Meaning of the derivative in context",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Interpreting the meaning of the derivative in context | AP Calculus AB | Khan Academy",
+          "youtubeId": "IElkjzC9YhQ",
+          "url": "https://www.youtube.com/watch?v=IElkjzC9YhQ",
+          "seconds": 293
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 4.1 Interpreting the Meaning of the Derivative in Context",
+          "youtubeId": "KRRVYYogYaA",
+          "url": "https://www.youtube.com/watch?v=KRRVYYogYaA",
+          "seconds": 350
+        }
+      ]
+    },
+    "4.2": {
+      "title": "Straight-line motion",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Introduction to one-dimensional motion with calculus | AP Calculus AB | Khan Academy",
+          "youtubeId": "MFrpe4Wm8-g",
+          "url": "https://www.youtube.com/watch?v=MFrpe4Wm8-g",
+          "seconds": 390
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 4.2 Straight-Line Motion: Connecting Position, Velocity, and Acceleration",
+          "youtubeId": "3NTNoy1bdHI",
+          "url": "https://www.youtube.com/watch?v=3NTNoy1bdHI",
+          "seconds": 1187
+        }
+      ]
+    },
+    "4.3": {
+      "title": "Rates of change in applied contexts",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Applied rate of change: forgetfulness | Applications of derivatives | AP Calculus AB | Khan Academy",
+          "youtubeId": "WbyODj_OiZU",
+          "url": "https://www.youtube.com/watch?v=WbyODj_OiZU",
+          "seconds": 300
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 4.3 Rates of Change in Applied Contexts Other Than              Motion",
+          "youtubeId": "wIzh3fBlY-Y",
+          "url": "https://www.youtube.com/watch?v=wIzh3fBlY-Y",
+          "seconds": 413
+        }
+      ]
+    },
+    "4.4": {
+      "title": "Introduction to related rates",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Related rates intro | Applications of derivatives | AP Calculus AB | Khan Academy",
+          "youtubeId": "kQF9pOqmS0U",
+          "url": "https://www.youtube.com/watch?v=kQF9pOqmS0U",
+          "seconds": 463
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 4.4 Introduction to Related Rates",
+          "youtubeId": "fnDT0a1RxP0",
+          "url": "https://www.youtube.com/watch?v=fnDT0a1RxP0",
+          "seconds": 554
+        }
+      ]
+    },
+    "4.5": {
+      "title": "Solving related rates problems",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Related rates: water pouring into a cone | AP Calculus AB | Khan Academy",
+          "youtubeId": "Xe6YlrCgkIo",
+          "url": "https://www.youtube.com/watch?v=Xe6YlrCgkIo",
+          "seconds": 692
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 4.5 Solving Related Rates Problems",
+          "youtubeId": "tpQM5-r5pgg",
+          "url": "https://www.youtube.com/watch?v=tpQM5-r5pgg",
+          "seconds": 736
+        }
+      ]
+    },
+    "4.6": {
+      "title": "Local linearity and linearization",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Local linearization | Derivative applications | Differential Calculus | Khan Academy",
+          "youtubeId": "u7dhn-hBHzQ",
+          "url": "https://www.youtube.com/watch?v=u7dhn-hBHzQ",
+          "seconds": 578
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 4.6 Approximating Values of a Function Using Local Linearity and Linearization",
+          "youtubeId": "6vCK3l_ob24",
+          "url": "https://www.youtube.com/watch?v=6vCK3l_ob24",
+          "seconds": 684
+        }
+      ]
+    },
+    "4.7": {
+      "title": "L'Hospital's rule",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Introduction to l'H\u00f4pital's rule | Derivative applications | Differential Calculus | Khan Academy",
+          "youtubeId": "PdSzruR5OeE",
+          "url": "https://www.youtube.com/watch?v=PdSzruR5OeE",
+          "seconds": 531
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 4.7 Using L'Hopital's Rule for Determining Limits of Indeterminate Forms",
+          "youtubeId": "kQOQH0ki6hY",
+          "url": "https://www.youtube.com/watch?v=kQOQH0ki6hY",
+          "seconds": 609
+        }
+      ]
+    },
+    "5.1": {
+      "title": "Mean value theorem",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Mean value theorem | Existence theorems | AP Calculus AB | Khan Academy",
+          "youtubeId": "6hri9k_2R8o",
+          "url": "https://www.youtube.com/watch?v=6hri9k_2R8o",
+          "seconds": 396
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 5.1 Using the Mean Value Theorem",
+          "youtubeId": "1Hz2h-AAeM8",
+          "url": "https://www.youtube.com/watch?v=1Hz2h-AAeM8",
+          "seconds": 751
+        }
+      ]
+    },
+    "5.2": {
+      "title": "Extreme value theorem, global and local extrema, critical points",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Extreme value theorem | Existence theorems | AP Calculus AB | Khan Academy",
+          "youtubeId": "bZYTDst1MOo",
+          "url": "https://www.youtube.com/watch?v=bZYTDst1MOo",
+          "seconds": 478
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 5.2 Extreme Value Theorem, Global Versus Local Extrema, and Critical Points",
+          "youtubeId": "ZIqfI2QVLRI",
+          "url": "https://www.youtube.com/watch?v=ZIqfI2QVLRI",
+          "seconds": 890
+        }
+      ]
+    },
+    "5.3": {
+      "title": "Increasing and decreasing intervals",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Finding increasing interval given the derivative | AP Calculus AB | Khan Academy",
+          "youtubeId": "sOluh1zX5tE",
+          "url": "https://www.youtube.com/watch?v=sOluh1zX5tE",
+          "seconds": 359
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 5.3 Determining Intervals on Which a Function is Increasing or Decreasing",
+          "youtubeId": "AF94eEFHWLI",
+          "url": "https://www.youtube.com/watch?v=AF94eEFHWLI",
+          "seconds": 752
+        }
+      ]
+    },
+    "5.4": {
+      "title": "First derivative test",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Finding relative extrema (first derivative test) | AP Calculus AB | Khan Academy",
+          "youtubeId": "lFQ4kMcODzU",
+          "url": "https://www.youtube.com/watch?v=lFQ4kMcODzU",
+          "seconds": 325
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 5.4 Using the First Derivative Test to Determine Relative Local Extrema",
+          "youtubeId": "REWoDT08SR4",
+          "url": "https://www.youtube.com/watch?v=REWoDT08SR4",
+          "seconds": 833
+        }
+      ]
+    },
+    "5.5": {
+      "title": "Candidates test",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Finding absolute extrema on a closed interval | AP Calculus AB | Khan Academy",
+          "youtubeId": "JXVGPEOQCb8",
+          "url": "https://www.youtube.com/watch?v=JXVGPEOQCb8",
+          "seconds": 415
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 5.5 Using the Candidates Test to Determine Absolute (Global) Extrema",
+          "youtubeId": "VquNgESgX74",
+          "url": "https://www.youtube.com/watch?v=VquNgESgX74",
+          "seconds": 596
+        }
+      ]
+    },
+    "5.6": {
+      "title": "Concavity",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Concavity introduction | Using derivatives to analyze functions | AP Calculus AB | Khan Academy",
+          "youtubeId": "LcEqOzNov4E",
+          "url": "https://www.youtube.com/watch?v=LcEqOzNov4E",
+          "seconds": 594
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 5.6 Determining Concavity of Functions over Their Domains",
+          "youtubeId": "CutK-XSnJew",
+          "url": "https://www.youtube.com/watch?v=CutK-XSnJew",
+          "seconds": 1165
+        }
+      ]
+    },
+    "5.7": {
+      "title": "Second derivative test",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Second derivative test | Using derivatives to analyze functions | AP Calculus AB | Khan Academy",
+          "youtubeId": "-cW5hCsc9Yc",
+          "url": "https://www.youtube.com/watch?v=-cW5hCsc9Yc",
+          "seconds": 372
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 5.7 Using the Second Derivative Test to Determine Extrema",
+          "youtubeId": "wk6jNAW7JWU",
+          "url": "https://www.youtube.com/watch?v=wk6jNAW7JWU",
+          "seconds": 769
+        }
+      ]
+    },
+    "5.8": {
+      "title": "Sketching f and its derivatives",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Graphs of functions and their derivatives example 1 | Differential Calculus | Khan Academy",
+          "youtubeId": "P3IlneCNm8A",
+          "url": "https://www.youtube.com/watch?v=P3IlneCNm8A",
+          "seconds": 357
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 5.8 Sketching Graphs of Functions and Their Derivatives",
+          "youtubeId": "Eiv7ofQ_TeU",
+          "url": "https://www.youtube.com/watch?v=Eiv7ofQ_TeU",
+          "seconds": 702
+        }
+      ]
+    },
+    "5.9": {
+      "title": "Connecting f, f', and f''",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Connecting f, f', and f'' graphically | AP Calculus AB | Khan Academy",
+          "youtubeId": "elugjT_Np3M",
+          "url": "https://www.youtube.com/watch?v=elugjT_Np3M",
+          "seconds": 335
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 5.9 Connecting a Function, Its First Derivative, and Its Second Derivative",
+          "youtubeId": "eckJYWSgUJ4",
+          "url": "https://www.youtube.com/watch?v=eckJYWSgUJ4",
+          "seconds": 854
+        }
+      ]
+    },
+    "5.10": {
+      "title": "Introduction to optimization",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Optimization with Calculus 1",
+          "youtubeId": "Ef22yTJDUZI",
+          "url": "https://www.youtube.com/watch?v=Ef22yTJDUZI",
+          "seconds": 590
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 5.10 Introduction to Optimization Problems",
+          "youtubeId": "ZzW-kBLtHgA",
+          "url": "https://www.youtube.com/watch?v=ZzW-kBLtHgA",
+          "seconds": 767
+        }
+      ]
+    },
+    "5.11": {
+      "title": "Solving optimization problems",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Optimization: cost of materials | Applications of derivatives | AP Calculus AB | Khan Academy",
+          "youtubeId": "tSMuKcN-RKM",
+          "url": "https://www.youtube.com/watch?v=tSMuKcN-RKM",
+          "seconds": 759
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 5.11 Solving Optimization Problems",
+          "youtubeId": "pHSNPkbpcfk",
+          "url": "https://www.youtube.com/watch?v=pHSNPkbpcfk",
+          "seconds": 768
+        }
+      ]
+    },
+    "5.12": {
+      "title": "Behavior of implicit relations",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Horizontal tangent to implicit curve | AP Calculus AB | Khan Academy",
+          "youtubeId": "ZhOojHeslhs",
+          "url": "https://www.youtube.com/watch?v=ZhOojHeslhs",
+          "seconds": 175
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 5.12 Exploring Behaviors of Implicit Relations",
+          "youtubeId": "vw5AOn6FDzw",
+          "url": "https://www.youtube.com/watch?v=vw5AOn6FDzw",
+          "seconds": 643
+        }
+      ]
+    },
+    "6.1": {
+      "title": "Accumulation of change",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Introduction to integral calculus | Accumulation and Riemann sums | AP Calculus AB | Khan Academy",
+          "youtubeId": "__Uw1SXPW7s",
+          "url": "https://www.youtube.com/watch?v=__Uw1SXPW7s",
+          "seconds": 291
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 6.1 Exploring Accumulation of Change",
+          "youtubeId": "cgDBFQ9GkZw",
+          "url": "https://www.youtube.com/watch?v=cgDBFQ9GkZw",
+          "seconds": 681
+        }
+      ]
+    },
+    "6.2": {
+      "title": "Riemann sums",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Riemann approximation introduction | Accumulation and Riemann sums | AP Calculus AB | Khan Academy",
+          "youtubeId": "dEAk0BHBYCM",
+          "url": "https://www.youtube.com/watch?v=dEAk0BHBYCM",
+          "seconds": 404
+        }
+      ],
+      "note": "Algebros 6.2 is 28:02, over the 20:00 cap, so it is not listed."
+    },
+    "6.3": {
+      "title": "Summation and definite integral notation",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Riemann sums in summation notation | Accumulation and Riemann sums | AP Calculus AB | Khan Academy",
+          "youtubeId": "ViqrHGae7FA",
+          "url": "https://www.youtube.com/watch?v=ViqrHGae7FA",
+          "seconds": 510
+        }
+      ],
+      "note": "Algebros 6.3 is 21:13, over the 20:00 cap, so it is not listed."
+    },
+    "6.4": {
+      "title": "FTC and accumulation functions",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Fundamental theorem of calculus (Part 1) | AP Calculus AB | Khan Academy",
+          "youtubeId": "C7ducZoLKgw",
+          "url": "https://www.youtube.com/watch?v=C7ducZoLKgw",
+          "seconds": 483
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 6.4 The Fundamental Theorem of Calculus and Accumulation Functions",
+          "youtubeId": "hnSWSHGHs34",
+          "url": "https://www.youtube.com/watch?v=hnSWSHGHs34",
+          "seconds": 714
+        }
+      ]
+    },
+    "6.5": {
+      "title": "Behavior of accumulation functions",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Interpreting behavior of accumulation functions from the graph of f' | AP Calculus AB | Khan Academy",
+          "youtubeId": "51JgTZKnytA",
+          "url": "https://www.youtube.com/watch?v=51JgTZKnytA",
+          "seconds": 502
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 6.5 Interpreting the Behavior of Accumulation Functions Involving Area",
+          "youtubeId": "00G3lDAv6e4",
+          "url": "https://www.youtube.com/watch?v=00G3lDAv6e4",
+          "seconds": 542
+        }
+      ]
+    },
+    "6.6": {
+      "title": "Properties of definite integrals",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Integrating sums of functions | Accumulation and Riemann sums | AP Calculus AB | Khan Academy",
+          "youtubeId": "JUouea9XoF8",
+          "url": "https://www.youtube.com/watch?v=JUouea9XoF8",
+          "seconds": 406
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 6.6 Applying Properties of Definite Integrals",
+          "youtubeId": "Z_DEopTVoic",
+          "url": "https://www.youtube.com/watch?v=Z_DEopTVoic",
+          "seconds": 939
+        }
+      ]
+    },
+    "6.7": {
+      "title": "FTC and definite integrals",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Fundamental theorem of calculus (Part 2) | AP Calculus AB | Khan Academy",
+          "youtubeId": "JbfVrwxuPxM",
+          "url": "https://www.youtube.com/watch?v=JbfVrwxuPxM",
+          "seconds": 285
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 6.7 The Fundamental Theorem of Calculus and Definite Integrals",
+          "youtubeId": "fdJ-NdflShM",
+          "url": "https://www.youtube.com/watch?v=fdJ-NdflShM",
+          "seconds": 999
+        }
+      ]
+    },
+    "6.8": {
+      "title": "Antiderivatives: basic rules",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Reverse power rule | AP Calculus AB | Khan Academy",
+          "youtubeId": "QxbJsg-Vdms",
+          "url": "https://www.youtube.com/watch?v=QxbJsg-Vdms",
+          "seconds": 348
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 6.8 Finding Antiderivatives and Indefinite Integrals: Basic Rules and Notation",
+          "youtubeId": "Bl5H1DKCM90",
+          "url": "https://www.youtube.com/watch?v=Bl5H1DKCM90",
+          "seconds": 973
+        }
+      ]
+    },
+    "6.9": {
+      "title": "u-substitution",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "u-substitution intro | AP Calculus AB | Khan Academy",
+          "youtubeId": "b76wePnIBdU",
+          "url": "https://www.youtube.com/watch?v=b76wePnIBdU",
+          "seconds": 311
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 6.9 Integrating Using Substitution",
+          "youtubeId": "VOD8ItScG2I",
+          "url": "https://www.youtube.com/watch?v=VOD8ItScG2I",
+          "seconds": 1019
+        }
+      ]
+    },
+    "6.10": {
+      "title": "Long division and completing the square",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Dividing expressions to evaluate integral | AP Calculus BC | Khan Academy",
+          "youtubeId": "5j81gyHn9i0",
+          "url": "https://www.youtube.com/watch?v=5j81gyHn9i0",
+          "seconds": 317
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 6.10 Integrating Functions Using Long Division and Completing the Square",
+          "youtubeId": "lgj-y22SmXk",
+          "url": "https://www.youtube.com/watch?v=lgj-y22SmXk",
+          "seconds": 1034
+        }
+      ]
+    },
+    "6.11": {
+      "title": "Integration by parts",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Integration by parts intro | AP Calculus BC | Khan Academy",
+          "youtubeId": "dh__n9FVKA0",
+          "url": "https://www.youtube.com/watch?v=dh__n9FVKA0",
+          "seconds": 232
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 6.11 Integrating Using Integration by Parts",
+          "youtubeId": "UgwFNb9-gk0",
+          "url": "https://www.youtube.com/watch?v=UgwFNb9-gk0",
+          "seconds": 750
+        }
+      ]
+    },
+    "6.12": {
+      "title": "Linear partial fractions",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Integration with partial fractions | AP Calculus BC | Khan Academy",
+          "youtubeId": "Mt92Ozs7aJg",
+          "url": "https://www.youtube.com/watch?v=Mt92Ozs7aJg",
+          "seconds": 439
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 6.12 Integrating Using Linear Partial Fractions",
+          "youtubeId": "FF3IXYlbork",
+          "url": "https://www.youtube.com/watch?v=FF3IXYlbork",
+          "seconds": 835
+        }
+      ]
+    },
+    "6.13": {
+      "title": "Improper integrals",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Introduction to improper integrals | AP Calculus BC | Khan Academy",
+          "youtubeId": "qv7DM5Ph0vU",
+          "url": "https://www.youtube.com/watch?v=qv7DM5Ph0vU",
+          "seconds": 232
+        }
+      ],
+      "note": "Algebros 6.13 is 20:27, over the 20:00 cap, so it is not listed."
+    },
+    "6.14": {
+      "title": "Selecting antidifferentiation techniques",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Rewriting before integrating | AP Calculus AB | Khan Academy",
+          "youtubeId": "hzSef_HVqz4",
+          "url": "https://www.youtube.com/watch?v=hzSef_HVqz4",
+          "seconds": 316
+        }
+      ],
+      "note": "Algebros 6.14 is 1:38 and is not a first lesson. Khan Academy rewriting-before-integrating is the first lesson for selecting a technique."
+    },
+    "7.1": {
+      "title": "Modeling with differential equations",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Differential equation introduction | First order differential equations | Khan Academy",
+          "youtubeId": "6o7b9yyhH7k",
+          "url": "https://www.youtube.com/watch?v=6o7b9yyhH7k",
+          "seconds": 469
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 7.1 Modeling Situations with Differential Equations",
+          "youtubeId": "Elrcj9Ix40c",
+          "url": "https://www.youtube.com/watch?v=Elrcj9Ix40c",
+          "seconds": 425
+        }
+      ]
+    },
+    "7.2": {
+      "title": "Verifying solutions",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Verifying solutions to differential equations | AP Calculus AB | Khan Academy",
+          "youtubeId": "KZqg4L--YC0",
+          "url": "https://www.youtube.com/watch?v=KZqg4L--YC0",
+          "seconds": 351
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 7.2 Verifying Solutions for Differential Equations",
+          "youtubeId": "4JY40RKmC9c",
+          "url": "https://www.youtube.com/watch?v=4JY40RKmC9c",
+          "seconds": 885
+        }
+      ]
+    },
+    "7.3": {
+      "title": "Sketching slope fields",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Creating a slope field | First order differential equations | Khan Academy",
+          "youtubeId": "8Amgakx5aII",
+          "url": "https://www.youtube.com/watch?v=8Amgakx5aII",
+          "seconds": 351
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 7.3 Sketching Slope Fields",
+          "youtubeId": "ijA_c48-AxQ",
+          "url": "https://www.youtube.com/watch?v=ijA_c48-AxQ",
+          "seconds": 837
+        }
+      ]
+    },
+    "7.4": {
+      "title": "Reasoning with slope fields",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Slope field to visualize solutions | First order differential equations | Khan Academy",
+          "youtubeId": "LoaagZPWvpM",
+          "url": "https://www.youtube.com/watch?v=LoaagZPWvpM",
+          "seconds": 415
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 7.4 Reasoning Using Slope Fields",
+          "youtubeId": "Ax03UQV9HLM",
+          "url": "https://www.youtube.com/watch?v=Ax03UQV9HLM",
+          "seconds": 608
+        }
+      ]
+    },
+    "7.5": {
+      "title": "Euler's method",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Euler's method | Differential equations| AP Calculus BC | Khan Academy",
+          "youtubeId": "q87L9R9v274",
+          "url": "https://www.youtube.com/watch?v=q87L9R9v274",
+          "seconds": 607
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 7.5 Approximating Solutions Using Euler\u2019s Method",
+          "youtubeId": "PROci7yXT2A",
+          "url": "https://www.youtube.com/watch?v=PROci7yXT2A",
+          "seconds": 959
+        }
+      ]
+    },
+    "7.6": {
+      "title": "General solutions by separation of variables",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Separable differential equations introduction | First order differential equations | Khan Academy",
+          "youtubeId": "DL-ozRGDlkY",
+          "url": "https://www.youtube.com/watch?v=DL-ozRGDlkY",
+          "seconds": 545
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 7.6 General Solutions Using Separation of Variables",
+          "youtubeId": "UYxf-G2dgPQ",
+          "url": "https://www.youtube.com/watch?v=UYxf-G2dgPQ",
+          "seconds": 751
+        }
+      ]
+    },
+    "7.7": {
+      "title": "Particular solutions with initial conditions",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Particular solution to differential equation example | Khan Academy",
+          "youtubeId": "E444KhRcWSk",
+          "url": "https://www.youtube.com/watch?v=E444KhRcWSk",
+          "seconds": 337
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 7.7 Particular Solutions using Initial Conditions and Separation of Variables",
+          "youtubeId": "RBy5HpCSRfY",
+          "url": "https://www.youtube.com/watch?v=RBy5HpCSRfY",
+          "seconds": 690
+        }
+      ]
+    },
+    "7.8": {
+      "title": "Exponential models",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Modeling population as an exponential function | First order differential equations | Khan Academy",
+          "youtubeId": "_JpS8k1a9yE",
+          "url": "https://www.youtube.com/watch?v=_JpS8k1a9yE",
+          "seconds": 576
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC -  7.8 Exponential Models with Differential Equations",
+          "youtubeId": "whbcQMVsJF0",
+          "url": "https://www.youtube.com/watch?v=whbcQMVsJF0",
+          "seconds": 991
+        }
+      ]
+    },
+    "7.9": {
+      "title": "Logistic models",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Logistic differential equation intuition | First order differential equations | Khan Academy",
+          "youtubeId": "oiDvNs15tkE",
+          "url": "https://www.youtube.com/watch?v=oiDvNs15tkE",
+          "seconds": 648
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 7.9 Logistic Models with Differential Equations",
+          "youtubeId": "DaBVapQZ948",
+          "url": "https://www.youtube.com/watch?v=DaBVapQZ948",
+          "seconds": 988
+        }
+      ]
+    },
+    "8.1": {
+      "title": "Average value of a function",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Average value over a closed interval | AP Calculus AB | Khan Academy",
+          "youtubeId": "NCF4m8BDs7w",
+          "url": "https://www.youtube.com/watch?v=NCF4m8BDs7w",
+          "seconds": 283
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 8.1 Average Value of a Function on an Interval",
+          "youtubeId": "jG8rlgtO-HM",
+          "url": "https://www.youtube.com/watch?v=jG8rlgtO-HM",
+          "seconds": 833
+        }
+      ]
+    },
+    "8.2": {
+      "title": "Position, velocity, acceleration with integrals",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Motion problems with integrals: displacement vs. distance | AP Calculus AB | Khan Academy",
+          "youtubeId": "Sy_7PkoTCtA",
+          "url": "https://www.youtube.com/watch?v=Sy_7PkoTCtA",
+          "seconds": 484
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC -  8.2 Connecting Position, Velocity, and Acceleration of Functions Using Integrals",
+          "youtubeId": "V2GyKVCysHk",
+          "url": "https://www.youtube.com/watch?v=V2GyKVCysHk",
+          "seconds": 1191
+        }
+      ]
+    },
+    "8.3": {
+      "title": "Accumulation in applied contexts",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Area under rate function gives the net change | AP Calculus AB | Khan Academy",
+          "youtubeId": "6FTiHeius1c",
+          "url": "https://www.youtube.com/watch?v=6FTiHeius1c",
+          "seconds": 447
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 8.3 Using Accumulation Functions and Definite Integrals in Applied Contexts",
+          "youtubeId": "NWmYQ-_0EHc",
+          "url": "https://www.youtube.com/watch?v=NWmYQ-_0EHc",
+          "seconds": 595
+        }
+      ]
+    },
+    "8.4": {
+      "title": "Area between curves (x)",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Area between curves | Applications of definite integrals | AP Calculus AB | Khan Academy",
+          "youtubeId": "wQXYtsyfbqg",
+          "url": "https://www.youtube.com/watch?v=wQXYtsyfbqg",
+          "seconds": 410
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 8.4 Finding the Area Between Curves Expressed as Functions of x",
+          "youtubeId": "jCFtJZ-DcuE",
+          "url": "https://www.youtube.com/watch?v=jCFtJZ-DcuE",
+          "seconds": 1161
+        }
+      ]
+    },
+    "8.5": {
+      "title": "Area between curves (y)",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Horizontal area between curves | Applications of definite integrals | AP Calculus AB | Khan Academy",
+          "youtubeId": "B5441_DREY0",
+          "url": "https://www.youtube.com/watch?v=B5441_DREY0",
+          "seconds": 483
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 8.5 Finding Area Between Curves Expressed as Functions of y",
+          "youtubeId": "YuP1GocyG0o",
+          "url": "https://www.youtube.com/watch?v=YuP1GocyG0o",
+          "seconds": 720
+        }
+      ]
+    },
+    "8.6": {
+      "title": "Curves intersecting more than twice",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Area between curves with multiple boundaries",
+          "youtubeId": "LbTH7MGMNjk",
+          "url": "https://www.youtube.com/watch?v=LbTH7MGMNjk",
+          "seconds": 414
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 8.6 Finding the Area Between Curves That Intersect at More Than Two Points",
+          "youtubeId": "Jc_vGvs_ksE",
+          "url": "https://www.youtube.com/watch?v=Jc_vGvs_ksE",
+          "seconds": 475
+        }
+      ]
+    },
+    "8.7": {
+      "title": "Cross sections: squares and rectangles",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Volume with cross sections: squares and rectangles (no graph) | AP Calculus AB | Khan Academy",
+          "youtubeId": "_y6zKNoWiKI",
+          "url": "https://www.youtube.com/watch?v=_y6zKNoWiKI",
+          "seconds": 357
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 8.7 Volumes with Cross Sections: Squares and Rectangles",
+          "youtubeId": "ehb2Ykjr0hU",
+          "url": "https://www.youtube.com/watch?v=ehb2Ykjr0hU",
+          "seconds": 886
+        }
+      ]
+    },
+    "8.8": {
+      "title": "Cross sections: triangles and semicircles",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Volume with cross sections: triangle | AP Calculus AB | Khan Academy",
+          "youtubeId": "S-agS4YaxxU",
+          "url": "https://www.youtube.com/watch?v=S-agS4YaxxU",
+          "seconds": 514
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 8.8 Volumes with Cross Sections: Triangles and Semicircles",
+          "youtubeId": "eivHCSggrNg",
+          "url": "https://www.youtube.com/watch?v=eivHCSggrNg",
+          "seconds": 511
+        }
+      ]
+    },
+    "8.9": {
+      "title": "Disc method about x- or y-axis",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Disc method around x-axis | Applications of definite integrals | AP Calculus AB | Khan Academy",
+          "youtubeId": "btGaOTXxXs8",
+          "url": "https://www.youtube.com/watch?v=btGaOTXxXs8",
+          "seconds": 540
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 8.9 Volume with Disc Method: Revolving Around the x- or y-Axis",
+          "youtubeId": "bbqmCGWtcDM",
+          "url": "https://www.youtube.com/watch?v=bbqmCGWtcDM",
+          "seconds": 754
+        }
+      ]
+    },
+    "8.10": {
+      "title": "Disc method about other axes",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Disc method rotation around horizontal line | AP Calculus AB | Khan Academy",
+          "youtubeId": "XdzcU5JbVcA",
+          "url": "https://www.youtube.com/watch?v=XdzcU5JbVcA",
+          "seconds": 594
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 8.10 Volume with Disc Method: Revolving Around Other Axes",
+          "youtubeId": "UZCvQmmifEA",
+          "url": "https://www.youtube.com/watch?v=UZCvQmmifEA",
+          "seconds": 837
+        }
+      ]
+    },
+    "8.11": {
+      "title": "Washer method about x- or y-axis",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Solid of revolution between two functions (leading up to the washer method) | Khan Academy",
+          "youtubeId": "vhMl755vR5Q",
+          "url": "https://www.youtube.com/watch?v=vhMl755vR5Q",
+          "seconds": 547
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 8.11 Washer Method: Revolving Around the x- or y-Axis",
+          "youtubeId": "dN7mS08yrc8",
+          "url": "https://www.youtube.com/watch?v=dN7mS08yrc8",
+          "seconds": 622
+        }
+      ]
+    },
+    "8.12": {
+      "title": "Washer method about other axes",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Generalizing the washer method | Applications of definite integrals | AP Calculus AB | Khan Academy",
+          "youtubeId": "Thvc2s9aUP4",
+          "url": "https://www.youtube.com/watch?v=Thvc2s9aUP4",
+          "seconds": 511
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus AB/BC - 8.12 Volume with Washer Method: Revolving Around Other Axes",
+          "youtubeId": "-syuzvTJV4o",
+          "url": "https://www.youtube.com/watch?v=-syuzvTJV4o",
+          "seconds": 830
+        }
+      ]
+    },
+    "8.13": {
+      "title": "Arc length and distance traveled",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Arc length intro | Applications of definite integrals | AP Calculus BC | Khan Academy",
+          "youtubeId": "8Y-snjheI9M",
+          "url": "https://www.youtube.com/watch?v=8Y-snjheI9M",
+          "seconds": 381
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 8.13 The Arc Length of a Smooth, Planar Curve and Distance Traveled",
+          "youtubeId": "t_F7Ug23zbw",
+          "url": "https://www.youtube.com/watch?v=t_F7Ug23zbw",
+          "seconds": 893
+        }
+      ]
+    },
+    "9.1": {
+      "title": "Defining and differentiating parametric equations",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Derivative of a parametric function",
+          "youtubeId": "AXasQLqazWU",
+          "url": "https://www.youtube.com/watch?v=AXasQLqazWU",
+          "seconds": 334
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 9.1 Defining and Differentiating Parametric Equations",
+          "youtubeId": "T1jyGI9kKeY",
+          "url": "https://www.youtube.com/watch?v=T1jyGI9kKeY",
+          "seconds": 890
+        }
+      ]
+    },
+    "9.2": {
+      "title": "Second derivatives of parametric equations",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Second derivatives (parametric functions) | Advanced derivatives | AP Calculus BC | Khan Academy",
+          "youtubeId": "iHNa1fhV7IA",
+          "url": "https://www.youtube.com/watch?v=iHNa1fhV7IA",
+          "seconds": 389
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 9.2 Second Derivatives of Parametric Equations",
+          "youtubeId": "RhhMq_nsvgQ",
+          "url": "https://www.youtube.com/watch?v=RhhMq_nsvgQ",
+          "seconds": 631
+        }
+      ]
+    },
+    "9.3": {
+      "title": "Arc length of parametric curves",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Parametric curve arc length | Applications of definite integrals | AP Calculus BC | Khan Academy",
+          "youtubeId": "DXHM7LYGcbI",
+          "url": "https://www.youtube.com/watch?v=DXHM7LYGcbI",
+          "seconds": 364
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 9.3 Finding Arc Lengths of Curves Given by Parametric Equations",
+          "youtubeId": "EB6ZwRPsjXY",
+          "url": "https://www.youtube.com/watch?v=EB6ZwRPsjXY",
+          "seconds": 496
+        }
+      ]
+    },
+    "9.4": {
+      "title": "Defining and differentiating vector-valued functions",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Derivative of a position vector valued function | Multivariable Calculus | Khan Academy",
+          "youtubeId": "E9Q_Lc0g1xE",
+          "url": "https://www.youtube.com/watch?v=E9Q_Lc0g1xE",
+          "seconds": 885
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 9.4 Defining and Differentiating Vector-Valued Functions",
+          "youtubeId": "iZyFv-eBWDc",
+          "url": "https://www.youtube.com/watch?v=iZyFv-eBWDc",
+          "seconds": 701
+        }
+      ]
+    },
+    "9.5": {
+      "title": "Integrating vector-valued functions",
+      "videos": [
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 9.5 Integrating Vector-Valued Functions",
+          "youtubeId": "LHIQfNu5fT8",
+          "url": "https://www.youtube.com/watch?v=LHIQfNu5fT8",
+          "seconds": 513
+        }
+      ],
+      "note": "No Khan Academy integrating vector-valued functions video verified. Algebros backup is the first lesson."
+    },
+    "9.6": {
+      "title": "Motion with parametric and vector-valued functions",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Planar motion (with integrals) | Applications of definite integrals | AP Calculus BC | Khan Academy",
+          "youtubeId": "EZbgMfuh9C8",
+          "url": "https://www.youtube.com/watch?v=EZbgMfuh9C8",
+          "seconds": 428
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 9.6 Solving Motion Problems using Parametric and Vector-Valued Functions",
+          "youtubeId": "2GQjDXn1uBw",
+          "url": "https://www.youtube.com/watch?v=2GQjDXn1uBw",
+          "seconds": 920
+        }
+      ]
+    },
+    "9.7": {
+      "title": "Polar coordinates and differentiating in polar form",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Polar functions derivatives | Advanced derivatives | AP Calculus BC | Khan Academy",
+          "youtubeId": "8mS9eDHf0fQ",
+          "url": "https://www.youtube.com/watch?v=8mS9eDHf0fQ",
+          "seconds": 564
+        }
+      ],
+      "note": "Algebros 9.7 is 24:37, over the 20:00 cap, so it is not listed."
+    },
+    "9.8": {
+      "title": "Area of a polar region",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Area bounded by polar curves | Applications of definite integrals | AP Calculus BC | Khan Academy",
+          "youtubeId": "qVn_Lfec-Ac",
+          "url": "https://www.youtube.com/watch?v=qVn_Lfec-Ac",
+          "seconds": 391
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 9.8 Find the Area of a Polar Region or the Area Bounded by a Single Polar Curve",
+          "youtubeId": "iPCbEOCPjIc",
+          "url": "https://www.youtube.com/watch?v=iPCbEOCPjIc",
+          "seconds": 882
+        }
+      ]
+    },
+    "9.9": {
+      "title": "Area between two polar curves",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Worked example: Area between two polar graphs | AP Calculus BC | Khan Academy",
+          "youtubeId": "KwR_ysrv3sg",
+          "url": "https://www.youtube.com/watch?v=KwR_ysrv3sg",
+          "seconds": 368
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 9.9 Finding the Area of the Region bounded by Two Polar Curves",
+          "youtubeId": "7ioD7CNpdmE",
+          "url": "https://www.youtube.com/watch?v=7ioD7CNpdmE",
+          "seconds": 1052
+        }
+      ]
+    },
+    "10.1": {
+      "title": "Convergent and divergent series",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Infinite series as limit of partial sums | Series | AP Calculus BC | Khan Academy",
+          "youtubeId": "bh1UrCGWz1k",
+          "url": "https://www.youtube.com/watch?v=bh1UrCGWz1k",
+          "seconds": 287
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 10.1 Defining Convergent and Divergent Infinite Series",
+          "youtubeId": "cr8QcflluF0",
+          "url": "https://www.youtube.com/watch?v=cr8QcflluF0",
+          "seconds": 990
+        }
+      ]
+    },
+    "10.2": {
+      "title": "Geometric series",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Sum of an infinite geometric series | Sequences, series and induction | Precalculus | Khan Academy",
+          "youtubeId": "b-7kCymoUpg",
+          "url": "https://www.youtube.com/watch?v=b-7kCymoUpg",
+          "seconds": 285
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 10.2 Working with Geometric Series",
+          "youtubeId": "WObMisjsI7Y",
+          "url": "https://www.youtube.com/watch?v=WObMisjsI7Y",
+          "seconds": 873
+        }
+      ]
+    },
+    "10.3": {
+      "title": "nth term test",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "nth term divergence test | Series | AP Calculus BC | Khan Academy",
+          "youtubeId": "1yInzfzDDKY",
+          "url": "https://www.youtube.com/watch?v=1yInzfzDDKY",
+          "seconds": 475
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 10.3 The nth Term Test for Divergence",
+          "youtubeId": "iZZHhMa_RkE",
+          "url": "https://www.youtube.com/watch?v=iZZHhMa_RkE",
+          "seconds": 500
+        }
+      ]
+    },
+    "10.4": {
+      "title": "Integral test",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Integral test | Series | AP Calculus BC | Khan Academy",
+          "youtubeId": "u1UKIljUWuc",
+          "url": "https://www.youtube.com/watch?v=u1UKIljUWuc",
+          "seconds": 526
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 10.4 Integral Test for Convergence",
+          "youtubeId": "0oqTH1PmVqE",
+          "url": "https://www.youtube.com/watch?v=0oqTH1PmVqE",
+          "seconds": 899
+        }
+      ]
+    },
+    "10.5": {
+      "title": "Harmonic series and p-series",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Harmonic series and \ud835\udc5d-series | AP\u00ae\ufe0e Calculus BC | Khan Academy",
+          "youtubeId": "m6ByHObCs6Y",
+          "url": "https://www.youtube.com/watch?v=m6ByHObCs6Y",
+          "seconds": 309
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 10.5 Harmonic Series and p-series",
+          "youtubeId": "SxRP1EREzr8",
+          "url": "https://www.youtube.com/watch?v=SxRP1EREzr8",
+          "seconds": 584
+        }
+      ]
+    },
+    "10.6": {
+      "title": "Comparison tests",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Direct comparison test | Series | AP Calculus BC | Khan Academy",
+          "youtubeId": "0tXxFPHzFFI",
+          "url": "https://www.youtube.com/watch?v=0tXxFPHzFFI",
+          "seconds": 269
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 10.6 Comparison Tests for Convergence",
+          "youtubeId": "xlDjLbrYfNU",
+          "url": "https://www.youtube.com/watch?v=xlDjLbrYfNU",
+          "seconds": 1068
+        }
+      ]
+    },
+    "10.7": {
+      "title": "Alternating series test",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Alternating series test | Series | AP Calculus BC | Khan Academy",
+          "youtubeId": "UsMom3yNsX8",
+          "url": "https://www.youtube.com/watch?v=UsMom3yNsX8",
+          "seconds": 348
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 10.7 Alternating Series Test for Convergence",
+          "youtubeId": "4vThWeL4RwM",
+          "url": "https://www.youtube.com/watch?v=4vThWeL4RwM",
+          "seconds": 736
+        }
+      ]
+    },
+    "10.8": {
+      "title": "Ratio test",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Ratio test | Series | AP Calculus BC | Khan Academy",
+          "youtubeId": "av947KCWf2U",
+          "url": "https://www.youtube.com/watch?v=av947KCWf2U",
+          "seconds": 538
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 10.8 Ratio Test for Convergence",
+          "youtubeId": "xGCO9E8Nl5M",
+          "url": "https://www.youtube.com/watch?v=xGCO9E8Nl5M",
+          "seconds": 576
+        }
+      ]
+    },
+    "10.9": {
+      "title": "Absolute and conditional convergence",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Conditional & absolute convergence | Series | AP Calculus BC | Khan Academy",
+          "youtubeId": "ORTI4kk1okM",
+          "url": "https://www.youtube.com/watch?v=ORTI4kk1okM",
+          "seconds": 300
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 10.9 Determining Absolute or Conditional Convergence",
+          "youtubeId": "vnO1v1Dp8v0",
+          "url": "https://www.youtube.com/watch?v=vnO1v1Dp8v0",
+          "seconds": 964
+        }
+      ]
+    },
+    "10.10": {
+      "title": "Alternating series error bound",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Alternating series remainder | Series | AP Calculus BC | Khan Academy",
+          "youtubeId": "gs9O255gdEY",
+          "url": "https://www.youtube.com/watch?v=gs9O255gdEY",
+          "seconds": 558
+        }
+      ],
+      "note": "Algebros 10.10 is 21:17, over the 20:00 cap, so it is not listed."
+    },
+    "10.11": {
+      "title": "Taylor polynomial approximations",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Taylor & Maclaurin polynomials intro (part 1) | Series | AP Calculus BC | Khan Academy",
+          "youtubeId": "epgwuzzDHsQ",
+          "url": "https://www.youtube.com/watch?v=epgwuzzDHsQ",
+          "seconds": 778
+        },
+        {
+          "role": "part2",
+          "channel": "Khan Academy",
+          "title": "Taylor & Maclaurin polynomials intro (part 2) | Series | AP Calculus BC | Khan Academy",
+          "youtubeId": "1LxhXqD3_CE",
+          "url": "https://www.youtube.com/watch?v=1LxhXqD3_CE",
+          "seconds": 447
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 10.11 Finding Taylor Polynomial Approximations of Functions",
+          "youtubeId": "-g0NbTsEtVc",
+          "url": "https://www.youtube.com/watch?v=-g0NbTsEtVc",
+          "seconds": 1186
+        }
+      ],
+      "note": "Primary is Khan Part 1. Part 2 is the next STEM day if 10.11 is still new."
+    },
+    "10.12": {
+      "title": "Lagrange error bound",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Taylor polynomial remainder (part 1) | Series | AP Calculus BC | Khan Academy",
+          "youtubeId": "wgkRH5Uoavk",
+          "url": "https://www.youtube.com/watch?v=wgkRH5Uoavk",
+          "seconds": 687
+        },
+        {
+          "role": "part2",
+          "channel": "Khan Academy",
+          "title": "Taylor polynomial remainder (part 2) | Series | AP Calculus BC | Khan Academy",
+          "youtubeId": "yUUPP70Fhpo",
+          "url": "https://www.youtube.com/watch?v=yUUPP70Fhpo",
+          "seconds": 908
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 10.12 Lagrange Error Bound",
+          "youtubeId": "gg6FqaiYGD4",
+          "url": "https://www.youtube.com/watch?v=gg6FqaiYGD4",
+          "seconds": 1161
+        }
+      ],
+      "note": "Primary is Khan Part 1. Part 2 is the next STEM day if 10.12 is still new."
+    },
+    "10.13": {
+      "title": "Radius and interval of convergence",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Geometric series interval of convergence | Series | AP Calculus BC | Khan Academy",
+          "youtubeId": "aiwy2fNF_ZQ",
+          "url": "https://www.youtube.com/watch?v=aiwy2fNF_ZQ",
+          "seconds": 331
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 10.13 Radius and Interval of Convergence of Power Series",
+          "youtubeId": "1PGNIIemZaw",
+          "url": "https://www.youtube.com/watch?v=1PGNIIemZaw",
+          "seconds": 1011
+        }
+      ]
+    },
+    "10.14": {
+      "title": "Taylor and Maclaurin series",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Maclaurin series of e^x | Series | AP Calculus BC | Khan Academy",
+          "youtubeId": "JYQqml4-4q4",
+          "url": "https://www.youtube.com/watch?v=JYQqml4-4q4",
+          "seconds": 370
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 10.14 Finding Taylor or Maclaurin Series for a Function",
+          "youtubeId": "tna89JFJ7_s",
+          "url": "https://www.youtube.com/watch?v=tna89JFJ7_s",
+          "seconds": 860
+        }
+      ]
+    },
+    "10.15": {
+      "title": "Representing functions as power series",
+      "videos": [
+        {
+          "role": "primary",
+          "channel": "Khan Academy",
+          "title": "Function as a geometric series | Series | AP Calculus BC | Khan Academy",
+          "youtubeId": "EXIUYib9d8M",
+          "url": "https://www.youtube.com/watch?v=EXIUYib9d8M",
+          "seconds": 240
+        },
+        {
+          "role": "backup",
+          "channel": "The Algebros",
+          "title": "Calculus BC - 10.15 Representing Functions as a Power Series",
+          "youtubeId": "Fc0OMMtSzns",
+          "url": "https://www.youtube.com/watch?v=Fc0OMMtSzns",
+          "seconds": 504
+        }
+      ]
+    }
+  }
+}
