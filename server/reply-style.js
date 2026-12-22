@@ -10,9 +10,12 @@ export const REPLY_STYLE_BLOCK = [
   "A list is for things you can count, or a reply long enough to need scanning. When marking a mistake, bold only the wrong words. Markdown is fine on the website and in the app, with no HTML tags and no markdown images. Never put Sent by Yan's Personal Agent there. The send commands add that line where it belongs.",
 ].join("\n");
 
-/** On a later turn of a thread that has the full block from an earlier one. */
+/**
+ * On a later turn of a thread that has the full block from an earlier one. It
+ * stands alone, because a compacted thread may have lost that block.
+ */
 export const REPLY_STYLE_REMINDER =
-  "Write it the way your instructions say: short, direct, no em dashes, no filler, no period on a one-line reply.";
+  "How you write: short and direct, with a point of view. No em dashes, straight quotes, \"yup\" never \"yep\". No filler opening or closer, no \"It's not X, it's Y\", no recap of the work, no HTML. No period on a one-line reply.";
 
 /**
  * Threads started from here on show only the updates their agent chose to
