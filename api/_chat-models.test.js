@@ -5,6 +5,8 @@
 
 const { afterEach, beforeEach, describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const { existsSync } = require("node:fs");
+const { join } = require("node:path");
 
 process.env.AUTH_SECRET = "chat-models-test-secret-000000000000";
 process.env.MAC_API_BASE = "http://mac.test";
@@ -12,7 +14,8 @@ process.env.MAC_API_BASE = "http://mac.test";
 const auth = require("./_auth");
 auth.readSession = () => ({ email: "someone@example.com", name: "Someone", access: "full" });
 
-const PROXIES = { home: require("./home-api"), jype: require("./jype-api") };
+const PROXIES = { home: require("./home-api") };
+if (existsSync(join(__dirname, "jype-api.js"))) PROXIES.jype = require("./jype-api");
 const modelChoice = { model: "opus", effort: "low", fast: false };
 
 const realFetch = global.fetch;
@@ -58,7 +61,7 @@ async function request(app, route, { method = "POST", body, query = {} } = {}) {
   return res;
 }
 
-for (const app of ["home", "jype"]) {
+for (const app of Object.keys(PROXIES)) {
   describe(`/api/${app}`, () => {
     it("sends the choice on start and on message, and no other start field", async () => {
       await request(app, "agent/start", { body: { modelChoice, email: "other@example.com" } });

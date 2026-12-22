@@ -188,7 +188,7 @@ import {
   specForChoice,
   unavailableReply,
 } from "./chat-models.js";
-import { isModelRejection } from "./model-rejection.js";
+import { isModelOverloaded, isModelRejection } from "./model-rejection.js";
 import {
   AGENT_MAIL_RULE,
   agentMailInterrupts,
@@ -7006,7 +7006,9 @@ async function executeAgentTurn(sid, session, opts) {
       fallbackModel: guestTurnFallback(session),
       fallbackDelaysMs: INTERACTIVE_FALLBACK_DELAYS_MS,
       laterDelaysMs: [],
-      mayFallBack: ({ capacityFailed }) => !(pickedOnly && capacityFailed && !started),
+      mayTryAgain: ({ capacityFailed, isFallback, result }) =>
+        !(pickedOnly && capacityFailed && !started) ||
+        (!isFallback && isModelOverloaded(result?.error)),
       shouldAbort: () =>
         !sessions.has(sid) ||
         sessions.get(sid) !== session ||

@@ -44,7 +44,10 @@ enum APIConfig {
 
 /// A 4xx that says why in `code`. The agent routes send these for a send they refuse.
 struct APIRefusal: Decodable, Equatable {
-    static let codes: Set<String> = ["model_limit", "model_not_allowed", "queue_full"]
+    static let codes: Set<String> = [
+        "model_limit", "model_not_allowed", "queue_full",
+        "retry_gone", "retry_not_yours", "retry_files_gone",
+    ]
 
     let code: String
     let error: String?

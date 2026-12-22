@@ -150,6 +150,50 @@ struct ChatBubbleView: View, Equatable {
     }
 }
 
+/// Sends a message again that its model could not take. Only its sender sees it.
+struct ChatRetryButton: View {
+    @ObservedObject var store: AgentModelStore
+    let retry: ChatRetry
+    let palette: YLPalette
+    let action: () async -> Void
+    @Environment(\.colorScheme) private var scheme
+    @State private var sending = false
+
+    var body: some View {
+        if store.mayRetry(retry) {
+            Button {
+                guard !sending else { return }
+                sending = true
+                YLHaptics.tap()
+                Task {
+                    await action()
+                    sending = false
+                }
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(YLTheme.chatSend(scheme, palette: palette))
+                    Text("Retry")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(YLTheme.fg(scheme))
+                }
+                .padding(.horizontal, 18)
+                .frame(minHeight: 44)
+                .contentShape(Capsule())
+                .ylGlassCapsule(
+                    tint: YLTheme.chatSend(scheme, palette: palette).opacity(scheme == .dark ? 0.26 : 0.16)
+                )
+            }
+            .buttonStyle(.plain)
+            .opacity(sending ? 0.5 : 1)
+            .disabled(sending)
+            .accessibilityHint("Sends your message again on the chosen model")
+            .chatHistorySwipeBlock()
+        }
+    }
+}
+
 /// System long-press menu with Copy. A queued bubble gets an empty menu, so
 /// none shows: the one second hold there interrupts with that message.
 private struct BubbleCopyMenu: ViewModifier {
