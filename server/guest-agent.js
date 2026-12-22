@@ -4,6 +4,7 @@
  * contacts, clock-hour limits, and guest model pick.
  */
 
+import { randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { listEntities } from "./brain-lib.js";
 import { contactMatchesQuery } from "./contacts-read.js";
@@ -32,6 +33,16 @@ import {
   mentionCommandLimit,
   mentionLimitBand,
 } from "./instruction-rank.js";
+import {
+  allCreditBalances,
+  creditBucket,
+  creditsBeside,
+  noCredits,
+  refundCredit,
+  settleCredit,
+  spendCredit,
+  USAGE_CREDITS_PATH,
+} from "./usage-credits.js";
 import { sendIMessage } from "./imessage-send.js";
 import { isDirectChatId } from "./imessage-read.js";
 import { sendTeamsMessage } from "./school-teams.js";
@@ -704,6 +715,69 @@ export async function saveLimitState(state, path = GUEST_LIMITS_PATH) {
   return next;
 }
 
+/** Row fields each limit counts in. The first field is the hour or day. */
+const COUNTERS = {
+  hourly: {
+    agent: ["hourKey", "hourCount"],
+    "agent+": ["plusHourKey", "plusHourCount"],
+  },
+  daily: {
+    "agent+": ["plusDayKey", "plusDayCount"],
+    "agent!": ["bangDayKey", "bangDayCount"],
+    "agent$": ["dollarDayKey", "dollarDayCount"],
+  },
+};
+
+/** @param {string} kind @param {string} command @param {Date} now */
+export function counterFor(kind, command, now) {
+  const fields = COUNTERS[kind]?.[command];
+  if (!fields) return null;
+  return {
+    keyField: fields[0],
+    countField: fields[1],
+    window: kind === "hourly" ? hourKey(now) : dayKey(now),
+  };
+}
+
+/**
+ * Take one use back off a counter. A use from an earlier hour or day is gone
+ * with that hour or day.
+ * @param {any} state
+ * @param {{ platform: string, personKey: string, kind: string, command: string, window: string }} use
+ */
+export function giveBackUse(state, use) {
+  const fields = COUNTERS[use.kind]?.[use.command];
+  const row = state[use.platform]?.[use.personKey];
+  if (!fields || !row || row[fields[0]] !== use.window) return;
+  row[fields[1]] = Math.max(0, (Number(row[fields[1]]) || 0) - 1);
+  // The old name of the same count. A leftover 1 would be read back.
+  if (fields[1] === "plusHourCount") row.agentgHourCount = row.plusHourCount;
+}
+
+/**
+ * The credits that go with a limits file. A test that passes its own limits
+ * file gets its own credits too.
+ * @param {string} [limitsPath]
+ */
+export function creditsPathFor(limitsPath = GUEST_LIMITS_PATH) {
+  return limitsPath === GUEST_LIMITS_PATH ? USAGE_CREDITS_PATH : creditsBeside(limitsPath);
+}
+
+/**
+ * Credits this caller has, by command. Unreadable credits are no credits.
+ * @param {string} slug
+ * @param {string} [personKey]
+ * @param {string} [limitsPath]
+ */
+export function guestCredits(slug, personKey = "", limitsPath = GUEST_LIMITS_PATH) {
+  try {
+    return allCreditBalances(creditsPathFor(limitsPath))[rankSlugForQuota(slug, personKey).toLowerCase()] || noCredits();
+  } catch (err) {
+    console.error("[guest-agent] credits", err);
+    return noCredits();
+  }
+}
+
 function emptyPlatformRow() {
   return {
     hourKey: "",
@@ -724,7 +798,11 @@ function emptyPlatformRow() {
 }
 
 /**
- * Count one guest mention against this platform's rank cap.
+ * Count one guest prompt against this platform's rank cap. Over the cap, pay
+ * with one usage credit if the person has one. A prompt paid that way leaves
+ * the hour and day counts alone, so the cap still resets on time.
+ *
+ * ref names the prompt. The same prompt never pays twice.
  * @param {{
  *   platform: 'imessage'|'teams'|'tiktok'|'instagram'|'jype',
  *   personKey: string,
@@ -733,6 +811,7 @@ function emptyPlatformRow() {
  *   statePath?: string,
  *   agentg?: boolean,
  *   command?: string,
+ *   ref?: string,
  * }} opts
  */
 export async function takeGuestSlot(opts) {
@@ -741,6 +820,59 @@ export async function takeGuestSlot(opts) {
 
 /** takeGuestSlot for a caller that already holds withLimitState. */
 export async function takeGuestSlotNow(opts) {
+  const slot = await takeLimitSlot(opts);
+  if (!slot.blocked && !slot.overHourly && !slot.overDaily) return slot;
+  const bucket = creditBucket(opts.command || (opts.agentg === true ? "agent+" : "agent"));
+  const ref = opts.ref || randomUUID();
+  try {
+    const paid = spendCredit({
+      person: rankSlugForQuota(opts.slug, opts.personKey),
+      bucket,
+      ref,
+      path: creditsPathFor(opts.statePath),
+    });
+    if (!paid) return slot;
+  } catch (err) {
+    console.error("[guest-agent] credits", err);
+    return slot;
+  }
+  return {
+    blocked: false,
+    overHourly: false,
+    overDaily: false,
+    useGrok: bucket === "agent+",
+    credit: ref,
+  };
+}
+
+/**
+ * The mention started, or it did not. One that did not gives its use or its
+ * credit back, so the poller's next try is not charged again.
+ * @param {{ statePath?: string, credit?: string, platform: string, personKey: string, kind: string, command: string, window: string }|null|undefined} charge
+ * @param {{ started: boolean }} outcome
+ */
+export async function closeGuestCharge(charge, { started }) {
+  if (!charge) return;
+  const path = charge.statePath || GUEST_LIMITS_PATH;
+  try {
+    if (charge.credit) {
+      if (started) settleCredit(charge.credit, creditsPathFor(path));
+      else refundCredit(charge.credit, creditsPathFor(path));
+      return;
+    }
+    if (started) return;
+    await withLimitState(path, async () => {
+      const state = await loadLimitState(path);
+      giveBackUse(state, charge);
+      await saveLimitState(state, path);
+    });
+  } catch (err) {
+    console.error("[guest-agent] close charge", err);
+  }
+}
+
+/** The person's own limit, without credits. */
+async function takeLimitSlot(opts) {
   const platform = guestPlatform(opts.platform);
   const personKey = String(opts.personKey || "").trim();
   const slug = String(opts.slug || "").trim();
@@ -1060,10 +1192,12 @@ export function guestRunModels(caller) {
  *   listContacts?: () => Promise<object[]>,
  *   listPeople?: () => object[],
  *   statePath?: string,
- * }} opts
+ *   messageKey?: string,
+ * }} opts messageKey: the poller's id for this message
  * @returns {Promise<{
  *   action: 'ignore'|'rate-limit'|'start',
  *   caller?: object,
+ *   charge?: object, for closeGuestCharge once the start is known
  *   text?: string,
  *   platform?: string,
  * }>}
@@ -1185,7 +1319,18 @@ export async function evaluateGuestMention(opts) {
     statePath: opts.statePath,
     command,
     agentg: plus,
+    ref: opts.messageKey ? `${platform}:${opts.messageKey}` : "",
   });
+  const limitKind = mentionLimitFor(rankSlug || slug, personKey, command).kind;
+  const charge = {
+    statePath: opts.statePath,
+    credit: slot.credit || "",
+    platform,
+    personKey,
+    kind: limitKind,
+    command,
+    window: counterFor(limitKind, command, now)?.window || "",
+  };
   if (slot.blocked) {
     return {
       action: "rate-limit",
@@ -1219,6 +1364,7 @@ export async function evaluateGuestMention(opts) {
   if (command === "agent$") {
     return {
       action: "start",
+      charge,
       platform,
       caller: {
         displayName,
@@ -1237,6 +1383,7 @@ export async function evaluateGuestMention(opts) {
   if (command === "agent!") {
     return {
       action: "start",
+      charge,
       platform,
       caller: {
         displayName,
@@ -1255,6 +1402,7 @@ export async function evaluateGuestMention(opts) {
   if (plus) {
     return {
       action: "start",
+      charge,
       platform,
       caller: {
         displayName,
@@ -1273,6 +1421,7 @@ export async function evaluateGuestMention(opts) {
 
   return {
     action: "start",
+    charge,
     platform,
     caller: {
       displayName,

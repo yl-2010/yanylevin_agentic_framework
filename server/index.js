@@ -9,7 +9,7 @@ import express from "express";
 import cors from "cors";
 import { authConfigured, requireAuth, getAuthConfig } from "./auth.js";
 import { cloudBackupPreferred } from "./cloud-storage-io.js";
-import { createBrainSnapshotHandler } from "./brain-site.js";
+import { createBrainCreditsHandler, createBrainSnapshotHandler } from "./brain-site.js";
 import { probeLmStudio, getLmStudioConfig } from "./lmstudio.js";
 import { t3ClaudeText } from "./t3-runtime.js";
 import { HAIKU_MEDIUM_SPEC } from "./claude-models.js";
@@ -550,6 +550,9 @@ app.get(
   requireAuth,
   createBrainSnapshotHandler({ file: "rank.json" }),
 );
+
+/** Usage credits on the /brain/ person cards (Yan only). Same gate as /api/brain, live from the ledger. */
+app.get("/api/brain-credits", requireAuth, createBrainCreditsHandler());
 
 /**
  * Login audit log for the gated /dashboard (operator only).

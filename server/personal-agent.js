@@ -13,7 +13,9 @@ import { isHomeUser, resolveNowScheduleContext } from "./home-data.js";
 import { notifyHomeClients, onHomeNotify } from "./home-events.js";
 import { chatRevision, compareRevision, createChatPublisher, revisionToken } from "./chat-sync.js";
 import { canonicalizeEmail, isJypeAccessEmail, isFullAccessEmail, OWNER_EMAIL as YAN_EMAIL } from "./identity.js";
+import { usageCreditTools } from "./usage-credit-tools.js";
 import { logSdkResult, personFromEmail } from "./usage-log.js";
+import { rememberToolSchemas } from "./t3-agent-tools.js";
 import {
   browserActorIsYan,
   browserCustomTools,
@@ -258,8 +260,12 @@ const PA_ERROR_REPLY =
  *   channelWatchSince?: number,
  *   mailFrom?: string,
  *   app?: import("./chat-models.js").AppTurn|null,
+ *   sender?: string,
+ *   creditsGiven?: Set<string>,
  * }} TurnOpts
  *
+ * sender: verified email of the person whose message this turn answers. Empty
+ * when the server did not see one, such as mail, a wake or a restart.
  * app: a person typed this in the web or app chat, with their model choice.
  */
 
@@ -306,6 +312,7 @@ const PA_ERROR_REPLY =
  *   modelLock?: ''|'composer'|'grok'|'grok-fast',
  *   modelChoices?: Record<string, import("./chat-models.js").ModelChoice>,
  *   pendingApp?: import("./chat-models.js").AppTurn|null,
+ *   pendingSender?: string, who sent pendingMention, as TurnOpts.sender
  *   retrying?: Set<string>, failed messages being sent again right now
  *   origin?: ''|'write',
  *   writePage?: string,
@@ -358,6 +365,8 @@ const ephemeralHideTimers = new Map();
 /** @type {Map<string, Session>} */
 const sessions = new Map();
 registerVoiceSessions(sessions);
+// Known from the start, so a chat that a guest opened still has it on Yan's turn.
+rememberToolSchemas(usageCreditTools({ sender: YAN_EMAIL }));
 
 /** Focused session id per user and workspace. Chat, JYPE, and Write each keep their own. */
 /** @type {Map<string, string>} */
@@ -3364,8 +3373,9 @@ async function createSubagentSession(parentSid, parent, text) {
  * @param {string} fromSid
  * @param {string} targetSid
  * @param {string} bubble
+ * @param {string} from who sent it, as TurnOpts.sender
  */
-async function deliverMentionForward(fromSid, targetSid, bubble) {
+async function deliverMentionForward(fromSid, targetSid, bubble, from) {
   /** @type {import("./chat-models.js").AppTurn|null} */
   let app = null;
   try {
@@ -3428,7 +3438,7 @@ async function deliverMentionForward(fromSid, targetSid, bubble) {
         workspace,
       },
       interrupt,
-      { mentionForward: true, ...(app ? { appTurn: app } : {}) }
+      { mentionForward: true, sender: from, ...(app ? { appTurn: app } : {}) }
     );
     if (sender.pendingApp === app) sender.pendingApp = null;
     return sent;
@@ -3511,6 +3521,7 @@ async function routeOrchestratorMention(sid, session, choice) {
   if (session.mentionRouted) return "already routed";
   session.mentionRouted = true;
   const forward = String(session.pendingForward || mention).trim() || mention;
+  const from = session.pendingSender || "";
   let create = choice.create === true;
   if (!create) {
     const targetId = sanitizeSessionId(choice.targetId || "");
@@ -3531,7 +3542,8 @@ async function routeOrchestratorMention(sid, session, choice) {
       const sent = await deliverMentionForward(
         sid,
         childId,
-        withVoiceRecordingNote(mention, forward)
+        withVoiceRecordingNote(mention, forward),
+        from
       );
       if (!sent || sent.ok === false) {
         session.mentionRouted = false;
@@ -3540,7 +3552,7 @@ async function routeOrchestratorMention(sid, session, choice) {
       rememberVoiceOrchestratorRoute(session);
       return childId;
     }
-    const sent = await deliverMentionForward(sid, choice.targetId || "", forward);
+    const sent = await deliverMentionForward(sid, choice.targetId || "", forward, from);
     if (!sent || sent.ok === false) {
       session.mentionRouted = false;
       return String(sent?.error || "forward failed");
@@ -3651,8 +3663,10 @@ function agentMailTools(sid, session) {
 /**
  * @param {string} sid
  * @param {Session} session
+ * @param {TurnOpts} [turn] the turn that gets them. A session outlives its
+ *   sender, so a tool for one person's turns reads this and not the session.
  */
-function sessionCustomTools(sid, session) {
+function sessionCustomTools(sid, session, turn) {
   const mail = agentMailTools(sid, session);
   if (session.role === "subagent") {
     delete mail.start_subagent;
@@ -3689,6 +3703,7 @@ function sessionCustomTools(sid, session) {
     ...sendChatMessageTool(sid, session),
     ...mail,
     ...futureAgentTools(sid, session),
+    ...usageCreditTools({ sender: turn?.sender, turn }),
     ...gradeWatchTools(sid, session),
     ...openHomePageTool(sid, session),
     ...hideChatSoonTool(sid, session),
@@ -3704,9 +3719,10 @@ function sessionCustomTools(sid, session) {
 /**
  * Names of the custom tools on this session. Tests use this.
  * @param {Session} session
+ * @param {TurnOpts} [turn]
  */
-export function sessionToolNames(session) {
-  return Object.keys(sessionCustomTools("tool-names", session));
+export function sessionToolNames(session, turn) {
+  return Object.keys(sessionCustomTools("tool-names", session, turn));
 }
 
 /**
@@ -6443,6 +6459,7 @@ async function routeChannelMention(platform, message) {
     { client: platform, workspace: sessionWorkspace(session) || workspace },
     interrupt,
     {
+      sender: !guest && message?.fromMe === true ? YAN_EMAIL : "",
       mentionForwardText: formatGuestUserBubble({
         name: speaker,
         platform: platformLabel(platform),
@@ -7107,7 +7124,7 @@ async function executeAgentTurn(sid, session, opts) {
           role: session.role || "",
           strictModel: Boolean(opts.app),
           local: {
-            customTools: sessionCustomTools(sid, session),
+            customTools: sessionCustomTools(sid, session, opts),
             allowCua: browserActorIsYan(session),
           },
         };
@@ -7575,10 +7592,13 @@ async function executeAgentTurn(sid, session, opts) {
  *   modelChoice?: unknown,
  *   appTurn?: import("./chat-models.js").AppTurn|null,
  *   retry?: unknown,
+ *   sender?: string,
  * }} [opts] files: pre-uploaded draft files on disk. mail skips focus, pin, and channel delivery.
  *   app: the API sets this for a signed-in web or app send, and only those use
  *   the selector and its limits. appTurn: an app send already charged.
  *   retry: send a failed message again, by the id on its error. Only with app.
+ *   sender: the verified email of whoever sent this, from a caller that checked
+ *   it. An app send uses email. Mail, wakes and restarts leave it out.
  */
 export async function messageAgent(
   sessionId,
@@ -7872,6 +7892,7 @@ async function acceptMessage(
   const mail = opts?.mail && typeof opts.mail === "object" ? opts.mail : null;
   const mentionForward = opts?.mentionForward === true;
   const appTurn = opts?.appTurn || null;
+  const sender = opts?.app ? normalized : String(opts?.sender || "");
   // Only a real pick is kept. A chat nobody picked for stays on its own model.
   if (appTurn?.spec) {
     session.modelChoices = { ...session.modelChoices, [appTurn.email]: appTurn.choice };
@@ -7893,6 +7914,7 @@ async function acceptMessage(
     }
     session.pendingMention = text;
     session.pendingApp = appTurn;
+    session.pendingSender = sender;
     const forwarded = String(opts?.mentionForwardText || "").trim();
     session.pendingForward = forwarded || text;
     session.mentionRouted = false;
@@ -8215,6 +8237,7 @@ async function acceptMessage(
       : "",
     ...(mailFrom ? { mailFrom } : {}),
     ...(appTurn ? { app: appTurn } : {}),
+    ...(sender ? { sender } : {}),
   };
   if (mailEffects.channel && session.role !== "orchestrator") {
     claimChannelDelivery(session, turnOpts);
@@ -9381,7 +9404,7 @@ export async function speakVoiceTranscript(email, info = {}) {
     [],
     { client: "voice", view: "voice" },
     session.status === "running",
-    { mentionForwardText: forward }
+    { mentionForwardText: forward, sender: normalized }
   );
   if (session.runPromise) await session.runPromise.catch(() => {});
   let child = null;

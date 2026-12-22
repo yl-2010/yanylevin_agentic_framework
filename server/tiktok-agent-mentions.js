@@ -9,6 +9,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  closeGuestCharge,
   deliverGuestRateLimit,
   evaluateGuestMention,
 } from "./guest-agent.js";
@@ -209,6 +210,8 @@ export async function pollTikTokAgentMentions(deps = {}) {
     );
     /** @type {object} */
     const message = { ...hit };
+    /** What this mention was charged. Null for Yan. */
+    let charge = null;
     if (message.fromMe !== true) {
       let decision;
       try {
@@ -218,6 +221,7 @@ export async function pollTikTokAgentMentions(deps = {}) {
           now: nowFn(),
           people: deps.people,
           statePath: deps.limitsPath,
+          messageKey: key,
         });
       } catch (err) {
         console.error("[tiktok-agent] guest", err);
@@ -238,15 +242,18 @@ export async function pollTikTokAgentMentions(deps = {}) {
       }
       if (decision.action === "start" && decision.caller) {
         message.guestCaller = decision.caller;
+        charge = decision.charge;
       } else {
         continue;
       }
     }
     try {
       await start(message);
+      await closeGuestCharge(charge, { started: true });
       started += 1;
     } catch (err) {
       console.error("[tiktok-agent] start", err);
+      await closeGuestCharge(charge, { started: false });
       removeSeenMentionKey(nextSeen, seen, key);
       const createdMs = Date.parse(messageAtIso(hit));
       if (Number.isFinite(createdMs)) {
