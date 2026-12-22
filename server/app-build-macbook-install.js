@@ -1,16 +1,16 @@
 /**
  * Installs the MacBook Xcode listener as a LaunchAgent. Refuses to run on
- * the Studio. The token is the OneDrive file the Studio API creates. This
- * does not print it.
+ * the Studio. The token is the OneDrive file the Studio API creates, and the
+ * listener keeps its own copy of it. This does not print it.
  */
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { homedir, hostname } from "node:os";
 import { fileURLToPath } from "node:url";
-import { appBuildTokenPath } from "./app-devices.js";
+import { token } from "./app-build-macbook.js";
 
 const LABEL = "com.example.personalagent-build-macbook";
 
@@ -32,8 +32,8 @@ function xml(value) {
 
 async function tokenReady() {
   try {
-    const text = (await readFile(appBuildTokenPath(), "utf8")).trim();
-    return text.length >= 32;
+    await token();
+    return true;
   } catch {
     return false;
   }

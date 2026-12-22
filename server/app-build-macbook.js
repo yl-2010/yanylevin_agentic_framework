@@ -5,9 +5,9 @@
  */
 
 import http from "node:http";
-import { readFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { hostname } from "node:os";
+import { homedir, hostname } from "node:os";
 import { fileURLToPath } from "node:url";
 import { appBuildTokenPath } from "./app-devices.js";
 import { repoRoot, sourceFingerprint } from "./app-build-stamp.js";
@@ -28,23 +28,54 @@ function isLoopback(addr) {
   return raw === "127.0.0.1" || raw === "::1" || raw === "::ffff:127.0.0.1";
 }
 
-async function token() {
-  const text = (await readFile(appBuildTokenPath(), "utf8")).trim();
+/** This Mac's own copy, so a post does not wait for OneDrive to download the token. */
+function tokenCopyPath() {
+  return path.join(homedir(), "Library", "Application Support", "yanylevin", "app-build-token");
+}
+
+async function readToken(file) {
+  const text = (await readFile(file, "utf8")).trim();
   if (text.length < 32) throw new Error("app build token is missing");
   return text;
 }
 
-async function post(pathname, body) {
-  const res = await fetch(`${API}${pathname}`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      accept: "application/json",
-      authorization: `Bearer ${await token()}`,
-    },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(8000),
-  });
+/** Reads the token the Studio shares through OneDrive and saves it as this Mac's copy. */
+async function refreshToken() {
+  const text = await readToken(appBuildTokenPath());
+  const copy = tokenCopyPath();
+  await mkdir(path.dirname(copy), { recursive: true });
+  await writeFile(copy, `${text}\n`, { mode: 0o600 });
+  await chmod(copy, 0o600);
+  return text;
+}
+
+export async function token() {
+  try {
+    return await readToken(tokenCopyPath());
+  } catch {
+    return refreshToken();
+  }
+}
+
+export async function post(pathname, body) {
+  const send = (bearer) =>
+    fetch(`${API}${pathname}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json",
+        authorization: `Bearer ${bearer}`,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(8000),
+    });
+  const used = await token();
+  let res = await send(used);
+  if (res.status === 403) {
+    // The token may have changed on the Studio.
+    const fresh = await refreshToken();
+    if (fresh !== used) res = await send(fresh);
+  }
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(`${pathname} ${res.status} ${text.slice(0, 160)}`);
