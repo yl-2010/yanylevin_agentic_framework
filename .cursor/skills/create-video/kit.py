@@ -451,6 +451,11 @@ def bake(owner, path, fn, first, last, index=-1):
                 k.interpolation = "LINEAR"
 
 
+def drift(seed, t):
+    """Smooth random wandering, the same on every run. mathutils' noise_vector is not: it changes each time Blender starts."""
+    return Vector(noise.noise((seed + 31.7 * k, t, 0.5)) for k in range(3))
+
+
 def camera(name, first, last, pos, look, lens=50, fstop=2.8, focus=None, shake=0.0, roll=0.0, clip=0.01):
     """
     One shot. pos, look, focus, lens, fstop and roll are each a value or a
@@ -469,8 +474,8 @@ def camera(name, first, last, pos, look, lens=50, fstop=2.8, focus=None, shake=0
         p, l = Vector(at(pos, t)), Vector(at(look, t))
         if shake:
             s = f / SCENE.render.fps
-            p += shake * noise.noise_vector((seed, s * 0.7, 0)) + 0.25 * shake * noise.noise_vector((seed, s * 2.9, 5))
-            l += shake * noise.noise_vector((seed + 9, s * 0.6, 0))
+            p += shake * drift(seed, s * 0.7) + 0.25 * shake * drift(seed + 5, s * 2.9)
+            l += shake * drift(seed + 9, s * 0.6)
         q = (l - p).to_track_quat("-Z", "Y").to_matrix().to_4x4() @ Matrix.Rotation(math.radians(at(roll, t)), 4, "Z")
         ob.location, ob.rotation_mode = p, "QUATERNION"
         rot = q.to_quaternion()

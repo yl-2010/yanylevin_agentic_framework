@@ -62,6 +62,7 @@ Older tutorials and your own memory are often about 4.x. Ask the installed copy 
 - The Noise texture output is `Factor`. The sky types are `SINGLE_SCATTERING`, `MULTIPLE_SCATTERING`, `PREETHAM`, and `HOSEK_WILKIE`.
 - Blender exits 0 when a script fails, unless you pass `--python-exit-code 1`.
 - `hash("text")` changes on every run, so a resumed render will not match the frames before it. Seed `random.Random("name")` or numpy.
+- `mathutils.noise.noise_vector` and `noise.random` also change each time Blender starts, and the camera jumps where a resumed render picks up. `noise.noise` does not. `kit.drift` is built on it. Before a long render, render one frame twice in separate runs. They should look identical when you flip between them.
 - `view_layer.objects` can hold `None` after you delete something. Call `view_layer.update()`.
 - Fog in the world shader covers everything and is slow. Use a box with `kit.haze`.
 
