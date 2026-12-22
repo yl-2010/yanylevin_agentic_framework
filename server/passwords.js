@@ -8,9 +8,10 @@ import { createHash, createHmac, randomInt } from "node:crypto";
 import { spawn } from "node:child_process";
 import { chmod, mkdir, readFile, rename, rmdir, stat, unlink, writeFile, appendFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { formatPacificTime } from "./chat-log.js";
+import { vaultCallerProblem } from "./vault-access.js";
 
 const PASSWORD_SERVICE = "yanylevin.passwords";
 const OTP_SERVICE = "yanylevin.passwords.otp";
@@ -40,6 +41,20 @@ function resolveVault(opts = {}) {
     throw new Error("file backend cannot use the real password directory");
   }
   return { dir, backend };
+}
+
+/** @type {string|null} */
+let callerProblem = null;
+
+/**
+ * Only the owner's agents. A chat someone else started gets nothing, whatever
+ * its prompt says. Tests may point the check at a folder of their own, and the
+ * real vault never takes that from the environment.
+ */
+function requireOwner(vault, env = process.env) {
+  const dir = vault.backend === "file" ? env.VAULT_ACCESS_DIR : undefined;
+  callerProblem ??= vaultCallerProblem({ dir });
+  if (callerProblem) throw new Error(callerProblem);
 }
 
 function chomp(text) {
@@ -97,7 +112,8 @@ async function setSecret(vault, service, account, secret, label) {
     await chmod(file, 0o600);
     return;
   }
-  await run("/usr/bin/security", [
+  requireOwner(vault);
+  const args = [
     "add-generic-password",
     "-U",
     "-s",
@@ -105,10 +121,15 @@ async function setSecret(vault, service, account, secret, label) {
     "-a",
     account,
     "-l",
-    String(label || service).slice(0, 200),
+    String(label || service).replace(/\s+/g, " ").slice(0, 200),
     "-X",
     Buffer.from(value, "utf8").toString("hex"),
-  ]);
+  ];
+  // Arguments show in the process list, so the command goes in on stdin.
+  // `security -i` cuts a line at 4096 bytes, which only a long note reaches.
+  const line = `${args.map((arg) => `"${arg.replace(/["\\]/g, "\\$&")}"`).join(" ")}\n`;
+  if (Buffer.byteLength(line) < 4000) await run("/usr/bin/security", ["-i"], line);
+  else await run("/usr/bin/security", args);
 }
 
 async function getSecret(vault, service, account) {
@@ -120,6 +141,7 @@ async function getSecret(vault, service, account) {
       throw err;
     }
   }
+  requireOwner(vault);
   try {
     const { stdout } = await run("/usr/bin/security", [
       "find-generic-password",
@@ -309,7 +331,7 @@ function requireReason(reason) {
 
 /**
  * One line for the dashboard Actions rail. No secret.
- * @param {{ title?: string, username?: string, reason?: string, kind?: string }} entry
+ * @param {{ title?: string, username?: string, reason?: string, kind?: string, command?: string }} entry
  */
 export function passwordActionSummary(entry) {
   const title = String(entry?.title || "").trim() || "account";
@@ -321,6 +343,10 @@ export function passwordActionSummary(entry) {
   if (kind === "otp") verb = `Used a ${title} one-time code${who}`;
   if (kind === "export") verb = `Copied the ${title} login${who} for the Passwords app`;
   if (kind === "unlock-dialog") verb = "Typed the Mac login password";
+  if (kind === "sudo") {
+    const command = String(entry?.command || "").replace(/\s+/g, " ").trim();
+    verb = `Ran as administrator: ${command.length > 160 ? `${command.slice(0, 159)}…` : command}`;
+  }
   return reason ? `${verb}. ${reason}` : verb;
 }
 
@@ -373,6 +399,7 @@ async function appendAccess(vault, entry, opts = {}) {
     username: entry.username || "",
     reason: entry.reason,
     kind: entry.kind,
+    ...(entry.command ? { command: entry.command } : {}),
   };
   const file = join(vault.dir, "access.jsonl");
   await appendFile(file, JSON.stringify(row) + "\n", { mode: 0o600 });
@@ -780,7 +807,105 @@ export async function setMacPassword(secret, opts = {}) {
   if (!value) throw new Error("empty");
   const vault = resolveVault(opts);
   await setSecret(vault, MAC_SERVICE, MAC_ACCOUNT, value, "Mac login");
+  await unlink(rejectedFile(vault)).catch(() => {});
   return { ok: true };
+}
+
+/** Left behind when sudo refuses the saved password, so no agent tries it again. */
+function rejectedFile(vault) {
+  return join(vault.dir, "mac-password-rejected");
+}
+
+/** Each of these runs some other command, which the log would not show. */
+const SUDO_REFUSED = new Set([
+  "sudo", "su", "visudo", "login", "env", "xargs", "nohup", "expect", "script", "osascript",
+  "sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish",
+]);
+const INTERPRETER = /^(?:python|perl|ruby|node|php|lua|tclsh|awk)[\d.]*$/;
+
+/** The one command to run, checked before the password is read. */
+function requireSudoCommand(command) {
+  const args = (command || []).map(String);
+  const [program = ""] = args;
+  if (!program) throw new Error('a command is required after --, such as: sudo --reason "..." -- /usr/bin/true');
+  if (!program.startsWith("/")) throw new Error("give the full path of the command, such as /usr/bin/true");
+  const name = basename(program);
+  if (SUDO_REFUSED.has(name) || INTERPRETER.test(name)) {
+    throw new Error(`${name} can run anything, so it is not allowed. Run the one command you need`);
+  }
+  if (args.some((arg) => /sudoers|pam\.d\b/i.test(arg))) throw new Error("the sudo settings stay as they are");
+  return args;
+}
+
+/** One argument the way a shell would take it, so the log shows the exact command. */
+function shellWord(arg) {
+  return /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, "'\\''")}'`;
+}
+
+/** Runs with the caller's own input and output. The password is never in either. */
+function runVisible(cmd, args, stdio) {
+  return new Promise((done, reject) => {
+    const child = spawn(cmd, args, { stdio });
+    child.on("error", reject);
+    child.on("close", (code, signal) => done(code ?? (signal ? 1 : 0)));
+  });
+}
+
+/**
+ * Run one command as root. sudo gets the password on stdin in a step of its
+ * own, so the command never has it in its input. That one approval covers only
+ * this process, and it is dropped at the end.
+ * @returns {Promise<{ code: number }>} the exit code of the command
+ */
+export async function sudoCommand(opts = {}) {
+  const reason = requireReason(opts.reason);
+  const command = requireSudoCommand(opts.command);
+  const vault = resolveVault(opts);
+  const env = opts.env || process.env;
+  // Tests use a stand-in. The real password only ever goes to the real sudo.
+  const sudo = (vault.backend === "file" && (opts.sudo || env.PASSWORDS_SUDO)) || "/usr/bin/sudo";
+  if (vault.backend === "file" && sudo === "/usr/bin/sudo") throw new Error("a test vault needs a stand-in for sudo");
+  const refused = await stat(rejectedFile(vault)).catch(() => null);
+  if (refused) {
+    throw new Error("sudo refused the saved Mac password before, so it was not tried again. It has to be saved again with set-mac");
+  }
+  const secret = await getSecret(vault, MAC_SERVICE, MAC_ACCOUNT);
+  if (!secret) throw new Error("no Mac login password stored");
+  if (command.some((arg) => arg.includes(secret))) throw new Error("the command has the password in it");
+  await appendAccess(
+    vault,
+    {
+      id: "mac-login",
+      title: "Mac login",
+      reason: redact(reason, secret),
+      kind: "sudo",
+      command: command.map(shellWord).join(" "),
+    },
+    opts
+  );
+  const drop = () => run(sudo, ["-k"]).catch(() => {});
+  const stop = () => drop().then(() => process.exit(1));
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+  for (const name of signals) process.once(name, stop);
+  try {
+    try {
+      // Drop any older approval, so this checks the password that is saved now.
+      await drop();
+      // One line and then the end of input, so sudo cannot ask a second time.
+      await run(sudo, ["-S", "-p", "", "-v"], `${secret}\n`);
+    } catch (err) {
+      const said = redact(err.message, secret);
+      if (/incorrect password|try again/i.test(said)) {
+        await writeFile(rejectedFile(vault), `${new Date().toISOString()}\n`, { mode: 0o600 });
+        throw new Error("sudo refused the saved Mac password. It was tried once. It has to be saved again with set-mac");
+      }
+      throw new Error(`sudo did not start: ${said}`);
+    }
+    return { code: await runVisible(sudo, ["-n", "--", ...command], opts.stdio || "inherit") };
+  } finally {
+    for (const name of signals) process.removeListener(name, stop);
+    await drop();
+  }
 }
 
 export async function readPasswordAccess(opts = {}) {
@@ -806,6 +931,7 @@ export async function readPasswordAccess(opts = {}) {
         username: String(raw.username || ""),
         reason: String(raw.reason || ""),
         kind: String(raw.kind || ""),
+        ...(raw.command ? { command: String(raw.command) } : {}),
       });
     } catch {
       /* skip a broken line */
@@ -868,6 +994,7 @@ async function main() {
   const argv = process.argv.slice(2);
   const cmd = argv[0] || "";
   try {
+    requireOwner(resolveVault());
     if (cmd === "list") {
       const rows = await listAccounts({ query: flag(argv, "--query") });
       process.stdout.write(`${JSON.stringify(rows)}\n`);
@@ -948,12 +1075,24 @@ async function main() {
       process.stdout.write("typed\n");
       return;
     }
+    if (cmd === "sudo") {
+      const split = argv.indexOf("--");
+      if (split === -1) throw new Error("put the command after --");
+      const own = argv.slice(0, split);
+      const { code } = await sudoCommand({
+        reason: flag(own, "--reason"),
+        agent: flag(own, "--via"),
+        command: argv.slice(split + 1),
+      });
+      process.exitCode = code;
+      return;
+    }
     if (cmd === "set-mac") {
       await setMacPassword(await readStdin());
       process.stdout.write("saved\n");
       return;
     }
-    throw new Error("commands: list, add, import, apple-csv, clear-outbox, fill, otp, unlock-dialog, set-mac");
+    throw new Error("commands: list, add, import, apple-csv, clear-outbox, fill, otp, sudo, unlock-dialog, set-mac");
   } catch (err) {
     process.stderr.write(`${err.message || "password command failed"}\n`);
     process.exitCode = 1;

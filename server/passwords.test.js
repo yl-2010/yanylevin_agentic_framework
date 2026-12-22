@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
@@ -20,6 +20,7 @@ import {
   readPasswordAccess,
   seedPasswordActions,
   setMacPassword,
+  sudoCommand,
   totpCode,
   unlockDialog,
 } from "./passwords.js";
@@ -477,4 +478,99 @@ test("a generated password has every kind of character", () => {
     assert.match(value, /[!@#$%*-]/);
   }
   assert.match(generatePassword({ length: 12, symbols: "" }), /^[a-zA-Z0-9]{12}$/);
+});
+
+const MAC_SECRET = "studio-secret-9";
+
+/** A vault with a Mac password, and a stand-in `sudo` that takes only `right` and notes every call. */
+async function fakeSudo(right = MAC_SECRET) {
+  const dir = await mkdtemp(join(tmpdir(), "yl-passwords-sudo-"));
+  await setMacPassword(MAC_SECRET, vaultOpts(dir));
+  const sudo = join(dir, "sudo");
+  await writeFile(
+    sudo,
+    `#!/bin/sh
+echo "$*" >> "${dir}/calls.txt"
+env >> "${dir}/env.txt"
+case "$1" in
+  -k) rm -f "${dir}/ticket" ;;
+  -S) IFS= read -r line
+      if [ "$line" = "${right}" ]; then touch "${dir}/ticket"; exit 0; fi
+      if IFS= read -r line; then echo asked twice >> "${dir}/calls.txt"; fi
+      echo "sudo: 1 incorrect password attempt" >&2; exit 1 ;;
+  -n) [ -f "${dir}/ticket" ] || { echo "sudo: a password is required" >&2; exit 1; }
+      shift 2; exec "$@" ;;
+esac
+`
+  );
+  await chmod(sudo, 0o755);
+  const calls = async () => (await readFile(join(dir, "calls.txt"), "utf8").catch(() => "")).trim().split("\n").filter(Boolean);
+  return { dir, sudo, calls };
+}
+
+function sudoCli({ dir, sudo }, args, input = "") {
+  const script = fileURLToPath(new URL("./passwords.js", import.meta.url));
+  const child = spawn(process.execPath, [script, "sudo", ...args], {
+    env: { ...process.env, PASSWORDS_DIR: dir, PASSWORDS_BACKEND: "file", PASSWORDS_SUDO: sudo },
+  });
+  let out = "";
+  child.stdout.on("data", (chunk) => (out += chunk));
+  child.stderr.on("data", (chunk) => (out += chunk));
+  child.stdin.end(input);
+  return new Promise((resolve) => child.on("close", (code) => resolve({ code, out })));
+}
+
+test("sudo runs one command, and only sudo's stdin ever has the password", async () => {
+  const fake = await fakeSudo();
+  const ran = await sudoCli(fake, ["--reason", "Read a log", "--", "/bin/echo", "two words", "--reason"]);
+  assert.deepEqual(ran, { code: 0, out: "two words --reason\n" });
+  assert.deepEqual(await fake.calls(), ["-k", "-S -p  -v", "-n -- /bin/echo two words --reason", "-k"]);
+  // The command gets the caller's input, and the password is not in it.
+  assert.deepEqual(await sudoCli(fake, ["--reason", "Copy", "--", "/bin/cat"], "from the caller"), { code: 0, out: "from the caller" });
+  assert.equal((await sudoCli(fake, ["--reason", "Fail", "--", "/bin/expr", "1", "+"])).code, 2);
+
+  const log = await readPasswordAccess(vaultOpts(fake.dir));
+  assert.equal(log.length, 3);
+  const row = log.find((one) => one.reason === "Read a log");
+  assert.equal(row.kind, "sudo");
+  assert.equal(row.command, "/bin/echo 'two words' --reason");
+  assert.equal(passwordActionSummary(row), "Ran as administrator: /bin/echo 'two words' --reason. Read a log");
+  for (const name of await readdir(fake.dir)) {
+    if (name === "secrets" || name === "sudo" || name === "inbox") continue;
+    assert.equal((await readFile(join(fake.dir, name), "utf8")).includes(MAC_SECRET), false, name);
+  }
+});
+
+test("a wrong Mac password is tried once, then not again until a new one is saved", async () => {
+  const fake = await fakeSudo("the-new-one");
+  const args = ["--reason", "Test", "--", "/usr/bin/true"];
+  const first = await sudoCli(fake, args);
+  assert.equal(first.code, 1);
+  assert.match(first.out, /tried once/);
+  assert.equal(first.out.includes(MAC_SECRET), false);
+  const second = await sudoCli(fake, args);
+  assert.match(second.out, /not tried again/);
+  assert.deepEqual(await fake.calls(), ["-k", "-S -p  -v", "-k"]);
+  await setMacPassword("the-new-one", vaultOpts(fake.dir));
+  assert.equal((await sudoCli(fake, args)).code, 0);
+});
+
+test("sudo refuses a missing reason, a shell, the sudo settings, and a password in the command", async () => {
+  const fake = await fakeSudo();
+  const opts = { ...vaultOpts(fake.dir), sudo: fake.sudo, reason: "Test" };
+  const refused = [
+    [{ reason: " ", command: ["/usr/bin/true"] }, /reason/],
+    [{ command: [] }, /command is required/],
+    [{ command: ["true"] }, /full path/],
+    [{ command: ["/bin/sh", "-c", "id"] }, /can run anything/],
+    [{ command: ["/usr/bin/sudo", "-s"] }, /can run anything/],
+    [{ command: ["/usr/bin/python3.12", "x.py"] }, /can run anything/],
+    [{ command: ["/bin/cp", "x", "/etc/sudoers.d/x"] }, /sudo settings/],
+    [{ command: ["/bin/cp", "x", "/etc/pam.d/sudo_local"] }, /sudo settings/],
+    [{ command: ["/bin/echo", MAC_SECRET] }, /password in it/],
+    [{ command: ["/usr/bin/true"], sudo: "" }, /stand-in/],
+  ];
+  for (const [extra, message] of refused) await assert.rejects(sudoCommand({ ...opts, ...extra }), message);
+  assert.deepEqual(await fake.calls(), []);
+  assert.equal((await readPasswordAccess(opts)).length, 0);
 });

@@ -1,0 +1,144 @@
+/**
+ * Who may use the password vault (passwords.js): the owner's own agents. A chat
+ * that someone else started, or a turn someone else sent, may not.
+ *
+ * The prompt says so too, but a prompt can be argued with. This is the check in
+ * code, and it goes by things a shell command does not choose:
+ *   - the processes above it, up to the app or server that started the agent
+ *   - whose turn it is, which the agent worker saves here before it sends one
+ *
+ * This file is also a PreToolUse hook in .claude/settings.json, for a command
+ * that goes around passwords.js to the keychain or the vault's folder. A copy
+ * of this repo with no .claude/settings.json has to add it, as a command hook
+ * that gets the tool call on stdin:
+ *   node "$CLAUDE_PROJECT_DIR"/server/vault-access.js
+ *
+ * Every agent runs as the same Mac user, so this stops a request, a mistake and
+ * a plain bypass. It is not a wall against code written to get past it.
+ *
+ * Keep the imports light. The hook runs often.
+ */
+
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+const SWEEP_MS = 24 * 60 * 60 * 1000;
+let sweptAt = 0;
+
+const REAL_DIR = join(homedir(), "Library", "Application Support", "yanylevin", "vault-access");
+/** The T3 server whose agents work for many people. */
+const AGENT_HOME = `${join(homedir(), ".t3-agent")}/`;
+/** What an agent of the owner's hangs from: an app they opened, or their own SSH login. */
+const OWN_ROOT = /\.app\/Contents\/|(?:^|\/)sshd/;
+
+function saveDir() {
+  if (process.env.VAULT_ACCESS_DIR) return process.env.VAULT_ACCESS_DIR;
+  // node --test sets this. A fake thread must not write to the real folder.
+  return process.env.NODE_TEST_CONTEXT ? join(tmpdir(), "vault-access-test") : REAL_DIR;
+}
+
+const fileFor = (dir, thread) => join(dir, createHash("sha256").update(thread).digest("hex"));
+
+/**
+ * Save whose turn a thread is about to get. The next turn replaces it, because
+ * a group chat can have a different person each time.
+ * @param {string} thread
+ * @param {boolean|undefined} owner undefined: this send goes on with the turn before it
+ */
+export function saveVaultAccess(thread, owner) {
+  const id = String(thread || "").trim();
+  if (!id || typeof owner !== "boolean") return;
+  const dir = saveDir();
+  const path = fileFor(dir, id);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(`${path}.new`, owner ? "owner" : "other", { mode: 0o600 });
+  renameSync(`${path}.new`, path);
+  const now = Date.now();
+  if (now - sweptAt < SWEEP_MS) return;
+  sweptAt = now;
+  for (const name of readdirSync(dir)) {
+    if (now - statSync(join(dir, name)).mtimeMs > KEEP_MS) rmSync(join(dir, name), { force: true });
+  }
+}
+
+/** "owner", "other", or "" when the worker saved nothing for this thread. */
+export function readVaultAccess(thread, dir = REAL_DIR) {
+  try {
+    return readFileSync(fileFor(dir, thread), "utf8") === "owner" ? "owner" : "other";
+  } catch (err) {
+    return err?.code === "ENOENT" ? "" : "other";
+  }
+}
+
+/**
+ * This process and everything above it, nearest first. `threads` are the T3
+ * thread ids in each one's environment, so unsetting it in a shell hides nothing.
+ * @returns {{ command: string, threads: string[] }[]}
+ */
+export function processChain(pid = process.pid) {
+  const ps = (args) => execFileSync("/bin/ps", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const rows = new Map();
+  for (const line of ps(["-axo", "pid=,ppid=,comm="]).split("\n")) {
+    const found = line.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/);
+    if (found) rows.set(Number(found[1]), { parent: Number(found[2]), command: found[3] });
+  }
+  const pids = [];
+  for (let id = pid; id > 1 && rows.has(id) && !pids.includes(id); id = rows.get(id).parent) pids.push(id);
+  const threads = new Map();
+  for (const line of ps(["eww", "-o", "pid=,command=", "-p", pids.join(",")]).split("\n")) {
+    const id = Number(line.match(/^\s*(\d+)\s/)?.[1]);
+    if (id) threads.set(id, [...line.matchAll(/\sT3CODE_THREAD_ID=([\w:.-]+)/g)].map((found) => found[1]));
+  }
+  return pids.map((id) => ({ command: rows.get(id).command, threads: threads.get(id) || [] }));
+}
+
+const ASK = "Do not look for another way in. Tell the person you work for that only the vault's owner can use it.";
+
+/**
+ * Why this process may not use the vault, or "" when it may. Anything it cannot
+ * tell is a no.
+ * @param {{ dir?: string, chain?: ReturnType<typeof processChain>, agentHome?: string }} [opts]
+ */
+export function vaultCallerProblem({ dir, chain, agentHome = AGENT_HOME } = {}) {
+  let above;
+  try {
+    above = chain || processChain();
+  } catch {
+    return `The password vault could not check who is asking. ${ASK}`;
+  }
+  const said = [...new Set(above.flatMap((row) => row.threads))].map((id) => readVaultAccess(id, dir));
+  if (said.includes("other")) return `This chat turn is not from the password vault's owner. ${ASK}`;
+  if (above.some((row) => row.command.startsWith(agentHome))) {
+    // A delegate or a launched thread has no turn of its own on file.
+    if (said.length && said.every((one) => one === "owner")) return "";
+    return "Nothing says that the password vault's owner asked for this thread. The thread that got their message has to use the vault itself, or a subagent from the Agent tool.";
+  }
+  if (OWN_ROOT.test(above.at(-1)?.command || "")) return "";
+  return "The password vault only works in an agent or a terminal that is still open, not in a detached process.";
+}
+
+const VAULT_COMMAND =
+  /passwords\.js|\.yanylevin\/passwords|yanylevin\.passwords|\bsecurity['"]?\s+(?:-\S+\s+)*(?:-i\b|[a-z-]*(?:generic-password|internet-password|keychain))/;
+const VAULT_FILE = /\.yanylevin\/passwords(?:\/|$)|\/server\/(?:passwords|vault-access)\.js$|\/Library\/Keychains(?:\/|$)/;
+
+/** @param {{ tool_input?: Record<string, unknown> }} input */
+export function touchesVault(input) {
+  const { command, file_path: file, path } = input?.tool_input || {};
+  return VAULT_COMMAND.test(String(command || "")) || [file, path].some((one) => VAULT_FILE.test(String(one || "")));
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const problem = touchesVault(JSON.parse(readFileSync(0, "utf8"))) && vaultCallerProblem();
+  if (problem) {
+    process.stdout.write(
+      JSON.stringify({
+        hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: problem },
+      })
+    );
+  }
+}
