@@ -412,9 +412,13 @@ async function ensureProject(t3, cwd) {
   if (projectPromise && projectCwd === cwd) return projectPromise;
   projectCwd = cwd;
   projectPromise = (async () => {
-    const listed = await t3.call("t3_project_list", {});
-    const existing = projectIdFromList(listed, cwd);
-    if (existing) return existing;
+    // The list comes in pages, and creating a folder T3 already has is an error.
+    for (let cursor; cursor !== null; ) {
+      const listed = await t3.call("t3_project_list", cursor ? { cursor } : {});
+      const existing = projectIdFromList(listed, cwd);
+      if (existing) return existing;
+      cursor = listed?.nextCursor || null;
+    }
     const created = await t3.call("t3_project_create", {
       title: "yanylevin",
       workspaceRoot: cwd,

@@ -1020,6 +1020,7 @@ function takeMailFrom(raw) {
  * choice: the model it ran on. closed: the sender moved on, so no button.
  * since: when the message first went out, in ms. threads: every agent session
  *   that worked on it, so a second resume still knows about the first attempt.
+ * ui: the web page the message was sent from. Resume can be pressed on another.
  * @typedef {{
  *   id: string,
  *   by: string,
@@ -1027,6 +1028,7 @@ function takeMailFrom(raw) {
  *   choice?: { model: string, effort: string, fast: boolean },
  *   since?: number,
  *   threads?: string[],
+ *   ui?: Record<string, unknown>,
  *   closed?: true,
  * }} ResumeMark
  */
@@ -1066,6 +1068,7 @@ export function sanitizeResume(raw) {
   if (Number.isFinite(row.since) && row.since > 0) out.since = row.since;
   const threads = (Array.isArray(row.threads) ? row.threads : []).filter((t) => /^\S{1,300}$/.test(t));
   if (threads.length) out.threads = threads;
+  if (row.ui && typeof row.ui === "object") out.ui = row.ui;
   if (row.closed === true) out.closed = true;
   return out;
 }
@@ -1083,7 +1086,7 @@ function resumeLine({ id, by, ...rest }) {
  */
 function takeResume(body) {
   const none = { resume: null, body };
-  const m = body.match(/^(?:resume|retry): ([\w-]{8,80}) ([a-f0-9]{12})(?: (\{.*\}))?[ \t]*(?:\r?\n)+/);
+  const m = body.match(/^(?:resume|retry): ([\w-]{8,80}) ([a-f0-9]{12})(?: (\{[^\n]*\}))?[ \t]*(?:\r?\n)+/);
   if (!m) return none;
   try {
     const resume = sanitizeResume({ ...JSON.parse(m[3] || "{}"), id: m[1], by: m[2] });

@@ -315,6 +315,7 @@ export const PA_ERROR_REPLY =
  *   creditsGiven?: Set<string>,
  *   asker?: string,
  *   openId?: string,
+ *   ui?: Record<string, unknown>|null,
  *   choice?: import("./chat-models.js").ModelChoice|null,
  *   follow?: { thread: string, sentAt: number },
  *   resume?: ResumedTurn,
@@ -328,6 +329,7 @@ export const PA_ERROR_REPLY =
  * asker: whoever typed it there, also in a Write chat, which has no app. Only
  * they get a Resume button when the reply is cut off.
  * openId: its row in open-turns.js.
+ * ui: the web page it was sent from, for its Resume button. See sentPage.
  * follow: the model already has the message, and the worker that sent it died.
  * charges: what the mentions this turn answers were charged. Emptied when they
  * are settled or passed on. See closeTurnCharges.
@@ -3407,6 +3409,8 @@ async function recoverChat(sid, rows) {
     const resume = { id: row.id, by: senderKey(row.sender) };
     if (row.kind) Object.assign(resume, { kind: row.kind, since: row.since, threads: row.threads });
     if (row.choice) resume.choice = row.choice;
+    const ui = sentPage(row.ui);
+    if (ui) resume.ui = ui;
     session.messages.splice(end, 0, stampMessage("assistant", CUT_REPLY, undefined, { endOfTurn: true, resume }));
     await persistSessionHistory(sid, session);
     await drop(row);
@@ -3480,6 +3484,7 @@ async function followOpenTurn(sid, session, row, sent) {
     speaker: accountSpeaker(row.sender),
     asker: row.sender,
     openId: row.id,
+    ui: sentPage(row.ui),
     choice: row.choice,
     follow: { thread: row.thread, sentAt: row.sentAt },
     resume: { kind: row.kind, since: row.since, threads: row.threads, sent },
@@ -5920,6 +5925,16 @@ export function normalizeUiContext(raw) {
 }
 
 /**
+ * The web page a message was sent from, to keep with its error. A resumed
+ * message is still about that page. The apps send their own screen each time.
+ * @param {unknown} raw
+ */
+function sentPage(raw) {
+  const ui = normalizeUiContext(raw);
+  return ui?.client === "web" ? ui : null;
+}
+
+/**
  * @param {object|null} nowContext
  * @param {Record<string, unknown>|null} uiContext
  * @param {string} [appendix]
@@ -7850,6 +7865,7 @@ async function executeAgentTurn(sid, session, opts) {
       by: senderKey(opts.asker),
       ...(kind ? { kind, since, threads: [...threads] } : {}),
       ...(choice ? { choice } : {}),
+      ...(opts.ui ? { ui: opts.ui } : {}),
     };
   };
   try {
@@ -8514,6 +8530,7 @@ export async function messageAgent(
     const again = await claimResume(sid, email, opts.resume, uiContextRaw, opts.modelChoice);
     try {
       message = again.text;
+      uiContextRaw = again.ui || uiContextRaw;
       attachmentsRaw = [];
       interruptRaw = false;
       return await charged({ ...opts, files: [], resume: again, modelChoice: again.modelChoice });
@@ -8723,6 +8740,7 @@ async function claimResume(sid, email, idRaw, uiContextRaw, asked) {
     kind: mark.kind,
     since: mark.since,
     threads: mark.threads,
+    ui: mark.ui,
     modelChoice,
     // Resuming is not a new pick for the rest of the chat.
     keepChoice: modelChoice === mark.choice,
@@ -9225,7 +9243,7 @@ async function acceptMessage(
     ...(charges.length ? { charges: [...charges] } : {}),
     ...(sender ? { sender } : {}),
     ...(speaker ? { speaker } : {}),
-    ...(asker ? { asker } : {}),
+    ...(asker ? { asker, ui: sentPage(uiContextRaw) } : {}),
     ...(again
       ? {
           resume: {

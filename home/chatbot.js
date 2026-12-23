@@ -4551,6 +4551,14 @@
     const draftWas = listCopy.drafts.find((d) => d?.id === draftId)?.updated || "";
     // Read before the view changes. A pick after this is for the next message.
     const choice = choiceToSend(composer.role);
+    // The page the message is about. The POST can wait on an upload or a new
+    // chat, and the person may open another page meanwhile.
+    let ui = null;
+    try {
+      ui = window.__homeUiContext?.();
+    } catch {
+      /* ignore */
+    }
     closeModelBoards();
     bootResumeDone = true;
     const fileNames = items.map((f) => f.name).join("\n");
@@ -4739,15 +4747,7 @@
       if (draftId) body.draftId = draftId;
       if (attachments.length) body.attachments = attachments;
       if (interrupt) body.interrupt = true;
-      try {
-        const ui =
-          typeof window.__homeUiContext === "function"
-            ? window.__homeUiContext()
-            : null;
-        if (ui && typeof ui === "object") body.uiContext = ui;
-      } catch {
-        /* ignore */
-      }
+      if (ui && typeof ui === "object") body.uiContext = ui;
 
       const res = await deliver(sid, body, localMsg, { firstRev, retry: Boolean(again) });
       const data = res.data;

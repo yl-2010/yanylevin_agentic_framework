@@ -7,6 +7,7 @@ export function todayKey(...args) { return args[0]; }
 export function shortDate(...args) { return args[0]; }
 export function looksLikeTest(...args) { return args[0]; }
 export function fallbackAlign(...args) { return args[0]; }
+export function lessonLabel(...args) { return args[0]; }
 export function collegePrepTodosDir(...args) { return args[0]; }
 export function studyTodoDir(...args) { return args[0]; }
 export function studyTodoPath(...args) { return args[0]; }
@@ -26,6 +27,7 @@ export function withYoutubeLearn(...args) { return args[0]; }
 export function youtubeSkipNote(...args) { return args[0]; }
 export function studyYoutubeLinkFromSite(...args) { return args[0]; }
 export function studyVideoFitsDay(...args) { return args[0]; }
+export function timeRatio(...args) { return args[0]; }
 export function insertApStudyCapsule(...args) { return args[0]; }
 export function videoPlanOk(...args) { return args[0]; }
 export function apStudyHm(...args) { return args[0]; }
@@ -38,7 +40,10 @@ export async function captureSyllabi(...args) { return args[0]; }
 export async function planFor(...args) { return args[0]; }
 export async function fetchYoutubeDurationSeconds(...args) { return args[0]; }
 export async function recheckYoutubeLearnDurations(...args) { return args[0]; }
+export async function packetLinks(...args) { return args[0]; }
 export async function writePacket(...args) { return args[0]; }
+export async function copyDay(...args) { return args[0]; }
+export async function recapToCopy(...args) { return args[0]; }
 export async function renderDay(...args) { return args[0]; }
 export async function writeStudyTodoLinks(...args) { return args[0]; }
 export async function migrateStudyTodoYoutubeLinks(...args) { return args[0]; }
