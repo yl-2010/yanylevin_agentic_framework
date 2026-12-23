@@ -20,13 +20,13 @@ Call `schedule_future_agent`:
 - `context`: what the later agent cannot work out alone, such as the live URL, who asked, which chat, and what you finished. It is not shown.
 - `repeatMinutes`: only for a repeat. 30 is every half hour. The later run calls `cancel_future_agent` when the updates should stop.
 - `model` and `effort`: leave them out for Sonnet at medium. Any Claude model works, `haiku`, `sonnet`, `opus`, or `fable`, at `low`, `medium`, `high`, `xhigh`, or `max`. Use what they ask for. Otherwise pick a cheaper one for a simple check that repeats often, and a stronger one only when the task needs it. Each run of a repeat keeps the choice.
-- `history`: leave it out. A personal thread is then hidden from the chat list, and a JYPE thread is listed. Pass `shown` only when they asked to see the thread in the list, and `hidden` only when they asked to keep a JYPE one out.
+- `history`: leave it out. No thread is in the chat list before its first run starts. After that a personal thread stays hidden, and a JYPE thread is listed. Pass `shown` only when they asked to see the thread in the list, and `hidden` only when they asked to keep a JYPE one out.
 
 The tool copies this session's Teams or iMessage chat, so do not pass a chat id. Do not run the CLI from a live turn, and do not schedule a second copy into another chat.
 
 To change the model, the effort, or the repeat of one that has not finished, call `update_future_agent` with its `sessionId` and only what changes. Do not cancel it and schedule a copy for that. A new time or prompt does need a cancel and a new one. A repeat gets a new `sessionId` for each run, so take the current one from `pending`, or your own session if you are the run.
 
-It returns `runAtLocal`, `replyChat` (where the later run answers), and `pending`. If `pending` has another job for the same task, cancel that one. Tell them the clock time, not "at the end of the period". A personal thread stays out of the chat list, also while it runs, until the person writes in it from the web or iOS. A JYPE thread is in the JYPE list right away, titled `Scheduled: …`. Do not mention the list unless they ask.
+It returns `runAtLocal`, `replyChat` (where the later run answers), and `pending`. If `pending` has another job for the same task, cancel that one. Tell them the clock time, not "at the end of the period". No thread is in the chat list before its first run starts, whatever `history` says, and one canceled before that stays out. A personal thread then stays out, also while it runs, until the person writes in it from the web or iOS. A JYPE thread is listed from the start of its run. Until then it opens from its card on the dashboard. Each run of a repeat has its own thread, so the next one is hidden until it starts. Do not mention the list unless they ask.
 
 ## In T3 Code
 

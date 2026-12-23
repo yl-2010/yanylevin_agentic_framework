@@ -4641,7 +4641,9 @@
       rowId = localFileId();
       const draftRow = Boolean(draftId) && !draftSessionId;
       const followUp = !fresh && sessionId ? sessionId : "";
-      pendingRows.set(rowId, {
+      // The server hides this chat, such as a scheduled agent that has not run.
+      const unlisted = followUp && historyLoaded && !lastChats.some((c) => c?.sessionId === followUp);
+      if (!unlisted) pendingRows.set(rowId, {
         key: followUp ? `s:${followUp}` : draftRow ? `d:${draftId}` : `p:${rowId}`,
         title: (text.split("\n")[0] || items[0]?.name || "Chat").slice(0, 80),
         updated: new Date().toISOString(),
