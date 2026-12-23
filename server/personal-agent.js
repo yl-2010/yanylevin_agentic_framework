@@ -2064,7 +2064,7 @@ function voiceCardTool(sid, session) {
  */
 export function voiceThreadTurnLines() {
   return [
-    "This is a voice thread. Before the turn ends, call keep_voice_chat or hide_chat_soon, and do not mention it. Keep important work: a new object, a page, a file, research, mail, or a job with several steps. Hide a short answer, a lookup, or a one-field edit.",
+    "This is a voice thread. Before the turn ends, call keep_voice_chat or hide_chat_soon, and do not mention it. Keep important work: a new class or project, a page, a file, research, mail, or a job with several steps. Hide a short answer, a lookup, or a small action, such as adding a todo.",
     "The final text is spoken when the turn ends, so write it to be heard. On a long job, call voice_card with what you are about to do, and again when there is something new worth hearing. send_chat_message updates stay in the chat and are not spoken.",
     "The message names the recording file. If the transcript looks wrong, listen to the file.",
   ];
@@ -5732,7 +5732,7 @@ export function systemPrompt(email, opts = {}) {
       ? []
       : [
           "open_home_page opens one home page for them. Call it when they ask about one class, project, todo, date, or capsule, say show me or take me there, or you just made one. It opens when the turn ends.",
-          "After a one-field edit on an existing home object (due date, time, rename, check off, tag, hide), with nothing else in this thread, call hide_chat_soon at the end and do not mention it. Not for anything bigger, a real back-and-forth, or a thread with a future agent.",
+          "When all this thread did was a small action, such as adding a todo or a date, checking one off, or changing a due date, call hide_chat_soon at the end and do not mention it. Not for a question, a page, a file, research, anything bigger, a real back-and-forth, or a thread with a future agent.",
         ]),
     ...(isWrite
       ? [
