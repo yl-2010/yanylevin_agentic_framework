@@ -5,7 +5,10 @@ description: Search earlier Personal Agent chats, or show or hide one in the cha
 
 # Past chats
 
-Every web and iOS Personal Agent thread is saved for good as `home/<email>/.chat-history/<sessionId>.md`. JYPE threads are in `home/projects/jype/.chat-history/`.
+Every web and iOS Personal Agent thread is saved for good as `<sessionId>.md`, in one of these folders:
+
+- Yan's: `/Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.education/.chat-history/`
+- JYPE threads: `/Users/you/Library/CloudStorage/OneDrive-Personal/Projects/JYPE/.chat-history/`
 
 ## Search
 

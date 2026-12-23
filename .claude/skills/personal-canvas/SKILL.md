@@ -24,7 +24,7 @@ This is an **agent sync**, not a hardcoded mapper. Read the snapshot, decide how
 ```bash
 node --env-file=server/.env server/canvas-sync.js --fetch-only
 node --env-file=server/.env server/canvas-files.js submit --canvas-id 40000000
-node --env-file=server/.env server/canvas-files.js submit --canvas-id 40000000 --file home/you@example.com/.chat-uploads/<session>/scan.pdf
+node --env-file=server/.env server/canvas-files.js submit --canvas-id 40000000 --file /Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.education/.chat-uploads/<session>/scan.pdf
 node --env-file=server/.env server/canvas-files.js submit --canvas-id 40000001 --text "here is the paragraph"
 node --env-file=server/.env server/canvas-files.js submit --canvas-id 40000001 --text-file /tmp/body.txt
 node --env-file=server/.env server/canvas-files.js submit --canvas-id 40000001 --url https://example.com/doc

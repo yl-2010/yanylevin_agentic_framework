@@ -40,7 +40,7 @@ When someone asks for a study guide, a large plan, or a blueprint, ship a page a
 1. Nest it under the class or group folder (`<class>/<page>`, `<group>/<page>`).
 2. Breadcrumb on every page: Home · Notes · Class.
 3. Add a `sites[]` URL tile where the chat calls for one:
-   - The JYPE Teams group, the JYPE iMessage group, or the `/jype` site: `home/projects/jype/classes/<id>/class.json`.
+   - The JYPE Teams group, the JYPE iMessage group, or the `/jype` site: `/Users/you/Library/CloudStorage/OneDrive-Personal/Projects/JYPE/classes/<id>/class.json`.
    - Yan making it for himself: the class's OneDrive `.education/class.json`, and nothing else.
    - A 1:1 or any other chat never goes on JYPE, even when that person is in JYPE. Yan can add it later by sending the URL to JYPE.
 4. Update that class's public index if there is one. The `/notes` hub can list the page, but do not create a Notes project. `/notes` and the pages under it need a JYPE Google login.
@@ -131,4 +131,4 @@ Write like a person, and apply unslop to every heading and sentence. No em dashe
 
 ## A copy on the dashboard, only if asked
 
-A file under `home/<email>/` is not a public page. To also put the page on a project, copy the same `index.html` to `home/you@example.com/projects/<id>/<basename>.html`. Keep the absolute asset paths, and do not rename it to a dotfile. If they want it hidden there, add the exact file name to `hiddenFiles` in `project.json`. The home sync often commits that folder by itself. You still commit the public files.
+A file under `home/<email>/` is not a public page. To also put the page on a project, copy the same `index.html` into that project's OneDrive folder, such as `/Users/you/Library/CloudStorage/OneDrive-Personal/Projects/<name>/<basename>.html`. Keep the absolute asset paths, and do not rename it to a dotfile. If they want it hidden there, add the exact file name to `hiddenFiles` in `project.json`. That copy needs no commit. You still commit the public files.

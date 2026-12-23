@@ -42,7 +42,12 @@ import {
   slugsInDigest,
 } from "./brain-person-current.js";
 import { BRAIN_ROOT } from "./brain-lib.js";
-import { BRAIN_DIR, listTopLevelProjects, YAN_HOME_DIR } from "./onedrive-projects.js";
+import {
+  BRAIN_DIR,
+  chatHistoryAbsDir,
+  listTopLevelProjects,
+  YAN_HOME_DIR,
+} from "./onedrive-projects.js";
 import {
   HAIKU_MEDIUM_SPEC,
   jobModelSpec,
@@ -856,10 +861,13 @@ export async function prefetchScreenTime(_state = {}, opts = {}) {
  * @param {string} [root]
  */
 export async function listRecentPersonalAgentChats(sinceMs, root = REPO_ROOT) {
-  const dirs = [
-    chatHistoryDirRel(YAN_EMAIL),
-    chatHistoryDirRel(YAN_EMAIL, "jype"),
-  ];
+  /** Live chats are on OneDrive. A custom root is the test layout. */
+  const live = root === REPO_ROOT;
+  const dirs = ["", "jype"].map((workspace) =>
+    live
+      ? chatHistoryAbsDir(YAN_EMAIL, workspace)
+      : join(root, chatHistoryDirRel(YAN_EMAIL, workspace))
+  );
   /** @type {{
     sessionId: string,
     title: string,
@@ -869,15 +877,14 @@ export async function listRecentPersonalAgentChats(sinceMs, root = REPO_ROOT) {
     markdown: string,
   }[]} */
   const chats = [];
-  for (const relDir of dirs) {
-    await collectRecentChatsFromDir(root, relDir, sinceMs, chats);
+  for (const dir of dirs) {
+    await collectRecentChatsFromDir(dir, sinceMs, chats);
   }
   chats.sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated));
   return chats;
 }
 
-async function collectRecentChatsFromDir(root, relDir, sinceMs, chats) {
-  const dir = join(root, relDir);
+async function collectRecentChatsFromDir(dir, sinceMs, chats) {
   let names;
   try {
     names = await readdir(dir);
@@ -900,7 +907,7 @@ async function collectRecentChatsFromDir(root, relDir, sinceMs, chats) {
         title: meta.title || meta.preview || name,
         updated: meta.updated || new Date(st.mtimeMs).toISOString(),
         preview: meta.preview,
-        path: `${relDir}/${name}`,
+        path: abs,
         markdown: text,
       });
     } catch {

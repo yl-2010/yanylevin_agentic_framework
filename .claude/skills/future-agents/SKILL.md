@@ -43,7 +43,7 @@ node server/future-agents.js cancel --session <id>
 
 ## What time
 
-For a period, a bell, or "the end of class", use the class-schedule skill and that person's `home/<email>/schedule.json`, including `dayOverrides` for the date. `home/projects/jype/schedule.json` has trimester dates, not bells.
+For a period, a bell, or "the end of class", use the class-schedule skill and that person's `home/<email>/schedule.json`, including `dayOverrides` for the date. `/Users/you/Library/CloudStorage/OneDrive-Personal/Projects/JYPE/schedule.json` has trimester dates, not bells.
 
 To have something ready at the bell, schedule it 5 minutes before the period ends.
 
