@@ -86,19 +86,20 @@ const KNOWN_DISPLAY_SLUGS = {
 const KNOWN_EMAIL_SLUGS = {
 };
 
-/** People whose own requests may use the owner's mail and records to find family info. */
-const FAMILY_ACCESS_SLUGS = new Set([
+/** People who may get private things of the owner's, so the account has to be theirs. */
+const ACCOUNT_CHECK_SLUGS = new Set([
 ]);
 
 /**
  * True when the phone, email, or account a mention came in on is one of
  * theirs. A slug can come from a display name, so the slug is not proof.
+ * The caller record saves the answer as `familyAccess`.
  * @param {string} platform
  * @param {object|null} person
  * @param {{ handle?: string, email?: string }} ids
  */
-function hasFamilyAccess(platform, person, ids) {
-  if (!FAMILY_ACCESS_SLUGS.has(personSlug(person))) return false;
+function accountIsTheirs(platform, person, ids) {
+  if (!ACCOUNT_CHECK_SLUGS.has(personSlug(person))) return false;
   // These two find the card by the account itself, never by a name.
   if (platform === "tiktok" || platform === "instagram") return true;
   return identifierMatch(person, ids);
@@ -1480,7 +1481,9 @@ export async function evaluateGuestMention(opts) {
   const plus = command === "agent+";
   const rankSlug = rankSlugForQuota(slug, personKey);
   const jypeWorkspace = messageIsJypeThread(message) ? { workspace: "jype" } : {};
-  const familyAccess = hasFamilyAccess(platform, person, { handle, email }) ? { familyAccess: true } : {};
+  // A live Teams row has no fromEmail. fromAccount is the directory's answer.
+  const account = email || (platform === "teams" ? message.fromAccount : "");
+  const familyAccess = accountIsTheirs(platform, person, { handle, email: account }) ? { familyAccess: true } : {};
 
   const { slot, charge } = await openMentionCharge({
     platform,

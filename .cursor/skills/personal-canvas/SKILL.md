@@ -5,7 +5,7 @@ description: Yan's school Canvas. Use to sync assignments, get teacher files and
 
 # Canvas sync — Yan only
 
-**Gate:** signed-in / default user is `you@example.com`. For any other user, skip this whole skill.
+**Gate:** signed-in / default user is `you@example.com`. In a web or app chat that someone else is signed in to, skip this skill.
 
 school Canvas is `https://canvas.instructure.com`. A student API token lives in `server/.env` (`CANVAS_ACCESS_TOKEN`). Never print or commit the token.
 

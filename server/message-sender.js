@@ -33,7 +33,7 @@ const LEDGER_TEXT = 400;
  *   via: web, ios, teams, imessage, tiktok, instagram, voice, mail or schedule
  *   agent: an agent wrote the text while it was working for this person
  *   duringOwnerWork: it came in while the agent was at work on Yan's request
- *   familyAccess: see hasFamilyAccess in guest-agent.js
+ *   familyAccess: the phone or account is really theirs, see accountIsTheirs in guest-agent.js
  */
 
 const VIAS = new Set(["web", "ios", "teams", "imessage", "tiktok", "instagram", "voice", "mail", "schedule"]);
