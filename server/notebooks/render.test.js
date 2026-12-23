@@ -1,3 +1,4 @@
+import palette from "../../brand/palette.mjs";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -99,6 +100,27 @@ describe("notebook render", () => {
     });
     const below = await countBand(rendered.png, 28, 140, (r, g, b) => r < 40 && g < 40 && b < 40);
     assert.ok(below > 20, "the rest of the note was clipped to the box");
+  });
+
+  it("shows a link's label in the accent with an underline, and never its address", async () => {
+    const shot = (text, background = "#ffffff") =>
+      renderRegion({
+        page: { background },
+        objects: [{ id: "t", type: "text", x: 10, y: 10, w: 400, h: 30, size: 20, text, color: "#111111" }],
+        rect: [0, 0, 420, 50],
+        scale: 2,
+      });
+    const near = (hex) => {
+      const [r, g, b] = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
+      return (x, y, z) => Math.abs(x - r) < 12 && Math.abs(y - g) < 12 && Math.abs(z - b) < 12;
+    };
+    const { light, dark } = palette.personal.accent;
+    const linked = await shot("Watch [the video](https://example.com/a/very/long/address)");
+    assert.ok((await countWhere(linked.png, near(light))) > 100);
+    assert.equal(await countWhere((await shot("Watch the video")).png, near(light)), 0);
+    assert.ok((await countWhere((await shot("[the video](https://example.com)", "#101010")).png, near(dark))) > 100);
+    const ink = (png) => countWhere(png, (r, g, b) => r < 60 && g < 60 && b < 60);
+    assert.equal(await ink(linked.png), await ink((await shot("Watch ")).png), "the address is not drawn");
   });
 
   it("paints marker ink with alpha instead of a solid fill", async () => {

@@ -414,6 +414,40 @@ describe("write canvas tools", () => {
     }
   });
 
+  it("keeps a labeled link through a write, a move, a new label, and an undo", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "write-tools-link-"));
+    const store = new NotebookStore({ root: dir });
+    const app = express();
+    app.use(express.json({ limit: "4mb" }));
+    attachWriteRoutes(app, { store, watch: false, loopbackToken: LOOPBACK, notify: () => {} });
+    const server = await listen(app);
+    try {
+      const pageId = await seedPage(store);
+      const tools = writeCanvasTools("sess-link-12345678", { origin: "write", uploadDirRel: join(dir, "up") }, {
+        baseUrl: server.base,
+        token: LOOPBACK,
+      });
+      const text = `Watch [the lesson](https://example.com/${"a".repeat(300)})`;
+      assert.match(tools.write_add_text.description, /\[label\]\(https:/);
+      assert.equal(jsonOf(await tools.write_add_text.execute({ pageId, text, x: 16, y: 20 })).ok, true);
+      const read = async () => jsonOf(await tools.write_read_objects.execute({ pageId })).objects[0];
+      const added = await read();
+      assert.equal(added.text, text);
+      assert.ok(added.h < 60, `the box is sized for the label, not the address: ${added.h}`);
+      await tools.write_update.execute({ pageId, ids: [added.id], dx: 40, useRev: true });
+      assert.equal((await read()).text, text);
+      await tools.write_update.execute({ pageId, ids: [added.id], text: "[Done](https://example.com/b)", useRev: true });
+      assert.equal((await read()).text, "[Done](https://example.com/b)");
+      await tools.write_undo.execute({ pageId, last: true });
+      const back = await read();
+      assert.equal(back.text, text);
+      assert.equal(back.x, 56);
+    } finally {
+      await server.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("does not hand dissolved agentic ink to a write agent", async () => {
     const root = await mkdtemp(join(tmpdir(), "write-tools-fade-"));
     const uploads = await mkdtemp(join(tmpdir(), "write-views-fade-"));

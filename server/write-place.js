@@ -7,6 +7,7 @@
  * Saved boxes are not moved.
  */
 
+import { shownText } from "../write/text-links.mjs";
 import { computeBbox } from "./notebooks/store.js";
 
 /** 13pt SF Pro, wider than the font so a line is never one short. */
@@ -31,7 +32,7 @@ function round(n) {
 export function fittedTextBox(text, width, size = FIT_SIZE) {
   const char = (FIT_CHAR * size) / FIT_SIZE;
   const line = (FIT_LINE * size) / FIT_SIZE;
-  const parts = String(text ?? "").split("\n");
+  const parts = shownText(text).split("\n");
   let w = Math.max(36, Number(width) || 0);
   let lines = 0;
   for (const part of parts) {

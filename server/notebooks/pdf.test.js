@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
-import { importPdf, pdfRunsToWorld, placePdfPages, readPdfText } from "./pdf.js";
+import { importPdf, pdfLinksToWorld, pdfRunsToWorld, placePdfPages, readPdfText } from "./pdf.js";
 import { renderRegion } from "./render.js";
 
 describe("notebook pdf import", () => {
@@ -82,6 +82,29 @@ describe("notebook pdf import", () => {
     }
   });
 
+  it("keeps web links, and reads them from a PDF placed before links were saved", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "yl-pdf-links-"));
+    try {
+      const link = (rect, uri) =>
+        `<< /Type /Annot /Subtype /Link /Rect [${rect}] /A << /S /URI /URI (${uri}) >> >>`;
+      const bytes = buildSimplePdf([textOps([{ str: "Watch", x: 72, y: 700, size: 18 }])], {
+        annots: [link("72 696 130 714", "https://example.com/watch"), link("72 600 130 618", "javascript:alert\\(1\\)")],
+      });
+      const { assetId, sizes, texts } = await importPdf({ pageDir: dir, source: { kind: "bytes", bytes, name: "p.pdf" } });
+      const want = [{ url: "https://example.com/watch", x: 72, y: 78, w: 58, h: 18 }];
+      const doc = await readPdfText(dir, assetId, 0);
+      assert.deepEqual(doc.links, want);
+      const [placed] = placePdfPages({ assetId, sizes, x: 10, y: 20, width: 306 });
+      assert.deepEqual(pdfLinksToWorld(doc, placed), [{ url: want[0].url, x: 46, y: 59, w: 29, h: 9 }]);
+
+      delete doc.links;
+      await writeFile(join(dir, texts[0]), JSON.stringify(doc));
+      assert.deepEqual((await readPdfText(dir, assetId, 0)).links, want);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("records a scan page as having no text layer", async () => {
     const dir = await mkdtemp(join(tmpdir(), "yl-pdf-blank-"));
     const projects = join(dir, "Projects");
@@ -145,7 +168,7 @@ function textOps(lines) {
   return parts.join("\n");
 }
 
-function buildSimplePdf(pages, { width = 612, height = 792 } = {}) {
+function buildSimplePdf(pages, { width = 612, height = 792, annots = [] } = {}) {
   const chunks = [];
   let len = 0;
   const offsets = [];
@@ -180,7 +203,7 @@ function buildSimplePdf(pages, { width = 612, height = 792 } = {}) {
     const stream = content.endsWith("\n") ? content : `${content}\n`;
     start(pageIds[i]);
     push(
-      `${pageIds[i]} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentIds[i]} 0 R >>\nendobj\n`
+      `${pageIds[i]} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentIds[i]} 0 R /Annots [${annots.join(" ")}] >>\nendobj\n`
     );
     start(contentIds[i]);
     push(

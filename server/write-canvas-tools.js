@@ -9,6 +9,7 @@
 
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { shownText } from "../write/text-links.mjs";
 import { ulid } from "./notebooks/paths.js";
 import { writeLoopbackToken } from "./write-loopback.js";
 import { obstacleBoxes, occupiedRegions, textBlock } from "./write-place.js";
@@ -185,7 +186,7 @@ function moved(before, after) {
 
 function textHeight(text, width, size) {
   const chars = Math.max(1, Math.floor(width / (size * 0.5)));
-  const lines = String(text)
+  const lines = shownText(text)
     .split("\n")
     .reduce((n, line) => n + Math.max(1, Math.ceil(line.length / chars) || 1), 0);
   return round(Math.max(size * 1.4, lines * size * 1.35));
@@ -472,7 +473,7 @@ export function writeCanvasTools(sid, session, opts = {}) {
     },
     write_add_text: {
       description:
-        "Text box for words that belong on the page, at the x and y you choose. Use it when Yan asked you to write there, or for an AP study revision. A chat answer, a status, and a time stay in the chat. Do not draw those words as strokes. If the box would cover text, ink, or another object, nothing is written. The result lists those regions and the box stays at the point you asked for. Pick a nearby gap and call again. The page PDF is paper and may be written on.",
+        "Text box for words that belong on the page, at the x and y you choose. Use it when Yan asked you to write there, or for an AP study revision. A chat answer, a status, and a time stay in the chat. Do not draw those words as strokes. Put a link on words with [label](https://example.com): the page shows only the label, and a tap opens the address. If the box would cover text, ink, or another object, nothing is written. The result lists those regions and the box stays at the point you asked for. Pick a nearby gap and call again. The page PDF is paper and may be written on.",
       inputSchema: {
         type: "object",
         properties: {
@@ -668,7 +669,7 @@ export function writeCanvasTools(sid, session, opts = {}) {
     },
     write_place_pdf: {
       description:
-        "Print PDF pages at x, y from a file path, a chat attachment, a Projects path, or a URL. Pages are locked so the pen draws over them. Pass unlock later if you need to move one.",
+        "Print PDF pages at x, y from a file path, a chat attachment, a Projects path, or a URL. Pages are locked so the pen draws over them. Web links in the PDF open with a tap. Pass unlock later if you need to move one.",
       inputSchema: {
         type: "object",
         properties: {
@@ -889,7 +890,8 @@ export function writeCanvasTools(sid, session, opts = {}) {
       },
     },
     write_read_pdf_text: {
-      description: "Text runs for a placed PDF object, in page coordinates. Pass the PDF object's id.",
+      description:
+        "Text runs and web links for a placed PDF object, in page coordinates. Pass the PDF object's id.",
       inputSchema: {
         type: "object",
         properties: {

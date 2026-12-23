@@ -40,7 +40,7 @@ import {
 } from "../write-loopback.js";
 import { ingestImage } from "./images.js";
 import { isSafeId } from "./paths.js";
-import { importPdf, placePdfPages, readPdfText, pdfRunsToWorld } from "./pdf.js";
+import { importPdf, pdfLinksToWorld, placePdfPages, readPdfText, pdfRunsToWorld } from "./pdf.js";
 import { pdfRasterPath, renderRegion, renderThumbnail, NotebookFileError } from "./render.js";
 import { renderSelection, selectResult } from "./select.js";
 import { getNotebookStore, NotebookError } from "./store.js";
@@ -1101,6 +1101,7 @@ export function attachWriteRoutes(app, deps = {}) {
       width: doc.width,
       height: doc.height,
       runs,
+      links: placement ? pdfLinksToWorld(doc, placement) : doc.links,
     });
   }));
 }

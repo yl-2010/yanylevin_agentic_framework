@@ -13,6 +13,8 @@ import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createCanvas, GlobalFonts, loadImage } from "@napi-rs/canvas";
 import { getStroke } from "perfect-freehand";
+import palette from "../../brand/palette.mjs";
+import { drawnLines, linkPieces, parseTextLinks } from "../../write/text-links.mjs";
 import { withCloudRetry } from "../cloud-storage-io.js";
 
 export const TILE_SIZE = 2048;
@@ -316,6 +318,13 @@ function backgroundColor(page) {
   return parseColor(raw) ? raw : "#FFFFFF";
 }
 
+/** The personal accent that reads on this page's background. */
+function linkColor(page) {
+  const { r, g, b } = parseColor(backgroundColor(page));
+  const light = (r * 299 + g * 587 + b * 114) / 1000 > 160;
+  return palette.personal.accent[light ? "light" : "dark"];
+}
+
 function fontSpec(size, family) {
   const px = Math.max(1, Number(size) || 16);
   return `${px}px "${family}"`;
@@ -423,7 +432,7 @@ async function drawObject(ctx, object, { pageDir, page }) {
   ctx.save();
   try {
     if (object.type === "stroke") drawStroke(ctx, object);
-    else if (object.type === "text") drawText(ctx, object);
+    else if (object.type === "text") drawText(ctx, object, linkColor(page));
     else if (object.type === "shape") drawShape(ctx, object);
     else if (object.type === "image") await drawImageObject(ctx, object, pageDir, page);
     else if (object.type === "pdf") await drawPdfObject(ctx, object, pageDir);
@@ -490,8 +499,8 @@ function wrapText(ctx, line, maxWidth) {
   return out.length ? out : [line];
 }
 
-function drawText(ctx, object) {
-  const text = String(object.text ?? "");
+function drawText(ctx, object, linkFill) {
+  const { text, links } = parseTextLinks(object.text);
   if (!text) return;
   const size = Math.max(1, Number(object.size) || 16);
   const color = parseColor(object.color) || { r: 28, g: 28, b: 28, a: 1 };
@@ -507,10 +516,25 @@ function drawText(ctx, object) {
   if (align === "center" && w > 0) tx = x + w / 2;
   if (align === "right" && w > 0) tx = x + w;
   const lineHeight = size * 1.25;
-  const lines = [];
-  for (const raw of text.split("\n")) lines.push(...wrapText(ctx, raw, w > 0 ? w : 0));
-  lines.forEach((line, i) => {
-    ctx.fillText(line, tx, y + i * lineHeight);
+  drawnLines(text, (raw) => wrapText(ctx, raw, w > 0 ? w : 0)).forEach((line, i) => {
+    const top = y + i * lineHeight;
+    const pieces = linkPieces(line.text, line.start, links);
+    if (!pieces.some((piece) => piece.href)) {
+      ctx.fillText(line.text, tx, top);
+      return;
+    }
+    const width = ctx.measureText(line.text).width;
+    let left = align === "center" ? tx - width / 2 : align === "right" ? tx - width : tx;
+    ctx.save();
+    ctx.textAlign = "left";
+    for (const piece of pieces) {
+      const run = ctx.measureText(piece.text).width;
+      ctx.fillStyle = piece.href ? linkFill : cssColor(color);
+      ctx.fillText(piece.text, left, top);
+      if (piece.href) ctx.fillRect(left, top + size * 0.92, run, Math.max(1, size / 14));
+      left += run;
+    }
+    ctx.restore();
   });
 }
 

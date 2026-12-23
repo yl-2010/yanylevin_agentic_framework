@@ -47,10 +47,20 @@ Every object has a ULID `id`, plus `type`, `rev`, `by`, `updated`, `z`, and `bbo
 Object types:
 
 - `stroke`. `pts` is `[x, y, force]`, force 0 to 1, x and y rounded to 0.01 pt. `ink` is a PencilKit name: `pen`, `pencil`, `marker`, `monoline`, `fountainPen`, `watercolor`, or `crayon`. `dt`, `az`, `alt`, `sz`, `op`, and `ss` are present only when the Pencil sent them.
-- `text`. `x`, `y`, `w`, `h`, `text`, `font`, `size`, `color`, `align`. The page draws the string in SF Pro. It does not render LaTeX.
+- `text`. `x`, `y`, `w`, `h`, `text`, `font`, `size`, `color`, `align`. The page draws the string in SF Pro. It does not render LaTeX. A link is `[label](https://example.com)` inside `text`. See Links.
 - `shape`. `kind` is `rect`, `ellipse`, `line`, `arrow`, or `polyline`. A rect or ellipse uses `x, y, w, h`. A line, arrow, or polyline uses `points`.
 - `image`. `asset`, `x`, `y`, `w`, `h`. The file is in `assets/`.
 - `pdf`. `asset`, zero-based `page`, `x`, `y`, `w`, `h`, `locked`. Pages print down the page with a 24 pt gap and start locked, so the Pencil draws over them. An agent can move a locked object only with `unlock: true`.
+
+### Links
+
+`[label](address)` in a text object shows only the label, in the personal accent with an underline, and a tap opens the address. A bare `https://` or `www.` address is a link too. Only `http`, `https`, and `mailto` open. Anything else stays the characters that were typed. A label has no square brackets and no line break, and an address has no spaces.
+
+The link is part of the `text` string, so saving, sync, moves, and undo need nothing extra. An app build from before December 23, 2026 shows `[label](address)` and opens the address. The rules are in `write/text-links.mjs`, which the web viewer and the server share, and in `WriteTextLinks` in `WriteCanvasLogic.swift`. Change both together. Text boxes are measured by the label.
+
+Web links in a placed PDF open too. The iPad reads them from the PDF. The server saves them as `links` in `<id>_p0.text.json`, and `pdf-text` returns them. For a PDF placed before that, `pdf-text` reads the file.
+
+On the iPad a quick, still tap opens a link. The Pencil has to land on the words and hold a pen, so the eraser and the lasso keep working there. A touch that moves writes or scrolls as usual, because PencilKit waits for `WriteLinkTap` to fail.
 
 `agentic` on `page.json` lists batches from the agentic pen. `agentic` on a stroke is that batch id.
 
@@ -91,7 +101,7 @@ Agent tools use `Authorization: Bearer <loopback token>` and `X-Write-By: agent:
 | `POST /pages/:id/assets` | Raw upload, `x-file-name` set. Over 64 MB is 400 `file exceeds 64MB`. An image upload stores the asset and does not place an object. |
 | `POST /pages/:id/print` | Place PDF pages from `assetId` or `source` |
 | `POST /pages/:id/images` | Place one image from `source` |
-| `POST /pages/:id/pdf-text` | `{ id }` of a placed PDF, or `{ assetId, page }`. Runs use `str`. |
+| `POST /pages/:id/pdf-text` | `{ id }` of a placed PDF, or `{ assetId, page }`. Runs use `str`. `links` are `{ url, x, y, w, h }`. |
 | `POST /agent/start` | `{ pageId, batchId, viewport: [x, y, w, h], note }`. Returns `{ ok: true, sessionId }`. |
 | `POST /links` | Attach or detach a Write page on a home object. Body is `{ pageId, kind, id, classId?, projectId?, detach? }`. `kind` is `todo`, `date`, `project`, or `class`. The site stored on that object's `sites` is `{ name, url, write: "page", pageId, notebookId, sectionId }`. `url` is `https://yanylevin.com/write/?page=<pageId>`. The chip name is refreshed from `page.json` when the home tree is read. |
 
@@ -121,7 +131,7 @@ The tools exist only on a write-origin session. `pageId` defaults to the open pa
 | `write_delete` | Delete ids. Takes `dryRun` and `expectRev`. |
 | `write_undo` | Undo or redo one call from the last 7 days |
 | `write_history` | Those calls, with author, time, counts, and whether the call is already undone |
-| `write_read_pdf_text` | Text runs for a placed PDF, in page coordinates |
+| `write_read_pdf_text` | Text runs and web links for a placed PDF, in page coordinates |
 | `write_set_background` | Set the page to a `#RRGGBB` color. Journaled and undoable. |
 | `write_link_page` | Attach this page as a file link on a home todo, date, project, or class. `detach` true removes it. The chip title comes from `page.json`. |
 | `write_create_notebook` | New notebook from `title`, optional `color` (`#RRGGBB`) |

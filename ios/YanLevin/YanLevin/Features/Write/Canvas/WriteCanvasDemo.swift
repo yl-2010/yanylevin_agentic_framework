@@ -2,7 +2,8 @@ import Foundation
 import UIKit
 
 /// Simulator-only test switches, read from the launch environment
-/// (`SIMCTL_CHILD_<NAME>=…` with `xcrun simctl launch`). All off by default.
+/// (`SIMCTL_CHILD_<NAME>=…` with `xcrun simctl launch`) or as a launch argument
+/// (`-<NAME> 1`). All off by default.
 ///
 /// - `WRITE_CANVAS_DEMO=1`: an in-memory page server with sample ink, text, shapes, an image, and a PDF page.
 /// - `WRITE_CANVAS_DEMO_AGENT=draw|move|move-undo|agentic|agentic-ask|grow`: 1.5 s after opening, play an agent
@@ -14,13 +15,15 @@ import UIKit
 /// - `WRITE_CANVAS_FIXED=1`: the fixed 100,000 pt square instead of growing content.
 @MainActor
 final class WriteCanvasDemo: WriteSyncing, WriteAssetSource {
-    private static let env = ProcessInfo.processInfo.environment
-    static let isEnabled = env["WRITE_CANVAS_DEMO"] == "1" || spikeStrokes > 0
-    static let anyInput = env["WRITE_CANVAS_ANY_INPUT"] == "1"
-    static let pencilOnly = env["WRITE_CANVAS_PENCIL_ONLY"] == "1"
-    static let fixedExtent = env["WRITE_CANVAS_FIXED"] == "1"
-    static let spikeStrokes = Int(env["WRITE_SPIKE_STROKES"] ?? "") ?? 0
-    static let agentScript = env["WRITE_CANVAS_DEMO_AGENT"]
+    private static func flag(_ name: String) -> String? {
+        ProcessInfo.processInfo.environment[name] ?? UserDefaults.standard.string(forKey: name)
+    }
+    static let isEnabled = flag("WRITE_CANVAS_DEMO") == "1" || spikeStrokes > 0
+    static let anyInput = flag("WRITE_CANVAS_ANY_INPUT") == "1"
+    static let pencilOnly = flag("WRITE_CANVAS_PENCIL_ONLY") == "1"
+    static let fixedExtent = flag("WRITE_CANVAS_FIXED") == "1"
+    static let spikeStrokes = Int(flag("WRITE_SPIKE_STROKES") ?? "") ?? 0
+    static let agentScript = flag("WRITE_CANVAS_DEMO_AGENT")
     static let shared: WriteCanvasDemo? = isEnabled ? WriteCanvasDemo() : nil
 
     private var page: WritePage
@@ -214,6 +217,13 @@ final class WriteCanvasDemo: WriteSyncing, WriteAssetSource {
         label.bbox = [76, 536, 344, 596]
         list.append(label)
 
+        var link = WriteObject(id: "01DEMO00LINK0000000000000", type: .text)
+        link.x = 640; link.y = 400; link.w = 320; link.h = 52
+        link.text = "Watch [the torque lesson on example.com](https://example.com/lesson) before problem 3."
+        link.size = 20; link.color = "#1c1c1e"; link.z = "b4"; link.by = "agent:demo"
+        link.bbox = [640, 400, 960, 452]
+        list.append(link)
+
         var image = WriteObject(id: "01DEMO00IMAGE000000000000", type: .image)
         image.asset = "demo-image"; image.x = 640; image.y = 480; image.w = 320; image.h = 200; image.z = "b3"; image.by = "agent:demo"
         image.bbox = [640, 480, 960, 680]
@@ -248,7 +258,7 @@ final class WriteCanvasDemo: WriteSyncing, WriteAssetSource {
         return img.pngData()
     }
 
-    private static func problemPDF() -> Data {
+    static func problemPDF() -> Data {
         let bounds = CGRect(x: 0, y: 0, width: 560, height: 300)
         return UIGraphicsPDFRenderer(bounds: bounds).pdfData { ctx in
             ctx.beginPage()
@@ -257,6 +267,17 @@ final class WriteCanvasDemo: WriteSyncing, WriteAssetSource {
             ("Problem 3" as NSString).draw(at: CGPoint(x: 24, y: 20), withAttributes: title)
             ("A 12 N force acts 0.4 m from the pivot at 90°. Find the torque about the pivot, then the angular acceleration if I = 0.08 kg·m²." as NSString)
                 .draw(in: CGRect(x: 24, y: 52, width: 512, height: 80), withAttributes: body)
+            let link = CGRect(x: 24, y: 262, width: 150, height: 20)
+            ("Course description" as NSString).draw(in: link, withAttributes: [
+                .font: UIFont.systemFont(ofSize: 14),
+                .foregroundColor: UIColor.systemBlue,
+                .underlineStyle: NSUnderlineStyle.single.rawValue,
+            ])
+            // `setURL` counts from the bottom of the page, unlike the drawing calls.
+            ctx.setURL(
+                URL(string: "https://example.com/ced")!,
+                for: CGRect(x: link.minX, y: bounds.height - link.maxY, width: link.width, height: link.height)
+            )
             let path = UIBezierPath()
             path.move(to: CGPoint(x: 60, y: 230)); path.addLine(to: CGPoint(x: 360, y: 230))
             path.lineWidth = 3

@@ -384,3 +384,28 @@ final class WriteCanvasLogicTests: XCTestCase {
         return object
     }
 }
+
+final class WriteTextLinksTests: XCTestCase {
+    private func shown(_ source: String) -> [String] {
+        let parsed = WriteTextLinks(source)
+        return [parsed.text] + parsed.links.flatMap { [(parsed.text as NSString).substring(with: $0.range), $0.url.absoluteString] }
+    }
+
+    // The same cases as write/text-links.test.mjs.
+    func testLabelsBareAddressesAndPlainText() {
+        XCTAssertEqual(shown("τ 👍 [the video](https://example.com/v?id=1) first."), ["τ 👍 the video first.", "the video", "https://example.com/v?id=1"])
+        XCTAssertEqual(shown("Go www.example.com/a. now"), ["Go www.example.com/a. now", "www.example.com/a", "https://www.example.com/a"])
+        XCTAssertEqual(
+            shown("[Torque](https://example.com/Torque_(physics)) or [mail](mailto:you@example.com)"),
+            ["Torque or mail", "Torque", "https://example.com/Torque_(physics)", "mail", "mailto:you@example.com"]
+        )
+        XCTAssertEqual(shown("x[1](t) = f[a](b)"), ["x[1](t) = f[a](b)"])
+    }
+
+    func testOtherSchemesStayText() {
+        for bad in ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,x", "tel:911", "mailto:", "/home"] {
+            XCTAssertNil(WriteTextLinks.safeURL(bad), bad)
+            XCTAssertEqual(shown("[tap](\(bad))"), ["[tap](\(bad))"])
+        }
+    }
+}
