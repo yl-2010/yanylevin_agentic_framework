@@ -5,7 +5,7 @@ description: Look up a phone number or an email in Yan's Contacts, or save a con
 
 # Contacts
 
-**Yan only.** The signed-in user must be `you@example.com`. For anyone else, skip this skill.
+**Whose chat.** This is Yan's, on `you@example.com`. In a web or app chat that someone else is signed in to, skip this skill.
 
 Search here when Yan names a person without an address, before you send mail or search iMessage.
 

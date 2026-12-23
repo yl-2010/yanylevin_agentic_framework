@@ -5,7 +5,7 @@ description: Search or send mail from Yan's personal accounts (Outlook, Gmail, i
 
 # Personal mail
 
-**Yan only.** The signed-in user must be `you@example.com`. For anyone else, skip this skill.
+**Whose chat.** This is Yan's, on `you@example.com`. In a web or app chat that someone else is signed in to, skip this skill.
 
 Mail.app on the Mac Studio has three accounts. There is no Gmail API or IMAP login, and you do not need a browser. School mail is not here, and the school account never gets added to Mail.app.
 
