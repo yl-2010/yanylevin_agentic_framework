@@ -1,6 +1,6 @@
 import XCTest
 
-/// Pinch zoom and the recenter button on the iPad Write canvas. The viewport
+/// Pinch zoom, the recenter button, and links on the iPad Write canvas. The viewport
 /// probe (`-YLWriteProbe YES`) reports the page point at the middle of the
 /// canvas, the zoom, and whether no content is on screen.
 final class WriteZoomUITests: XCTestCase {
@@ -14,7 +14,7 @@ final class WriteZoomUITests: XCTestCase {
 
     private func launch(env: [String: String] = [:]) {
         app = XCUIApplication()
-        app.launchArguments = ["-YLSimTab", "write", "-YLWritePlaceholders", "YES", "-YLWriteProbe", "YES"]
+        app.launchArguments = ["-YLSimFullAccess", "YES", "-YLSimTab", "write", "-YLWritePlaceholders", "YES", "-YLWriteProbe", "YES"]
         app.launchEnvironment = ["WRITE_CANVAS_DEMO": "1", "WRITE_CANVAS_PENCIL_ONLY": "1"].merging(env) { $1 }
         app.launch()
         XCTAssertTrue(probe.waitForExistence(timeout: 20))
@@ -99,5 +99,63 @@ final class WriteZoomUITests: XCTestCase {
         XCTAssertEqual(back.y, 340, accuracy: 200)
         let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: recenter)
         wait(for: [gone], timeout: 3)
+    }
+
+    // MARK: Links
+
+    private var strokes: Int {
+        let value = app.descendants(matching: .any)["write-canvas-probe"].value as? String ?? ""
+        return Int(value.components(separatedBy: "strokes=").last ?? "") ?? -1
+    }
+
+    /// Where a page point is on screen. PencilKit hides the page's text from
+    /// accessibility, so the links are found by their place on the demo page.
+    private func onPage(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+        let v = viewport()
+        return at(app.frame.midX + (x - v.x) * v.zoom, app.frame.midY + (y - v.y) * v.zoom)
+    }
+
+    /// On the words "the torque lesson" in the demo page's text box.
+    private var textLink: XCUICoordinate { onPage(750, 412) }
+    /// On "Course description" in the demo page's PDF.
+    private var pdfLink: XCUICoordinate { onPage(80, 272) }
+
+    private func assertOpensSafariAndLeavesNoInk(_ point: XCUICoordinate, line: UInt = #line) {
+        let before = strokes
+        point.tap()
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 10), "the tap opens the address", line: line)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), line: line)
+        settle()
+        XCTAssertEqual(strokes, before, "the tap leaves no dot", line: line)
+    }
+
+    func testTapOnALinkOpensItAndAScrollCanStartThere() {
+        launch()
+        let start = viewport()
+        let link = textLink
+        link.press(forDuration: 0.05, thenDragTo: link.withOffset(CGVector(dx: 60, dy: 120)), withVelocity: 500, thenHoldForDuration: 0.1)
+        settle()
+        let moved = viewport()
+        XCTAssertEqual(app.state, .runningForeground, "a scroll does not open the link")
+        XCTAssertGreaterThan(hypot(moved.x - start.x, moved.y - start.y), 80, "the page scrolled")
+        assertOpensSafariAndLeavesNoInk(textLink)
+        assertOpensSafariAndLeavesNoInk(pdfLink)
+    }
+
+    /// A finger draws here, through the same wait the Pencil has.
+    func testAStrokeCanStartOnALink() {
+        launch(env: ["WRITE_CANVAS_PENCIL_ONLY": "0", "WRITE_CANVAS_ANY_INPUT": "1"])
+        let before = strokes
+        let link = textLink
+        link.press(forDuration: 0.02, thenDragTo: link.withOffset(CGVector(dx: 90, dy: 60)), withVelocity: 300, thenHoldForDuration: 0.05)
+        settle()
+        XCTAssertEqual(app.state, .runningForeground, "writing does not open the link")
+        XCTAssertEqual(strokes, before + 1, "the stroke was drawn")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+        assertOpensSafariAndLeavesNoInk(link)
     }
 }

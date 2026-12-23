@@ -3,7 +3,7 @@
  * Pan, zoom, and the tiles in view. No pens, selection, or editing.
  * A URL in a text box opens in a new tab. The rest of the page still pans.
  */
-import { computeBbox, drawObjects, paperColor, paperIsLight, textLinkAt } from "./draw.js";
+import { computeBbox, drawObjects, linkAt, paperColor, paperIsLight, pdfKey } from "./draw.js?v=7";
 
 const TILE = 2048;
 const API = "/api/home/write";
@@ -38,6 +38,8 @@ const canvases = new Map();
 const painted = new Map();
 /** @type {Map<string, ImageBitmap>} */
 const assets = new Map();
+/** @type {Map<string, { width: number, height: number, links: object[] }>} links printed in each PDF page */
+const pdfLinks = new Map();
 /** @type {Set<string>} */
 const assetLoads = new Set();
 /** @type {Set<string>} */
@@ -129,7 +131,12 @@ async function api(path, opts = {}) {
   const port = loopbackPort();
   if (port) {
     const res = await fetch(`http://127.0.0.1:${port}${path}`, {
-      headers: { Accept: opts.accept || "application/json" },
+      method: opts.json ? "POST" : "GET",
+      headers: {
+        Accept: opts.accept || "application/json",
+        ...(opts.json ? { "Content-Type": "application/json" } : {}),
+      },
+      body: opts.json ? JSON.stringify(opts.json) : undefined,
       signal: AbortSignal.timeout(opts.timeoutMs || 30_000),
     });
     return res;
@@ -137,6 +144,8 @@ async function api(path, opts = {}) {
   const mac = window.YanMacApi;
   if (!mac?.macFetch) throw new Error("YanMacApi missing");
   return mac.macFetch(path, {
+    method: opts.json ? "POST" : "GET",
+    json: opts.json,
     timeoutMs: opts.timeoutMs || 30_000,
     headers: { Accept: opts.accept || "application/json" },
   });
@@ -391,7 +400,7 @@ function drawTile(key) {
   ctx.setTransform(scaleX, 0, 0, scaleY, -x0 * scaleX, -y0 * scaleY);
   ctx.fillStyle = paperColor(page);
   ctx.fillRect(x0, y0, pw, ph);
-  const missing = drawObjects(ctx, objectsOnTile(tx, ty), assets);
+  const missing = drawObjects(ctx, objectsOnTile(tx, ty), assets, linkColor());
   for (const obj of missing) loadAsset(obj);
 }
 
@@ -484,20 +493,22 @@ function panBy(dx, dy) {
 }
 
 function linkAtClient(clientX, clientY) {
-  let any = false;
-  for (const obj of objects.values()) {
-    if (obj?.type === "text" && typeof obj.text === "string" && /https?:\/\/|www\./i.test(obj.text)) {
-      any = true;
-      break;
-    }
-  }
-  if (!any) return null;
   const ctx = linkContext();
   if (!ctx) return null;
   const rect = viewEl.getBoundingClientRect();
   const x = view.x + (clientX - rect.left) / view.zoom;
   const y = view.y + (clientY - rect.top) / view.zoom;
-  return textLinkAt(objects.values(), x, y, ctx);
+  return linkAt(objects.values(), x, y, ctx, pdfLinks);
+}
+
+/**
+ * The personal accent on light paper. This page loads only the light theme's
+ * colors, so on dark paper a link keeps its text color and the underline.
+ */
+function linkColor() {
+  if (!paperIsLight(page)) return "";
+  const rgb = getComputedStyle(document.documentElement).getPropertyValue("--yl-personal-accent-light-rgb");
+  return rgb ? `rgb(${rgb.trim()})` : "";
 }
 
 let linkCtx = null;
@@ -642,9 +653,10 @@ function onResize() {
 }
 
 function loadAsset(object) {
-  const key = object.type === "pdf" ? `pdf:${object.asset}:${object.page ?? 0}` : String(object.asset || "");
+  const key = object.type === "pdf" ? pdfKey(object) : String(object.asset || "");
   if (!key || assets.has(key) || assetLoads.has(key)) return;
   assetLoads.add(key);
+  if (object.type === "pdf") loadPdfLinks(object).catch(() => {});
   const run = object.type === "pdf" ? loadPdf(object) : loadImage(object);
   run
     .then((bitmap) => {
@@ -679,6 +691,13 @@ function loadPdfjs() {
     });
   }
   return pdfjsPromise;
+}
+
+async function loadPdfLinks(object) {
+  const res = await api(`${API}/pages/${encodeURIComponent(pageId)}/pdf-text`, {
+    json: { assetId: object.asset, page: Number(object.page) || 0 },
+  });
+  if (res.ok) pdfLinks.set(pdfKey(object), await res.json());
 }
 
 async function loadPdf(object) {

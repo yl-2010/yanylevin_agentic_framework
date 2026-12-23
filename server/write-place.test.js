@@ -6,6 +6,11 @@ import { canvasNoteHeight, fittedTextBox, textBlock } from "./write-place.js";
 const NOTE = "9.5/20 · Name the law that makes your answer true";
 
 describe("textBlock", () => {
+  it("measures a link by its label", () => {
+    const url = `https://example.com/${"a".repeat(200)}`;
+    assert.deepEqual(fittedTextBox(`Watch [this](${url})`, 200, 13), fittedTextBox("Watch this", 200, 13));
+  });
+
   it("reports a short saved note at the height it draws and does not move the request", () => {
     const saved = {
       id: "old",

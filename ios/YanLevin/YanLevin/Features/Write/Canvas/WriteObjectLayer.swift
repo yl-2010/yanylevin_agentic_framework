@@ -1,4 +1,5 @@
 import PDFKit
+import SwiftUI
 import UIKit
 
 /// Where asset bytes come from: `GET /api/home/write/pages/:id/assets/:assetId`, or the demo.
@@ -35,7 +36,7 @@ final class WriteObjectLayerView: UIView, UITextViewDelegate {
     var pageId: String?
     var onCommitText: ((WriteObject?) -> Void)?
     var onEditingChanged: ((Bool) -> Void)?
-    /// Opens a URL from a text box. Tests replace this. The default is Safari.
+    /// Opens a URL from a text box or a PDF page. Tests replace this. The default is Safari.
     var openURL: (URL) -> Void = { url in
         #if DEBUG
         NSLog("[write-link] %@", url.absoluteString)
@@ -138,7 +139,9 @@ final class WriteObjectLayerView: UIView, UITextViewDelegate {
         tv.textColor = WriteDrawingConverter.color(o.color ?? "#1c1c1e")
         tv.textAlignment = Self.alignment(o.align)
         let color = WriteDrawingConverter.color(o.color ?? "#1c1c1e")
-        if let linked = Self.linkedText(o.text ?? "", font: Self.font(o), color: color, alignment: Self.alignment(o.align)) {
+        // A labeled link is edited as it was typed, so its address is not lost.
+        if let linked = Self.linkedText(o.text ?? "", font: Self.font(o), color: color, alignment: Self.alignment(o.align), key: .link),
+           linked.string == o.text {
             tv.attributedText = linked
             tv.typingAttributes = [.font: Self.font(o), .foregroundColor: color]
             tv.linkTextAttributes = [
@@ -193,34 +196,40 @@ final class WriteObjectLayerView: UIView, UITextViewDelegate {
             let p = convert(point, to: e.view)
             return e.view.point(inside: p, with: event) ? e.view.hitTest(p, with: event) : nil
         }
-        // A Pencil still draws through a URL. A finger or click on the glyphs follows it.
-        if event?.allTouches?.contains(where: { $0.type == .pencil }) == true { return nil }
-        for view in subviews.reversed() {
-            guard let label = view as? WriteTextLabel, !label.isHidden, label.alpha > 0.01 else { continue }
-            let local = convert(point, to: label)
-            guard label.point(inside: local, with: event), label.url(at: local) != nil else { continue }
-            return label
-        }
         return nil
     }
 
-    /// The URL under a point in this view, or nil when the point is on the other words.
+    /// The URL under a point in this view, or nil when the point is on other
+    /// words. The topmost one wins, and an image or a PDF page hides what is under it.
     func linkURL(at point: CGPoint) -> URL? {
         guard editing == nil else { return nil }
-        for view in subviews.reversed() {
-            guard let label = view as? WriteTextLabel, !label.isHidden else { continue }
-            let local = convert(point, to: label)
-            guard label.bounds.contains(local) else { continue }
-            if let url = label.url(at: local) { return url }
+        for view in subviews.reversed() where !view.isHidden {
+            let local = convert(point, to: view)
+            guard view.bounds.contains(local) else { continue }
+            switch view {
+            case let label as WriteTextLabel:
+                if let url = label.url(at: local) { return url }
+            case let pdf as WritePDFPageView:
+                return pdf.url(at: local)
+            case is UIImageView:
+                return nil
+            default:
+                continue
+            }
         }
         return nil
     }
 
-    @discardableResult
-    func openLink(at point: CGPoint) -> URL? {
-        guard let url = linkURL(at: point) else { return nil }
-        openURL(url)
-        return url
+    /// The URL at `point`, or the nearest one within `slop`.
+    func linkURL(near point: CGPoint, slop: CGFloat) -> URL? {
+        if let url = linkURL(at: point) { return url }
+        guard slop > 0 else { return nil }
+        for step in 0..<16 {
+            let angle = CGFloat(step % 8) * .pi / 4
+            let reach = step < 8 ? slop / 2 : slop
+            if let url = linkURL(at: CGPoint(x: point.x + cos(angle) * reach, y: point.y + sin(angle) * reach)) { return url }
+        }
+        return nil
     }
 
     // MARK: Building views
@@ -277,8 +286,6 @@ final class WriteObjectLayerView: UIView, UITextViewDelegate {
                 l.textColor = color
                 l.textAlignment = alignment
                 l.attributedText = linked
-                l.isUserInteractionEnabled = true
-                l.onOpen = { [weak self] url in self?.openURL(url) }
                 return l
             }
             let l = UILabel()
@@ -299,7 +306,8 @@ final class WriteObjectLayerView: UIView, UITextViewDelegate {
         case .pdf:
             let v = WritePDFPageView()
             load(o) { data in
-                v.page = PDFDocument(data: data)?.page(at: max(0, o.page ?? 0))
+                guard let document = PDFDocument(data: data) else { return }
+                v.show(document.page(at: max(0, o.page ?? 0)))
             }
             return v
         case .stroke, .unknown:
@@ -319,7 +327,7 @@ final class WriteObjectLayerView: UIView, UITextViewDelegate {
     static func textBox(_ o: WriteObject) -> CGSize {
         let width = CGFloat(max(o.w ?? 320, 1))
         let height = CGFloat(o.h ?? 28)
-        let text = o.text ?? ""
+        let text = WriteTextLinks(o.text ?? "").text
         guard !text.isEmpty else { return CGSize(width: width, height: height) }
         let probe = UILabel()
         probe.numberOfLines = 0
@@ -344,79 +352,44 @@ final class WriteObjectLayerView: UIView, UITextViewDelegate {
         }
     }
 
-    static let linkColor = UIColor(red: 0, green: 122.0 / 255.0, blue: 1, alpha: 1)
+    /// The personal accent. The canvas takes the page's light or dark style, so it reads on both.
+    static let linkColor = UIColor(YLTheme.accent)
 
-    private static let linkPattern: NSRegularExpression = {
-        let pattern = "(?i)(?:https?://|www\\.)[^\\s<>\"'\\[\\]{}]+"
-        return try! NSRegularExpression(pattern: pattern)
-    }()
-
-    /// Plain text when there is no URL, so a box without one is unchanged.
-    static func linkedText(_ text: String, font: UIFont, color: UIColor, alignment: NSTextAlignment) -> NSAttributedString? {
-        let ns = text as NSString
-        let matches = linkPattern.matches(in: text, range: NSRange(location: 0, length: ns.length))
-        guard !matches.isEmpty else { return nil }
+    /// The shown words with their links, or nil when there is no link, so a box without one is unchanged.
+    /// `UILabel` paints `.link` text system blue, so a label's links sit under `.writeLink`.
+    static func linkedText(
+        _ text: String, font: UIFont, color: UIColor, alignment: NSTextAlignment, key: NSAttributedString.Key = .writeLink
+    ) -> NSAttributedString? {
+        let parsed = WriteTextLinks(text)
+        guard !parsed.links.isEmpty else { return nil }
         let para = NSMutableParagraphStyle()
         para.alignment = alignment
         para.lineBreakMode = .byWordWrapping
-        let base: [NSAttributedString.Key: Any] = [
+        let out = NSMutableAttributedString(string: parsed.text, attributes: [
             .font: font,
             .foregroundColor: color,
             .paragraphStyle: para,
-        ]
-        let out = NSMutableAttributedString(string: text, attributes: base)
-        var found = false
-        for match in matches {
-            var range = match.range
-            var raw = ns.substring(with: range)
-            while let last = raw.last {
-                let drop: Bool
-                if ",.;:!?".contains(last) {
-                    drop = true
-                } else if last == ")" {
-                    drop = raw.filter { $0 == ")" }.count > raw.filter { $0 == "(" }.count
-                } else {
-                    drop = false
-                }
-                guard drop else { break }
-                raw.removeLast()
-                range.length -= 1
-            }
-            guard range.length > 0 else { continue }
-            let href = raw.range(of: "www.", options: [.anchored, .caseInsensitive]) != nil && raw.range(of: "http", options: [.anchored, .caseInsensitive]) == nil
-                ? "https://\(raw)" : raw
-            guard let parts = URLComponents(string: href),
-                  let scheme = parts.scheme?.lowercased(),
-                  scheme == "http" || scheme == "https",
-                  let host = parts.host, !host.isEmpty,
-                  let url = parts.url
-            else { continue }
-            var attrs = base
-            attrs[.foregroundColor] = linkColor
-            attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
-            attrs[.link] = url
-            out.setAttributes(attrs, range: range)
-            found = true
+        ])
+        for link in parsed.links {
+            out.addAttributes([
+                .foregroundColor: linkColor,
+                .underlineStyle: NSUnderlineStyle.single.rawValue,
+                key: link.url,
+            ], range: link.range)
         }
-        return found ? out : nil
+        return out
     }
 }
 
-/// A text box that contains a URL. Only the link glyphs take the touch.
+extension NSAttributedString.Key {
+    static let writeLink = NSAttributedString.Key("YLWriteLink")
+}
+
+/// A text box that contains a URL. Only the link glyphs answer `url(at:)`.
 final class WriteTextLabel: UILabel {
-    var onOpen: ((URL) -> Void)?
     private var layoutStorage: NSTextStorage?
     private var layout: (manager: NSLayoutManager, container: NSTextContainer)?
     private var layoutWidth: CGFloat = -1
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
-        addGestureRecognizer(tap)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override var attributedText: NSAttributedString? {
         didSet {
@@ -436,12 +409,7 @@ final class WriteTextLabel: UILabel {
         guard rect.insetBy(dx: -1, dy: -3).contains(point) else { return nil }
         let charIndex = box.manager.characterIndexForGlyph(at: glyph)
         guard charIndex < attr.length else { return nil }
-        return attr.attribute(.link, at: charIndex, effectiveRange: nil) as? URL
-    }
-
-    @objc private func tapped(_ g: UITapGestureRecognizer) {
-        guard let url = url(at: g.location(in: self)) else { return }
-        onOpen?(url)
+        return attr.attribute(.writeLink, at: charIndex, effectiveRange: nil) as? URL
     }
 
     private func ensureLayout(_ attr: NSAttributedString, width: CGFloat) -> (manager: NSLayoutManager, container: NSTextContainer) {
@@ -466,8 +434,37 @@ final class WriteTextLabel: UILabel {
 final class WritePDFPageView: UIView {
     override class var layerClass: AnyClass { CATiledLayer.self }
 
-    var page: PDFPage? {
-        didSet { setNeedsDisplay() }
+    private var page: PDFPage?
+    /// Web links on the page. Boxes are fractions of the page from its top left.
+    private var links: [(box: CGRect, url: URL)] = []
+
+    /// Call while the page's document is still alive. The links are read here.
+    func show(_ page: PDFPage?) {
+        self.page = page
+        links = page.map(Self.links) ?? []
+        setNeedsDisplay()
+    }
+
+    func url(at local: CGPoint) -> URL? {
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        let p = CGPoint(x: local.x / bounds.width, y: local.y / bounds.height)
+        return links.first { $0.box.contains(p) }?.url
+    }
+
+    private static func links(on page: PDFPage) -> [(box: CGRect, url: URL)] {
+        let media = page.bounds(for: .mediaBox)
+        guard media.width > 0, media.height > 0 else { return [] }
+        return page.annotations.compactMap { note in
+            guard let raw = note.url ?? (note.action as? PDFActionURL)?.url,
+                  let url = WriteTextLinks.safeURL(raw.absoluteString) else { return nil }
+            let b = note.bounds
+            return (CGRect(
+                x: (b.minX - media.minX) / media.width,
+                y: (media.maxY - b.maxY) / media.height,
+                width: b.width / media.width,
+                height: b.height / media.height
+            ), url)
+        }
     }
 
     override init(frame: CGRect) {

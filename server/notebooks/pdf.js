@@ -13,6 +13,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, join, posix } from "node:path";
 import { createCanvas } from "@napi-rs/canvas";
 import { getDocument, Util } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { safeHref } from "../../write/text-links.mjs";
 import { readBinarySource } from "./images.js";
 import { NotebookFileError, newUlid, roundPt, writePageFile } from "./render.js";
 
@@ -37,6 +38,19 @@ export function pdfRasterRel(assetId, pageIndex) {
 
 export function pdfTextRel(assetId, pageIndex) {
   return posix.join("derived", "pdf", `${assetId}_p${pageIndex}.text.json`);
+}
+
+function openPdf(bytes) {
+  return getDocument({
+    data: new Uint8Array(bytes),
+    standardFontDataUrl: factoryDir("standard_fonts"),
+    cMapUrl: factoryDir("cmaps"),
+    cMapPacked: true,
+    wasmUrl: factoryDir("wasm"),
+    useSystemFonts: false,
+    isEvalSupported: false,
+    verbosity: 0,
+  });
 }
 
 /**
@@ -72,16 +86,7 @@ export async function importPdf(opts) {
   const file = posix.join("assets", `${assetId}.pdf`);
   await writePageFile(join(opts.pageDir, "assets", `${assetId}.pdf`), bytes);
 
-  const task = getDocument({
-    data: new Uint8Array(bytes),
-    standardFontDataUrl: factoryDir("standard_fonts"),
-    cMapUrl: factoryDir("cmaps"),
-    cMapPacked: true,
-    wasmUrl: factoryDir("wasm"),
-    useSystemFonts: false,
-    isEvalSupported: false,
-    verbosity: 0,
-  });
+  const task = openPdf(bytes);
   /** @type {{ width: number, height: number }[]} */
   const sizes = [];
   /** @type {string[]} */
@@ -110,6 +115,7 @@ export async function importPdf(opts) {
         dpi,
         hasText: runs.length > 0,
         runs,
+        links: linkBoxes(await page.getAnnotations(), base),
       };
       await writePageFile(join(opts.pageDir, textRel), JSON.stringify(textDoc));
       texts.push(textRel);
@@ -138,6 +144,25 @@ export async function importPdf(opts) {
     texts,
     entry: { file, kind: "pdf", pages: sizes.length, name },
   };
+}
+
+/** The page's web links, as boxes in page points from the top left. */
+function linkBoxes(annotations, viewport) {
+  const links = [];
+  for (const note of annotations || []) {
+    const url = note?.subtype === "Link" && note.url ? safeHref(note.url) : null;
+    if (!url || !Array.isArray(note.rect)) continue;
+    const [x1, y1] = viewport.convertToViewportPoint(note.rect[0], note.rect[1]);
+    const [x2, y2] = viewport.convertToViewportPoint(note.rect[2], note.rect[3]);
+    links.push({
+      url,
+      x: roundPt(Math.min(x1, x2)),
+      y: roundPt(Math.min(y1, y2)),
+      w: roundPt(Math.abs(x2 - x1)),
+      h: roundPt(Math.abs(y2 - y1)),
+    });
+  }
+  return links;
 }
 
 function textRuns(content, viewport) {
@@ -193,6 +218,9 @@ async function rasterizePage(page, dpi) {
   return Buffer.from(await canvas.encode("png"));
 }
 
+/** @type {Map<string, Promise<object[]>>} links of PDFs placed before imports saved them */
+const olderLinks = new Map();
+
 /**
  * @param {string} pageDir
  * @param {string} assetId
@@ -200,10 +228,30 @@ async function rasterizePage(page, dpi) {
  */
 export async function readPdfText(pageDir, assetId, pageIndex) {
   const rel = pdfTextRel(assetId, pageIndex);
+  let doc;
   try {
-    return JSON.parse(await readFile(join(pageDir, rel), "utf8"));
+    doc = JSON.parse(await readFile(join(pageDir, rel), "utf8"));
   } catch {
     throw new NotebookFileError(`No text for PDF page ${pageIndex}`, "pdf");
+  }
+  if (!Array.isArray(doc.links)) {
+    const key = `${assetId}:${pageIndex}`;
+    if (!olderLinks.has(key)) olderLinks.set(key, readLinks(pageDir, assetId, pageIndex));
+    doc.links = await olderLinks.get(key).catch(() => {
+      olderLinks.delete(key);
+      return [];
+    });
+  }
+  return doc;
+}
+
+async function readLinks(pageDir, assetId, pageIndex) {
+  const task = openPdf(await readFile(join(pageDir, "assets", `${assetId}.pdf`)));
+  try {
+    const page = await (await task.promise).getPage(pageIndex + 1);
+    return linkBoxes(await page.getAnnotations(), page.getViewport({ scale: 1 }));
+  } finally {
+    await task.destroy().catch(() => {});
   }
 }
 
@@ -224,6 +272,19 @@ export function pdfRunsToWorld(doc, placement) {
     w: roundPt(run.w * sx),
     h: roundPt(run.h * sy),
     fontSize: roundPt((run.fontSize || 0) * sy),
+  }));
+}
+
+/** The links from `readPdfText`, moved the same way. */
+export function pdfLinksToWorld(doc, placement) {
+  const sx = Number(placement.w) / (Number(doc?.width) || Number(placement.w) || 1);
+  const sy = Number(placement.h) / (Number(doc?.height) || Number(placement.h) || 1);
+  return (doc?.links || []).map((link) => ({
+    url: link.url,
+    x: roundPt(placement.x + link.x * sx),
+    y: roundPt(placement.y + link.y * sy),
+    w: roundPt(link.w * sx),
+    h: roundPt(link.h * sy),
   }));
 }
 

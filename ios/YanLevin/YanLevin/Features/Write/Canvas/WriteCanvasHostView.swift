@@ -11,38 +11,57 @@ final class WriteInkCanvasView: PKCanvasView {
     override var canBecomeFirstResponder: Bool { true }
 }
 
-/// Clear view in front of the ink. A finger or click on a URL is taken here,
-/// so PencilKit never starts a stroke. Every other point falls through.
-final class WriteLinkCatcher: UIView {
-    weak var objectLayer: WriteObjectLayerView?
+/// A quick, still touch on a link. It fails as soon as the touch moves, rests,
+/// or gains a second finger, so writing, scrolling, and pinching that start on
+/// a link go on as usual.
+final class WriteLinkTap: UIGestureRecognizer {
+    static let fingerTravel: CGFloat = 10
+    /// A Pencil that moves farther than this is writing.
+    static let pencilTravel: CGFloat = 3
+    static let maxDuration: TimeInterval = 0.35
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .clear
-        isOpaque = false
-        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
-        tap.allowedTouchTypes = [
-            NSNumber(value: UITouch.TouchType.direct.rawValue),
-            NSNumber(value: UITouch.TouchType.indirectPointer.rawValue),
-        ]
-        addGestureRecognizer(tap)
+    /// Set by the delegate when it accepts the touch.
+    var url: URL?
+    private var start: CGPoint = .zero
+    private var travel: CGFloat = 0
+    private var timeout: DispatchWorkItem?
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        guard timeout == nil, touches.count == 1, let touch = touches.first else {
+            state = .failed
+            return
+        }
+        start = touch.location(in: nil)
+        travel = touch.type == .pencil ? Self.pencilTravel : Self.fingerTravel
+        let expire = DispatchWorkItem { [weak self] in
+            guard let self, self.state == .possible else { return }
+            self.state = .failed
+        }
+        timeout = expire
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.maxDuration, execute: expire)
     }
 
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard let objectLayer else { return nil }
-        if event?.allTouches?.contains(where: { $0.type == .pencil }) == true { return nil }
-        let local = objectLayer.convert(point, from: self)
-        guard objectLayer.linkURL(at: local) != nil else { return nil }
-        return self
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesMoved(touches, with: event)
+        guard let p = touches.first?.location(in: nil) else { return }
+        if hypot(p.x - start.x, p.y - start.y) > travel { state = .failed }
     }
 
-    @objc private func tapped(_ gesture: UITapGestureRecognizer) {
-        guard let objectLayer, gesture.state == .ended else { return }
-        let local = objectLayer.convert(gesture.location(in: self), from: self)
-        objectLayer.openLink(at: local)
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
+        if state == .possible { state = .recognized }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
+        state = .cancelled
+    }
+
+    override func reset() {
+        super.reset()
+        timeout?.cancel()
+        timeout = nil
     }
 }
 
@@ -112,7 +131,6 @@ final class WriteRoutedUndoManager: UndoManager {
 final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecognizerDelegate, @preconcurrency UIEditMenuInteractionDelegate {
     let canvas = WriteInkCanvasView()
     let objectLayer = WriteObjectLayerView()
-    let linkCatcher = WriteLinkCatcher()
     let effects = WriteAgentEffectsView()
     let tools = WriteSystemToolPicker()
 
@@ -148,6 +166,9 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     private var landedStarts: [CGPoint] = []
     private let sampler = WriteStrokeSampler()
     private lazy var objectPress = UILongPressGestureRecognizer(target: self, action: #selector(handleObjectPress(_:)))
+    private lazy var linkTap = WriteLinkTap(target: self, action: #selector(handleLinkTap(_:)))
+    /// PencilKit's drawing gestures that already wait for `linkTap`.
+    private let waitingForLink = NSHashTable<UIGestureRecognizer>.weakObjects()
     private lazy var objectMenu = UIEditMenuInteraction(delegate: self)
     private var menuObject: (object: WriteObject, frame: CGRect)?
 
@@ -168,8 +189,6 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
         canvas.contentInsetAdjustmentBehavior = .never
         canvas.bouncesZoom = true
         addSubview(canvas)
-        linkCatcher.objectLayer = objectLayer
-        addSubview(linkCatcher)
         #if DEBUG
         if WriteShellDebug.probe {
             addSubview(WriteCanvasProbe(canvas: canvas))
@@ -200,6 +219,9 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
         addGestureRecognizer(objectPress)
         addInteraction(objectMenu)
 
+        linkTap.delegate = self
+        addGestureRecognizer(linkTap)
+
         tools.onChange = { [weak self] in self?.applyTool() }
         tools.onRulerChange = { [weak self] on in self?.canvas.isRulerActive = on }
         tools.onFrameChange = { [weak self] in self?.controller?.viewportChanged() }
@@ -220,8 +242,6 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     override func layoutSubviews() {
         super.layoutSubviews()
         canvas.frame = bounds
-        linkCatcher.frame = bounds
-        bringSubviewToFront(linkCatcher)
         if !laidOut, bounds.width > 0, controller?.session != nil {
             reloadAll(scrollHome: true)
         }
@@ -1078,7 +1098,41 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     var liveTrailPoints: [CGPoint] { trail.points }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        true
+        g !== linkTap
+    }
+
+    // MARK: Links
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard g === linkTap else { return true }
+        // A second finger goes in too, so a pinch fails the tap.
+        if linkTap.numberOfTouches > 0 { return true }
+        linkTap.url = linkURL(at: touch.location(in: self), pencil: touch.type == .pencil)
+        guard linkTap.url != nil else { return false }
+        holdDrawing(in: canvas)
+        return true
+    }
+
+    /// The link a tap at `point` opens. A finger may land a little off it. The
+    /// Pencil has to be on it, and its eraser and lasso keep working there.
+    func linkURL(at point: CGPoint, pencil: Bool) -> URL? {
+        if pencil, !(canvas.tool is PKInkingTool) { return nil }
+        return objectLayer.linkURL(near: objectLayer.convert(point, from: self), slop: pencil ? 0 : 8 / max(zoom, 0.01))
+    }
+
+    /// PencilKit waits until a touch on a link turns out not to be a tap, so the
+    /// tap leaves no dot. It keeps the points it saw, so a stroke starts where the pen did.
+    private func holdDrawing(in view: UIView) {
+        for g in view.gestureRecognizers ?? [] where WriteDrawerPanInstaller.Coordinator.isDrawing(g) && !waitingForLink.contains(g) {
+            g.require(toFail: linkTap)
+            waitingForLink.add(g)
+        }
+        view.subviews.forEach(holdDrawing)
+    }
+
+    @objc private func handleLinkTap(_ tap: WriteLinkTap) {
+        guard tap.state == .ended, let url = tap.url else { return }
+        objectLayer.openURL(url)
     }
 
     // MARK: Simulator checks

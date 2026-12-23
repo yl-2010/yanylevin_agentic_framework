@@ -2,6 +2,7 @@
  * Draw Write objects in page points. Strokes match the server PNG renderer.
  */
 import { getStroke } from "./freehand.mjs";
+import { drawnLines, linkPieces, parseTextLinks } from "./text-links.mjs";
 
 const INK = {
   pen: { thinning: 0.55, smoothing: 0.5, streamline: 0.5 },
@@ -141,18 +142,19 @@ function inkColor(object) {
  * @param {CanvasRenderingContext2D} ctx already in page points
  * @param {object[]} objects
  * @param {Map<string, ImageBitmap>} assets
+ * @param {string} [linkColor] links use the color of their text box without it
  */
-export function drawObjects(ctx, objects, assets) {
+export function drawObjects(ctx, objects, assets, linkColor) {
   const missing = [];
   const list = (Array.isArray(objects) ? objects : []).filter(drawable).sort(byZ);
   for (const object of list) {
     ctx.save();
     try {
       if (object.type === "stroke") drawStroke(ctx, object);
-      else if (object.type === "text") drawText(ctx, object);
+      else if (object.type === "text") drawText(ctx, object, linkColor);
       else if (object.type === "shape") drawShape(ctx, object);
       else if (object.type === "image" || object.type === "pdf") {
-        const key = object.type === "pdf" ? `pdf:${object.asset}:${object.page ?? 0}` : object.asset;
+        const key = object.type === "pdf" ? pdfKey(object) : object.asset;
         const img = key ? assets.get(key) : null;
         if (img) drawBitmap(ctx, object, img);
         else if (key) missing.push(object);
@@ -197,54 +199,10 @@ function wrapText(line, maxWidth, measure) {
   return out.length ? out : [line];
 }
 
-const LINK_BLUE = "rgb(0, 122, 255)";
-const LINK_RE = /(?:https?:\/\/|www\.)[^\s<>"'[\]{}]+/gi;
-
 function textFont(object) {
   const size = Math.max(1, Number(object.size) || 16);
   const family = object.font === "SF Pro" || !object.font ? FONT : `"${object.font}", ${FONT}`;
   return { size, css: `${size}px ${family}` };
-}
-
-function trimLink(token) {
-  let s = token;
-  while (s.length) {
-    const last = s[s.length - 1];
-    if (",.;:!?".includes(last)) {
-      s = s.slice(0, -1);
-      continue;
-    }
-    if (last === ")") {
-      const open = (s.match(/\(/g) || []).length;
-      const close = (s.match(/\)/g) || []).length;
-      if (close > open) {
-        s = s.slice(0, -1);
-        continue;
-      }
-    }
-    break;
-  }
-  return s;
-}
-
-function linkRuns(line) {
-  const runs = [];
-  const re = new RegExp(LINK_RE.source, "gi");
-  let match;
-  while ((match = re.exec(line))) {
-    const trimmed = trimLink(match[0]);
-    if (!trimmed) continue;
-    const href = /^www\./i.test(trimmed) ? `https://${trimmed}` : trimmed;
-    let url;
-    try {
-      url = new URL(href);
-    } catch {
-      continue;
-    }
-    if ((url.protocol !== "http:" && url.protocol !== "https:") || !url.hostname) continue;
-    runs.push({ start: match.index, end: match.index + trimmed.length, href: url.href });
-  }
-  return runs;
 }
 
 function textAlignOf(object) {
@@ -252,7 +210,7 @@ function textAlignOf(object) {
 }
 
 function laidLines(object, measure) {
-  const text = String(object.text ?? "");
+  const { text, links } = parseTextLinks(object.text);
   const { size } = textFont(object);
   const x = Number(object.x) || 0;
   const y = Number(object.y) || 0;
@@ -262,45 +220,34 @@ function laidLines(object, measure) {
   if (align === "center" && w > 0) tx = x + w / 2;
   if (align === "right" && w > 0) tx = x + w;
   const lineHeight = size * 1.25;
-  const lines = [];
-  for (const raw of text.split("\n")) lines.push(...wrapText(raw, w > 0 ? w : 0, measure));
+  const lines = drawnLines(text, (raw) => wrapText(raw, w > 0 ? w : 0, measure));
   return lines.map((line, i) => ({
-    text: line,
+    ...line,
+    links,
     tx,
     y: y + i * lineHeight,
     lineHeight,
     align,
-    width: measure(line),
+    width: measure(line.text),
   }));
 }
 
 function linkSegments(line, measure) {
-  const runs = linkRuns(line.text);
-  if (!runs.length) return [];
-  let left = line.tx;
-  if (line.align === "center") left = line.tx - line.width / 2;
-  if (line.align === "right") left = line.tx - line.width;
-  const cuts = [0, line.text.length];
-  for (const run of runs) cuts.push(run.start, run.end);
-  const points = [...new Set(cuts)].sort((a, b) => a - b);
-  const segments = [];
-  let x = left;
-  for (let i = 0; i < points.length - 1; i++) {
-    const a = points[i];
-    const b = points[i + 1];
-    if (a === b) continue;
-    const chunk = line.text.slice(a, b);
-    const w = measure(chunk);
-    const href = runs.find((run) => a >= run.start && b <= run.end)?.href || null;
-    segments.push({ text: chunk, x, w, href, y: line.y, h: line.lineHeight });
+  const pieces = linkPieces(line.text, line.start, line.links);
+  if (!pieces.some((piece) => piece.href)) return [];
+  let x = line.tx;
+  if (line.align === "center") x = line.tx - line.width / 2;
+  if (line.align === "right") x = line.tx - line.width;
+  return pieces.map((piece) => {
+    const w = measure(piece.text);
+    const segment = { ...piece, x, w };
     x += w;
-  }
-  return segments;
+    return segment;
+  });
 }
 
-function drawText(ctx, object) {
-  const text = String(object.text ?? "");
-  if (!text) return;
+function drawText(ctx, object, linkColor) {
+  if (!object.text) return;
   const { size, css } = textFont(object);
   const color = parseColor(object.color) || { r: 28, g: 28, b: 28, a: 1 };
   const align = textAlignOf(object);
@@ -320,10 +267,10 @@ function drawText(ctx, object) {
     }
     ctx.textAlign = "left";
     for (const seg of segments) {
-      ctx.fillStyle = seg.href ? LINK_BLUE : ink;
+      ctx.fillStyle = seg.href ? linkColor || ink : ink;
       ctx.fillText(seg.text, seg.x, line.y);
       if (!seg.href || !(seg.w > 0)) continue;
-      ctx.strokeStyle = LINK_BLUE;
+      ctx.strokeStyle = linkColor || ink;
       ctx.lineWidth = Math.max(1, size / 14);
       const uy = line.y + size * 0.92;
       ctx.beginPath();
@@ -335,29 +282,53 @@ function drawText(ctx, object) {
   ctx.textAlign = align;
 }
 
+/** Key of a placed PDF page in the asset and link maps. */
+export function pdfKey(object) {
+  return `pdf:${object.asset}:${object.page ?? 0}`;
+}
+
+function textLinkIn(object, x, y, ctx) {
+  if (!parseTextLinks(object.text).links.length) return null;
+  ctx.font = textFont(object).css;
+  const measure = (s) => ctx.measureText(s).width;
+  for (const line of laidLines(object, measure)) {
+    if (y < line.y || y >= line.y + line.lineHeight) continue;
+    for (const seg of linkSegments(line, measure)) {
+      if (seg.href && seg.w > 0 && x >= seg.x && x <= seg.x + seg.w) return seg.href;
+    }
+  }
+  return null;
+}
+
+function pdfLinkIn(object, x, y, doc) {
+  if (!doc?.links?.length || !(object.w > 0) || !(object.h > 0)) return null;
+  const px = ((x - object.x) * doc.width) / object.w;
+  const py = ((y - object.y) * doc.height) / object.h;
+  return doc.links.find((l) => px >= l.x && px <= l.x + l.w && py >= l.y && py <= l.y + l.h)?.url || null;
+}
+
 /**
- * URL under a page point, from the topmost text box. `ctx` is only used to
- * measure the same font the drawer uses. A point on the other words is null.
+ * Address under a page point, from the topmost text box or PDF page. An image
+ * or a PDF page hides the links under it. `ctx` is only used to measure the
+ * same font the drawer uses. A point on the other words is null.
  * @param {object[] | Iterable<object>} objects
  * @param {number} x page points
  * @param {number} y page points
  * @param {CanvasRenderingContext2D} ctx
+ * @param {Map<string, { width: number, height: number, links: object[] }>} [pdfLinks] by `pdfKey`
  */
-export function textLinkAt(objects, x, y, ctx) {
+export function linkAt(objects, x, y, ctx, pdfLinks) {
   if (!ctx) return null;
-  const list = (Array.isArray(objects) ? objects : [...objects])
-    .filter((object) => object && !object.deleted && object.type === "text" && object.text)
-    .sort(byZ);
+  const list = [...objects].filter((object) => drawable(object) && object.type !== "stroke").sort(byZ);
   for (let i = list.length - 1; i >= 0; i--) {
     const object = list[i];
-    ctx.font = textFont(object).css;
-    const measure = (s) => ctx.measureText(s).width;
-    for (const line of laidLines(object, measure)) {
-      if (y < line.y || y >= line.y + line.lineHeight) continue;
-      for (const seg of linkSegments(line, measure)) {
-        if (!seg.href || !(seg.w > 0)) continue;
-        if (x >= seg.x && x <= seg.x + seg.w) return seg.href;
-      }
+    if (object.type === "text") {
+      const href = textLinkIn(object, x, y, ctx);
+      if (href) return href;
+    } else if (object.type === "pdf" || object.type === "image") {
+      const box = computeBbox(object);
+      if (!box || x < box[0] || x > box[2] || y < box[1] || y > box[3]) continue;
+      return object.type === "pdf" ? pdfLinkIn(object, x, y, pdfLinks?.get(pdfKey(object))) : null;
     }
   }
   return null;

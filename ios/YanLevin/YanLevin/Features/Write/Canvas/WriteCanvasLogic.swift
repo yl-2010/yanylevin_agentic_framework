@@ -445,3 +445,69 @@ struct WriteLiveTrail: Equatable {
         }
     }
 }
+
+/// Links in a text box. `write/text-links.mjs` has the same rules for the web and the server.
+///
+/// `[label](https://example.com)` shows only the label. A bare https:// or www.
+/// address is a link too. Anything else stays the characters that were typed.
+struct WriteTextLinks: Equatable {
+    struct Link: Equatable {
+        var range: NSRange
+        var url: URL
+    }
+
+    /// The words the page shows.
+    private(set) var text = ""
+    /// Ranges in `text`.
+    private(set) var links: [Link] = []
+
+    private static let labeled = try! NSRegularExpression(pattern: #"\[([^\[\]\n]+)\]\(((?:[^\s()]|\([^\s()]*\))+)\)"#)
+    private static let bare = try! NSRegularExpression(pattern: #"(?i)(?:https?://|www\.)[^\s<>"'\[\]{}]+"#)
+
+    init(_ source: String) {
+        let ns = source as NSString
+        var from = 0
+        for match in Self.labeled.matches(in: source, range: NSRange(location: 0, length: ns.length)) {
+            guard let url = Self.safeURL(ns.substring(with: match.range(at: 2))) else { continue }
+            addPlain(ns.substring(with: NSRange(location: from, length: match.range.location - from)))
+            let label = ns.substring(with: match.range(at: 1))
+            links.append(Link(range: NSRange(location: text.utf16.count, length: label.utf16.count), url: url))
+            text += label
+            from = match.range.upperBound
+        }
+        addPlain(ns.substring(from: from))
+    }
+
+    private mutating func addPlain(_ chunk: String) {
+        let ns = chunk as NSString
+        let start = text.utf16.count
+        for match in Self.bare.matches(in: chunk, range: NSRange(location: 0, length: ns.length)) {
+            let shown = Self.trimmed(ns.substring(with: match.range))
+            guard let url = Self.safeURL(shown) else { continue }
+            links.append(Link(range: NSRange(location: start + match.range.location, length: shown.utf16.count), url: url))
+        }
+        text += chunk
+    }
+
+    /// Only http, https, and mailto open. The same check covers links printed in a PDF.
+    static func safeURL(_ raw: String) -> URL? {
+        let isBare = raw.range(of: "www.", options: [.anchored, .caseInsensitive]) != nil
+        guard let parts = URLComponents(string: isBare ? "https://\(raw)" : raw) else { return nil }
+        switch parts.scheme?.lowercased() {
+        case "http", "https": return parts.host?.isEmpty == false ? parts.url : nil
+        case "mailto": return parts.path.isEmpty ? nil : parts.url
+        default: return nil
+        }
+    }
+
+    /// A bare address without the punctuation of the sentence around it.
+    private static func trimmed(_ token: String) -> String {
+        var s = token
+        while let last = s.last {
+            let extraParen = last == ")" && s.filter { $0 == ")" }.count > s.filter { $0 == "(" }.count
+            guard ",.;:!?".contains(last) || extraParen else { break }
+            s.removeLast()
+        }
+        return s
+    }
+}
