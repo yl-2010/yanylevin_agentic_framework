@@ -54,6 +54,7 @@ export function teamsClientMessageId(...args) { return args[0]; }
 export function buildSendChatBody(...args) { return args[0]; }
 export function isTeamsSessionFresh(...args) { return args[0]; }
 export function isTeamsAuthError(...args) { return args[0]; }
+export function senderAccount(...args) { return args[0]; }
 export function sinceReport(...args) { return args[0]; }
 export async function listChats(...args) { return args[0]; }
 export async function listChatMessages(...args) { return args[0]; }
