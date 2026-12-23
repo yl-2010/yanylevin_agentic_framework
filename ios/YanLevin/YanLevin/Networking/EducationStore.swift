@@ -109,6 +109,8 @@ final class EducationFocusStore: ObservableObject {
     @Published var scrollToTopGeneration = 0
     @Published var filePreviewPresented = false
     @Published var filePreviewDismissGeneration = 0
+    /// The todo whose site is open in the browser pop-up.
+    @Published var siteTodo: EducationTodo?
     /// "" = Yan's personal education. "jype" = shared JYPE workspace (API + chat).
     @Published var workspace: String = ""
     /// Palette + which home. Debate uses site without switching workspace.

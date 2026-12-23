@@ -1678,6 +1678,16 @@
     return spaTodo(t.id, q);
   }
 
+  /**
+   * A todo with `siteUrl` opens that site from a list, in a new tab. The text
+   * page is still at todoHref. Only an address on this site counts.
+   */
+  function todoRowLinkAttrs(t) {
+    const site = String(t.siteUrl || "");
+    if (!/^\/[a-z0-9]/i.test(site)) return `href="${escapeHtml(todoHref(t))}"`;
+    return `href="${escapeHtml(site)}" target="_blank" rel="noopener"`;
+  }
+
   function dateHref(d) {
     const q = d.projectId
       ? `?project=${encodeURIComponent(d.projectId)}`
@@ -1862,6 +1872,7 @@
         href: todoHref(t),
         canvasLink: t.canvasLink || null,
         canvasWork: t.canvasWork || null,
+        siteUrl: t.siteUrl || null,
       });
     });
     return out;
@@ -2113,7 +2124,6 @@
     const klass = contextName
       ? `<span class="home-meta">${escapeHtml(contextName)}</span>`
       : "";
-    const href = todoHref(t);
     const classAttr = t.classId
       ? ` data-todo-class-id="${escapeHtml(t.classId)}"`
       : "";
@@ -2127,7 +2137,7 @@
       t.id
     )}" data-due-date="${escapeHtml(t.dueDate || "")}"${classAttr}${projectAttr}>
       ${todoCheckHtml({ done, filterId: checkFilterId })}
-      <a class="home-row-link" href="${escapeHtml(href)}">
+      <a class="home-row-link" ${todoRowLinkAttrs(t)}>
         <span class="home-name">${taggedNameHtml(tag, t.name || t.id)}</span>
         ${klass}${due}
       </a>
@@ -2169,24 +2179,22 @@
         ? taggedNameHtml(item.tag, item.name)
         : escapeHtml(item.name);
     // Todos in Dates always deep-link to the normal todo detail page (never /date/).
-    const href =
+    const linkAttrs =
       item.source === "todo"
-        ? todoHref({
-            id: item.id,
-            classId: item.classId || null,
-            projectId: item.projectId || null,
-          })
-        : dateHref({
-            id: item.id,
-            classId: item.classId || null,
-            projectId: item.projectId || null,
-          });
+        ? todoRowLinkAttrs(item)
+        : `href="${escapeHtml(
+            dateHref({
+              id: item.id,
+              classId: item.classId || null,
+              projectId: item.projectId || null,
+            })
+          )}"`;
     const score =
       item.source === "todo"
         ? scoreHtml(todoScoreLabel(item), item.canvasLink)
         : "";
     return `<li class="home-row">
-      <a class="home-row-link" href="${escapeHtml(href)}" data-date-item-source="${escapeHtml(
+      <a class="home-row-link" ${linkAttrs} data-date-item-source="${escapeHtml(
       item.source || "date"
     )}">
         <span class="home-name">${nameHtml}</span>

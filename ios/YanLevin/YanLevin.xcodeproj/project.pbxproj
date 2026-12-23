@@ -181,6 +181,7 @@
 		F8E78EDDD052981BC36B8AD8 /* BrandPalette.generated.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6610FE3E29D6F593B1DC26FC /* BrandPalette.generated.swift */; };
 		F9C7AD0752E69A760C92D4A4 /* KaTeX_Size2-Regular.woff2 in Resources */ = {isa = PBXBuildFile; fileRef = E3AE16848FCC140C9B24282B /* KaTeX_Size2-Regular.woff2 */; };
 		F9E81A6B0E896B79B4F154F8 /* EducationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0F29B1D9327A0BC8892A063 /* EducationView.swift */; };
+		B51E0A7C3D2F4E6891A0C4D7 /* TodoSiteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B51E0A7C3D2F4E6891A0C4D8 /* TodoSiteView.swift */; };
 		FAF3AEE4F62518A6582BE649 /* VoiceSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43E0F8914FC59A763826DCC8 /* VoiceSession.swift */; };
 		FB984709102CEEBE7FA05D21 /* KaTeX_Main-Bold.woff2 in Resources */ = {isa = PBXBuildFile; fileRef = B0F00385349BEF0F602B6F45 /* KaTeX_Main-Bold.woff2 */; };
 		FCD578D1578794C0352E389D /* OpenClassIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C2AAC92030253A56EE90A26 /* OpenClassIntent.swift */; };
@@ -408,6 +409,7 @@
 		EEA3E5AC8DBB39B3548312C6 /* YLKeyboardScrub.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YLKeyboardScrub.swift; sourceTree = "<group>"; };
 		F05C0EC38920C98140B2615D /* EducationSchedule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EducationSchedule.swift; sourceTree = "<group>"; };
 		F0F29B1D9327A0BC8892A063 /* EducationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EducationView.swift; sourceTree = "<group>"; };
+		B51E0A7C3D2F4E6891A0C4D8 /* TodoSiteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodoSiteView.swift; sourceTree = "<group>"; };
 		F1ADA724BC1A214D2CAE4EBF /* YanLevinWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = YanLevinWidgets.entitlements; sourceTree = "<group>"; };
 		F7742B1FA93A28AF4A3108EB /* PhoneLocationReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneLocationReporter.swift; sourceTree = "<group>"; };
 		F833CB1445F5C3B9B8CF1568 /* KaTeX_Size1-Regular.woff2 */ = {isa = PBXFileReference; path = "KaTeX_Size1-Regular.woff2"; sourceTree = "<group>"; };
@@ -629,6 +631,7 @@
 				23283A3D071E6F63E623FD38 /* EducationContextFiles.swift */,
 				D52A64A697EC5F95C4A2B684 /* EducationTabScroll.swift */,
 				F0F29B1D9327A0BC8892A063 /* EducationView.swift */,
+				B51E0A7C3D2F4E6891A0C4D8 /* TodoSiteView.swift */,
 				767B01F59D680591C99C3B6F /* HomeAccountTitleGesture.swift */,
 			);
 			path = Education;
@@ -1086,6 +1089,7 @@
 				388B229B71EC77D5B676128B /* EducationStore.swift in Sources */,
 				CB114A65D5AFEEEA56C84CCC /* EducationTabScroll.swift in Sources */,
 				F9E81A6B0E896B79B4F154F8 /* EducationView.swift in Sources */,
+				B51E0A7C3D2F4E6891A0C4D7 /* TodoSiteView.swift in Sources */,
 				1DF40969B828B2CB2F30888B /* FitnessBrowseView.swift in Sources */,
 				D87E37BADE68F781859B1452 /* FitnessModels.swift in Sources */,
 				759BFDA13D21B1C13ED6D8B5 /* FitnessStore.swift in Sources */,

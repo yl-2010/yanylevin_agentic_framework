@@ -1,7 +1,7 @@
 /**
  * Nightly Sonnet 5.6 medium: fact-check overnight agent writes against
  * source dumps. Starts as soon as both 03:00 agents (location-brain
- * and health-brain) finish, before the 06:00 briefing. Yan only.
+ * and health-brain) finish, before the briefing. Yan only.
  */
 
 import { execFile } from "node:child_process";

@@ -119,6 +119,15 @@ struct EducationView: View {
                 }
             }
         }
+        .fullScreenCover(item: $educationFocus.siteTodo, onDismiss: {
+            // Votes and the check mark can change in there.
+            Task {
+                guard let token = auth.session?.token else { return }
+                await store.load(token: token, live: true)
+            }
+        }) { todo in
+            TodoSiteView(path: todo.sitePath ?? "/", token: auth.session?.token)
+        }
         .overlay {
             if educationFocus.homeAccountPresented {
                 AccountView()
@@ -785,7 +794,12 @@ struct EducationView: View {
             projectId: handoff.projectId,
             from: tree
         ) {
-            educationFocus.path = [.todoDetail(todo)]
+            if todo.sitePath != nil {
+                educationFocus.path = []
+                educationFocus.siteTodo = todo
+            } else {
+                educationFocus.path = [.todoDetail(todo)]
+            }
             nav.educationTodoHandoff = nil
             return
         }
@@ -2453,11 +2467,9 @@ private struct EducationDateItemRow: View {
             Group {
                 if let todo = item.todoValue {
                     // Todos in Dates deep-link to the normal todo detail (never /date/).
-                    NavigationLink(value: EducationRoute.todoDetail(todo)) {
+                    EducationTodoLink(todo: todo) {
                         rowLabel
                     }
-                    .buttonStyle(.plain)
-                    .ylHapticNavigation()
                 } else if let date = item.dateValue {
                     NavigationLink(value: EducationRoute.dateDetail(date)) {
                         rowLabel
@@ -2716,12 +2728,10 @@ private struct EducationCommentsBox: View {
                     }
                     VStack(alignment: .leading, spacing: 6) {
                         if let todo = entry.todo {
-                            NavigationLink(value: EducationRoute.todoDetail(todo)) {
+                            EducationTodoLink(todo: todo) {
                                 EducationTodoTitle(todo: todo, font: .subheadline.weight(.semibold))
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            .buttonStyle(.plain)
-                            .ylHapticNavigation()
                         }
                         let when = EducationCommentWhen.format(entry.createdAt, use24Hour: use24Hour)
                         if !when.isEmpty {
@@ -2993,6 +3003,34 @@ private struct CapsuleDetailView: View {
     }
 }
 
+/// Opens a todo from a list: its site in the browser pop-up when it has one, or the page in the app.
+private struct EducationTodoLink<Label: View>: View {
+    let todo: EducationTodo
+    @ViewBuilder let label: Label
+    @EnvironmentObject private var educationFocus: EducationFocusStore
+
+    var body: some View {
+        if todo.sitePath != nil {
+            Button {
+                YLHaptics.tap()
+                educationFocus.siteTodo = todo
+            } label: {
+                label.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                Button("Text version", systemImage: "doc.plaintext") {
+                    educationFocus.path.append(.todoDetail(todo))
+                }
+            }
+        } else {
+            NavigationLink(value: EducationRoute.todoDetail(todo)) { label }
+                .buttonStyle(.plain)
+                .ylHapticNavigation()
+        }
+    }
+}
+
 private struct EducationTodoRow: View {
     let todo: EducationTodo
     let className: String?
@@ -3012,7 +3050,7 @@ private struct EducationTodoRow: View {
             EducationTodoCheckbox(done: todo.done == true, action: onToggleDone)
                 .padding(.top, 2)
 
-            NavigationLink(value: EducationRoute.todoDetail(todo)) {
+            EducationTodoLink(todo: todo) {
                 VStack(alignment: .leading, spacing: 4) {
                     EducationTodoTitle(todo: todo, font: .body.weight(.semibold), done: todo.done == true)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -3033,8 +3071,6 @@ private struct EducationTodoRow: View {
                     }
                 }
             }
-            .buttonStyle(.plain)
-            .ylHapticNavigation()
 
             EducationCanvasScoreButton(
                 label: todo.scoreLabel,
