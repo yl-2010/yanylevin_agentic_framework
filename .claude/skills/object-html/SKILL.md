@@ -19,7 +19,7 @@ description: Make an HTML file that lives on a dashboard todo, date, project, or
 |---|---|
 | On a class todo | that todo's OneDrive folder: `HW Sep 15 Title/quotes.html` |
 | On a class page | the visible class folder in OneDrive: `…/<grade folder>/<class>/quotes.html`. Not `.education/`, and not `home/<email>/classes/` |
-| On a project, date, or home todo | next to its JSON: `home/<email>/projects/<id>/notes.html` |
+| On a project, date, or home todo | next to its JSON on OneDrive, such as `/Users/you/Library/CloudStorage/OneDrive-Personal/Projects/<name>/notes.html` |
 
 Give it a name the user would tap. It shows in the file tiles unless they ask to hide it (`hiddenFiles`). Class files in OneDrive are not git data and refresh by themselves, so do not run `npm run deploy:web` or restart Express.
 
@@ -81,7 +81,7 @@ html[data-resolved-theme="dark"] {
 
 Keep both the media query and the `html[data-resolved-theme="dark"]` block. Desktop at night with the OS set to light only matches the attribute. `--bad`, `--good`, and `--ok` are for marked-up corrections. Do not invent a second accent.
 
-**JYPE objects** (`home/projects/jype/…`) use the same layout in red. Override these, and keep the other tokens as above. Do not mix the personal accent in.
+**JYPE objects** (`/Users/you/Library/CloudStorage/OneDrive-Personal/Projects/JYPE/…`) use the same layout in red. Override these, and keep the other tokens as above. Do not mix the personal accent in.
 
 <!-- brand:object-html-jype -->
 ```css
