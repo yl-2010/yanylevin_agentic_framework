@@ -389,33 +389,14 @@ export async function prefetchNightlyStatus(dateKey, timezone, outPath = NIGHTLY
   const { factCheckRanOn } = await import("./fact-check-agent.js");
   const { canvasSyncRanOn } = await import("./canvas-sync.js");
 
-  const brainStatePath = join(
-    REPO_ROOT,
-    "home",
-    BRIEFING_EMAIL,
-    "brain",
-    "state.json"
-  );
-  const locationStatePath = join(
-    REPO_ROOT,
-    "home",
-    BRIEFING_EMAIL,
-    "location",
-    "state.json"
-  );
+  const brainStatePath = join(BRAIN_DIR, "state.json");
+  const locationStatePath = join(YAN_HOME_DIR, "location", "state.json");
   const brainState = (await readJsonFile(brainStatePath)) || {};
   const locationState = (await readJsonFile(locationStatePath)) || {};
   const healthState = (await readHealthState().catch(() => ({}))) || {};
 
   const journalKey = addDaysToDateKey(dateKey, -1);
-  const journalPath = join(
-    REPO_ROOT,
-    "home",
-    BRIEFING_EMAIL,
-    "brain",
-    "journal",
-    `${journalKey}.md`
-  );
+  const journalPath = join(BRAIN_DIR, "journal", `${journalKey}.md`);
   let journalExists = false;
   try {
     const st = await stat(journalPath);
