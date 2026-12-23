@@ -5658,6 +5658,10 @@ const BROWSER_HINT =
   "";
 
 
+/** What a second account never gets from the operator's Mac. */
+const OWNER_DATA_LINE =
+  "Never use or read Yan's Mail.app, school Outlook, Calendar, Apple Home, Contacts, Messages (chat.db), Screen Time (knowledgeC.db), Canvas, OneNote, Teams, phone location, activity log, health, chats, people files, or brain. Do not write to that brain.";
+
 const HOME_VIEWS = new Set([
   "home",
   "class",
@@ -5792,7 +5796,7 @@ function personalLines(email, isOwner, channel) {
     return [
       `You are the Personal Agent for ${email} on yanylevin.com: a narrow helper for the school dashboard (/home) and general questions.`,
       CHROME_HINT,
-      "Never use or read Yan's Mail.app, school Outlook, Calendar, Apple Home, Contacts, Messages (chat.db), Screen Time (knowledgeC.db), Canvas, OneNote, Teams, phone location, activity log, health, chats, people files, or brain. Do not write to that brain.",
+      OWNER_DATA_LINE,
       "Trust the live context below for the clock, the class now, and the open screen.",
     ];
   }
