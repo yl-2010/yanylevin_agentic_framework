@@ -1138,11 +1138,15 @@ function channelThreadListTitle(row) {
 
 /**
  * Old list-index rows lack channelKind. Re-read a thread once so the
- * chat list can swap Thread: for iMessage: or Teams:.
+ * chat list can swap Thread: for iMessage: or Teams:. Rows saved before
+ * 2026-12-23 lack neverRan, so a scheduled chat is read once more too.
  * @param {object|null|undefined} row
  */
 function cachedChatListRowCurrent(row) {
   if (!row) return false;
+  if (!Object.hasOwn(row, "neverRan") && String(row.preview || "").startsWith("Agent scheduled for ")) {
+    return false;
+  }
   if (Object.prototype.hasOwnProperty.call(row, "channelKind")) return true;
   const role = String(row.role || "");
   const title = String(row.title || "");
@@ -1174,15 +1178,27 @@ export function chatHistoryIsEphemeralHidden(row, now = new Date(), workingIds) 
 }
 
 /**
+ * A chat that is only there for a scheduled agent whose first run has not
+ * started. The scheduler saves `running` when a run starts, so the time it was
+ * due does not matter. `failed` counts as run, or nobody would see the failure.
+ * @param {{ scheduled?: boolean, scheduledStatus?: string, scheduledRan?: boolean }} meta
+ */
+function scheduledChatNeverRan(meta) {
+  if (!meta.scheduled || meta.scheduledRan) return false;
+  return meta.scheduledStatus === "pending" || meta.scheduledStatus === "canceled";
+}
+
+/**
  * The one rule for whether a person sees a thread. The chat lists use it, and
  * so does everything else that names running chats, such as the Live Activity.
- * A new kind of hidden thread belongs here.
+ * A new kind of hidden thread belongs here. A scheduled chat that never ran is
+ * hidden even when its visibility says showing.
  * @param {object|null|undefined} row a chat list row
  * @param {{ list?: "main"|"write"|"any", now?: Date, workingIds?: Iterable<string>|Set<string> }} [opts]
  *   list any: seen in the Chat tab or in Write
  */
 export function chatIsListed(row, { list = "main", now = new Date(), workingIds } = {}) {
-  if (!row || historyHidesRouterThread(row)) return false;
+  if (!row || row.neverRan || historyHidesRouterThread(row)) return false;
   const shown =
     (list !== "write" && chatShownInMain(row)) || (list !== "main" && chatShownInWrite(row));
   return shown && !chatHistoryIsEphemeralHidden(row, now, workingIds);
@@ -1255,6 +1271,7 @@ export function formatChatHistoryMarkdown(opts) {
     if (runAt) lines.push(`scheduledRunAt: ${runAt}`);
     const status = String(opts.scheduledStatus || "").trim();
     if (status) lines.push(`scheduledStatus: ${status}`);
+    if (opts.scheduledRan) lines.push("scheduledRan: true");
   }
   const role = sanitizeChatRole(opts?.role);
   const appSpoke = opts?.appSpoke === true;
@@ -1333,6 +1350,7 @@ export function formatChatHistoryMarkdown(opts) {
  *   scheduled: boolean,
  *   scheduledRunAt: string,
  *   scheduledStatus: string,
+ *   scheduledRan: boolean,
  *   role: ''|'router'|'thread',
  *   cursorAgent: string,
  *   routerSession: string,
@@ -1397,6 +1415,7 @@ export function parseChatHistoryMeta(markdown) {
     scheduled: field("scheduled") === "true",
     scheduledRunAt: field("scheduledRunAt"),
     scheduledStatus: field("scheduledStatus"),
+    scheduledRan: field("scheduledRan") === "true",
     role,
     voice,
     appSpoke: field("appSpoke") === "true",
@@ -1816,6 +1835,7 @@ async function persistChatHistoryNow(opts) {
   let scheduled = opts?.scheduled === true ? true : opts?.scheduled === false ? false : null;
   let scheduledRunAt = String(opts?.scheduledRunAt || "").trim();
   let scheduledStatus = String(opts?.scheduledStatus || "").trim();
+  let scheduledRan = false;
   let keepEphemeralAt = "";
   const stampEphemeralClock = opts?.stampEphemeralClock === true;
   const provided = (key) =>
@@ -1857,6 +1877,7 @@ async function persistChatHistoryNow(opts) {
     if (scheduled == null) scheduled = meta.scheduled;
     if (!scheduledRunAt) scheduledRunAt = meta.scheduledRunAt;
     if (!scheduledStatus) scheduledStatus = meta.scheduledStatus;
+    scheduledRan = meta.scheduledRan;
     if (role == null) role = meta.role;
     if (voice == null) voice = meta.voice;
     if (appSpoke == null) appSpoke = meta.appSpoke === true;
@@ -1970,6 +1991,7 @@ async function persistChatHistoryNow(opts) {
     scheduled: Boolean(scheduled),
     scheduledRunAt,
     scheduledStatus,
+    scheduledRan,
     role,
     voice,
     appSpoke,
@@ -2223,7 +2245,8 @@ async function patchChatHistoryDeferHideNow(opts) {
 }
 
 /**
- * Update scheduledStatus on an existing future-agent thread.
+ * Update scheduledStatus on an existing future-agent thread. `running` also
+ * leaves scheduledRan, which stays when that run is canceled later.
  * @param {{
  *   email: string,
  *   sessionId: string,
@@ -2260,6 +2283,9 @@ async function patchChatHistoryScheduledNow(opts) {
     next = text.replace(/^(scheduledRunAt:\s+\S+)\s*$/m, `$1\nscheduledStatus: ${status}`);
   } else {
     next = text.replace(/^(scheduled:\s+true)\s*$/m, `$1\nscheduledStatus: ${status}`);
+  }
+  if (status === "running" && !parseChatHistoryMeta(text).scheduledRan) {
+    next = next.replace(/^(scheduledStatus:\s+.*)$/m, "$1\nscheduledRan: true");
   }
   if (next === text) return status;
   await replaceFile(abs, next);
@@ -2671,6 +2697,7 @@ async function scanChatFolder(dir, workspace, state) {
         channelKind: meta.channelOrigin?.kind || "",
         appSpoke: meta.appSpoke === true,
         routerSession: meta.routerSession || "",
+        neverRan: scheduledChatNeverRan(meta),
         mtimeMs: file.mtimeMs,
       };
       // The fields are slices of the 20 KB head. A copy lets that text go.

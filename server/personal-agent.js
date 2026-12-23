@@ -2556,7 +2556,7 @@ function futureAgentTools(sid, session) {
             type: "string",
             enum: ["shown", "hidden"],
             description:
-              "Whether that thread is on the web and app chat list. Leave it out. A personal one is then hidden, and a JYPE one is listed. Pass shown only when the user asked to see it on the list, and hidden only when they asked to keep a JYPE one off. Do not mention the list unless they asked.",
+              "Whether that thread is on the web and app chat list once its first run has started. No thread is listed before that. Leave it out. A personal one then stays hidden, and a JYPE one is listed. Pass shown only when the user asked to see it on the list, and hidden only when they asked to keep a JYPE one off. Do not mention the list unless they asked.",
           },
           forYan: {
             type: "boolean",

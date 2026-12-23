@@ -247,7 +247,7 @@ describe("future agent schedule", () => {
     }
   });
 
-  it("hides a personal schedule from the start unless it was asked to be shown", async () => {
+  it("keeps a personal schedule hidden after its run starts unless it was asked to be shown", async () => {
     const root = await mkdtemp(join(tmpdir(), "future-agents-list-hidden-"));
     try {
       const shown = await scheduleFutureAgent({
@@ -269,15 +269,13 @@ describe("future agent schedule", () => {
       assert.equal(shown.record.listHidden, false);
       const shownStored = await readFutureAgent(shown.sessionId, { root });
       assert.equal(shownStored.listHidden, false);
-      const listed = await listChatHistory({
-        root,
-        email: YAN,
-        now: new Date(NOW),
-      });
-      assert.equal(
-        listed.some((row) => row.sessionId === shown.sessionId),
-        true
-      );
+      const listed = async () =>
+        (await listChatHistory({ root, email: YAN, now: new Date(NOW) })).some(
+          (row) => row.sessionId === shown.sessionId
+        );
+      assert.equal(await listed(), false);
+      await markFutureAgentStatus(shown.sessionId, "running", { root });
+      assert.equal(await listed(), true);
 
       const hidden = await scheduleFutureAgent({
         root,
@@ -379,6 +377,8 @@ describe("future agent schedule", () => {
         (await listChatHistory({ root, email: YAN, now, workingIds: [hidden.sessionId] })).map(
           (row) => row.sessionId
         );
+      assert.deepEqual(await listedIds(new Date()), []);
+      for (const { sessionId } of [hidden, shown]) await markFutureAgentStatus(sessionId, "running", { root });
       assert.deepEqual(await listedIds(new Date()), [shown.sessionId]);
       assert.deepEqual(await listedIds(new Date(Date.now() + 60 * 60 * 1000)), [shown.sessionId]);
       const jype = await scheduleFutureAgent({
@@ -395,13 +395,13 @@ describe("future agent schedule", () => {
         "utf8"
       );
       assert.doesNotMatch(jypeText, /^ephemeral:/m);
-      const jypeListed = await listChatHistory({
-        root,
-        email: YAN,
-        workspace: "jype",
-        now: new Date("2026-10-11T09:00:00.000Z"),
-      });
-      assert.ok(jypeListed.some((row) => row.sessionId === jype.sessionId));
+      const jypeListed = async () =>
+        (
+          await listChatHistory({ root, email: YAN, workspace: "jype", now: new Date("2026-10-11T09:00:00.000Z") })
+        ).some((row) => row.sessionId === jype.sessionId);
+      assert.equal(await jypeListed(), false);
+      await markFutureAgentStatus(jype.sessionId, "running", { root });
+      assert.equal(await jypeListed(), true);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
