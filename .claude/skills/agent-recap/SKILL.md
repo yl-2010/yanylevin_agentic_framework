@@ -45,6 +45,8 @@ Three parts in this order. Leave out one that is empty.
 
 An URGENT bullet from the last 7 recaps stays until you check and the failure is gone. A quiet night is not a fix, and neither is a morning that forgot the bullet. Write the detail again from this morning's check. School OneNote signed out, or the Canvas sync leaving page links unwritten, stays URGENT until a night lists pages and writes the links.
 
+A job that is still running did not fail. The recap can start before a late job is done, and the status file is a few minutes older. When a job has `ran: false`, or `pipelineFinished` is false, check the server log first. A start line from today with no finish line, error, or server restart (`listening on`) after it means the job is still running. Put that in the recap, not under URGENT.
+
 An empty `issues` list means nothing is wrong, so say nothing. An old GPS pin is not urgent, and neither is location compose skipping with `no-new-points`. Sitting still sends no new points. The iPad is not the phone heartbeat. Health takeaways may skip when there is no new dump.
 
 **`Actions:`** is a bullet list of what nightly-actions did: messages and mail sent, calendar events, home dates, todos, projects, and repo work. Find them in the commits, the `[nightly-actions]` log lines, and that job's transcript. Calendar creates are not in git, and `notes.calendar` was written before actions ran, so it does not say what was created. Before you say an event stayed off the calendar, list that day with `node server/calendar-cli.js events`. A skip belongs under URGENT only if it blocks something.

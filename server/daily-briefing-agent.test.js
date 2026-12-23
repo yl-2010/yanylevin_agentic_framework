@@ -1,6 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   AGENT_RECAP_MODEL_SPEC,
   BRIEFING_NEWS_MODEL_SPEC,
@@ -22,6 +24,7 @@ import {
   zonedLocalToUtc,
 } from "./daily-briefing-agent.js";
 import { promptWithSkills } from "./job-prompt.js";
+import { BRAIN_DIR } from "./onedrive-projects.js";
 
 const META = {
   timezone: "America/Chicago",
@@ -165,15 +168,20 @@ describe("briefing phase prompts", () => {
 });
 
 describe("prefetchNightlyStatus", () => {
-  it("writes structured agent list to nightly status path", async () => {
+  it("writes structured agent list to the given path", async (t) => {
     const dateKey = "2026-08-22";
-    const payload = await prefetchNightlyStatus(dateKey, "America/Chicago");
-    const raw = await readFile(NIGHTLY_STATUS_PATH, "utf8");
+    // Its own file. The real one is what this morning's recap was given.
+    const dir = await mkdtemp(join(tmpdir(), "nightly-status-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const outPath = join(dir, "status.json");
+    const payload = await prefetchNightlyStatus(dateKey, "America/Chicago", outPath);
+    const raw = await readFile(outPath, "utf8");
     const parsed = JSON.parse(raw);
 
     assert.equal(parsed.dateKey, dateKey);
     assert.equal(parsed.timezone, "America/Chicago");
     assert.equal(parsed.journalKey, addDaysToDateKey(dateKey, -1));
+    assert.equal(parsed.journalPath, join(BRAIN_DIR, "journal", "2026-08-21.md"));
     assert.ok(Array.isArray(parsed.agents));
     assert.equal(parsed.agents.length, 10);
     assert.ok(parsed.agents.every((a) => typeof a.name === "string"));
