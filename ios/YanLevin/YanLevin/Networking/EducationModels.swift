@@ -541,10 +541,12 @@ struct EducationTodo: Decodable, Identifiable, Hashable {
     let kind: String?
     var capsules: [EducationCapsule]?
     let citations: [EducationCitation]?
+    /// A page on yanylevin.com that a tap opens in place of the text, such as the 3D briefing.
+    var siteUrl: String?
 
     enum CodingKeys: String, CodingKey {
         case todoId = "id"
-        case name, title, tag, type, dueDate, dueTime, due, done, completedAt, createdAt, showInDates, hiddenFromHome, canvasLink, canvasWork, canvasComments, classId, projectId, notes, files, kind, capsules, citations
+        case name, title, tag, type, dueDate, dueTime, due, done, completedAt, createdAt, showInDates, hiddenFromHome, canvasLink, canvasWork, canvasComments, classId, projectId, notes, files, kind, capsules, citations, siteUrl
         case detail = "description"
     }
 
@@ -553,6 +555,12 @@ struct EducationTodo: Decodable, Identifiable, Hashable {
         if let projectId, !projectId.isEmpty { return "p/\(projectId)/\(todoId)" }
         if let classId, !classId.isEmpty { return "\(classId)/\(todoId)" }
         return todoId
+    }
+
+    /// Only an address on yanylevin.com counts, as on the web.
+    var sitePath: String? {
+        guard let siteUrl, siteUrl.range(of: "^/[A-Za-z0-9]", options: .regularExpression) != nil else { return nil }
+        return siteUrl
     }
 
     var displayName: String { Self.stripTagPrefix(name ?? title ?? todoId) }
@@ -725,7 +733,8 @@ struct EducationTodo: Decodable, Identifiable, Hashable {
             files: files,
             kind: kind,
             capsules: capsules,
-            citations: citations
+            citations: citations,
+            siteUrl: siteUrl
         )
     }
 
@@ -755,7 +764,8 @@ struct EducationTodo: Decodable, Identifiable, Hashable {
             files: files,
             kind: kind,
             capsules: capsules,
-            citations: citations
+            citations: citations,
+            siteUrl: siteUrl
         )
     }
 

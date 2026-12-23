@@ -839,9 +839,10 @@ export function startDailyBriefingScheduler() {
     .then((meta) => {
       armTimer(meta);
       setTimeout(() => {
-        maybeRunMissed().catch((err) =>
-          console.error("[daily-briefing] missed recovery", err)
-        );
+        maybeRunMissed()
+          .catch((err) =>
+            console.error("[daily-briefing] missed recovery", err)
+          )
       }, 5000);
     })
     .catch((err) => {
