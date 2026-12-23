@@ -26,12 +26,14 @@ const LEDGER_TEXT = 400;
  *   via?: string,
  *   agent?: boolean,
  *   duringOwnerWork?: boolean,
+ *   familyAccess?: boolean,
  * }} MessageSender
  *   owner: this is Yan. Only this field says so. The name can be anyone's.
  *   slug: their people card. email: the account they signed in with.
  *   via: web, ios, teams, imessage, tiktok, instagram, voice, mail or schedule
  *   agent: an agent wrote the text while it was working for this person
  *   duringOwnerWork: it came in while the agent was at work on Yan's request
+ *   familyAccess: see hasFamilyAccess in guest-agent.js
  */
 
 const VIAS = new Set(["web", "ios", "teams", "imessage", "tiktok", "instagram", "voice", "mail", "schedule"]);
@@ -57,12 +59,13 @@ export function sanitizeSender(raw) {
   if (VIAS.has(via)) out.via = via;
   if (src.agent === true) out.agent = true;
   if (src.duringOwnerWork === true) out.duringOwnerWork = true;
+  if (src.familyAccess === true) out.familyAccess = true;
   return out;
 }
 
 /**
  * The record to save for a message, from who the server says sent the prompt.
- * @param {{ name: string, operator: boolean, email?: string, guest?: { slug?: string }|null }} sender see promptSender in subagent-rules.js
+ * @param {{ name: string, operator: boolean, email?: string, guest?: { slug?: string, familyAccess?: boolean }|null }} sender see promptSender in subagent-rules.js
  * @param {{ via?: string, agent?: boolean, duringOwnerWork?: boolean }} [how]
  */
 export function senderRecord(sender, how = {}) {
@@ -70,6 +73,7 @@ export function senderRecord(sender, how = {}) {
     name: sender?.name || "someone",
     owner: sender?.operator === true,
     slug: sender?.guest?.slug,
+    familyAccess: sender?.guest?.familyAccess,
     email: sender?.email,
     ...how,
   });

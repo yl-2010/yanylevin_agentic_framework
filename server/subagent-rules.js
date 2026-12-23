@@ -21,7 +21,7 @@ import { HOOK_TEXT_MAX, REPORT_LINE } from "./subagent-limits.js";
 
 
 /**
- * @typedef {{ displayName?: string, slug?: string, audience?: object|null }} GuestCaller
+ * @typedef {{ displayName?: string, slug?: string, audience?: object|null, familyAccess?: boolean }} GuestCaller
  * @typedef {{ name: string, operator: boolean, mayGoHigher: boolean, guest: GuestCaller|null, email?: string }} PromptSender
  *   guest: set when the prompt came from a mention by someone who is not the operator
  *   email: the account, when they are signed in or the operator
@@ -83,10 +83,21 @@ export function senderFromRecord(from, guest) {
   if (from.owner || from.email) {
     return promptSender({ email: from.owner ? YAN_EMAIL : from.email || "", fromApp: true });
   }
-  const same = guest?.displayName === from.name && (guest?.slug || "") === (from.slug || "");
+  const familyAccess = from.familyAccess === true;
+  const same =
+    guest?.displayName === from.name &&
+    (guest?.slug || "") === (from.slug || "") &&
+    (guest?.familyAccess === true) === familyAccess;
   return promptSender({
     email: "",
-    guestCaller: same ? guest : { displayName: from.name, slug: from.slug || "", audience: guest?.audience || null },
+    guestCaller: same
+      ? guest
+      : {
+          displayName: from.name,
+          slug: from.slug || "",
+          audience: guest?.audience || null,
+          ...(familyAccess ? { familyAccess } : {}),
+        },
   });
 }
 

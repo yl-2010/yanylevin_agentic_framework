@@ -2499,6 +2499,7 @@ function askedByFromSession(session) {
     kind: audience?.kind || "",
     chat: audience?.threadLabel || "",
     slug: guest.slug || "",
+    familyAccess: guest.familyAccess === true,
   });
 }
 
@@ -2943,6 +2944,7 @@ function channelOriginRecord(session) {
       ? {
           displayName: clip(guest.displayName),
           slug: clip(guest.slug),
+          ...(guest.familyAccess === true ? { familyAccess: true } : {}),
           audience: audience
             ? {
                 kind: clip(audience.kind, 40),
@@ -9981,6 +9983,7 @@ async function scheduledTurnPrompt(session, record, kickoff) {
     ? {
         displayName: record.askedBy.name,
         slug: record.askedBy.slug || "",
+        ...(record.askedBy.familyAccess === true ? { familyAccess: true } : {}),
         audience: {
           kind: record.askedBy.kind || "",
           threadLabel: record.askedBy.chat || record.origin?.chat || "",

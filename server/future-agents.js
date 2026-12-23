@@ -431,6 +431,7 @@ export function cleanAskedBy(raw) {
     kind: kind === "dm" || kind === "group" ? kind : "",
     chat: String(src.chat || "").trim().slice(0, 120),
     ...(src.slug ? { slug: String(src.slug).trim().slice(0, 80) } : {}),
+    ...(src.familyAccess === true ? { familyAccess: true } : {}),
   };
 }
 
@@ -769,6 +770,7 @@ function scheduledSender({ askedBy, email }) {
     name: askedBy?.name || (owner ? "Yan" : email),
     owner,
     ...(askedBy?.slug ? { slug: askedBy.slug } : {}),
+    ...(askedBy?.familyAccess === true ? { familyAccess: true } : {}),
     ...(askedBy?.name ? {} : { email }),
     via: "schedule",
     agent: true,
