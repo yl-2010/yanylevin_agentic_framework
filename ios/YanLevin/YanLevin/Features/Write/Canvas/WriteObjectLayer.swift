@@ -36,7 +36,7 @@ final class WriteObjectLayerView: UIView, UITextViewDelegate {
     var pageId: String?
     var onCommitText: ((WriteObject?) -> Void)?
     var onEditingChanged: ((Bool) -> Void)?
-    /// Opens a URL from a text box or a PDF page. Tests replace this. The default is Safari.
+    /// Opens a URL from a text box or a PDF page. Tests replace this. The default asks iPadOS, which picks the app for the link or the default browser.
     var openURL: (URL) -> Void = { url in
         #if DEBUG
         NSLog("[write-link] %@", url.absoluteString)
