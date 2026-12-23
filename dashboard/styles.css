@@ -470,6 +470,13 @@ html.lg-chrome .dash-agent.lg-static.lg-refraction::after {
   line-height: 1.2;
 }
 
+.dash-action-model {
+  margin-left: 0.35rem;
+  font-weight: 400;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
 .dash-action-line {
   font-size: var(--text-body);
   line-height: var(--lh-body);

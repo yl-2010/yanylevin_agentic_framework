@@ -51,7 +51,7 @@
     for (const entry of shown.future.slice(0, 12)) {
       const when = entry.status === "running" ? "Running" : entry.when || "";
       lines.push(
-        `- ${when} ${entry.workspaceLabel || ""}: ${clipLine(entry.prompt || entry.title, 180)}`
+        `- ${when} ${entry.workspaceLabel || ""} (${entry.model || ""}): ${clipLine(entry.prompt || entry.title, 180)}`
       );
     }
     lines.push("App:");
@@ -488,6 +488,9 @@
     const when =
       entry.status === "running" ? "Running" : entry.when || "";
     const href = String(entry.href || "");
+    const model = entry.model
+      ? ` <span class="dash-action-model">${escapeHtml(entry.model)}</span>`
+      : "";
     return `<li
       class="dash-entry dash-action"
       data-liquid-glass="rounded"
@@ -498,7 +501,7 @@
       <a class="dash-future-link" href="${escapeHtml(href)}">
         <div class="dash-entry-in">
           <p class="dash-when">${escapeHtml(when)}</p>
-          <p class="dash-action-agent">${escapeHtml(entry.workspaceLabel || "")}</p>
+          <p class="dash-action-agent">${escapeHtml(entry.workspaceLabel || "")}${model}</p>
           <p class="dash-action-line">${escapeHtml(entry.prompt || entry.title || "")}</p>
         </div>
       </a>
@@ -553,7 +556,7 @@
     const key = [
       watches.map((entry) => `${entry.id || ""}:${entry.createdAt || ""}`).join("|"),
       agents
-        .map((entry) => `${entry.sessionId || ""}:${entry.status || ""}:${entry.runAt || ""}`)
+        .map((entry) => `${entry.sessionId || ""}:${entry.status || ""}:${entry.runAt || ""}:${entry.model || ""}`)
         .join("|"),
     ].join("||");
     if (key === futureKey && futureEl.childElementCount) return;
