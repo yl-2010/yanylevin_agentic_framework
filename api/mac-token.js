@@ -64,6 +64,7 @@ module.exports = async function handler(req, res) {
       return;
     }
 
+
     if (kind !== "visitor") {
       res.status(400).json({ ok: false, error: "invalid kind" });
       return;
