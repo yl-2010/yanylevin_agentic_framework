@@ -22,6 +22,7 @@ import {
   listUpcomingFutureAgents,
   markFutureAgentStatus,
   parseRunAt,
+  publicFutureAgentEntry,
   readFutureAgent,
   resolveScheduleHistory,
   scheduleFutureAgent,
@@ -555,6 +556,20 @@ describe("the model of a scheduled agent", () => {
     assert.deepEqual(futureAgentChoice((await add({ model: "opus" })).record), { model: "opus", effort: "high", fast: false });
     const full = specForChoice({ model: "haiku", effort: "low", fast: false }).id;
     assert.equal((await add({ model: full, effort: "low" })).record.modelLock, "haiku:low");
+  });
+
+  it("tells the dashboard the model and effort the run will use", () => {
+    const label = (modelLock) => publicFutureAgentEntry({ modelLock }).model;
+    const nameOf = (modelLock) => {
+      const [, family, ...version] = scheduledAgentModelSpec({ modelLock }).id.split("-");
+      return `${family[0].toUpperCase()}${family.slice(1)} ${version.join(".")}`;
+    };
+    assert.equal(label(""), `${nameOf("")}, Medium`);
+    assert.equal(label("opus"), `${nameOf("opus")}, High`);
+    assert.equal(label("haiku:low"), `${nameOf("haiku:low")}, Low`);
+    assert.equal(label("fable:xhigh"), `${nameOf("fable:xhigh")}, Extra High`);
+    // The run fails on this one, so no model is made up for it.
+    assert.equal(label("gpt:low"), "unknown: gpt:low");
   });
 
   it("refuses an unknown model or effort by name, and never runs another one for it", async () => {
