@@ -34,6 +34,14 @@ brain/briefs/
 brain/**/_shots/
 brain/check-report.json
 brain/concepts/000/
+/brain/vendor/lib/globe.gl.min.js
+/brain/vendor/lib/echarts.min.js
+/brain/vendor/lib/pixi.min.js
+/brain/vendor/lib/cytoscape.min.js
+/brain/vendor/lib/ScrollTrigger.min.js
+/brain/vendor/lib/Draggable.min.js
+/brain/vendor/package-lock.json
+/2026-wrapped/vendor/three.module.js
 /snap/
 /brand/
 /script.js
