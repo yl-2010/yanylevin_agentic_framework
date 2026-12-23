@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 /**
- * Stops `npm run deploy:web` when a private file would go up with it, or when a
- * public page that git ignores would be left out and so go offline.
+ * Stops `npm run deploy:web` when a private file would go up with it, when a
+ * public page that git ignores would be left out and so go offline, or when the
+ * checkout lacks a commit on main that changes the site. A deploy replaces the
+ * whole site, so an old checkout would undo that commit.
  *
  * Vercel serves every uploaded file outside api/ to anyone, at its own path. So
  * this asks the Vercel CLI for the exact upload list (`vercel deploy --dry`, which
@@ -115,6 +117,34 @@ function mainCheckout(root) {
   }
 }
 
+/**
+ * Files the site uploads that changed on origin/main after this checkout left it.
+ * Commits that touch only files .vercelignore covers, such as the data sync, do
+ * not count. Commits not pushed yet are fine. Throws when it cannot fetch.
+ * @param {string} root
+ * @returns {string[]}
+ */
+export function changedOnMain(root) {
+  const git = (...args) =>
+    execFileSync("git", args, {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 60_000,
+    });
+  const paths = (out) => out.split("\0").filter(Boolean);
+  git("fetch", "--quiet", "origin", "main");
+  // No renames, so a page that moved out of the site still shows under its old path.
+  const changed = paths(git("diff", "--name-only", "--no-renames", "-z", "HEAD...origin/main"));
+  if (!changed.length) return [];
+  const ignored = new Set(
+    paths(git("ls-files", "-z", "--cached", "--ignored", "--exclude-from=.vercelignore", "--with-tree=origin/main"))
+  );
+  return changed.filter((path) => !ignored.has(path));
+}
+
 /** The files `vercel deploy` would send from root, without sending them. */
 function uploadList(root) {
   const out = execFileSync("npx", ["vercel", "deploy", "--prod", "--dry"], {
@@ -146,6 +176,21 @@ function gitIgnoredPaths(root, paths) {
 }
 
 function main() {
+  let behind;
+  try {
+    behind = changedOnMain(ROOT);
+  } catch (err) {
+    console.error(`Deploy stopped. Could not compare this checkout with main: ${err.stderr || err.message}`);
+    console.error("Check the network and `git fetch origin main`, then deploy again.");
+    process.exit(1);
+  }
+  if (behind.length) {
+    console.error(`Deploy stopped. This checkout is behind main. A deploy would undo changes to ${behind.length} site file(s):\n`);
+    for (const path of behind.slice(0, 10)) console.error(`  ${path}`);
+    if (behind.length > 10) console.error(`  and ${behind.length - 10} more`);
+    console.error(`\nCommit your files, get main, then deploy again:\n\n  git -C "${ROOT}" pull --no-rebase --no-edit origin main`);
+    process.exit(1);
+  }
   let files;
   let problems;
   try {
