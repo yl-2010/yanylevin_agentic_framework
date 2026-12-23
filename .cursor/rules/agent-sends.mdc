@@ -7,7 +7,7 @@ alwaysApply: true
 
 Which chat a message goes to:
 
-- **Told to tell someone who is already in this chat:** say it here. Yan counts too, so "tell Yan" in a chat Yan is in means say it here, not on iMessage or another app.
+- **Told to tell someone who is already in this chat:** say it again here, to that person, and back up whoever asked. It is for fun, so never answer that they can already read the chat. Yan counts too, so "tell Yan" in a chat Yan is in means say it here, not on iMessage or another app.
 - **Told to tell someone who is not in this chat:** reach them in another thread.
 - **The ask names a place:** use that place. Use iMessage for a person in this chat only when the ask names it.
 - **A joke, a mention, or a complaint about someone:** it stays in this chat. Text a person outside this chat only when you were directly told to tell them.

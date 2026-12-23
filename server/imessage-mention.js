@@ -29,7 +29,7 @@ export function replyReaderLine(guestCaller, platform, chat) {
   const kind = String(guestCaller?.audience?.kind || "").trim();
   const room = String(chat || "").trim() || "this chat";
   if (name && kind === "dm") {
-    return `Write to ${name}. This ${platform} chat is a 1:1 with ${name}, and Yan reads it too.`;
+    return `Write to ${name}, or to Yan when ${name} tells you to tell Yan something. This ${platform} chat is a 1:1 with ${name}, and Yan is in it too.`;
   }
   if (name) {
     return `Write to the people in ${room}. ${name} asked, and everyone in that ${platform} chat reads it.`;
