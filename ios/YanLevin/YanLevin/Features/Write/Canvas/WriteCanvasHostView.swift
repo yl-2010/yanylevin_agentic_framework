@@ -167,7 +167,7 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     private let sampler = WriteStrokeSampler()
     private lazy var objectPress = UILongPressGestureRecognizer(target: self, action: #selector(handleObjectPress(_:)))
     private lazy var linkTap = WriteLinkTap(target: self, action: #selector(handleLinkTap(_:)))
-    /// PencilKit's drawing gestures that already wait for `linkTap`.
+    /// PencilKit's drawing and tap gestures that already wait for `linkTap`.
     private let waitingForLink = NSHashTable<UIGestureRecognizer>.weakObjects()
     private lazy var objectMenu = UIEditMenuInteraction(delegate: self)
     private var menuObject: (object: WriteObject, frame: CGRect)?
@@ -1121,9 +1121,11 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     }
 
     /// PencilKit waits until a touch on a link turns out not to be a tap, so the
-    /// tap leaves no dot. It keeps the points it saw, so a stroke starts where the pen did.
+    /// tap leaves no dot and no Select All menu. It keeps the points it saw, so
+    /// a stroke starts where the pen did.
     private func holdDrawing(in view: UIView) {
-        for g in view.gestureRecognizers ?? [] where WriteDrawerPanInstaller.Coordinator.isDrawing(g) && !waitingForLink.contains(g) {
+        for g in view.gestureRecognizers ?? [] where !waitingForLink.contains(g)
+            && (g is UITapGestureRecognizer || WriteDrawerPanInstaller.Coordinator.isDrawing(g)) {
             g.require(toFail: linkTap)
             waitingForLink.add(g)
         }

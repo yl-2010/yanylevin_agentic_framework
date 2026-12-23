@@ -129,6 +129,7 @@ final class WriteZoomUITests: XCTestCase {
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), line: line)
         settle()
         XCTAssertEqual(strokes, before, "the tap leaves no dot", line: line)
+        XCTAssertFalse(app.descendants(matching: .any)["Insert Space"].exists, "PencilKit's tap menu stays closed", line: line)
     }
 
     func testTapOnALinkOpensItAndAScrollCanStartThere() {
