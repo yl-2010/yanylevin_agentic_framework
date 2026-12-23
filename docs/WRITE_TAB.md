@@ -60,7 +60,7 @@ The link is part of the `text` string, so saving, sync, moves, and undo need not
 
 Web links in a placed PDF open too. The iPad reads them from the PDF. The server saves them as `links` in `<id>_p0.text.json`, and `pdf-text` returns them. For a PDF placed before that, `pdf-text` reads the file.
 
-On the iPad a quick, still tap opens a link. The Pencil has to land on the words and hold a pen, so the eraser and the lasso keep working there. A touch that moves writes or scrolls as usual, because PencilKit waits for `WriteLinkTap` to fail.
+On the iPad a quick, still tap opens a link. The Pencil has to land on the words and hold a pen, so the eraser and the lasso keep working there. A touch that moves writes or scrolls as usual, because PencilKit's drawing and taps wait for `WriteLinkTap` to fail.
 
 `agentic` on `page.json` lists batches from the agentic pen. `agentic` on a stroke is that batch id.
 
