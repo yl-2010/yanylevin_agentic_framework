@@ -86,6 +86,24 @@ const KNOWN_DISPLAY_SLUGS = {
 const KNOWN_EMAIL_SLUGS = {
 };
 
+/** People whose own requests may use the owner's mail and records to find family info. */
+const FAMILY_ACCESS_SLUGS = new Set([
+]);
+
+/**
+ * True when the phone, email, or account a mention came in on is one of
+ * theirs. A slug can come from a display name, so the slug is not proof.
+ * @param {string} platform
+ * @param {object|null} person
+ * @param {{ handle?: string, email?: string }} ids
+ */
+function hasFamilyAccess(platform, person, ids) {
+  if (!FAMILY_ACCESS_SLUGS.has(personSlug(person))) return false;
+  // These two find the card by the account itself, never by a name.
+  if (platform === "tiktok" || platform === "instagram") return true;
+  return identifierMatch(person, ids);
+}
+
 /**
  * Rank slug for a quota check. A people-card slug wins. A leftover
  * id: or email: key still resolves through the known-guest map.
@@ -1462,6 +1480,7 @@ export async function evaluateGuestMention(opts) {
   const plus = command === "agent+";
   const rankSlug = rankSlugForQuota(slug, personKey);
   const jypeWorkspace = messageIsJypeThread(message) ? { workspace: "jype" } : {};
+  const familyAccess = hasFamilyAccess(platform, person, { handle, email }) ? { familyAccess: true } : {};
 
   const { slot, charge } = await openMentionCharge({
     platform,
@@ -1514,6 +1533,7 @@ export async function evaluateGuestMention(opts) {
         platform,
         handle,
         inContacts,
+        ...familyAccess,
         audience: describeGuestAudience(platform, message),
         model: mentionModelSpec(command),
         mentionCommand: command,
@@ -1533,6 +1553,7 @@ export async function evaluateGuestMention(opts) {
         platform,
         handle,
         inContacts,
+        ...familyAccess,
         audience: describeGuestAudience(platform, message),
         model: mentionModelSpec(command),
         mentionCommand: command,
@@ -1552,6 +1573,7 @@ export async function evaluateGuestMention(opts) {
         platform,
         handle,
         inContacts,
+        ...familyAccess,
         audience: describeGuestAudience(platform, message),
         model: mentionModelSpec("agent+"),
         mentionCommand: command,
@@ -1571,6 +1593,7 @@ export async function evaluateGuestMention(opts) {
       platform,
       handle,
       inContacts,
+      ...familyAccess,
       audience: describeGuestAudience(platform, message),
       model: messageIsJypeThread(message)
         ? jypeMentionModelSpec(platform)

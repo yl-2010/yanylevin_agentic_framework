@@ -12,7 +12,8 @@ process.env.USAGE_DIR = join(ROOT, "usage");
 process.env.USAGE_LIVE_DIR = join(ROOT, "usage-live");
 
 const { setLocalAgentFactoryForTests } = await import("./agent-turns.js");
-const { formatChatHistoryMarkdown, parseChatHistoryMessages } = await import("./home-chat-history.js");
+const { cleanAskedBy } = await import("./future-agents.js");
+const { formatChatHistoryMarkdown, parseChatHistoryMessages, sanitizeChannelOrigin } = await import("./home-chat-history.js");
 const { hasSeveralSenders, messageSender, sanitizeSender, senderLine, senderRecord, whoSaidWhat, withSenderLines } =
   await import("./message-sender.js");
 const { promptSender, senderFromRecord } = await import("./subagent-rules.js");
@@ -67,6 +68,24 @@ describe("the saved sender", () => {
     assert.equal(again.operator, false);
     assert.equal(again.guest.displayName, "Jordan");
     assert.equal(senderFromRecord(undefined), null);
+  });
+
+  it("keeps family access through a restart, a scheduled task, and another caller", () => {
+    const checked = { ...caller("Jordan", "jordan-example"), familyAccess: true };
+    const record = senderRecord(mention(checked), { via: "imessage" });
+    const [back] = parseChatHistoryMessages(formatChatHistoryMarkdown({ sessionId: "s-2", email: YAN, messages: [{ role: "user", content: "hi", from: record }] }));
+    for (const saved of [null, checked, caller("Jordan", "jordan-example"), caller("Someone Else")]) {
+      assert.equal(senderFromRecord(back.from, saved).guest.familyAccess, true);
+    }
+    // Another person with the same name gets none from the thread's saved guest.
+    const namesake = senderRecord(mention(caller("Jordan", "jordan-example")), { via: "teams" });
+    assert.ok(!senderFromRecord(namesake, checked).guest.familyAccess);
+    assert.equal(sanitizeSender({ name: "Jordan", familyAccess: "true" }).familyAccess, undefined);
+    const channel = (guest) => sanitizeChannelOrigin({ kind: "imessage", origin: { chat: "x" }, guest }).guest.familyAccess;
+    assert.equal(channel(checked), true);
+    assert.equal(channel(caller("Jordan")), undefined);
+    assert.equal(cleanAskedBy({ name: "Jordan", familyAccess: true }).familyAccess, true);
+    assert.equal(cleanAskedBy({ name: "Jordan" }).familyAccess, undefined);
   });
 });
 

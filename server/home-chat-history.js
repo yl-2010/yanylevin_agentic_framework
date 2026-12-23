@@ -965,6 +965,7 @@ export function sanitizeChannelOrigin(raw) {
       ? {
           displayName: clip(guest.displayName),
           slug: clip(guest.slug),
+          ...(guest.familyAccess === true ? { familyAccess: true } : {}),
           audience: audience
             ? {
                 kind: clip(audience.kind, 40),
