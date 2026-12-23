@@ -392,6 +392,29 @@ describe("recreateLocalAgent", () => {
   });
 });
 
+describe("T3 projects", () => {
+  it("finds a folder on the second page of the list", async () => {
+    const fake = createMemoryT3Client({ cwd: "/tmp" });
+    const base = fake.call;
+    fake.call = async (name, args) => {
+      if (name === "t3_project_list") {
+        return args.cursor === 25
+          ? { projects: [{ id: "old", workspaceRoot: "/tmp/paged-folder" }], nextCursor: null }
+          : { projects: [{ id: "first", workspaceRoot: "/tmp/other" }], nextCursor: 25 };
+      }
+      if (name === "t3_project_create") throw new Error("The workspace is already registered to a project.");
+      return base.call(fake, name, args);
+    };
+    setT3ClientForTests(fake);
+    try {
+      await createLocalAgent({ model: { id: "claude-opus-5-6", params: [] }, cwd: "/tmp/paged-folder" });
+      assert.equal(fake.calls.find((call) => call.name === "t3_thread_launch").args.projectId, "old");
+    } finally {
+      setT3ClientForTests(null);
+    }
+  });
+});
+
 describe("old model ids", () => {
   it("remaps an old Grok id on create, resume, and one-shot", async () => {
     /** @type {string[]} */

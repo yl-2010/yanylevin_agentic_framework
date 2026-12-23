@@ -112,10 +112,11 @@ The error is an ordinary assistant message with one more field:
 { "role": "assistant", "content": "The reply was cut off.", "at": "…", "resume": { "id": "…", "by": "3f9a1c0b7d52" } }
 ```
 
-- `by` is the sender. Show the button to them only: `by === me`, or while `me` is still unknown. In the chat file it is a `resume:` line under the Assistant heading, so it survives a reload and a worker restart. The line also has what only the server needs: `kind`, the model it ran on, when the message first went out, and every session that worked on it (`ResumeMark` in `server/home-chat-history.js`).
+- `by` is the sender. Show the button to them only: `by === me`, or while `me` is still unknown. In the chat file it is a `resume:` line under the Assistant heading, so it survives a reload and a worker restart. The line also has what only the server needs: `kind`, the model it ran on, the web page it was sent from, when the message first went out, and every session that worked on it (`ResumeMark` in `server/home-chat-history.js`).
 - To resume, post `/agent/message` with `{ sessionId, resume: "<id>", modelChoice }` and no text or files. It is checked, charged and queued like any send. The cut-off turn cost nothing, so both together cost one prompt.
 - The error goes away and the partial reply stays. The rest comes after it. If somebody wrote in between, the message and its reply so far move to the end first.
 - It runs on the model it was cut off on, unless the selector was changed since.
+- A message sent from the web keeps the page it was sent from, whichever page Resume is pressed on.
 - A newer message from the same person takes the button away. Other people's messages do not.
 - Messages from before 2026-12-22 and older apps say `retry`. The server still sends both names and takes both.
 

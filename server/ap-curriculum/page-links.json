@@ -1,0 +1,14 @@
+{
+  "equationSheet": {
+    "physics-2": "https://apcentral.collegeboard.org/media/pdf/ap-physics-2-equations-sheet.pdf",
+    "physics-c-mech": "https://apcentral.collegeboard.org/media/pdf/ap-physics-c-mechanics-equations-sheet.pdf"
+  },
+  "calculator": "https://www.desmos.com/calculator",
+  "pastQuestions": {
+    "calc-bc": "https://apcentral.collegeboard.org/courses/ap-calculus-bc/exam/past-exam-questions",
+    "physics-2": "https://apcentral.collegeboard.org/courses/ap-physics-2/exam/past-exam-questions",
+    "physics-c-mech": "https://apcentral.collegeboard.org/courses/ap-physics-c-mechanics/exam/past-exam-questions",
+    "us-history": "https://apcentral.collegeboard.org/courses/ap-united-states-history/exam/past-exam-questions",
+    "lit": "https://apcentral.collegeboard.org/courses/ap-english-literature-and-composition/exam/past-exam-questions"
+  }
+}
