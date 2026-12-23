@@ -5,7 +5,7 @@ description: Read or change Yan's Apple Calendar, such as appointments, family e
 
 # Apple Calendar
 
-**Yan only.** The signed-in user must be `you@example.com`. For anyone else, skip this skill.
+**Whose chat.** This is Yan's, on `you@example.com`. In a web or app chat that someone else is signed in to, skip this skill.
 
 These commands change the live calendar on the Mac Studio. Live context already lists today and tomorrow. Use this for other days, or to change something.
 

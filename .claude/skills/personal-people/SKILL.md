@@ -5,7 +5,7 @@ description: Yan's notes on people, groups, and places. Use whenever a message n
 
 # People, groups, and places
 
-**Yan only.** The signed-in user must be `you@example.com`. For anyone else, skip this skill.
+**Whose chat.** This is Yan's, on `you@example.com`. In a web or app chat that someone else is signed in to, skip this skill.
 
 This is the standing memory about everyone Yan knows. It lives in `/Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.backend/brain/`, and `schema.md` there has the full format. Never glob or dump `brain/people/`.
 

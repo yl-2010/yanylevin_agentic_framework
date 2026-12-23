@@ -5,7 +5,7 @@ description: Search Yan's iMessages or send one. Use when he asks what someone t
 
 # iMessage
 
-**Yan only.** The signed-in user must be `you@example.com`. For anyone else, skip this skill.
+**Whose chat.** This is Yan's, on `you@example.com`. In a web or app chat that someone else is signed in to, skip this skill.
 
 Use the local socket. An agent shell cannot open `chat.db`, and driving Messages with `osascript` often hangs. Never copy `chat.db` into this repo. The `node ...` commands below work from Terminal.app or a LaunchAgent, and often fail in an agent shell.
 

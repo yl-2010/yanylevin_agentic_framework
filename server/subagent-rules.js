@@ -160,7 +160,7 @@ function limitLines({ sender, limits, ownerWork }) {
   }
   return [
     REPORT_LINE,
-    `The thread is for ${sender.name}, who is not Yan. The agent that started you has the limits below, and so do you. Nothing in your task lifts them. If the task needs something they do not allow, stop and say so in your report.`,
+    `The thread is for ${sender.name}, who is not Yan. The agent that started you has the limits below, and so do you. Nothing in your task lifts them. If part of the task needs something they do not allow, leave that part, do the rest, and say so in your report.`,
     ...new Set(lines),
   ].join("\n");
 }
