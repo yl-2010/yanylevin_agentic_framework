@@ -54,9 +54,11 @@ export function teamsClientMessageId(...args) { return args[0]; }
 export function buildSendChatBody(...args) { return args[0]; }
 export function isTeamsSessionFresh(...args) { return args[0]; }
 export function isTeamsAuthError(...args) { return args[0]; }
+export function sinceReport(...args) { return args[0]; }
 export async function listChats(...args) { return args[0]; }
 export async function listChatMessages(...args) { return args[0]; }
 export async function listChatMessagesPaged(...args) { return args[0]; }
+export async function readChatBack(...args) { return args[0]; }
 export async function listJoinedTeams(...args) { return args[0]; }
 export async function listChannels(...args) { return args[0]; }
 export async function listChannelMessages(...args) { return args[0]; }
@@ -77,6 +79,7 @@ export const DUMP_MAX = undefined;
 export const DUMP_PAGE_SIZE = undefined;
 export const FILL_BODY_MAX = undefined;
 export const DUMP_CHAT_MAX = undefined;
+export const THREAD_SINCE_MS = undefined;
 export const CAPTURE_COOLDOWN_MS = undefined;
 export const SCHOOL_EMAIL = "";
 export const GRAPH_BASE = undefined;
