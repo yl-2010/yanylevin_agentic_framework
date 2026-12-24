@@ -14,6 +14,7 @@ import {
   generatePassword,
   importCsv,
   listAccounts,
+  macPasswordNote,
   otpAccount,
   passwordActionSummary,
   passwordsDir,
@@ -24,6 +25,7 @@ import {
   totpCode,
   unlockDialog,
 } from "./passwords.js";
+import { settingsSheet, sheetResult } from "./settings-sheet.js";
 
 const CSV_HEADER = "Title,URL,Username,Password,Notes,OTPAuth";
 const OTP = "otpauth://totp/GitHub:yan?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=GitHub";
@@ -321,6 +323,193 @@ test("unlock-dialog types only when Passwords or a system dialog is in front", a
   assert.equal(log[0].title, "Mac login");
   assert.equal(log[0].reason, "Read the GitHub code in Passwords");
   assert.equal(JSON.stringify(log).includes("studio-secret"), false);
+});
+
+/** A stand-in for System Events with one System Settings window. */
+function fakeSettings({ sheet = null, path = "/System/Applications/System Settings.app", exists = true } = {}) {
+  const state = { sheet, pressed: [], search: "" };
+  const list = (items) => () => items;
+  const element = (kids = {}) => ({
+    uiElements: list(kids.uiElements || []),
+    staticTexts: list((kids.texts || []).map((text) => ({ value: () => text }))),
+    textFields: list(kids.fields || []),
+    buttons: list(kids.buttons || []),
+    subrole: () => kids.subrole || "",
+  });
+  const field = (subrole, name) => {
+    let held = "";
+    const one = { subrole: () => subrole };
+    // JXA sets a value by assignment and reads it by call.
+    Object.defineProperty(one, "value", {
+      get: () => () => (subrole ? "•".repeat(held.length) : held),
+      set: (text) => { held = text; state.filled = { name, text }; state.onFill?.(); },
+    });
+    return one;
+  };
+  const button = (name, y, act) => ({
+    position: () => [502, y],
+    actions: { byName: () => ({ perform: () => { state.pressed.push(name); act?.(); } }) },
+  });
+  const wrap = (content) => ({ sheets: () => [], uiElements: () => [content] });
+  const build = {
+    password: ({ who, accept = true, swapTo, closing }) => {
+      state.onFill = swapTo && (() => { state.sheet = build[swapTo.kind](swapTo); });
+      const fields = [field("", "username"), field("AXSecureTextField", "password")];
+      return wrap(element({
+        subrole: "AXHostingView",
+        texts: [who, "Enter your password to continue with Privacy & Security."],
+        fields,
+        // Listed out of order, so the test sees that position decides.
+        buttons: [button("Cancel", 997), button("Unlock", 961, () => {
+          if (closing) state.sheet = { sheets: () => { throw new Error("Invalid index. (-1719)"); } };
+          else if (accept) state.sheet = null;
+        })],
+      }));
+    },
+    touchId: ({ who, turns = true, ...rest }) => wrap(element({
+      subrole: "AXHostingView",
+      texts: [who, "Touch ID or enter your password to continue with Privacy & Security."],
+      buttons: [button("Use Password", 953, () => { if (turns) state.sheet = build.password({ who, ...rest }); }), button("Cancel", 989)],
+    })),
+    wifi: () => wrap(element({
+      subrole: "AXHostingView",
+      texts: ["Enter the password for the network “Home”."],
+      fields: [field("AXSecureTextField", "wifi")],
+      buttons: [button("Join", 961), button("Cancel", 997)],
+    })),
+  };
+  const searchBox = field("AXSearchField", "search");
+  const window = {
+    textFields: () => [searchBox],
+    // The approval of a permission is a sheet on another sheet.
+    sheets: () => (state.sheet ? [{ sheets: () => [state.sheet] }] : []),
+  };
+  if (sheet) state.sheet = build[sheet.kind](sheet);
+  const events = {
+    processes: { byName: () => ({ exists: () => exists, applicationFile: () => ({ posixPath: () => path }), windows: () => [window] }) },
+  };
+  return {
+    state,
+    open: async ({ expected = "", secret = "" } = {}) => sheetResult(settingsSheet(events, () => {}, expected, secret)),
+  };
+}
+
+const WHO = "Allow “t3” to bypass system protections for all folders and data? Privacy & Security is trying to modify your system settings.";
+
+async function unlockWith(settings, extra = {}) {
+  const dir = await mkdtemp(join(tmpdir(), "yl-passwords-sheet-"));
+  const opts = vaultOpts(dir);
+  await setMacPassword("studio-secret", opts);
+  const run = () =>
+    unlockDialog({
+      ...opts,
+      reason: "Turn on Full Disk Access",
+      frontmostApp: async () => "System Settings",
+      sheet: settings.open,
+      typePassword: async () => assert.fail("typed into whatever is in front"),
+      ...extra,
+    });
+  return { dir, run, log: () => readPasswordAccess(opts) };
+}
+
+test("unlock-dialog fills the secure field of the System Settings sheet and submits it", async () => {
+  for (const front of ["System Settings", "Messages"]) {
+    const settings = fakeSettings({ sheet: { kind: "password", who: WHO } });
+    const { run, log } = await unlockWith(settings, { frontmostApp: async () => front });
+    assert.deepEqual(await run(), { ok: true, typed: true, sheet: WHO });
+    assert.deepEqual(settings.state.filled, { name: "password", text: "studio-secret" });
+    assert.deepEqual(settings.state.pressed, ["Unlock"]);
+    const rows = await log();
+    assert.equal(rows.length, 1);
+    assert.match(rows[0].reason, /^Turn on Full Disk Access \(System Settings: Allow “t3”/);
+    assert.equal(JSON.stringify(rows).includes("studio-secret"), false);
+  }
+});
+
+test("unlock-dialog turns the Touch ID page to the password page first", async () => {
+  const settings = fakeSettings({ sheet: { kind: "touchId", who: WHO } });
+  const { run } = await unlockWith(settings);
+  await run();
+  assert.deepEqual(settings.state.pressed, ["Use Password", "Unlock"]);
+  assert.equal(settings.state.filled.name, "password");
+
+  const stuck = fakeSettings({ sheet: { kind: "touchId", who: WHO, turns: false } });
+  const second = await unlockWith(stuck);
+  await assert.rejects(second.run, /stayed on Touch ID.*Nothing was typed/);
+  assert.equal(stuck.state.filled, undefined);
+  assert.equal((await second.log()).length, 0);
+});
+
+test("unlock-dialog types nothing in System Settings without the macOS password sheet", async () => {
+  const cases = [
+    [fakeSettings(), /No macOS password dialog is open/],
+    [fakeSettings({ exists: false }), /No macOS password dialog is open/],
+    [fakeSettings({ sheet: { kind: "password", who: WHO }, path: "/Applications/System Settings.app" }), /No macOS password dialog is open/],
+    [fakeSettings({ sheet: { kind: "wifi" } }), /not the macOS password sheet/],
+  ];
+  for (const [settings, said] of cases) {
+    const { run, log } = await unlockWith(settings);
+    await assert.rejects(run, said);
+    assert.equal(settings.state.filled, undefined);
+    assert.deepEqual(settings.state.pressed, []);
+    assert.equal((await log()).length, 0);
+  }
+});
+
+test("unlock-dialog stops when the sheet changes or does not accept the password", async () => {
+  const settings = fakeSettings({ sheet: { kind: "password", who: WHO } });
+  await assert.rejects(settings.open({ expected: "Another request is trying to do more.", secret: "studio-secret" }), /Another password sheet/);
+  assert.equal(settings.state.filled, undefined);
+
+  const swapped = fakeSettings({ sheet: { kind: "password", who: WHO, swapTo: { kind: "password", who: "Another request is trying to do more." } } });
+  await assert.rejects((await unlockWith(swapped)).run, /nothing was submitted/);
+  assert.deepEqual(swapped.state.pressed, []);
+
+  const refused = fakeSettings({ sheet: { kind: "password", who: WHO, accept: false } });
+  const { run } = await unlockWith(refused);
+  await assert.rejects(run, (err) => /still open/.test(err.message) && !err.message.includes("studio-secret"));
+  assert.deepEqual(refused.state.pressed, ["Unlock"]);
+});
+
+test("unlock-dialog reads a sheet that closes under it as closed", async () => {
+  const settings = fakeSettings({ sheet: { kind: "password", who: WHO, closing: true } });
+  const { run } = await unlockWith(settings);
+  assert.deepEqual(await run(), { ok: true, typed: true, sheet: WHO });
+});
+
+test("unlock-dialog leaves the sheet alone after sudo refused the saved password", async () => {
+  const settings = fakeSettings({ sheet: { kind: "password", who: WHO } });
+  const { dir, run } = await unlockWith(settings);
+  await writeFile(join(dir, "mac-password-rejected"), "");
+  await assert.rejects(run, /set-mac/);
+  assert.equal(settings.state.filled, undefined);
+});
+
+test("unlock-dialog still types into the dialogs that come to the front", async () => {
+  for (const front of ["Passwords", "SecurityAgent", "AuthenticationServicesAgent", "coreauthUI"]) {
+    let typed = "";
+    const { run } = await unlockWith(
+      { open: async () => assert.fail("looked at System Settings") },
+      { frontmostApp: async () => front, typePassword: async ({ secret }) => { typed = secret; } }
+    );
+    assert.deepEqual(await run(), { ok: true, typed: true });
+    assert.equal(typed, "studio-secret");
+  }
+});
+
+test("unlock-dialog says what to do when macOS blocks System Events", async () => {
+  const { run } = await unlockWith(fakeSettings(), {
+    frontmostApp: async () => { throw new Error("execution error: AppleEvent timed out. (-1712)"); },
+  });
+  await assert.rejects(run, /Permission prompts/);
+});
+
+test("list says where the Mac password is, outside the JSON", async () => {
+  assert.match(macPasswordNote("sudo", 0), /unlock-dialog/);
+  assert.match(macPasswordNote("nothing-like-it", 0), /unlock-dialog/);
+  assert.match(macPasswordNote("macOS", 3), /unlock-dialog/);
+  assert.equal(macPasswordNote("github", 1), "");
+  assert.equal(macPasswordNote("", 40), "");
 });
 
 test("password action copy names the account and leaves the secret out", () => {
