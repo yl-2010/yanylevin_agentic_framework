@@ -24,7 +24,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 const SWEEP_MS = 24 * 60 * 60 * 1000;
@@ -97,6 +97,33 @@ export function processChain(pid = process.pid) {
   return pids.map((id) => ({ command: rows.get(id).command, threads: threads.get(id) || [] }));
 }
 
+/** The background job that keeps the vault the same on both Macs. launchd adds an id for each connection. */
+const SYNC_JOB = /^com\.yanylevin\.passwords-sync(?:-serve(?:\.[0-9A-F-]{36})?)?$/;
+const SYNC_SCRIPT = fileURLToPath(new URL("./passwords-sync.js", import.meta.url));
+
+/**
+ * launchd started this very process as the sync's job, and it runs the sync and
+ * nothing else: node options could load other code first. A process that only
+ * lost its parent is not in launchd's list.
+ * @param {string} list what `launchctl list` prints
+ */
+export function isSyncJob(list, { pid = process.pid, argv = process.argv, options = [...process.execArgv, process.env.NODE_OPTIONS || ""].join("") } = {}) {
+  if (options) return false;
+  if (argv[1] !== SYNC_SCRIPT || argv.length !== 3 || !["run", "serve"].includes(argv[2])) return false;
+  return list.split("\n").some((line) => {
+    const [id, , label = ""] = line.split("\t");
+    return id === String(pid) && SYNC_JOB.test(label);
+  });
+}
+
+function startedAsSyncJob() {
+  try {
+    return isSyncJob(execFileSync("/bin/launchctl", ["list"], { encoding: "utf8" }));
+  } catch {
+    return false;
+  }
+}
+
 const ASK = "Do not look for another way in. Tell the person you work for that only the vault's owner can use it.";
 
 /**
@@ -119,12 +146,13 @@ export function vaultCallerProblem({ dir, chain, agentHome = AGENT_HOME } = {}) 
     return "Nothing says that the password vault's owner asked for this thread. The thread that got their message has to use the vault itself, or a subagent from the Agent tool.";
   }
   if (OWN_ROOT.test(above.at(-1)?.command || "")) return "";
+  if (!chain && above.length === 1 && startedAsSyncJob()) return "";
   return "The password vault only works in an agent or a terminal that is still open, not in a detached process.";
 }
 
 const VAULT_COMMAND =
-  /(?:passwords|settings-sheet)\.js|\.yanylevin\/passwords|yanylevin\.passwords|\bsecurity['"]?\s+(?:-\S+\s+)*(?:-i\b|[a-z-]*(?:generic-password|internet-password|keychain))/;
-const VAULT_FILE = /\.yanylevin\/passwords(?:\/|$)|\/server\/(?:passwords|settings-sheet|vault-access)\.js$|\/Library\/Keychains(?:\/|$)/;
+  /(?:passwords|passwords-sync|settings-sheet)\.js|\.yanylevin\/passwords|yanylevin\.passwords|\bsecurity['"]?\s+(?:-\S+\s+)*(?:-i\b|[a-z-]*(?:generic-password|internet-password|keychain))/;
+const VAULT_FILE = /\.yanylevin\/passwords(?:\/|$)|\/server\/(?:passwords|passwords-sync|settings-sheet|vault-access)\.js$|\/Library\/Keychains(?:\/|$)/;
 
 /** @param {{ tool_input?: Record<string, unknown> }} input */
 export function touchesVault(input) {

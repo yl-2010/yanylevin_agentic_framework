@@ -88,7 +88,7 @@ describe("who may use the password vault", () => {
   it("stops every vault command on a guest's turn before anything is read", () => {
     const vault = mkdtempSync(join(tmpdir(), "vault-guest-"));
     const env = { ...process.env, T3CODE_THREAD_ID: "t-guest", PASSWORDS_DIR: vault, PASSWORDS_BACKEND: "file", VAULT_ACCESS_DIR: DIR };
-    for (const args of [["list"], ["fill"], ["otp"], ["unlock-dialog"], ["sudo", "--reason", "x", "--", "/usr/bin/true"], ["set-mac"]]) {
+    for (const args of [["list"], ["edit"], ["remove"], ["history"], ["restore"], ["backup"], ["fill"], ["otp"], ["unlock-dialog"], ["sudo", "--reason", "x", "--", "/usr/bin/true"], ["set-mac"]]) {
       const out = spawnSync(process.execPath, [VAULT, ...args], { env, encoding: "utf8", input: "" });
       assert.equal(out.status, 1, args[0]);
       assert.match(out.stderr, /not from the password vault's owner/);

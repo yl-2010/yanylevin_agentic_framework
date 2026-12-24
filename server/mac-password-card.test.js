@@ -12,7 +12,8 @@ const DIR = mkdtempSync(join(tmpdir(), "mac-password-card-"));
 after(() => rmSync(DIR, { recursive: true, force: true }));
 
 const call = (tool_input) => ({ hook_event_name: "PreToolUse", tool_name: "mcp__t3-code__request_secret", tool_input });
-const HERE = { studio: () => true, rejected: () => false };
+const HERE = { mac: () => "studio", saved: () => true, rejected: () => false };
+const BOOK = { ...HERE, mac: () => "book" };
 const denied = (input, checks = HERE) => cardHookOutput(call(input), checks)?.hookSpecificOutput.permissionDecision === "deny";
 const card = (label, reason = "To finish the task", more = {}) => ({ label, reason, ...more });
 
@@ -75,6 +76,38 @@ describe("a card for this Mac's password", () => {
   });
 });
 
+describe("on the MacBook", () => {
+  it("a card for its own password is refused", () => {
+    for (const label of [
+      "MacBook Pro login password",
+      "MacBook password",
+      "Yan’s MacBook password",
+      "Password for the MacBook Pro",
+      "MacBook login",
+      "Mac password",
+      "sudo password",
+      "Admin password for this Mac",
+    ]) {
+      assert.equal(denied(card(label), BOOK), true, label);
+    }
+    assert.equal(denied(card("Administrator password", "The MacBook wants an administrator"), BOOK), true);
+    assert.equal(denied(card("MacBook Pro password", "So it can connect to the Mac Studio"), BOOK), true);
+    assert.equal(denied(card("MacBook Pro password"), { ...BOOK, saved: () => false }), false);
+    assert.equal(denied(card("MacBook Pro password"), { ...BOOK, rejected: () => true }), false);
+  });
+
+  it("the Mac Studio is another machine", () => {
+    for (const [label, reason] of [
+      ["Mac Studio login password", "To install it there"],
+      ["sudo password", "To run it on the Mac Studio"],
+      ["Mac mini login password", "To turn on sharing"],
+      ["Apple ID password", "The MacBook asks for it"],
+    ]) {
+      assert.equal(denied(card(label, reason), BOOK), false, label);
+    }
+  });
+});
+
 describe("every other card goes through", () => {
   it("codes, websites, Apple ID and API keys", () => {
     for (const [label, reason] of [
@@ -126,7 +159,7 @@ describe("every other card goes through", () => {
   it("a Mac password the vault cannot supply", () => {
     const mac = card("Mac Studio login password");
     assert.equal(denied(mac, { ...HERE, rejected: () => true }), false);
-    assert.equal(denied(mac, { ...HERE, studio: () => false }), false);
+    assert.equal(denied(mac, { ...HERE, saved: () => false }), false);
     for (const reason of [
       "sudo refused the saved Mac password. It was tried once. It has to be saved again with set-mac",
       "The vault answered: no Mac login password stored",
