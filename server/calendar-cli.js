@@ -4,6 +4,7 @@
  */
 
 import { execFile } from "node:child_process";
+import http from "node:http";
 import { access, copyFile, mkdir, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -119,18 +120,105 @@ export function calendarCommandError(cmd, err) {
     ? `${err.killed ? "stopped after a timeout or too much output, " : ""}signal ${err.signal}`
     : `exit ${err?.code ?? "unknown"}`;
   // macOS checks the program that started yl-calendar, not yl-calendar itself.
-  const hint = denied
-    ? " macOS checks the program that started it: node for the API and the worker, t3 for agent chats."
-    : "";
+  const hint = denied ? " macOS checks the program that started it, which is node for the API." : "";
   const out = new Error(`yl-calendar ${cmd} failed (${how}): ${reason || "no reason given"}${hint}`);
-  return Object.assign(out, { code: err?.code, signal: err?.signal });
+  return Object.assign(out, { code: err?.code, signal: err?.signal, denied });
 }
+
+/** The API needs a few seconds to restart. */
+const API_WAIT_MS = 20_000;
+/** Longer than yl-calendar gets there, so its own error arrives first. */
+const API_ANSWER_MS = 60_000;
+
+/**
+ * Have the API do it. macOS lets the API into the calendar, but not the agents
+ * on T3's server. This goes over the socket in local-ipc.js, which only this
+ * user can open and no tunnel reaches.
+ * @param {string} path
+ * @param {object} body
+ * @param {{ socketPath?: string, waitMs?: number }} [opts]
+ */
+export async function askCalendarApi(path, body, opts = {}) {
+  const socketPath = opts.socketPath || (await import("./local-ipc.js")).LOCAL_SOCK;
+  const giveUpAt = Date.now() + (opts.waitMs ?? API_WAIT_MS);
+  const payload = JSON.stringify(body);
+  const ask = () =>
+    new Promise((resolve, reject) => {
+      const req = http.request(
+        {
+          socketPath,
+          path,
+          method: "POST",
+          timeout: API_ANSWER_MS,
+          headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) },
+        },
+        (res) => {
+          const chunks = [];
+          res.on("data", (chunk) => chunks.push(chunk));
+          res.on("error", reject);
+          res.on("end", () => resolve({ status: res.statusCode, raw: Buffer.concat(chunks).toString("utf8") }));
+        }
+      );
+      req.on("timeout", () => req.destroy(new Error("no answer in time")));
+      req.on("error", reject);
+      req.end(payload);
+    });
+  for (;;) {
+    let answer;
+    try {
+      answer = await ask();
+    } catch (err) {
+      // Nothing was sent when nobody listens, so only then is a second try safe.
+      const down = err.code === "ENOENT" || err.code === "ECONNREFUSED";
+      if (down && Date.now() < giveUpAt) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        continue;
+      }
+      throw new Error(
+        down
+          ? "macOS refuses the calendar to this program, and the API, which reads it for agents, is not running."
+          : `The API did not finish the calendar command (${err.message}). It may still have run, so read the calendar before you try it again.`
+      );
+    }
+    let data = null;
+    try {
+      data = JSON.parse(answer.raw);
+    } catch {
+      /* below */
+    }
+    if (answer.status !== 200 || !data) {
+      throw new Error(data?.error || `the API answered the calendar command with ${answer.status}`);
+    }
+    return data;
+  }
+}
+
+/** True once the API had to run a command for this process. */
+let viaApi = false;
 
 /**
  * @param {string[]} args
- * @param {{ timeoutMs?: number }} [opts]
+ * @param {{ timeoutMs?: number, maxBuffer?: number, here?: typeof runCalendarHere, askApi?: typeof askCalendarApi }} [opts]
+ *   here and askApi are for tests
  */
 export async function runCalendar(args, opts = {}) {
+  const { here = runCalendarHere, askApi = askCalendarApi, ...limits } = opts;
+  try {
+    return await here(args, limits);
+  } catch (err) {
+    // A refused command did nothing, so it can run again elsewhere.
+    if (!err?.denied) throw err;
+    viaApi = true;
+    return askApi("/calendar/run", { args });
+  }
+}
+
+/**
+ * Run yl-calendar from this process, with this process's own permission.
+ * @param {string[]} args
+ * @param {{ timeoutMs?: number, maxBuffer?: number }} [opts]
+ */
+export async function runCalendarHere(args, opts = {}) {
   const bin = await ensureCalendarBin();
   let stdout;
   let stderr;
@@ -374,7 +462,8 @@ end tell
     await execFileAsync("osascript", ["-e", script], { timeout: 30_000 });
     return { ok: true, added: emails.length };
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    // The message holds the whole script. Calendar's own reason is on stderr.
+    const message = String(err?.stderr || "").trim() || (err instanceof Error ? err.message : String(err));
     return { ok: false, error: message.slice(0, 400) };
   }
 }
@@ -482,13 +571,16 @@ if (isCli) {
     }
     const result = await runCalendar(swiftArgs);
     if (cmd === "create" && result?.ok && result.event && attendeeEmails.length) {
-      const added = await addEventAttendees({
+      const guests = {
         calendarId: result.event.calendarId,
         title: result.event.title,
         startIso: result.event.start,
         emails: attendeeEmails,
-      });
-      result.attendees = added;
+      };
+      // Here, Calendar.app would wait for a permission dialog that nobody answers.
+      result.attendees = viaApi
+        ? await askCalendarApi("/calendar/attendees", guests).catch((err) => ({ ok: false, error: err.message }))
+        : await addEventAttendees(guests);
     }
     console.log(JSON.stringify(result, null, 2));
     if ((cmd === "create" || cmd === "update") && result?.ok && result.event) {

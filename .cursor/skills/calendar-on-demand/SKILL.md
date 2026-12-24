@@ -73,7 +73,7 @@ Always pass `--via calendar-on-demand` on create, update, and delete. List the d
 - Only a deleted event matches, and the time, place, or link differs: create the new one.
 - Create prints `skipped: deleted-identical` or `skipped: already-on-calendar`: stop. Yan deleted that exact event, or it is already there. Never pass `--force` unless Yan explicitly asked for that exact event back.
 
-If the CLI says `Calendar access denied`, write that one event with Calendar.app osascript (`location`, `url`, `description`). Never run `tccutil reset` or edit the TCC database.
+The CLI has the API do the work when macOS refuses the calendar to this chat. If it still fails, write nothing, and say in your final line what you could not file. Do not script or click in Calendar.app, which hangs on a permission dialog. If it says the command may still have run, read that day's events before you try again. Never run `tccutil reset` or edit the TCC database.
 
 ## Todo
 

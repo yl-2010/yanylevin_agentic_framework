@@ -1,5 +1,11 @@
+import "./fake-senders.js";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import http from "node:http";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { askCalendarApi } from "./calendar-cli.js";
 import { createLocalIpcHandler } from "./local-ipc.js";
 
 function mockReq(method, url, body) {
@@ -236,5 +242,71 @@ describe("local ipc", () => {
     assert.equal(got.slug, "alex-rivera");
     assert.deepEqual(got.handles, ["+15555550100"]);
     assert.equal(JSON.stringify(res.out.body).includes("hello alex"), false);
+  });
+});
+
+describe("the calendar on the local socket", () => {
+  /** The handler on a real server, with a stand-in for the calendar. */
+  async function serve(where, work) {
+    const ran = [];
+    const server = http.createServer(
+      createLocalIpcHandler({
+        runCalendarHere: async (args) => {
+          ran.push(args);
+          if (args[0] === "get") throw new Error("yl-calendar get failed (exit 1): Calendar access denied.");
+          return { ok: true, events: [] };
+        },
+        addEventAttendees: async (opts) => {
+          ran.push(opts);
+          return { ok: true, added: opts.emails.length };
+        },
+      })
+    );
+    await new Promise((resolve) => server.listen(...where, resolve));
+    try {
+      await work(server.address(), ran);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  }
+
+  it("runs a command and passes the answer or the error on", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "yl-ipc-"));
+    try {
+      await serve([join(dir, "s")], async (socketPath, ran) => {
+        const ask = (path, body) => askCalendarApi(path, body, { socketPath });
+        assert.deepEqual(await ask("/calendar/run", { args: ["events", "--from", "x"] }), { ok: true, events: [] });
+        assert.deepEqual(await ask("/calendar/attendees", { emails: ["a@b.com"] }), { ok: true, added: 1 });
+        assert.deepEqual(ran, [["events", "--from", "x"], { emails: ["a@b.com"] }]);
+        await assert.rejects(ask("/calendar/run", { args: ["get"] }), /Calendar access denied/);
+        for (const args of [undefined, [], "list", ["events", 1]]) {
+          await assert.rejects(ask("/calendar/run", { args }), /list of strings/);
+        }
+        assert.equal(ran.length, 3);
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses everything that comes over the network, as tunnel traffic does", async () => {
+    await serve([0, "127.0.0.1"], async ({ port }, ran) => {
+      for (const headers of [{}, { "cf-ray": "1", "cf-connecting-ip": "203.0.113.9" }]) {
+        const post = await fetch(`http://127.0.0.1:${port}/calendar/run`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ args: ["list"] }),
+        });
+        assert.equal(post.status, 403);
+      }
+      assert.equal((await fetch(`http://127.0.0.1:${port}/imessage/recent`)).status, 403);
+      assert.deepEqual(ran, []);
+    });
+  });
+
+  it("is not on the public API", async () => {
+    const api = await readFile(new URL("./index.js", import.meta.url), "utf8");
+    assert.doesNotMatch(api, /createLocalIpcHandler|\/calendar\/run|runCalendarHere/);
   });
 });

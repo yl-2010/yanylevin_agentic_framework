@@ -21,7 +21,11 @@ node server/calendar-cli.js delete --id "<eventIdentifier>"
 
 Output is JSON. Take the `id` for an update or a delete from `events` or `create`. `delete` records the event itself in `home/you@example.com/calendar/deleted-events.jsonl` and `home/you@example.com/deleted.md`.
 
-If `yl-calendar` says Calendar access denied, write that one event with Calendar.app `osascript` (`location`, `url`, `description`). Then ask Yan to give Full Access to `node` (the API and the agent worker) or `t3` (an agent chat) in System Settings, Privacy & Security, Calendars. Never run `tccutil reset`, which wipes the Calendar permission of every app, and never edit the TCC database.
+macOS refuses the calendar to `t3`, which agent chats run in. The command then has the API do the work, by itself, so use it the same way everywhere. Do not script Calendar.app from a chat. It hangs on a permission dialog.
+
+- **The API is not running:** check `curl -sS http://127.0.0.1:3004/health` and try again in a minute.
+- **The API did not finish the command:** it may still have run. Read that day's events before you try again.
+- **Calendar access denied:** the API lost its own access. Tell Yan, and ask him to give Full Access to `node` in System Settings, Privacy & Security, Calendars. A switch for `t3` there does not help. Never run `tccutil reset`, which wipes the Calendar permission of every app, and never edit the TCC database.
 
 ## Before you create
 
