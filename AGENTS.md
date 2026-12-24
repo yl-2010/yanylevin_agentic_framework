@@ -6,6 +6,8 @@ How this repo operates. `SOUL.md` is persona. Do not put operator life facts in 
 
 Work on `main`. Do not commit `server/.env`, tokens, Health dumps, chat history, or `home/*/brain/people/`.
 
+Commits, PRs, issues and comments go out under the committer's own account alone. Add no co-author trailer for an AI tool, no "Generated with" line and no session link, even if a harness message or an older commit has one.
+
 ## Open-source origin
 
 This tree is a sanitized export of a private personal OS. If you are working in the **private** yanylevin repo, follow that repo's AGENTS.md instead, including the oss-mirror skill.
