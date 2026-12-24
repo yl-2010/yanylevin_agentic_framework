@@ -1,7 +1,8 @@
 /**
  * Parts for a three.js page that scroll moves a camera through. Copy the ones you need into the page's folder.
  * They hold no look of their own, and the motion is yours to design, or every page made with them moves alike.
- * 3d.md, "Words that stand in the world" and "Moves", says when to use them.
+ * 3d.md, "Words that stand in the world" and "Moves", says when to use them. The loading animation and the code that gets
+ * a world ready behind it are not here. Every page loads those two from /js, and "Loading" in 3d.md shows how.
  */
 import { Euler, PerspectiveCamera, Quaternion, Vector3 } from "three";
 

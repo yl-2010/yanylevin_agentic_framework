@@ -11,7 +11,9 @@
  *     <p class="lg-loader-label">Loading</p><canvas class="lg-loader"></canvas></div>
  *   <script src="/js/orb-loader.js?v=1"></script>
  *
- * A 3D page puts the script first in <body>. It makes a cover over everything:
+ * A 3D page puts the script first in <body>. It makes a cover over everything. Put a preload for it in the head
+ * before the other files, or on a slow connection they arrive first and the orb comes late:
+ *   <link rel="preload" href="/js/orb-loader.js?v=1" as="script" fetchpriority="high" />
  *   <script src="/js/orb-loader.js?v=1" data-cover data-ink="#ff9a3c" data-ground="#ffdf9e"
  *           data-plan="files:3 build:4 draw:3"></script>
  *   data-ink, data-ground             the color of the beads, and what is behind them
@@ -24,11 +26,12 @@
  *   progress(0..1)     the same with one number. Only give it real progress
  *   note(text)         a line under the orb
  *   done()             open the page. Resolves when the orb has gone. Calling it twice is fine
+ *   again()            an ordinary page shows the orb once more, from the start
  *   open               true once the page is open
  * A cover opens by itself when the page's script fails, or when nothing has moved for 25 seconds. The page then
  * has to make sense without its 3D world. Listen for "ylloader-stuck" on window to say what went wrong.
  */
-(function () {
+(function orbLoader() {
   "use strict";
 
   /* ------------------------------------------------------------------ the picture */
@@ -307,7 +310,7 @@
         gl.uniform1f(u.uNet, NET);
         gl.uniform1f(u.uLens, LENS);
         gl.uniform1f(u.uShell, SHELL);
-        gl.uniform1f(u.uTime, s.t);
+        gl.uniform1f(u.uTime, s.t % (20 * Math.PI)); // the ripples repeat there, and a small number stays exact for hours
         gl.uniform1f(u.uTilt, TILT);
         gl.uniform1f(u.uLevel, s.level);
         gl.uniform1f(u.uGone, s.gone);
@@ -530,9 +533,11 @@
     var first = fresh();
     first.jump = true;
     if (reduced.matches) first.t = 2;
-    if (script && script.src && window.Worker && canvas.transferControlToOffscreen) {
+    if (window.Worker && canvas.transferControlToOffscreen) {
       try {
-        worker = new Worker(script.src);
+        // The worker runs this same function. Made from its text, it needs no second download.
+        var url = URL.createObjectURL(new Blob(["(" + orbLoader + ")()"], { type: "text/javascript" }));
+        worker = new Worker(url);
         var off = canvas.transferControlToOffscreen();
         worker.onmessage = shownNow;
         worker.onerror = shownNow;
@@ -631,7 +636,21 @@
     window.dispatchEvent(new Event("ylloader-open"));
   }
 
-  var api = (window.ylLoader = { part: part, progress: progress, note: note, done: done, open: opened, send: function (m) { if (tell) tell(m); } });
+  /** An ordinary page shows its loader once more, from the start. A cover is gone after done(). */
+  function again() {
+    if (cover || !stage || !canvas) return;
+    progressNow = 0;
+    if (plan) for (var k in plan.parts) plan.parts[k].done = 0;
+    canvas.classList.remove("is-in");
+    if (tell) tell({ progress: 0, jump: true, leave: 0 });
+    stage.classList.remove("is-leaving");
+    stage.setAttribute("aria-busy", "true");
+    stage.hidden = false;
+    api.open = false;
+    requestAnimationFrame(function () { requestAnimationFrame(function () { if (canvas) canvas.classList.add("is-in"); }); });
+  }
+
+  var api = (window.ylLoader = { part: part, progress: progress, note: note, done: done, again: again, open: opened, send: function (m) { if (tell) tell(m); } });
   window.ylHideLoader = function () { if (stage && !stage.hidden) done(); };
 
   if (!stage) return;
@@ -672,7 +691,7 @@
     document.addEventListener("DOMContentLoaded", function () { count(); });
     var links = [];
     var count = function () {
-      links = [].slice.call(document.querySelectorAll('link[rel="preload"], link[rel="modulepreload"]'));
+      links = [].slice.call(document.querySelectorAll('link[rel="preload"]:not([href*="orb-loader"]), link[rel="modulepreload"]'));
       var got = 0;
       var tick = function () { part("files", ++got / links.length); };
       if (!links.length) return part("files", 1);

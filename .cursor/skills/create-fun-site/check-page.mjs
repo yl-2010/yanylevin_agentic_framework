@@ -13,7 +13,7 @@
  *     --size computer|phone|sideways   one size. Leave it out for all three
  *     --from 10 --to 20                a part of the page, in screens
  *     --step 0.25                      how far to scroll between two shots, in screens
- *     --ready "window.worldReady"      wait until this is true, for a page that takes time to build
+ *     --ready "window.worldReady"      wait until this is true, for a page with a loading screen of its own
  *     --light                          the light theme. Without it, dark
  *
  * --moves is for a page that scroll moves a camera through. It only takes pictures: one every quarter
@@ -154,6 +154,7 @@ async function showMoves(browser, size) {
     const page = await browser.newPage(options);
     page.on("pageerror", (e) => problems.add(`${size}: script error: ${e.message}`));
     await page.goto(url, { waitUntil: "load", timeout: 20000 });
+    await page.waitForFunction("!window.ylLoader || ylLoader.open", null, { timeout: 60000 });
     if (moves.ready) await page.waitForFunction(moves.ready, null, { timeout: 60000 });
     await page.waitForTimeout(1200);
     return page;
