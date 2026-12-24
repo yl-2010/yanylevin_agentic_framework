@@ -9,6 +9,7 @@ import { readFile, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listEntities } from "./brain-lib.js";
+import { normalizePhone, YAN_EMAILS, YAN_PHONES } from "./brain-placement-lint.js";
 import { contactMatchesQuery } from "./contacts-read.js";
 import {
   AGENTG_OFF_REPLY,
@@ -57,6 +58,8 @@ import {
   jypeMember,
   originIsJypeThread,
 } from "./jype.js";
+import { canonicalizeEmail, OWNER_EMAIL as YAN_EMAIL } from "./identity.js";
+
 
 /** node --test sets NODE_TEST_CONTEXT. A test must not count against a real person. */
 export const GUEST_LIMITS_PATH =
@@ -451,6 +454,15 @@ export function givenNameOf(raw) {
   const name = String(raw || "").trim();
   if (!name) return "";
   return name.split(/\s+/)[0];
+}
+
+/**
+ * True for the phone and the emails Yan uses in iMessage. A name never answers this.
+ * @param {unknown} handle
+ */
+export function isYanHandle(handle) {
+  const h = String(handle || "").trim();
+  return h.includes("@") ? canonicalizeEmail(h) === YAN_EMAIL : YAN_PHONES.has(normalizePhone(h));
 }
 
 /**
@@ -1453,7 +1465,10 @@ export async function evaluateGuestMention(opts) {
     inContacts = true;
   } else if (platform === "imessage") {
     handle = String(message.handle || "").trim();
-    if (!handle) return { action: "ignore" };
+    // Yan is no guest, and his name can be on someone else's card. The poller takes his texts.
+    if (!handle || isYanHandle(handle) || YAN_EMAILS.has(normalizeEmail(handle))) {
+      return { action: "ignore" };
+    }
     let contacts = [];
     try {
       contacts = await getCachedContacts(opts);
