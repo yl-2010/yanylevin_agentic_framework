@@ -177,6 +177,20 @@ A committed write emits event name `write` on `GET /api/home/events`. The data l
 
 The iPad draws with PencilKit. The JSON files are the source of truth. The iPad converts to and from `PKDrawing` when it loads and saves. Undo on the iPad uses this journal, not PencilKit's undo stack.
 
+## Keeping his ink on the page
+
+PencilKit adds a stroke to `canvas.drawing` about 30 ms after pen-up, and sometimes more than 400 ms after. In fast writing the next stroke is already down by then. Assigning `canvas.drawing` in that time throws away the strokes that are not in it yet, and can leave others in it but unpainted. PencilKit also drops the stroke under the pen when code moves the scroll position. `WriteCanvasHostView` follows these rules:
+
+- Saving only reads the drawing. Every stroke is saved as soon as PencilKit adds it, as its own call, also when two land together.
+- Everything that replaces the drawing waits for `isSettled`: no pen down, every lifted stroke added, and 0.25 s since the last ink. That covers agent edits, other devices, undo, page growth to the left or top, splitting partly erased strokes, and the agentic pen's fade. New code that assigns the drawing has to wait too.
+- Each save comes back as a `write` event. A stroke the canvas already shows as it is never causes a new drawing.
+- Pen-down stops Recenter and the jump to an agent's edit. Both use `glide`, because UIKit's own scroll animation swallows a pen-down.
+- With no page open, the pen does not ink.
+
+A save that fails is sent again after 2 s, then up to every 30 s, and closing the page sends what is left. The queue is on disk until the server answers. Only a real refusal drops a call. 401, 403, 408, 425, and 429 keep it.
+
+An imported stroke may have no `seed`. The iPad makes one from its id, so PencilKit does not take two such strokes for copies of each other.
+
 ## Web viewer
 
 `https://yanylevin.com/write/?page=<pageId>` is a read-only view of one page. Sign-in is the same Google session as /home, and only Yan can open it.
@@ -195,6 +209,13 @@ node --test
 ```
 
 The end-to-end test uses a temp `NOTEBOOKS_DIR` via a `NotebookStore` root. It creates a notebook, section, and page, adds text and strokes, selects and updates with `expectRev`, checks a stale `expectRev`, hits the large-change 409 and then `confirm: "large"`, undoes by call id, reads `ops?since` including a reload that carries `background`, sets the background, places a PDF, reads the PDF text, prunes the journal, and checks that a request with no token gets 401.
+
+The app's tests are in `ios/`. `WriteModelTests` covers the save queue and sync. `WriteRapidInkTests` posts Pencil touches at handwriting speed into the real canvas while saves echo, arrive late, or fail, and while agents edit the page. It counts strokes drawn, visible, and saved. Run it on an iPad simulator after a change to the canvas or to saving:
+
+```bash
+xcodebuild test -project ios/YanLevin/YanLevin.xcodeproj -scheme YanLevin \
+  -destination 'platform=iOS Simulator,name=<an iPad>' -only-testing:YanLevinTests/WriteRapidInkTests
+```
 
 ## Free-team install
 

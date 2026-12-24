@@ -59,6 +59,11 @@ struct WriteStrokeTable {
         prints[key] = stroke.map(WriteStrokePrint.init)
     }
 
+    /// The saved copy of a stroke that is already here got a new rev or time.
+    mutating func refresh(_ object: WriteObject) {
+        if objects[object.id] != nil { objects[object.id] = object }
+    }
+
     mutating func remove(_ key: WriteStrokeKey) {
         if let id = ids.removeValue(forKey: key) {
             objects[id] = nil
@@ -204,7 +209,20 @@ enum WriteDrawingConverter {
         }
         let path = PKStrokePath(controlPoints: points, creationDate: created)
         let ink = PKInk(inkType(o.ink), color: color(o.color))
-        return PKStroke(ink: ink, path: path, transform: .identity, mask: nil, randomSeed: o.seed ?? 0)
+        return PKStroke(ink: ink, path: path, transform: .identity, mask: nil, randomSeed: o.seed ?? seed(for: o.id))
+    }
+
+    /// A stroke whose key no other stroke in `table` has. Imported strokes carry no
+    /// seed or date, and two strokes with one key are read as a pasted copy.
+    static func stroke(from o: WriteObject, contentOrigin: CGPoint = .zero, apartFrom table: WriteStrokeTable) -> PKStroke? {
+        guard let s = stroke(from: o, contentOrigin: contentOrigin) else { return nil }
+        guard let other = table.ids[WriteStrokeKey(s)], other != o.id else { return s }
+        return PKStroke(ink: s.ink, path: s.path, transform: s.transform, mask: s.mask, randomSeed: seed(for: o.id))
+    }
+
+    /// The same for an id every time (FNV-1a).
+    static func seed(for id: String) -> UInt32 {
+        id.utf8.reduce(2_166_136_261) { ($0 ^ UInt32($1)) &* 16_777_619 }
     }
 
     /// Builds a drawing from every live stroke, in z order, and the id table for it.
@@ -212,7 +230,7 @@ enum WriteDrawingConverter {
         var table = WriteStrokeTable()
         var strokes: [PKStroke] = []
         for o in objects.sorted(by: WriteTileCache.zOrder) {
-            guard let s = stroke(from: o, contentOrigin: contentOrigin) else { continue }
+            guard let s = stroke(from: o, contentOrigin: contentOrigin, apartFrom: table) else { continue }
             strokes.append(s)
             table.set(WriteStrokeKey(s), o, stroke: s)
         }
@@ -280,16 +298,18 @@ enum WriteDrawingConverter {
     /// survives but whose points or transform moved (a lasso move) is a change.
     /// Strokes whose print matches the table skip point conversion, so a pen-up on
     /// a large page costs one cheap check per stroke. Updates `table` to match `drawing`.
+    /// Strokes in `keeping` are on the canvas too, though `drawing` leaves them out.
     static func diff(
         _ drawing: PKDrawing,
         table: inout WriteStrokeTable,
         contentOrigin: CGPoint = .zero,
         topZ: String? = nil,
+        keeping: Set<WriteStrokeKey> = [],
         agenticBatch: (PKStroke) -> String? = { _ in nil },
         now: Date = Date()
     ) -> WriteDrawingDiff {
         var result = WriteDrawingDiff()
-        var seen = Set<WriteStrokeKey>()
+        var seen = keeping
         var z = topZ
         for s in drawing.strokes {
             let key = WriteStrokeKey(s)

@@ -96,13 +96,20 @@ final class WriteStrokeSampler: UIGestureRecognizer {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesEnded(touches, with: event)
         onEvent?(touches, event, .ended)
-        state = .ended
+        finish(event, as: .ended)
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesCancelled(touches, with: event)
         onEvent?(touches, event, .cancelled)
-        state = .cancelled
+        finish(event, as: .cancelled)
+    }
+
+    /// A finger that lifts leaves the Pencil's stroke still going, and a finished
+    /// recognizer would not hear the rest of it.
+    private func finish(_ event: UIEvent, as end: UIGestureRecognizer.State) {
+        let down = event.touches(for: self)?.contains { $0.phase != .ended && $0.phase != .cancelled } ?? false
+        if !down { state = end }
     }
 }
 
@@ -151,11 +158,32 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     private var gestureTool: WriteTool = .pen
     private var pendingAgentStrokes: [WriteObject] = []
     private var toolInUse = false
-    /// Session changes that came in mid-stroke. Setting the drawing then cancels
-    /// the stroke PencilKit is inking, so they wait for pen-up.
-    private var changesAfterStroke: [(WriteChange, String?)] = []
-    private var strokeLanding = false
-    private var landingGeneration = 0
+
+    /// Replacing the drawing while the pen is down, or before PencilKit has added
+    /// every lifted stroke to it, throws those strokes away. Fast writing has the
+    /// next stroke down before the last one is added, so pens in flight are
+    /// counted. Everything that replaces the drawing waits for `isSettled`.
+    private struct Gesture {
+        var call: String
+        var tool: WriteTool
+        var began: Date
+    }
+    /// Ink gestures whose stroke is not in the drawing yet, oldest first.
+    private var unlanded: [Gesture] = []
+    private var penTouches: [UITouch] = []
+    private var lastInk: CFTimeInterval = -.infinity
+    /// The pause after the last pen-up or landing before the drawing may be replaced.
+    static let settleDelay: CFTimeInterval = 0.25
+    /// A touch that never inked, such as a tap, stops holding things up after this.
+    static let landingLimit: CFTimeInterval = 1.5
+
+    /// Session changes, page growth, and cleanup of erased strokes that wait for the pen.
+    private var waitingChanges: [(WriteChange, String?)] = []
+    private var waitingWork: [() -> Void] = []
+    private var growthWaits = false
+    /// The call of the erase that left masked strokes to split.
+    private var splitCall: String?
+    private var settleCheck: DispatchWorkItem?
     /// The agentic stroke under the pen, for its glow only. PencilKit draws and
     /// keeps the ink itself.
     private var trail = WriteLiveTrail()
@@ -318,7 +346,9 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     func scrollTo(page p: CGPoint, animated: Bool) {
         let c = WriteCanvasGeometry.canvasPoint(page: p, origin: contentOrigin)
         let offset = CGPoint(x: c.x * zoom - bounds.width / 2, y: c.y * zoom - bounds.height / 2)
-        canvas.setContentOffset(offset, animated: animated)
+        guard animated else { return canvas.setContentOffset(offset, animated: false) }
+        // UIKit's own scroll animation swallows a pen-down.
+        glide(to: (zoom, p), at: CGPoint(x: bounds.width / 2, y: bounds.height / 2))
     }
 
     // MARK: Recenter
@@ -384,6 +414,10 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
         let to = WriteViewportContent.recenter(
             content: content, usable: usable, zoom: zoom, minZoom: canvas.minimumZoomScale, maxZoom: canvas.maximumZoomScale
         )
+        glide(to: to, at: at)
+    }
+
+    private func glide(to: (zoom: CGFloat, center: CGPoint), at: CGPoint) {
         canvas.setContentOffset(canvas.contentOffset, animated: false)
         recenterMove = (CACurrentMediaTime(), at, (zoom, pagePoint(view: at)), to)
         recenterLink?.invalidate()
@@ -431,6 +465,7 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
         let started = CACurrentMediaTime()
         objectLayer.pageId = session.pageId
         let samePage = inkPageId == session.pageId
+        if !samePage { forgetInkInFlight() }
         if keepCanvasStrokes && samePage {
             session.retainLocalStrokes(strokesOnCanvas(missingFrom: session))
         }
@@ -552,14 +587,18 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     private var growing = false
 
     private func growIfNeeded() {
-        // Shifting the origin assigns the drawing, and that drops a stroke
-        // PencilKit has not finished adding after pen-up.
-        guard !growing, !strokeLanding, !fixedExtent, extent != .zero, bounds.width > 0 else { return }
+        guard !growing, !fixedExtent, extent != .zero, bounds.width > 0 else { return }
         growing = true
         defer { growing = false }
         let margin = WriteCanvasGeometry.margin(viewport: bounds.size, zoom: zoom)
         let g = WriteCanvasGeometry.growth(visible: visibleCanvasRect, extent: extent, margin: margin, zooming: isZooming)
         guard !g.isEmpty else { return }
+        // Growing left or top shifts the drawing, so it waits for the pen.
+        if g.left > 0 || g.top > 0, !isSettled {
+            growthWaits = true
+            waitToSettle()
+            return
+        }
         extent.width += g.left + g.right
         extent.height += g.top + g.bottom
         if g.left > 0 || g.top > 0 {
@@ -585,87 +624,148 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
 
     private func applyTool() {
         if let ink = tools.inkTool { canvas.tool = ink }
-        canvas.drawingGestureRecognizer.isEnabled = true
+        refreshPen()
         controller?.toolChanged(tools.tool)
+    }
+
+    /// With no page open there is nowhere to keep a stroke, so the pen does not ink.
+    func refreshPen() {
+        canvas.drawingGestureRecognizer.isEnabled = controller?.session != nil
+    }
+
+    // MARK: Settling
+
+    private var penIsDown: Bool {
+        toolInUse || penTouches.contains { $0.phase != .ended && $0.phase != .cancelled }
+    }
+
+    /// True when replacing the drawing cannot cost a stroke.
+    private var isSettled: Bool { settleTime <= 0 }
+
+    /// Seconds until the drawing may be replaced, if the pen stays up.
+    private var settleTime: CFTimeInterval {
+        if penIsDown { return Self.settleDelay }
+        return lastInk + (unlanded.isEmpty ? Self.settleDelay : Self.landingLimit) - CACurrentMediaTime()
+    }
+
+    private var hasWaitingWork: Bool {
+        !waitingChanges.isEmpty || !waitingWork.isEmpty || growthWaits || splitCall != nil
+    }
+
+    /// Runs what waits for the pen now, or checks again once it can.
+    private func waitToSettle() {
+        settleCheck?.cancel()
+        settleCheck = nil
+        guard hasWaitingWork else { return }
+        let check = DispatchWorkItem { [weak self] in self?.settle() }
+        settleCheck = check
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(settleTime, 0), execute: check)
+    }
+
+    private func settle() {
+        guard isSettled else { return waitToSettle() }
+        unlanded = []
+        diffAndCommit()
+        let changes = waitingChanges
+        waitingChanges = []
+        for (change, author) in changes { apply(upToDate(change), author: author) }
+        let work = waitingWork
+        waitingWork = []
+        work.forEach { $0() }
+        if growthWaits {
+            growthWaits = false
+            growIfNeeded()
+        }
+        waitToSettle()
+    }
+
+    /// Another page's ink, changes, and erases do not belong to this one.
+    private func forgetInkInFlight() {
+        unlanded = []
+        waitingChanges = []
+        waitingWork = []
+        growthWaits = false
+        splitCall = nil
     }
 
     // MARK: Drawing changes
 
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
         toolInUse = true
-        landingGeneration += 1
-        strokeLanding = false
+        lastInk = CACurrentMediaTime()
         gestureCall = WriteCallID.newGesture()
         gestureTool = tools.tool
-    }
-
-    func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
-        toolInUse = false
-        diffAndCommit()
-        // PencilKit adds the finished stroke a few ms after this returns, and
-        // assigning the drawing before then drops it. A stroke that already
-        // changed the drawing while the pen was down still lands after this
-        // call, so the wait covers that too. Give up after a beat when the
-        // touch never inks.
-        strokeLanding = true
-        landingGeneration += 1
-        let generation = landingGeneration
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            guard let self, self.landingGeneration == generation, !self.toolInUse else { return }
-            self.finishStrokeLanding()
+        if tools.inkTool is PKInkingTool {
+            unlanded.append(Gesture(call: gestureCall, tool: gestureTool, began: Date()))
         }
     }
 
-    private func finishStrokeLanding() {
-        strokeLanding = false
+    /// PencilKit adds the finished stroke a few ms after this returns, and in fast
+    /// writing after the next pen-down. `canvasViewDrawingDidChange` saves it then.
+    func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
+        toolInUse = false
+        lastInk = CACurrentMediaTime()
         diffAndCommit()
-        applyChangesAfterStroke()
-        growIfNeeded()
-    }
-
-    private var inking: Bool { toolInUse || strokeLanding }
-
-    private func applyChangesAfterStroke() {
-        guard !inking else { return }
-        let changes = changesAfterStroke
-        changesAfterStroke = []
-        for (change, author) in changes { apply(change, author: author) }
-        landPendingAgentStrokes()
+        waitToSettle()
     }
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
         guard suppress == 0 else { return }
-        // Replacing the drawing mid-stroke would cut the stroke PencilKit is still inking.
-        if toolInUse { return }
-        guard strokeLanding else {
-            diffAndCommit()
-            return
-        }
-        landingGeneration += 1
-        finishStrokeLanding()
+        lastInk = CACurrentMediaTime()
+        diffAndCommit()
+        waitToSettle()
     }
 
     /// Saves ink that is on the glass but not yet in the open page. Page
     /// changes call this before the session closes, so the stroke stays on
-    /// the page that was showing and is not copied onto the next one.
-    func commitOpenInk() {
-        guard !toolInUse else { return }
-        diffAndCommit()
+    /// the page that was showing and is not copied onto the next one. Undo
+    /// calls it so that an erase still being split is the thing it undoes.
+    func commitOpenInk(closing: Bool = false) {
+        diffAndCommit(split: closing || (!penIsDown && unlanded.isEmpty))
     }
 
-    private func diffAndCommit() {
+    /// The gesture that drew a stroke PencilKit just added. The stroke's date is its pen-down.
+    private func takeGesture(for stroke: PKStroke) -> Gesture? {
+        guard !unlanded.isEmpty else { return nil }
+        let date = stroke.path.creationDate
+        return unlanded.remove(at: unlanded.firstIndex { abs($0.began.timeIntervalSince(date)) < 0.05 } ?? 0)
+    }
+
+    /// Saves what changed on the glass. It only reads the drawing, so it is safe
+    /// under a moving pen. Splitting erased strokes replaces the drawing, so that
+    /// part waits until the canvas is settled, or for `split`.
+    private func diffAndCommit(split: Bool = false) {
         guard let session = controller?.session else { return }
-        let (drawing, rewrite, parents) = normalized(canvas.drawing)
-        if rewrite { setDrawing(drawing) }
-        let isAgentic = gestureTool == .agentic
+        var (drawing, rewrite, parents) = normalized(canvas.drawing)
+        var held = Set<WriteStrokeKey>()
+        var editCall = splitCall ?? gestureCall
+        if rewrite {
+            if split || isSettled {
+                setDrawing(drawing)
+                splitCall = nil
+            } else {
+                splitCall = editCall
+                editCall = gestureCall
+                (drawing, held) = withoutUnsplit(canvas.drawing)
+                parents = [:]
+            }
+        } else {
+            splitCall = nil
+            editCall = gestureCall
+        }
         // What is left of a partly erased agentic stroke stays in its batch.
         let inherited = parents.compactMapValues { table.ids[$0].flatMap { table.objects[$0]?.agentic } }
-        let diff = WriteDrawingConverter.diff(drawing, table: &table, contentOrigin: contentOrigin, topZ: topZ) { [weak controller] s in
-            if let batch = inherited[WriteStrokeKey(s)] { return batch }
-            guard isAgentic, let controller else { return nil }
+        var drawnBy: [WriteStrokeKey: String] = [:]
+        let diff = WriteDrawingConverter.diff(drawing, table: &table, contentOrigin: contentOrigin, topZ: topZ, keeping: held) { [weak self] s in
+            let key = WriteStrokeKey(s)
+            if parents[key] != nil { return inherited[key] }
+            guard let self else { return nil }
+            let gesture = self.takeGesture(for: s)
+            drawnBy[key] = gesture?.call
+            guard (gesture?.tool ?? self.gestureTool) == .agentic, let controller = self.controller else { return nil }
             return controller.agentic.batchForNewStroke { WriteULID.make() }
         }
-        canvas.routedUndo.removeAllActions()
+        if !toolInUse { canvas.routedUndo.removeAllActions() }
         guard !diff.isEmpty else { return }
         if let z = diff.added.compactMap(\.z).max(), z > (topZ ?? "") { topZ = z }
         for id in diff.removed { controller?.agentic.remove(strokeId: id) }
@@ -680,9 +780,35 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
             controller?.agentic.update(strokeId: o.id, bbox: r)
             controller?.agentic.add(strokeId: o.id, batch: o.agentic, bbox: r)
         }
-        session.commit(diff.ops, call: gestureCall)
+        // One gesture is one call, also when two strokes land together.
+        var edits: [WriteOp] = []
+        for o in diff.added {
+            if let call = table.key(for: o.id).flatMap({ drawnBy[$0] }) {
+                session.commit([.put(o)], call: call)
+            } else {
+                edits.append(.put(o))
+            }
+        }
+        edits += diff.changed.map { .put($0) } + diff.removed.map { .del($0) }
+        session.commit(edits, call: editCall)
         refreshAgenticGlow()
         controller?.didCommitLocal()
+    }
+
+    /// The strokes a diff can read as they are, and the keys of the partly erased
+    /// or pasted ones that still have to be split.
+    private func withoutUnsplit(_ drawing: PKDrawing) -> (PKDrawing, Set<WriteStrokeKey>) {
+        var held = Set<WriteStrokeKey>()
+        var seen = Set<WriteStrokeKey>()
+        let whole = drawing.strokes.filter { s in
+            let key = WriteStrokeKey(s)
+            guard s.mask == nil else {
+                held.insert(key)
+                return false
+            }
+            return seen.insert(key).inserted
+        }
+        return (PKDrawing(strokes: whole), held)
     }
 
     /// Splits partly erased strokes into their visible runs and gives pasted
@@ -736,8 +862,11 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
 
     /// Applies edits that came from the session: agent tools, other clients, undo, redo.
     func apply(_ change: WriteChange, author: String?) {
-        if inking {
-            changesAfterStroke.append((change, author))
+        let change = withoutShownInk(change)
+        guard change.reloaded || !change.upserted.isEmpty || !change.removed.isEmpty else { return }
+        guard isSettled else {
+            waitingChanges.append((change, author))
+            waitToSettle()
             return
         }
         if change.reloaded {
@@ -745,6 +874,7 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
             return
         }
         var strokes = canvas.drawing.strokes
+        var inkChanged = false
         var index: [WriteStrokeKey: Int] = [:]
         for (i, s) in strokes.enumerated() { index[WriteStrokeKey(s)] = i }
         var drop = Set<Int>()
@@ -765,13 +895,14 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
                 showGhost(of: old, author: by, call: origin?.call)
             }
             if let key = table.key(for: o.id), let i = index[key] {
-                guard let s = WriteDrawingConverter.stroke(from: o, contentOrigin: contentOrigin) else {
+                guard let s = WriteDrawingConverter.stroke(from: o, contentOrigin: contentOrigin, apartFrom: table) else {
                     if o.faded == true {
                         drop.insert(i)
                         table.remove(key)
                     }
                     continue
                 }
+                inkChanged = true
                 strokes[i] = s
                 table.remove(key)
                 let k = WriteStrokeKey(s)
@@ -779,7 +910,8 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
                 track(o, stroke: s)
             } else if isAgent {
                 newAgent.append(o)
-            } else if let s = WriteDrawingConverter.stroke(from: o, contentOrigin: contentOrigin) {
+            } else if let s = WriteDrawingConverter.stroke(from: o, contentOrigin: contentOrigin, apartFrom: table) {
+                inkChanged = true
                 strokes.append(s)
                 index[WriteStrokeKey(s)] = strokes.count - 1
                 track(o, stroke: s)
@@ -805,13 +937,36 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
         if !drop.isEmpty {
             strokes = strokes.enumerated().filter { !drop.contains($0.offset) }.map(\.element)
         }
-        setDrawing(PKDrawing(strokes: strokes))
+        if inkChanged || !drop.isEmpty { setDrawing(PKDrawing(strokes: strokes)) }
         syncAgenticBatch(after: change)
         if !newAgent.isEmpty { drawOn(newAgent) }
         if let p = lastAgentPoint {
             // The off-screen arrow uses this point. A circle drawn here sat on the words and ignored taps.
             controller?.agentEdited(at: p)
         }
+    }
+
+    /// A change that waited for the pen, with its strokes as the page has them now.
+    private func upToDate(_ change: WriteChange) -> WriteChange {
+        guard !change.reloaded, let cache = controller?.session?.cache else { return change }
+        var change = change
+        func live(_ id: String) -> WriteObject? { cache.object(id).flatMap { $0.isDeleted ? nil : $0 } }
+        change.upserted = change.upserted.compactMap { $0.type == .stroke ? live($0.id) : $0 }
+        change.removed.removeAll { live($0) != nil }
+        return change
+    }
+
+    /// Drops the strokes the glass already shows as they are, which is what every
+    /// save of Yan's own ink sends back.
+    private func withoutShownInk(_ change: WriteChange) -> WriteChange {
+        guard !change.reloaded else { return change }
+        var change = change
+        change.upserted.removeAll { o in
+            guard o.type == .stroke, let shown = table.objects[o.id], WriteUndoEntry.sameContent(shown, o) else { return false }
+            table.refresh(o)
+            return true
+        }
+        return change
     }
 
     private func track(_ o: WriteObject, stroke s: PKStroke) {
@@ -831,13 +986,18 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
     }
 
     private func landPendingAgentStrokes() {
-        guard !inking, !pendingAgentStrokes.isEmpty, let session = controller?.session else { return }
+        guard !pendingAgentStrokes.isEmpty, let session = controller?.session else { return }
+        guard isSettled else {
+            waitingWork.append { [weak self] in self?.landPendingAgentStrokes() }
+            waitToSettle()
+            return
+        }
         let landing = pendingAgentStrokes
         pendingAgentStrokes = []
         var strokes = canvas.drawing.strokes
         for o in landing {
             guard let live = session.cache.object(o.id), !live.isDeleted, table.key(for: live.id) == nil,
-                  let s = WriteDrawingConverter.stroke(from: live, contentOrigin: contentOrigin) else { continue }
+                  let s = WriteDrawingConverter.stroke(from: live, contentOrigin: contentOrigin, apartFrom: table) else { continue }
             strokes.append(s)
             track(live, stroke: s)
         }
@@ -997,6 +1157,11 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
             effects.dropHeldGlow(glow)
             return
         }
+        guard isSettled else {
+            waitingWork.append { [weak self] in self?.fadeAgenticInk(pageId: pageId, strokeIds: strokeIds, glow: glow) }
+            waitToSettle()
+            return
+        }
         let wanted = Set(strokeIds)
         var strokes = Array(canvas.drawing.strokes)
         var drop = Set<Int>()
@@ -1055,6 +1220,13 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
 
     private func absorb(_ touches: Set<UITouch>, event: UIEvent, phase: WriteStrokeSampler.Phase) {
         for touch in touches where inks(touch) {
+            if phase == .began {
+                penTouches.removeAll { $0.phase == .ended || $0.phase == .cancelled }
+                penTouches.append(touch)
+                // PencilKit drops a stroke when code moves the page under it.
+                endRecenter()
+            }
+            lastInk = CACurrentMediaTime()
             let points = (event.coalescedTouches(for: touch) ?? [touch]).map { $0.location(in: effects) }
             penSamples(touch: ObjectIdentifier(touch).hashValue, points: points, phase: phase)
         }
