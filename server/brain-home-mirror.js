@@ -1,21 +1,29 @@
 // Regenerates brain/home/, the read-only mirror of Yan's classes, todos,
 // dates, and projects, so the brain graph has a node for every home
 // object. Source of truth stays in the home JSON files, which this
-// script never touches. Wipes and rewrites the whole mirror on every run.
+// script never touches. A run writes only the files whose content changed and
+// deletes only the files it no longer produces. OneDrive asks Yan about a big
+// deletion, so do not go back to wiping the folder.
 //
 //   node server/brain-home-mirror.js            regenerate
-//   node server/brain-home-mirror.js --dry-run  print what would be written
+//   node server/brain-home-mirror.js --dry-run  print the stubs and what would change
 
 import fs from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { HOME_ROOT, BRAIN_ROOT, serializeFrontmatter } from "./brain-lib.js";
-import { listTopLevelProjects } from "./onedrive-projects.js";
-import { withCloudRetry, isTransientCloudError } from "./cloud-storage-io.js";
+import { PROJECT_ROOTS, listTopLevelProjects } from "./onedrive-projects.js";
+import { withCloudRetry, isTransientCloudError, cloudFailureCount } from "./cloud-storage-io.js";
 import { HOME_META_DIR, gradeDirFromMeta, objectDirId } from "./home-onedrive.js";
 
 const MIRROR_ROOT = path.join(BRAIN_ROOT, "home");
+// Env override for tests, like HOME_ROOT and BRAIN_ROOT.
+const PROJECT_DIRS = process.env.MIRROR_PROJECT_ROOTS?.split(path.delimiter) || PROJECT_ROOTS;
+
+// OneDrive warns at about 200 deletions in a short time. Past this many, the
+// rest go on the next runs.
+export const MAX_DELETES = 100;
 
 // Folders under Projects that are not projects. A home folder missing here is
 // mirrored as a project, and every todo and date in it is copied. The folders
@@ -31,6 +39,21 @@ export const SKIP_MIRROR = new Set([
 
 const warnings = [];
 
+// Set when part of the source could not be read. Its stubs are missing from
+// this run, so the run deletes nothing.
+let incomplete = false;
+
+// Like fs.existsSync, but a failed look is not taken for a missing file.
+function exists(target) {
+  try {
+    fs.statSync(target);
+    return true;
+  } catch (err) {
+    if (err.code !== "ENOENT" && err.code !== "ENOTDIR") incomplete = true;
+    return false;
+  }
+}
+
 function dirHasEntries(dirPath) {
   try {
     return fs.readdirSync(dirPath).length > 0;
@@ -41,10 +64,14 @@ function dirHasEntries(dirPath) {
 
 // Empty leftover directories exist (e.g. a todo moved under a project). Skip
 // those quietly. Warn only when the folder still has files but no properties json.
+// A bad todo or date json costs one stub. A bad class.json or meta.json costs
+// every stub under it, so that counts as an incomplete source.
 async function readJson(filePath) {
-  if (!fs.existsSync(filePath)) {
+  const hasChildren = !/^\.?(todo|date)\.json$/.test(path.basename(filePath));
+  if (!exists(filePath)) {
     if (dirHasEntries(path.dirname(filePath))) {
       warnings.push(`missing ${path.relative(HOME_ROOT, filePath)}, skipped`);
+      if (hasChildren) incomplete = true;
     }
     return null;
   }
@@ -52,16 +79,19 @@ async function readJson(filePath) {
     const text = await withCloudRetry(filePath, () => readFile(filePath, "utf8"));
     if (!String(text).trim()) {
       warnings.push(`empty ${path.relative(HOME_ROOT, filePath)}, skipped`);
+      if (hasChildren) incomplete = true;
       return null;
     }
     return JSON.parse(text);
   } catch (err) {
     if (isTransientCloudError(err)) {
       warnings.push(`unreadable ${path.relative(HOME_ROOT, filePath)}, skipped`);
+      incomplete = true;
       return null;
     }
     if (err instanceof SyntaxError) {
       warnings.push(`invalid json ${path.relative(HOME_ROOT, filePath)}, skipped`);
+      if (hasChildren) incomplete = true;
       return null;
     }
     throw err;
@@ -69,7 +99,7 @@ async function readJson(filePath) {
 }
 
 function listDirs(dir) {
-  if (!fs.existsSync(dir)) return [];
+  if (!exists(dir)) return [];
   return fs
     .readdirSync(dir, { withFileTypes: true })
     .filter((e) => e.isDirectory() && !e.name.startsWith("_example") && !e.name.startsWith("."))
@@ -78,7 +108,7 @@ function listDirs(dir) {
 }
 
 function listObjectDirs(dir) {
-  if (!fs.existsSync(dir)) return [];
+  if (!exists(dir)) return [];
   return fs
     .readdirSync(dir, { withFileTypes: true })
     .filter((e) => e.isDirectory() && objectDirId(e.name) && !e.name.startsWith("_example"))
@@ -107,9 +137,9 @@ function stub({ outPath, name, kind, source, fields = {}, edges = [], descriptio
 function objectJsonPath(dirPath, fileName) {
   const plain = String(fileName || "").replace(/^\.+/, "");
   const dotted = path.join(dirPath, `.${plain}`);
-  if (fs.existsSync(dotted)) return dotted;
+  if (exists(dotted)) return dotted;
   const visible = path.join(dirPath, plain);
-  if (fs.existsSync(visible)) return visible;
+  if (exists(visible)) return visible;
   return null;
 }
 
@@ -222,7 +252,13 @@ async function collect() {
 
   const meta = (await readJson(path.join(HOME_ROOT, "meta.json"))) || {};
   const gradeDir = gradeDirFromMeta(meta);
-  if (gradeDir && fs.existsSync(gradeDir)) {
+  // These folders are never empty when OneDrive is working.
+  for (const root of [HOME_ROOT, ...(gradeDir ? [gradeDir] : []), ...PROJECT_DIRS]) {
+    if (dirHasEntries(root)) continue;
+    warnings.push(`nothing to read in ${root}`);
+    incomplete = true;
+  }
+  if (gradeDir && exists(gradeDir)) {
     let names = [];
     try {
       names = fs.readdirSync(gradeDir);
@@ -233,7 +269,7 @@ async function collect() {
       if (!name || name === ".Trash") continue;
       const metaDir = path.join(gradeDir, name, HOME_META_DIR);
       const objectDirs = [metaDir];
-      if (fs.existsSync(metaDir)) {
+      if (exists(metaDir)) {
         for (const child of listDirs(metaDir)) {
           if (child === "todos" || child === "dates") continue;
           objectDirs.push(path.join(metaDir, child));
@@ -273,7 +309,7 @@ async function collect() {
     await collectChildren(stubs, dirPath, `home/classes/${slug}`, slug, classFolder);
   }
 
-  for (const row of await listTopLevelProjects({ includeBackend: true })) {
+  for (const row of await listTopLevelProjects({ includeBackend: true, roots: PROJECT_DIRS })) {
     if (SKIP_MIRROR.has(row.id) || row.props?.fixture === true) continue;
     stubs.push(
       stub({
@@ -309,7 +345,71 @@ async function collect() {
     );
   }
 
+  // listTopLevelProjects drops a project when OneDrive fails the read. This count shows it.
+  if (cloudFailureCount() > 0) incomplete = true;
   return stubs.filter(Boolean);
+}
+
+// Two names that differ only in case or Unicode form are one file on this disk.
+const diskName = (name) => name.normalize("NFC");
+const diskKey = (filePath) => diskName(filePath).toLowerCase();
+
+/**
+ * Make the mirror folder hold exactly these stubs, and leave a file that is
+ * already right untouched. Writes come before deletes, so a run that fails
+ * partway has lost nothing.
+ * @param {{ outPath: string, text: string }[]} stubs
+ * @param {{ root?: string, keepOld?: boolean, dryRun?: boolean }} [opts]
+ */
+export async function syncMirror(stubs, { root = MIRROR_ROOT, keepOld = false, dryRun = false } = {}) {
+  const wanted = new Map();
+  for (const s of stubs) {
+    const key = diskKey(s.outPath);
+    wanted.set(key, { outPath: wanted.get(key)?.outPath ?? s.outPath, text: s.text });
+  }
+
+  const onDisk = new Map();
+  const dirs = [];
+  // A link, or a folder where a file belongs, is not ours. Take it out of the
+  // way so that no write goes through it.
+  const clear = (target) => {
+    if (!dryRun) fs.rmSync(target, { recursive: true, force: true });
+  };
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isFile()) onDisk.set(diskKey(full), full);
+      else if (entry.isDirectory() && !wanted.has(diskKey(full))) walk(full);
+      else clear(full);
+    }
+    dirs.push(dir);
+  };
+  const rootStat = fs.lstatSync(root, { throwIfNoEntry: false });
+  if (rootStat?.isDirectory()) walk(root);
+  else if (rootStat) clear(root);
+
+  let written = 0;
+  for (const [key, { outPath, text }] of wanted) {
+    const old = onDisk.get(key);
+    const same = old && (await withCloudRetry(old, () => readFile(old, "utf8"))) === text;
+    if (!same) written += 1;
+    if (dryRun) continue;
+    if (old && diskName(path.basename(old)) !== diskName(path.basename(outPath))) fs.renameSync(old, outPath);
+    if (same) continue;
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, text);
+  }
+
+  const stale = [...onDisk].filter(([key]) => !wanted.has(key)).map(([, full]) => full);
+  const doomed = keepOld || !wanted.size ? [] : stale.slice(0, MAX_DELETES);
+  const result = { written, deleted: doomed.length, kept: stale.length - doomed.length };
+  if (dryRun) return result;
+  for (const full of doomed) fs.rmSync(full, { force: true });
+  // Children come before their parents in this list.
+  for (const dir of dirs) {
+    if (!fs.readdirSync(dir).length) fs.rmdirSync(dir);
+  }
+  return result;
 }
 
 async function main() {
@@ -323,18 +423,17 @@ async function main() {
     counts[type] = (counts[type] || 0) + 1;
   }
 
-  if (dryRun) {
-    for (const s of stubs) console.log(path.relative(BRAIN_ROOT, s.outPath));
-    console.log(`\nwould write ${stubs.length} stubs:`, counts);
-    return;
-  }
+  if (dryRun) for (const s of stubs) console.log(path.relative(BRAIN_ROOT, s.outPath));
 
-  fs.rmSync(MIRROR_ROOT, { recursive: true, force: true });
-  for (const s of stubs) {
-    fs.mkdirSync(path.dirname(s.outPath), { recursive: true });
-    fs.writeFileSync(s.outPath, s.text);
+  const { written, deleted, kept } = await syncMirror(stubs, { keepOld: incomplete, dryRun });
+  if (kept) {
+    const why = incomplete || !stubs.length ? "part of the source could not be read" : `the limit is ${MAX_DELETES} a run`;
+    console.warn(`warning: left ${kept} old files in place, ${why}`);
   }
-  console.log(`wrote ${stubs.length} home mirror stubs:`, counts);
+  console.log(
+    `${dryRun ? "dry run, " : ""}${stubs.length} home mirror stubs, ${written} written, ${deleted} deleted:`,
+    counts,
+  );
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
