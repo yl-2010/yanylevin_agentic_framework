@@ -70,6 +70,27 @@ test("a subagent's file takes its chat's credential and counts under that chat",
   assert.deepEqual(calls.map((row) => [row.id, row.session, !!row.sub]), [["m1", "s1", false], ["x1", "s1", true]]);
 });
 
+test("a call that compacts a chat is in a file of its own, and counts under the prompt it came in", async () => {
+  await mkdir(join(root, "proj/s1/subagents/model-calls"), { recursive: true });
+  await writeFile(join(root, "proj/s1.jsonl"), text([route(), said("p1", "one"), call("m1", 1), said("p2", "two"), call("m2", 1)]));
+  const line = (attachment) => ({ type: "attachment", isSidechain: true, timestamp: "2030-01-01T00:00:06Z", cwd: "/nowhere/demo", entrypoint: "cli", attachment: { type: "model_call", source: "compact", ...attachment } });
+  const compact = (prompt, id, came) => [
+    line({ sent: { model: "claude-opus-5-6", output_config: { effort: "high" } } }),
+    { ...said(prompt, "Summarize."), isMeta: true, isSidechain: true },
+    line({ came: { requestId: id, usage: call("", 50).message.usage, ...came } }),
+  ];
+  await writeFile(
+    join(root, "proj/s1/subagents/model-calls/calls.jsonl.record"),
+    text([...compact("p1", "r1"), ...compact("p2", "r2"), ...compact("p2", "r3", { usage: undefined })])
+  );
+  const { calls, rows, marks } = await read();
+  const { id, session, prompt, by, model, effort, out, w5, w1, read: cached } = calls.find((row) => row.id === "r2");
+  assert.deepEqual({ id, session, prompt, by, model, effort, out, w5, w1, cached }, { id: "r2", session: "s1", prompt: "p2", by: undefined, model: "claude-opus-5-6", effort: "high", out: 50, w5: 10, w1: 20, cached: 100 });
+  assert.deepEqual(calls.map((row) => row.id), ["m1", "m2", "r1", "r2"]);
+  assert.equal(rows.filter((row) => row.t === "prompt").length, 2);
+  assert.equal((await read(marks)).calls.length, 0);
+});
+
 test("a second pass reads only what is new and waits for a half-written line", async () => {
   const path = join(root, "proj/s1.jsonl");
   await writeFile(path, text([route(), call("m1", 1)]));

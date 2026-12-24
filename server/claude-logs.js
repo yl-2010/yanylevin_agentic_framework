@@ -25,8 +25,9 @@ const READER = 2;
 
 /**
  * `start` is the first prompt in a subagent's file. `open` holds the calls that
- * start other threads and have no answer yet, with when each was made.
- * @typedef {{ offset: number, reader?: number, route?: string, owner?: string, prompt?: string, title?: string, named?: boolean, start?: string, open?: import("./claude-log-links.js").OpenCalls }} FileMark
+ * start other threads and have no answer yet, with when each was made. `sent`
+ * is the last request in a file of model calls, whose answer has the usage.
+ * @typedef {{ offset: number, reader?: number, route?: string, owner?: string, prompt?: string, title?: string, named?: boolean, start?: string, sent?: { model: string, effort: string }, open?: import("./claude-log-links.js").OpenCalls }} FileMark
  */
 
 /**
@@ -147,7 +148,20 @@ export function callRow(row, mark, session, projectName) {
 }
 
 /** Skip lines that cannot matter before parsing them. Some hold a whole request. */
-const WANTED = /"type":"(?:assistant|user|session-owner|derived-from|api-request-route|custom-title|ai-title)"/;
+const WANTED = /"type":"(?:assistant|user|session-owner|derived-from|api-request-route|custom-title|ai-title|model_call)"/;
+
+/**
+ * Claude Code makes some calls for the chat itself, such as compacting it. They
+ * are in no transcript, only in subagents/model-calls/calls.jsonl.record, as a
+ * request and then its answer. This turns the answer into an assistant line.
+ */
+function modelCallLine(row, mark) {
+  const { sent, came } = row.attachment;
+  if (sent) mark.sent = { model: sent.model, effort: sent.output_config?.effort || "" };
+  if (!came?.usage || !mark.sent) return null;
+  const { model, effort } = mark.sent;
+  return { ...row, type: "assistant", isSidechain: false, effort, message: { id: came.requestId, model, usage: came.usage } };
+}
 
 /**
  * @param {string} line
@@ -163,7 +177,8 @@ export function readLogLine(line, mark, to) {
     return;
   }
   const { session, rows } = to;
-  switch (row.type) {
+  if (row.attachment?.type === "model_call") row = modelCallLine(row, mark);
+  switch (row?.type) {
     case "session-owner":
       mark.owner = row.accountUuid || "";
       return;
@@ -218,7 +233,7 @@ async function logFiles(root) {
   } catch (err) {
     if (err?.code !== "ENOENT") throw err;
   }
-  return names.filter((name) => name.endsWith(".jsonl")).sort((a, b) => a.split(sep).length - b.split(sep).length);
+  return names.filter((name) => /\.jsonl(\.record)?$/.test(name)).sort((a, b) => a.split(sep).length - b.split(sep).length);
 }
 
 /**
@@ -264,7 +279,7 @@ export async function readNewUsage({ marks, account = "", root = CLAUDE_PROJECTS
         /** @type {object[]} */
         const rows = [];
         for (const line of buf.toString("utf8", 0, end).split("\n")) {
-          readLogLine(line, next, { session, account, projectName, rows, skipped, subagent: parts.length > 2 });
+          readLogLine(line, next, { session, account, projectName, rows, skipped, subagent: parts.length > 2 && !name.endsWith(".record") });
         }
         // One message is several lines with the same id. The last one has the whole count.
         const last = new Map(rows.map((row) => [`${row.t}:${row.id}`, row]));

@@ -154,8 +154,8 @@ test("a subagent stays under the agent whose run started it when the chat goes o
   await collect(usage, { rows });
   const jobs = {};
   for (const { parts } of (await usage.sessionPrompts({ session: "main" })).prompts) for (const part of parts) jobs[part.effort] = part.job;
-  assert.deepEqual([jobs["ana-1"], jobs["agent-1"], jobs["agent-2"], jobs["flow-1"]], Array(4).fill("future agent"));
-  assert.deepEqual([jobs["ben-1"], jobs["late-1"], jobs["ben-2"]], Array(3).fill("personal chat"));
+  assert.deepEqual([jobs["ana-1"], jobs["agent-1"], jobs["agent-2"], jobs["flow-1"]], Array(4).fill("Future agent"));
+  assert.deepEqual([jobs["ben-1"], jobs["late-1"], jobs["ben-2"]], Array(3).fill("Personal chat"));
 });
 
 /** Ana's background agent uses each T3 tool after Ben has written. `starts` are [tool, what its answer holds]. */
