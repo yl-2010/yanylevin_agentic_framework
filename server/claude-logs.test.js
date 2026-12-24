@@ -115,6 +115,17 @@ test("a worktree or scratch copy counts as its repo", () => {
   assert.equal(projectOf("/Users/someone", "/Users/someone"), "Home folder");
   assert.equal(projectOf("/Users/someone/github/gone-repo/src", "/Users/someone"), "gone-repo");
   assert.equal(projectOf(""), "Other");
+  const scratch = "/private/tmp/claude-501/-Users-someone--t3-worktrees-my-site-t3-0b32faac-9870de2fa9ceec9e/some-session/scratchpad";
+  assert.equal(projectOf(scratch, "/Users/someone"), "my-site");
+});
+
+test("a scratch folder is not a project, even with a repo in it", async () => {
+  assert.equal(projectOf("/private/tmp/control-1", "/Users/someone"), "temp");
+  assert.equal(projectOf("/Users/someone/.t3-agent/scratch/ping", "/Users/someone"), "temp");
+  assert.equal(projectOf("/Users/someone/.t3/scratch/2030-01-10-a-chat", "/Users/someone"), "temp");
+  assert.equal(projectOf("/Users/someone/Documents/Class notes", "/Users/someone"), "Class notes");
+  await mkdir(join(root, "trial/.git"), { recursive: true });
+  assert.equal(projectOf(join(root, "trial")), "temp");
 });
 
 test("names the repo from a path written with dashes", () => {

@@ -241,6 +241,14 @@ export function createPeople() {
     return personOfSession(starts.get(id), seen);
   }
 
+  /** The T3 home a session ran in, or the one of the session whose shell started it. */
+  function homeOf(id, seen = new Set()) {
+    const row = sessions.get(id);
+    if (row || !id || seen.has(id)) return row?.home || "";
+    seen.add(id);
+    return homeOf(starts.get(id), seen);
+  }
+
   /** Whether this was asked before. The same thread at another time is a new question. */
   function asked(seen, id, time) {
     const step = `${id}|${time}`;
@@ -320,6 +328,7 @@ export function createPeople() {
     whose,
     jobOf,
     owner,
+    homeOf: (session) => homeOf(session),
     /** The thread of a session on the agents' own T3 home, or "". */
     agentThread: (session) => (sessions.get(session)?.home === "agents" ? sessions.get(session).thread : ""),
     threadOf: (session) => sessions.get(session)?.thread || "",
