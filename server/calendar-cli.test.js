@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import http from "node:http";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +10,8 @@ import {
   jevTitleRefusal,
   fullDayTimedRefusal,
   calendarCommandError,
+  askCalendarApi,
+  runCalendar,
 } from "./calendar-cli.js";
 import { logCalendarCommand, splitVia } from "./agent-actions.js";
 import {
@@ -331,6 +334,50 @@ describe("calendar reconcile without calendar access", () => {
       assert.equal(out.tombstoned, 0);
       assert.deepEqual(JSON.parse(await readFile(statePath, "utf8")).misses, { b: 1 });
     } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("a program macOS refuses the calendar", () => {
+  const refused = () => calendarCommandError("create", { code: 1, stdout: '{"error":"Calendar access denied.","ok":false}' });
+
+  it("gets it from the API", async () => {
+    const asked = [];
+    const out = await runCalendar(["create", "--title", "Dentist"], {
+      here: async () => { throw refused(); },
+      askApi: async (path, body) => { asked.push([path, body]); return { ok: true }; },
+    });
+    assert.deepEqual(out, { ok: true });
+    assert.deepEqual(asked, [["/calendar/run", { args: ["create", "--title", "Dentist"] }]]);
+  });
+
+  it("uses its own access when it has it, and never repeats a command that failed for another reason", async () => {
+    const askApi = async () => assert.fail("the API was asked");
+    assert.deepEqual(await runCalendar(["list"], { here: async () => ({ ok: true }), askApi }), { ok: true });
+    const late = calendarCommandError("create", { killed: true, signal: "SIGTERM", stdout: "", stderr: "slow" });
+    await assert.rejects(runCalendar(["create"], { here: async () => { throw late; }, askApi }), /slow/);
+  });
+
+  it("waits for an API that restarts, and sends the command once", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "yl-cal-"));
+    const socketPath = join(dir, "s");
+    let runs = 0;
+    const server = http.createServer((req, res) => {
+      req.resume();
+      runs += 1;
+      if (runs === 1) res.end('{"ok":true}');
+      else req.socket.destroy();
+    });
+    try {
+      await assert.rejects(askCalendarApi("/calendar/run", {}, { socketPath, waitMs: 0 }), /not running/);
+      const waiting = askCalendarApi("/calendar/run", {}, { socketPath });
+      setTimeout(() => server.listen(socketPath), 100);
+      assert.deepEqual(await waiting, { ok: true });
+      await assert.rejects(askCalendarApi("/calendar/run", {}, { socketPath }), /may still have run/);
+      assert.equal(runs, 2);
+    } finally {
+      server.close();
       await rm(dir, { recursive: true, force: true });
     }
   });

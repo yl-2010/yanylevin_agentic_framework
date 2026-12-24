@@ -1,6 +1,8 @@
 /**
  * Loopback Unix socket for sandboxed agents. chat.db needs Full Disk
  * Access on the LaunchAgent node process; Agent shells cannot open it.
+ * macOS also refuses the calendar to agents on T3's server, so calendar-cli.js
+ * sends its commands here.
  * Not exposed on :3004 / Cloudflare Tunnel.
  */
 
@@ -107,6 +109,8 @@ async function readJsonBody(req, limit = 512 * 1024) {
  *   listMailCorrespondents?: () => Promise<unknown>,
  *   loadSchoolNames?: () => Promise<unknown>,
  *   runContextSynthesis?: (opts: { force?: boolean, bootstrapPeople?: boolean }) => Promise<unknown>,
+ *   runCalendarHere?: (args: string[]) => Promise<unknown>,
+ *   addEventAttendees?: (opts: object) => Promise<unknown>,
  * }} [deps]
  */
 export function createLocalIpcHandler(deps = {}) {
@@ -179,7 +183,25 @@ export function createLocalIpcHandler(deps = {}) {
       return runContextSynthesis(opts);
     });
 
+  const calendar =
+    deps.runCalendarHere ||
+    (async (args) => {
+      const { runCalendarHere } = await import("./calendar-cli.js");
+      return runCalendarHere(args);
+    });
+  const calendarGuests =
+    deps.addEventAttendees ||
+    (async (opts) => {
+      const { addEventAttendees } = await import("./calendar-cli.js");
+      return addEventAttendees(opts);
+    });
+
   return async function localIpcHandler(req, res) {
+    // A Unix socket has no address. One with an address came over the network,
+    // and tunnel traffic looks like localhost.
+    if (req.socket?.remoteAddress) {
+      return sendJson(res, 403, { ok: false, error: "only on the local socket" });
+    }
     const method = String(req.method || "GET").toUpperCase();
     const path = pathOf(req);
     const q = queryOf(req);
@@ -338,6 +360,16 @@ export function createLocalIpcHandler(deps = {}) {
           limit: q.get("limit") || undefined,
         });
         return sendJson(res, 200, rows);
+      }
+      if (method === "POST" && path === "/calendar/run") {
+        const args = (await readJsonBody(req))?.args;
+        if (!Array.isArray(args) || !args.length || !args.every((arg) => typeof arg === "string")) {
+          return sendJson(res, 400, { ok: false, error: "args must be a list of strings" });
+        }
+        return sendJson(res, 200, await calendar(args));
+      }
+      if (method === "POST" && path === "/calendar/attendees") {
+        return sendJson(res, 200, await calendarGuests((await readJsonBody(req)) || {}));
       }
       if (method === "GET" && path === "/contacts/list") {
         const rows = await contacts();
