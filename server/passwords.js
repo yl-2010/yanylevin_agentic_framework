@@ -11,6 +11,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { formatPacificTime } from "./chat-log.js";
+import { defaultSheet } from "./settings-sheet.js";
 import { vaultCallerProblem } from "./vault-access.js";
 
 const PASSWORD_SERVICE = "yanylevin.passwords";
@@ -663,6 +664,15 @@ export async function listAccounts(opts = {}) {
   return rows;
 }
 
+/** Words an agent searches for when it wants the password of this Mac. */
+const MAC_QUERY = /\b(?:sudo|root|admin(?:istrator)?|mac(?:os)?|studio|login|unlock|touch ?id|system|settings|password)\b/i;
+
+/** The Mac password is an item of its own that no list shows. Say so before an agent decides it is missing. */
+export function macPasswordNote(query, count) {
+  if (count && !MAC_QUERY.test(String(query || ""))) return "";
+  return "This Mac's own password is never in this list. The vault keeps it apart, and the `sudo` and `unlock-dialog` commands use it directly.";
+}
+
 /**
  * Ardia keeps tabs and refs per session, and its default session follows the
  * calling process. This process gets an empty one, so the agent has to name
@@ -757,7 +767,7 @@ export function isMacPasswordApp(name) {
 async function defaultFrontmost() {
   const { stdout } = await run("osascript", [
     "-e",
-    'tell application "System Events" to get name of first application process whose frontmost is true',
+    'with timeout of 20 seconds\ntell application "System Events" to get name of first application process whose frontmost is true\nend timeout',
   ]);
   return stdout.trim();
 }
@@ -766,19 +776,48 @@ function appleString(text) {
   return `"${String(text).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
+/** Looks at the front app again in the same script, because it can change while the password is being read. */
 async function typeIntoFrontmost({ secret }) {
-  const source = `tell application "System Events" to keystroke ${appleString(secret)}\n`;
+  const apps = [...MAC_APPS].map(appleString).join(", ");
+  const source = `tell application "System Events"
+if {${apps}} does not contain (name of first application process whose frontmost is true) then error "Another app came to the front, so nothing was typed"
+keystroke ${appleString(secret)}
+end tell
+`;
   await run("osascript", ["-"], source);
 }
 
+/** The two macOS refusals an agent can clear by itself say how. */
+function dialogProblem(err) {
+  const said = err.message || "could not type";
+  if (/-1712|-1743|did not answer|timed out/i.test(said)) {
+    return "System Events did not answer. macOS is probably asking whether your program may control it: see Permission prompts in the personal-computer skill, then run unlock-dialog again";
+  }
+  if (/-25211|assistive access/i.test(said)) {
+    return "macOS does not let your program use Accessibility: see Permission prompts in the personal-computer skill";
+  }
+  return said;
+}
+
+/**
+ * Type the Mac password into the Passwords app or a macOS dialog in front, or
+ * else into the password sheet inside System Settings, which is also submitted.
+ */
 export async function unlockDialog(opts = {}) {
   const reason = requireReason(opts.reason);
   const vault = resolveVault(opts);
   const frontmost = opts.frontmostApp || defaultFrontmost;
-  const name = await frontmost();
-  if (!isMacPasswordApp(name)) {
-    throw new Error("the Passwords app or a macOS password dialog has to be in front");
+  const sheet = opts.sheet || (vault.backend === "file" ? null : defaultSheet);
+  let asked = null;
+  try {
+    if (!isMacPasswordApp(await frontmost())) {
+      if (!sheet) throw new Error("the Passwords app or a macOS password dialog has to be in front");
+      asked = await sheet();
+    }
+  } catch (err) {
+    throw new Error(dialogProblem(err));
   }
+  if (asked && (await stat(rejectedFile(vault)).catch(() => null))) throw new Error(REJECTED);
   const secret = await getSecret(vault, MAC_SERVICE, MAC_ACCOUNT);
   if (!secret) throw new Error("no Mac login password stored");
   await appendAccess(
@@ -788,18 +827,19 @@ export async function unlockDialog(opts = {}) {
       title: "Mac login",
       url: "",
       username: "",
-      reason,
+      reason: asked ? `${reason} (System Settings: ${asked.text})` : reason,
       kind: "unlock-dialog",
     },
     opts
   );
   const typePassword = opts.typePassword || typeIntoFrontmost;
   try {
-    await typePassword({ secret });
+    if (asked) await sheet({ expected: asked.text, secret });
+    else await typePassword({ secret });
   } catch (err) {
-    throw new Error(redact(err.message || "could not type", secret));
+    throw new Error(redact(dialogProblem(err), secret));
   }
-  return { ok: true, typed: true };
+  return { ok: true, typed: true, ...(asked ? { sheet: asked.text } : {}) };
 }
 
 export async function setMacPassword(secret, opts = {}) {
@@ -810,6 +850,9 @@ export async function setMacPassword(secret, opts = {}) {
   await unlink(rejectedFile(vault)).catch(() => {});
   return { ok: true };
 }
+
+const REJECTED =
+  "sudo refused the saved Mac password before, so it was not tried again. It has to be saved again with set-mac";
 
 /** Left behind when sudo refuses the saved password, so no agent tries it again. */
 function rejectedFile(vault) {
@@ -866,9 +909,7 @@ export async function sudoCommand(opts = {}) {
   const sudo = (vault.backend === "file" && (opts.sudo || env.PASSWORDS_SUDO)) || "/usr/bin/sudo";
   if (vault.backend === "file" && sudo === "/usr/bin/sudo") throw new Error("a test vault needs a stand-in for sudo");
   const refused = await stat(rejectedFile(vault)).catch(() => null);
-  if (refused) {
-    throw new Error("sudo refused the saved Mac password before, so it was not tried again. It has to be saved again with set-mac");
-  }
+  if (refused) throw new Error(REJECTED);
   const secret = await getSecret(vault, MAC_SERVICE, MAC_ACCOUNT);
   if (!secret) throw new Error("no Mac login password stored");
   if (command.some((arg) => arg.includes(secret))) throw new Error("the command has the password in it");
@@ -996,8 +1037,12 @@ async function main() {
   try {
     requireOwner(resolveVault());
     if (cmd === "list") {
-      const rows = await listAccounts({ query: flag(argv, "--query") });
+      const query = flag(argv, "--query");
+      const rows = await listAccounts({ query });
       process.stdout.write(`${JSON.stringify(rows)}\n`);
+      // On stderr, so the JSON stays JSON.
+      const note = macPasswordNote(query, rows.length);
+      if (note) process.stderr.write(`${note}\n`);
       return;
     }
     if (cmd === "import") {
@@ -1068,11 +1113,11 @@ async function main() {
       return;
     }
     if (cmd === "unlock-dialog") {
-      await unlockDialog({
+      const { sheet } = await unlockDialog({
         reason: flag(argv, "--reason"),
         agent: flag(argv, "--via"),
       });
-      process.stdout.write("typed\n");
+      process.stdout.write(sheet ? `entered in System Settings: ${sheet}\n` : "typed\n");
       return;
     }
     if (cmd === "sudo") {

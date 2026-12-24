@@ -123,8 +123,8 @@ export function vaultCallerProblem({ dir, chain, agentHome = AGENT_HOME } = {}) 
 }
 
 const VAULT_COMMAND =
-  /passwords\.js|\.yanylevin\/passwords|yanylevin\.passwords|\bsecurity['"]?\s+(?:-\S+\s+)*(?:-i\b|[a-z-]*(?:generic-password|internet-password|keychain))/;
-const VAULT_FILE = /\.yanylevin\/passwords(?:\/|$)|\/server\/(?:passwords|vault-access)\.js$|\/Library\/Keychains(?:\/|$)/;
+  /(?:passwords|settings-sheet)\.js|\.yanylevin\/passwords|yanylevin\.passwords|\bsecurity['"]?\s+(?:-\S+\s+)*(?:-i\b|[a-z-]*(?:generic-password|internet-password|keychain))/;
+const VAULT_FILE = /\.yanylevin\/passwords(?:\/|$)|\/server\/(?:passwords|settings-sheet|vault-access)\.js$|\/Library\/Keychains(?:\/|$)/;
 
 /** @param {{ tool_input?: Record<string, unknown> }} input */
 export function touchesVault(input) {

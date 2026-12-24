@@ -110,7 +110,9 @@ describe("the hook", () => {
       assert.equal(touchesVault({ tool_input: { command } }), true, command);
     }
     assert.equal(touchesVault({ tool_input: { file_path: "/Users/x/.yanylevin/passwords/access.jsonl" } }), true);
-    assert.equal(touchesVault({ tool_input: { file_path: "/r/server/vault-access.js" } }), true);
+    for (const name of ["vault-access", "settings-sheet"]) {
+      assert.equal(touchesVault({ tool_input: { file_path: `/r/server/${name}.js` } }), true);
+    }
     for (const command of ["git log", "grep password notes.md", "echo security is important"]) {
       assert.equal(touchesVault({ tool_input: { command } }), false, command);
     }
@@ -118,19 +120,20 @@ describe("the hook", () => {
     assert.equal(touchesVault({}), false);
   });
 
-  // The public copy of this repo has no .claude/settings.json.
+  // The public copy of this repo has no hooks in .claude/settings.json.
   let settings = null;
   try {
     settings = JSON.parse(readFileSync(new URL("../.claude/settings.json", import.meta.url), "utf8"));
   } catch (err) {
     if (err.code !== "ENOENT") throw err;
   }
-  it("is set for every tool that can reach it, and says nothing about other calls", { skip: !settings }, () => {
+  it("is set for every tool that can reach it, and says nothing about other calls", { skip: !settings?.hooks }, () => {
     const row = settings.hooks.PreToolUse.find((one) => /vault-access\.js/.test(one.hooks[0].command));
     for (const tool of ["Bash", "Read", "Edit", "Write"]) assert.match(tool, new RegExp(`^(?:${row.matcher})$`));
     const env = { ...process.env, CLAUDE_PROJECT_DIR: fileURLToPath(new URL("..", import.meta.url)) };
     const input = JSON.stringify({ tool_name: "Bash", tool_input: { command: "grep password notes.md" } });
     const out = spawnSync("/bin/sh", ["-c", row.hooks[0].command], { input, env, encoding: "utf8" });
     assert.deepEqual([out.status, out.stdout, out.stderr], [0, "", ""]);
+    for (const word of ["password", "vault-access", "settings-sheet"]) assert.ok(row.hooks[0].command.includes(`*${word}*`), word);
   });
 });
