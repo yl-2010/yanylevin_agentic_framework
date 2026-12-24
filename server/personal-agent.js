@@ -243,6 +243,7 @@ import {
   filterMailThreads,
   formatAgentMailBubble,
   incomingMailEffects,
+  MAIL_WAITS,
   mailTurnNote,
   routerThreadLines,
   routerToolAllowed,
@@ -4002,7 +4003,9 @@ function agentMailTools(sid, session) {
           if (!result || result.ok === false) {
             return String(result?.error || "mail failed");
           }
-          return "mailed";
+          // With only subagents left, the thread reads it now.
+          const waits = result.queued && !onlySubagentsLeft(sessions.get(sanitizeSessionId(sessionId)));
+          return waits ? MAIL_WAITS : "mailed";
         } catch (err) {
           return err instanceof Error ? err.message : String(err);
         }
