@@ -28,7 +28,7 @@
     brain: "03:00",
     urgentFix: "03:15",
     apStudy: "04:00",
-    briefing: "04:30",
+    briefing: "05:30",
   };
 
   const start = (id, name, model, job, more) => ({ id, name, model, job, kind: "clock", ...more });
