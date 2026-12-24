@@ -507,6 +507,17 @@ final class WriteCanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecogniz
         }
     }
 
+    /// Takes the closed page off the glass when no page follows it.
+    func clearPage() {
+        forgetInkInFlight()
+        table = WriteStrokeTable()
+        pendingAgentStrokes = []
+        setDrawing(PKDrawing())
+        refreshAgenticGlow()
+        inkPageId = nil
+        objectLayer.reload([], origin: contentOrigin)
+    }
+
     /// Canvas strokes the cache is missing, or whose cached copy is older.
     private func strokesOnCanvas(missingFrom session: WritePageSession) -> [WriteObject] {
         var kept: [WriteObject] = []

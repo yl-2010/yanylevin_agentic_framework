@@ -111,7 +111,8 @@ enum WriteAPI {
     static func notebooksWithVersion() async throws -> (version: String?, notebooks: [WriteNavNotebook]) {
         let res: Tree = try await APIClient.shared.request(
             "api/home/write/notebooks",
-            bearer: WriteBearer.token()
+            bearer: WriteBearer.token(),
+            query: [URLQueryItem(name: "hidden", value: "1")]
         )
         return (res.version, res.notebooks.map(nav))
     }
@@ -193,7 +194,8 @@ enum WriteAPI {
                     }
                 )
             },
-            colorHex: notebook.color
+            colorHex: notebook.color,
+            hidden: notebook.hidden ?? false
         )
     }
 
@@ -230,6 +232,7 @@ enum WriteAPI {
         var id: String
         var title: String
         var color: String?
+        var hidden: Bool?
         var sections: [TreeSection]
     }
     private struct TreeSection: Decodable {

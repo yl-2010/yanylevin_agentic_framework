@@ -309,10 +309,11 @@ export function writeCanvasTools(sid, session, opts = {}) {
 
   return {
     write_list_notebooks: {
-      description: "Tree of notebooks, sections, and pages for this Write account.",
+      description:
+        "Tree of notebooks, sections, and pages for this Write account. A notebook with hidden true is not in the iPad's notebook picker.",
       inputSchema: { type: "object", properties: {} },
       async execute() {
-        return done(await request("GET", "/notebooks"));
+        return done(await request("GET", "/notebooks", { query: { hidden: 1 } }));
       },
     },
     write_page_info: {
@@ -1004,6 +1005,25 @@ export function writeCanvasTools(sid, session, opts = {}) {
         );
       },
     },
+    write_hide_notebook: {
+      description:
+        "Hide a notebook from the iPad's notebook picker, or show it there again with hidden false. Its pages stay as they are. Use it when Yan asks to hide, unhide, or bring back a notebook. The iPad updates within seconds.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          notebookId: { type: "string" },
+          hidden: { type: "boolean", description: "true hides it, false shows it again" },
+        },
+        required: ["notebookId", "hidden"],
+      },
+      async execute(input = {}) {
+        if (!input.notebookId) return "notebookId required";
+        if (typeof input.hidden !== "boolean") return "hidden must be true or false";
+        return done(
+          await request("PATCH", `/notebooks/${input.notebookId}`, { json: { hidden: input.hidden } })
+        );
+      },
+    },
     write_delete_notebook: {
       description: "Delete a notebook and everything in it. It moves to the trash. Only when Yan asked.",
       inputSchema: {
@@ -1102,6 +1122,7 @@ export const WRITE_TOOL_NAMES = [
   "write_create_notebook",
   "write_rename_notebook",
   "write_set_notebook_color",
+  "write_hide_notebook",
   "write_delete_notebook",
   "write_create_section",
   "write_rename_section",

@@ -369,6 +369,53 @@ describe("write routes", { concurrency: 1 }, () => {
     }
   });
 
+  it("hides a notebook from the list, keeps its pages working, and shows it again", async () => {
+    const root = await mkdtemp(join(tmpdir(), "write-routes-hidden-"));
+    const store = new NotebookStore({ root });
+    const { app, treeEvents } = testApp(store);
+    const server = await listen(app);
+    const base = "/api/home/write";
+    try {
+      const yan = await tokenFor(YAN_EMAIL);
+      const send = (method, path, body) => call(server.base, method, `${base}${path}`, { token: yan, body });
+      const nb = (await send("POST", "/notebooks", { title: "Hide test" })).json;
+      const kept = (await send("POST", "/notebooks", { title: "Kept" })).json;
+      const sec = (await send("POST", "/sections", { notebookId: nb.id, title: "One" })).json;
+      const page = (await send("POST", "/pages", { sectionId: sec.id, title: "Page" })).json;
+      const shown = async (query = "") => (await send("GET", `/notebooks${query}`)).json.notebooks.map((n) => [n.id, n.hidden]);
+      assert.deepEqual(await shown(), [[nb.id, false], [kept.id, false]]);
+
+      assert.equal((await send("PATCH", `/notebooks/${nb.id}`, { hidden: "yes" })).status, 400);
+      const before = treeEvents.length;
+      const hid = await send("PATCH", `/notebooks/${nb.id}`, { hidden: true });
+      assert.equal(hid.json.hidden, true);
+      assert.equal(treeEvents.length, before + 1);
+      assert.deepEqual(await shown(), [[kept.id, false]]);
+      assert.deepEqual(await shown("?hidden=1"), [[nb.id, true], [kept.id, false]]);
+
+      const saved = await send("POST", `/pages/${page.id}/ops`, {
+        baseRev: 0,
+        clientId: "test",
+        ops: [{ op: "put", object: stroke("01HIDDENNOTEBOOKSTROKE0001", 10, 10) }],
+      });
+      assert.equal(saved.status, 200);
+      assert.equal((await send("GET", `/pages/${page.id}`)).json.page.rev, saved.json.rev);
+
+      // A rename keeps it hidden, and so does a store that starts fresh from disk.
+      await send("PATCH", `/notebooks/${nb.id}`, { title: "Renamed" });
+      const fresh = await new NotebookStore({ root }).listTree();
+      assert.deepEqual(fresh.map((n) => [n.title, n.hidden]), [["Renamed", true], ["Kept", false]]);
+
+      await send("PATCH", `/notebooks/${kept.id}`, { hidden: true });
+      assert.deepEqual(await shown(), []);
+      await send("PATCH", `/notebooks/${nb.id}`, { hidden: false });
+      assert.deepEqual(await shown(), [[nb.id, false]]);
+    } finally {
+      await server.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("messages the open write chat and starts a new one when no session is named", async () => {
     const root = await mkdtemp(join(tmpdir(), "write-routes-ask-"));
     const store = new NotebookStore({ root });

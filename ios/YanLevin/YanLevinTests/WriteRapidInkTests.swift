@@ -430,6 +430,25 @@ final class WriteRapidInkTests: XCTestCase {
         XCTAssertEqual(other.strokes.count, 5)
     }
 
+    /// Hiding the last notebook closes its page with none to follow.
+    func testClosingTheLastPageClearsTheGlass() async throws {
+        let server = EchoServer(.quiet)
+        try await open(server)
+        await write(handwriting(5))
+        try await settle()
+        XCTAssertEqual(host.canvas.drawing.strokes.count, 5)
+        let queue = try XCTUnwrap(session).queue
+        controller.closeSession()
+        host.clearPage()
+        XCTAssertEqual(host.canvas.drawing.strokes.count, 0)
+        try await drained(server)
+        XCTAssertEqual(server.strokes.count, 5, "clearing the glass deletes nothing")
+        session = WritePageSession(pageId: session.pageId, cache: WriteTileCache(snapshot: server.snapshot(session.pageId)), sync: server,
+                                   queue: queue, directory: directory)
+        controller.attach(session)
+        XCTAssertEqual(host.canvas.drawing.strokes.count, 5, "the page comes back with its ink")
+    }
+
     /// Scrolling toward the page's top left adds room there, which moves all the ink.
     func testPageGrowthDuringRapidStrokes() async throws {
         let server = EchoServer(.live)

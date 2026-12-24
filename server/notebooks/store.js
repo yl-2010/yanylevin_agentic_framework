@@ -8,10 +8,10 @@
  *                                 `now()` returns a Date; tests pass a fake clock
  *
  * Tree (one queue for all folder changes):
- *   listTree()                    [{ id, title, color, created, sections: [{ id, title, color,
+ *   listTree()                    [{ id, title, color, hidden, created, sections: [{ id, title, color,
  *                                   pages: [{ id, title, created, updated, rev }] }] }]
  *   createNotebook({ title, color })                  -> notebook.json
- *   updateNotebook(id, { title, color, sectionOrder }) -> notebook.json (title renames the folder)
+ *   updateNotebook(id, { title, color, hidden, sectionOrder }) -> notebook.json (title renames the folder)
  *   deleteNotebook(id)                                -> { ok, trashed } (moved to .trash/)
  *   createSection({ notebookId, title, color })
  *   updateSection(id, { title, color, pageOrder, notebookId })   notebookId moves it
@@ -476,7 +476,7 @@ export class NotebookStore extends EventEmitter {
           }
           sections.push({ id: sec.id, title: sec.title, color: sec.color ?? null, created: sec.created, pages: order(pages, sec.pageOrder) });
         }
-        notebooks.push({ id: nb.id, title: nb.title, color: nb.color ?? null, created: nb.created, sections: order(sections, nb.sectionOrder) });
+        notebooks.push({ id: nb.id, title: nb.title, color: nb.color ?? null, hidden: nb.hidden === true, created: nb.created, sections: order(sections, nb.sectionOrder) });
       }
       return notebooks.sort(byCreated);
     }, { mutates: false });
@@ -498,6 +498,10 @@ export class NotebookStore extends EventEmitter {
     return this._enqueueTree(async () => {
       const { entry, data } = await this._manifest(id, "notebook");
       if (patch.color !== undefined) data.color = cleanColor(patch.color);
+      if (patch.hidden !== undefined) {
+        if (typeof patch.hidden !== "boolean") throw new NotebookError("bad_request", "hidden must be true or false");
+        data.hidden = patch.hidden;
+      }
       if (patch.sectionOrder !== undefined) data.sectionOrder = this._validOrder(patch.sectionOrder, id);
       if (patch.title !== undefined) {
         data.title = String(patch.title).trim() || "Untitled";
