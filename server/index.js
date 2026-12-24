@@ -16,7 +16,7 @@ import {
   invalidateYanMarkdownCache,
   getKnowledgeStats,
 } from "./yan-kb.js";
-import { isChatLogViewer, readChatLog } from "./chat-log.js";
+import { chatLogId, isChatLogViewer, readChatLog, readHiddenChatIds } from "./chat-log.js";
 import { appendLogin, readLoginLog } from "./login-log.js";
 import { recordAccountDeletionRequest } from "./account-delete.js";
 import { mintVisitorToken } from "./mint.js";
@@ -284,9 +284,12 @@ app.get("/api/chat-log", requireAuth, async (req, res) => {
       return;
     }
 
-    const { entries, mtimeMs, size } = await readChatLog();
-    // Newest first for the dashboard feed.
-    const newestFirst = entries.slice().reverse();
+    const [{ entries, mtimeMs, size }, hidden] = await Promise.all([
+      readChatLog(),
+      readHiddenChatIds(),
+    ]);
+    // Newest first for the dashboard feed, without agents' test chats.
+    const newestFirst = entries.filter((e) => !hidden.has(chatLogId(e))).reverse();
 
     res.setHeader("Cache-Control", "no-store");
     res.json({

@@ -1,12 +1,19 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { appendFile, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { matchChatTurns } from "./chat-log-hide.js";
 import {
+  chatLogId,
   formatChatLogBlock,
   formatPacificTime,
   isChatLogViewer,
   normalizeSessionId,
   parseChatLog,
   parseChatLogBlock,
+  readHiddenChatIds,
+  setChatTurnsHidden,
   turnIndex,
   visitorApproxHash,
 } from "./chat-log.js";
@@ -152,5 +159,36 @@ describe("parseChatLog", () => {
     assert.equal(entry.assistant, "ok");
     assert.equal(entry.model, "test");
     assert.equal(entry.ip, "127.0.0.1");
+  });
+});
+
+describe("hidden chat turns", () => {
+  it("hides a turn, shows it again, and skips a broken line", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "chat-log-hidden-"));
+    const path = join(dir, "hidden.jsonl");
+    try {
+      assert.deepEqual([...(await readHiddenChatIds(path))], []);
+      await setChatTurnsHidden(["a", "b"], true, path);
+      await appendFile(path, "{broken\n");
+      await setChatTurnsHidden(["a"], false, path);
+      assert.deepEqual([...(await readHiddenChatIds(path))], ["b"]);
+    } finally {
+      await rm(dir, { recursive: true });
+    }
+  });
+
+  it("finds turns by session or time, and never by a missing session", () => {
+    const entries = [
+      { utc: "2026-07-30T04:05:12.000Z", session: "aaaaaaaa" },
+      { utc: "2026-07-30T04:06:12.000Z", session: "aaaaaaaa" },
+      { utc: null, when: "Tue, Jul 21, 2026 · 4:42:11 PM PDT", session: "(none)" },
+    ];
+    assert.deepEqual(
+      matchChatTurns(entries, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+      [entries[0].utc, entries[1].utc]
+    );
+    assert.deepEqual(matchChatTurns(entries, entries[2].when), [chatLogId(entries[2])]);
+    assert.deepEqual(matchChatTurns(entries, "(none)"), []);
+    assert.deepEqual(matchChatTurns(entries, ""), []);
   });
 });

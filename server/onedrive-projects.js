@@ -41,6 +41,7 @@ export const AP_STUDY_DIR = join(YAN_BACKEND_DIR, "ap-study");
 export const NOTEBOOKS_DIR =
   process.env.NOTEBOOKS_DIR || join(YAN_BACKEND_DIR, "Notebooks");
 export const CHAT_LOG_PATH = join(YAN_BACKEND_DIR, "chat-log.md");
+export const CHAT_LOG_HIDDEN_PATH = join(YAN_BACKEND_DIR, "chat-log-hidden.jsonl");
 export const LOGIN_LOG_PATH = join(YAN_BACKEND_DIR, "login-log.md");
 export const AGENT_ACTIONS_PATH = join(YAN_BACKEND_DIR, "agent-actions.jsonl");
 export const YAN_MD_PATH = join(YAN_BACKEND_DIR, "yan.md");

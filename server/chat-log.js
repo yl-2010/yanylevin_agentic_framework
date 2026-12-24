@@ -10,7 +10,7 @@ import { appendFile, mkdir, readFile, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import { isFullAccessEmail } from "./identity.js";
 
-import { CHAT_LOG_PATH } from "./onedrive-projects.js";
+import { CHAT_LOG_HIDDEN_PATH, CHAT_LOG_PATH } from "./onedrive-projects.js";
 
 const LOG_PATH = CHAT_LOG_PATH;
 const PACIFIC_TZ = "America/Los_Angeles";
@@ -286,6 +286,56 @@ export function parseChatLog(markdown) {
     if (entry) entries.push(entry);
   }
   return entries;
+}
+
+/** The turn's time, which names it in chat-log-hidden.jsonl. */
+export function chatLogId(entry) {
+  return entry?.utc || entry?.when || "";
+}
+
+/**
+ * Turns kept off the dashboard. Each line is `{ id, hidden, at }` and the last
+ * line for an id wins, so chat-log.md is never rewritten.
+ * @param {string} [path]
+ * @returns {Promise<Set<string>>}
+ */
+export async function readHiddenChatIds(path = CHAT_LOG_HIDDEN_PATH) {
+  let text = "";
+  try {
+    text = await readFile(path, "utf8");
+  } catch (err) {
+    if (err?.code !== "ENOENT") throw err;
+  }
+  const ids = new Set();
+  for (const line of text.split("\n")) {
+    let row = null;
+    try {
+      row = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (typeof row?.id !== "string" || !row.id) continue;
+    if (row.hidden === true) ids.add(row.id);
+    else ids.delete(row.id);
+  }
+  return ids;
+}
+
+/**
+ * Hide turns from the dashboard, or show them again.
+ * @param {string[]} ids from chatLogId
+ * @param {boolean} hidden
+ * @param {string} [path]
+ */
+export async function setChatTurnsHidden(ids, hidden, path = CHAT_LOG_HIDDEN_PATH) {
+  if (!ids.length) return;
+  const at = new Date().toISOString();
+  await mkdir(dirname(path), { recursive: true });
+  await appendFile(
+    path,
+    ids.map((id) => `${JSON.stringify({ id, hidden, at })}\n`).join(""),
+    "utf8"
+  );
 }
 
 /**
