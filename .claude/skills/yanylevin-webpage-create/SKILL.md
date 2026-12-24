@@ -97,7 +97,7 @@ Start from this skeleton. Keep the YL path exactly, and keep the scripts in this
 
 - Every glass node needs its own `data-filter-id`: `lg-tl`, `lg-tr`, `lg-summary`, `lg-2`, and so on.
 - Keep `noindex` unless they want the page in search.
-- A page that has to wait for data before it can show anything uses the site's loading orb. Put `<div id="stage-loading" class="stage stage-loading" role="status"><p class="lg-loader-label">Loading</p><canvas class="lg-loader"></canvas></div>` and `<script src="/js/orb-loader.js?v=1"></script>` first in `<body>`, and call `ylHideLoader()` when the content is in, and also when it failed. It takes its color from `--accent`. A page that is plain HTML has no loading screen. A 3D page follows "Loading" in `.claude/skills/create-fun-site/3d.md`.
+- A page that has to wait for data before it can show anything uses the site's loading orb. Put `<div id="stage-loading" class="stage stage-loading" role="status"><p class="lg-loader-label">Loading</p><canvas class="lg-loader"></canvas></div>` and `<script src="/js/orb-loader.js?v=2"></script>` first in `<body>`, and call `ylHideLoader()` when the content is in, and also when it failed. It takes its color from `--accent`. A page that opens within a second shows no orb, and that is meant. A page that is plain HTML has no loading screen. A 3D page follows "Loading" in `.claude/skills/create-fun-site/3d.md`.
 - Do not paste in the bottom dock or the chat circle. `theme-orb.js` adds both when Yan is signed in, and nobody else sees them.
 
 ## 4. Cards

@@ -1,6 +1,8 @@
 /**
- * The yanylevin loading animation: a network of glass beads inside a glass orb.
- * The beads and tubes are clear, and color rises through them as the page loads.
+ * The yanylevin loading animation: a network of glass beads inside a glass ball.
+ * A thin level ring of light rises as the page loads, and each bead comes on like a lamp when it passes.
+ * The ending is the same ring going up once more, and the glass is gone below it. It is meant to look like glass and
+ * light, so nothing here swells, stretches, waves, or melts together.
  * The network is the "connecting" state of thinking-orbs by Jakub Antalik (MIT).
  *
  * This one file is the page script and the worker. The worker draws on a canvas of
@@ -9,16 +11,18 @@
  * An ordinary page has the markup, and the orb takes the color of --accent:
  *   <div id="stage-loading" class="stage stage-loading" role="status">
  *     <p class="lg-loader-label">Loading</p><canvas class="lg-loader"></canvas></div>
- *   <script src="/js/orb-loader.js?v=1"></script>
+ *   <script src="/js/orb-loader.js?v=2"></script>
  *
  * A 3D page puts the script first in <body>. It makes a cover over everything. Put a preload for it in the head
  * before the other files, or on a slow connection they arrive first and the orb comes late:
- *   <link rel="preload" href="/js/orb-loader.js?v=1" as="script" fetchpriority="high" />
- *   <script src="/js/orb-loader.js?v=1" data-cover data-ink="#ff9a3c" data-ground="#ffdf9e"
+ *   <link rel="preload" href="/js/orb-loader.js?v=2" as="script" fetchpriority="high" />
+ *   <script src="/js/orb-loader.js?v=2" data-cover data-ink="#ff9a3c" data-ground="#ffdf9e"
  *           data-plan="files:3 build:4 draw:3"></script>
  *   data-ink, data-ground             the color of the beads, and what is behind them
  *   data-ink-dark, data-ground-dark   the same for the dark theme, when the page has two
  *   data-tone="light|dark"            only when the ground is a gradient, which has no brightness to read
+ *   data-hold                         ms from the start of the page before the orb shows. 0 on a cover, 1000 on an ordinary
+ *                                     page. A page that opens sooner shows no orb, and one that opens just after shows a short fade
  *   data-plan                         the parts of the work and their weights. Without it the orb shows no progress
  *
  * window.ylLoader
@@ -26,7 +30,7 @@
  *   progress(0..1)     the same with one number. Only give it real progress
  *   note(text)         a line under the orb
  *   done()             open the page. Resolves when the orb has gone. Calling it twice is fine
- *   again()            an ordinary page shows the orb once more, from the start
+ *   again()            an ordinary page shows the orb once more, from the start. again(true) also waits data-hold first
  *   open               true once the page is open
  * A cover opens by itself when the page's script fails, or when nothing has moved for 25 seconds. The page then
  * has to make sense without its 3D world. Listen for "ylloader-stuck" on window to say what went wrong.
@@ -38,14 +42,17 @@
 
   var NODES = 41;
   var REACH = 0.72; // two dots closer than this are joined
-  var SIGNALS = 7;
+  var SIGNALS = 9;
+  var HALO = 6.5; // how far a bead's light reaches, in bead radii
+  var WANDER = 0.34;
+  var THREAD = 0.0048; // the radius of a strand. The same everywhere, because glass does not stretch
   var SPEED = 3.315;
   var TILT = 0.32;
   var LENS = 3.6; // how far the eye is from the middle, in orb radii
   var NET = 0.7; // the network's radius, as a part of the canvas
   var SHELL = 0.965;
   var STRIDE = 12;
-  var MAX = NODES + SIGNALS + 420;
+  var MAX = NODES * 2 + SIGNALS + 420;
 
   function hash(a, b) {
     var h = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453;
@@ -74,36 +81,48 @@
       var r = Math.sqrt(1 - y * y);
       DOTS.push([r * Math.cos(i * golden), y, r * Math.sin(i * golden)]);
     }
+    // each dot's four nearest, the strands a signal can run along
+    DOTS.forEach(function (d) {
+      d.near = DOTS.map(function (e, k) { return [Math.pow(d[0] - e[0], 2) + Math.pow(d[1] - e[1], 2) + Math.pow(d[2] - e[2], 2), k]; })
+        .sort(function (m, n) { return m[0] - n[0]; }).slice(1, 5).map(function (m) { return m[1]; });
+    });
   })();
 
-  /** The network at a time, already turned toward the eye. Each part is [ax,ay,az, bx,by,bz, ra,rb, kind, alpha, seed]. */
-  function network(t, spread) {
+  /** The network at a time, already turned toward the eye. Each part is [ax,ay,az, bx,by,bz, ra,rb, kind, alpha, thread, lit]. */
+  function network(t, level, cut, flare) {
     var st = Math.sin(TILT);
     var ct = Math.cos(TILT);
     var sy = Math.sin(t * 0.12);
     var cy = Math.cos(t * 0.12);
     var nodes = [];
     var parts = [];
+    var halos = [];
     var i;
     var j;
     function turn(x, y, z) {
       var x1 = x * cy + z * sy;
       var z1 = -x * sy + z * cy;
-      return [x1 * spread, (y * ct - z1 * st) * spread, (y * st + z1 * ct) * spread];
+      return [x1, y * ct - z1 * st, y * st + z1 * ct];
     }
     for (i = 0; i < NODES; i++) {
       var d = DOTS[i];
-      var x = d[0] + 0.6 * (noise(i * 0.31 + 9, t * 0.24) - 0.5);
-      var y = d[1] + 0.6 * (noise(i * 0.53 + 27, t * 0.21) - 0.5);
-      var z = d[2] + 0.6 * (noise(i * 0.77 + 55, t * 0.27) - 0.5);
+      var x = d[0] + WANDER * (noise(i * 0.31 + 9, t * 0.24) - 0.5);
+      var y = d[1] + WANDER * (noise(i * 0.53 + 27, t * 0.21) - 0.5);
+      var z = d[2] + WANDER * (noise(i * 0.77 + 55, t * 0.27) - 0.5);
       var len = Math.sqrt(x * x + y * y + z * z);
       var p = turn(x / len, y / len, z / len);
-      p.push((0.043 + 0.012 * hash(i, 4.4)) * (1 + 0.13 * Math.sin(t * 1.4 + i * 2.7)), x / len, y / len, z / len);
+      // A bead comes on as a whole when the level passes it, a little too bright at first, like a lamp.
+      var high = (((p[1] * LENS) / (LENS - p[2]) * ct + p[2] * st) * NET) / SHELL; // where it stands in the ball, as the eye sees it
+      var over = level - high;
+      var lit = Math.min(1, Math.max(0, over / 0.07 + 0.5));
+      lit = lit * lit * (3 - 2 * lit) * (1 + 0.7 * Math.exp(-Math.pow((over - 0.12) / 0.13, 2)));
+      p.push(0.036 + 0.014 * hash(i, 4.4), x / len, y / len, z / len, lit * (1 + flare), Math.min(1, Math.max(0, (high - cut) / 0.05)));
       nodes.push(p);
     }
     for (i = 0; i < NODES; i++) {
       var a = nodes[i];
-      parts.push([a[0], a[1], a[2], a[0], a[1], a[2], a[3], a[3], 0, 1, hash(i, 1.3)]);
+      parts.push([a[0], a[1], a[2], a[0], a[1], a[2], a[3], a[3], 0, a[8], 0, a[7]]);
+      if (a[7] * a[8] > 0.01) halos.push([a[0], a[1], a[2], a[0], a[1], a[2], a[3], a[3], 3, a[8], 0, a[7]]);
       for (j = i + 1; j < NODES; j++) {
         var b = nodes[j];
         var dx = a[4] - b[4];
@@ -112,130 +131,125 @@
         var dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
         if (dist >= REACH) continue;
         var near = 1 - dist / REACH;
-        parts.push([a[0], a[1], a[2], b[0], b[1], b[2], a[3], b[3], 1, Math.min(1, near * 2.6), 0.0055 + 0.0085 * Math.min(1, near * 1.7)]);
+        parts.push([a[0], a[1], a[2], b[0], b[1], b[2], a[3], b[3], 1, Math.min(1, near * 3), THREAD, 0]);
       }
     }
     for (var s = 0; s < SIGNALS; s++) {
-      var f = t * 0.55 + s * 7.31;
+      var f = t * 0.42 + s * 7.31;
       var seg = Math.floor(f);
       f -= seg;
       var ia = Math.floor(hash(seg, s * 3.1 + 1.7) * NODES);
-      var ib = Math.floor(hash(seg, s * 5.7 + 4.2) * NODES);
-      if (ia === ib) continue;
       var A = nodes[ia];
-      var B = nodes[ib];
-      var sx = A[4] + (B[4] - A[4]) * f;
-      var sY = A[5] + (B[5] - A[5]) * f;
-      var sz = A[6] + (B[6] - A[6]) * f;
-      var sl = Math.max(1e-6, Math.sqrt(sx * sx + sY * sY + sz * sz));
-      var q = turn(sx / sl, sY / sl, sz / sl);
-      parts.push([q[0], q[1], q[2], q[0], q[1], q[2], 0.024, 0.024, 2, Math.min(1, 6 * Math.min(f, 1 - f)), 0]);
+      var B = nodes[DOTS[ia].near[Math.floor(hash(seg, s * 5.7 + 4.2) * 4)]];
+      f = f * f * (3 - 2 * f);
+      var q = [A[0] + (B[0] - A[0]) * f, A[1] + (B[1] - A[1]) * f, A[2] + (B[2] - A[2]) * f];
+      parts.push([q[0], q[1], q[2], q[0], q[1], q[2], 0.0125, 0.0125, 2, Math.min(1, 7 * Math.min(f, 1 - f)) * Math.min(A[8], B[8]), 0, 1]);
     }
     parts.sort(function (m, n) {
       return m[2] + m[5] - n[2] - n[5];
     });
-    return parts;
+    return halos.concat(parts);
   }
 
   var VERT = [
     "#version 300 es",
     "layout(location=0) in vec2 q; layout(location=1) in vec4 i0; layout(location=2) in vec4 i1; layout(location=3) in vec4 i2;",
-    "uniform float uPx, uNet, uLens;",
-    "flat out vec2 vA, vB; flat out vec4 vR; flat out vec3 vK; out vec2 vP; out float vZ;",
+    "uniform float uPx, uNet, uLens, uHalo;",
+    "flat out vec2 vA, vB; flat out vec4 vR; flat out vec2 vK; out vec2 vP; out float vZ;",
     "void main(){",
     "  vec3 a = i0.xyz, b = vec3(i0.w, i1.xy); float ka = uLens / (uLens - a.z), kb = uLens / (uLens - b.z);",
     "  vA = a.xy * ka * uNet; vB = b.xy * kb * uNet;",
     "  float ra = i1.z * ka * uNet, rb = i1.w * kb * uNet, thin = i2.z * (ka + kb) * .5 * uNet;",
-    "  vR = vec4(ra, rb, thin, i2.x); vK = vec3(i2.y, i2.z, (a.z + b.z) * .5);",
+    "  vR = vec4(ra, rb, thin, i2.x); vK = vec2(i2.y, i2.w);",
     "  vec2 d = vB - vA; float l = length(d); vec2 u = l > 1e-5 ? d / l : vec2(1., 0.), n = vec2(-u.y, u.x);",
-    "  float pad = max(ra, rb) * (i2.x > 1.5 ? 3.4 : 1.25) + 4. / uPx;",
-    "  vec2 c = (vA + vB) * .5 + u * q.x * (l * .5 + pad) + n * q.y * pad;",
+    "  float pad = (i2.x > 2.5 ? ra * uHalo : i2.x > 1.5 ? ra * 7. : i2.x > .5 ? thin * 9. : ra * 1.1) + 3. / uPx;",
+    "  vec2 c = (vA + vB) * .5 + u * q.x * (l * .5 + (l > 1e-5 ? 0. : pad)) + n * q.y * pad;",
     "  vP = c; vZ = mix(a.z, b.z, clamp(dot(c - vA, u) / max(l, 1e-5), 0., 1.));",
     "  gl_Position = vec4(c, 0., 1.);",
     "}",
   ].join("\n");
 
-  // One part of the network: a bead, a tube with liquid necks where it meets its beads, or a signal.
+  // One part of the network: a bead, a straight strand, a signal, or the light around a bead that is on.
+  // The light falls off as it does around the lamps of the brain's rank page: a tight core, then very little.
   var FRAG = [
     "#version 300 es",
     "precision highp float;",
-    "flat in vec2 vA, vB; flat in vec4 vR; flat in vec3 vK; in vec2 vP; in float vZ; out vec4 o;",
-    "uniform float uPx, uNet, uTime, uLevel, uTilt; uniform vec3 uInk, uDeep, uLite; uniform float uDark;",
+    "flat in vec2 vA, vB; flat in vec4 vR; flat in vec2 vK; in vec2 vP; in float vZ; out vec4 o;",
+    "uniform float uPx, uNet, uShell, uLevel, uTilt, uCut, uFlare, uHalo; uniform vec3 uInk, uDeep, uLite; uniform float uDark;",
+    "float fall(float d){ float f = max(1. - d, 0.); float f2 = f * f, f4 = f2 * f2; return .5 * f4 * f4 + .16 * f2 * f + .025 * f2; }",
     "void main(){",
-    "  float kind = vR.w, z = vZ, alpha = vK.x; vec3 n; float r, d, near = clamp(z * .5 + .5, 0., 1.);",
-    "  float soft = (1.1 + 2.2 * (1. - near) * (1. - near)) / uPx;", // the far side is a little out of focus
-    "  if (kind > .5 && kind < 1.5) {",
-    "    vec2 e = vB - vA; float l = max(length(e), 1e-5); vec2 u = e / l; float s = dot(vP - vA, u);",
-    "    if (s < 0. || s > l) discard;",
-    "    float ga = max(s - vR.x * .8, 0.), gb = max(l - s - vR.y * .8, 0.);",
-    "    r = vR.z + vR.x * .62 * exp(-ga / (vR.x * .5)) + vR.y * .62 * exp(-gb / (vR.y * .5));",
-    "    float side = dot(vP - vA, vec2(-u.y, u.x)); d = abs(side);",
-    "    float k = clamp(side / r, -1., 1.); n = vec3(vec2(-u.y, u.x) * k, sqrt(max(1. - k * k, 0.)));",
-    "    alpha *= smoothstep(vR.x * .72, vR.x * 1.02, s) * smoothstep(vR.y * .72, vR.y * 1.02, l - s);",
-    "  } else {",
-    "    r = vR.x; vec2 e = vP - vA; d = length(e); vec2 k = e / r; n = vec3(k, sqrt(max(1. - dot(k, k), 0.)));",
+    "  float kind = vR.w, z = vZ, alpha = vK.x, near = clamp(z * .5 + .5, 0., 1.), px = 1. / uPx;",
+    "  if (alpha < .004) discard;",
+    "  float dim = mix(.2, 1., near * near * .55 + near * .45);", // the far side recedes
+    "  vec3 lamp = mix(uInk, uLite, uDark * .35);",
+    "  if (kind > 2.5) {",
+    "    float a = fall(length(vP - vA) / (vR.x * uHalo)) * vK.y * mix(.55, 1.6, uDark) * dim * alpha;",
+    "    o = vec4(lamp * a, a * mix(1., .0, uDark)); return;",
     "  }",
-    "  float cover = 1. - smoothstep(-soft, soft, d - r);",
-    "  if (kind > 1.5) {", // a signal is a drop of light
-    "    float halo = exp(-d * d / (r * r * 1.7)); vec3 c = mix(uInk, uLite, .55 + .45 * uDark);",
-    "    float a = clamp(cover + halo * mix(.3, .5, uDark), 0., 1.) * alpha * (.35 + .65 * near);",
-    "    o = vec4(c * a, a * mix(1., .72, uDark)); return;",
+    "  if (kind > 1.5) {", // a signal is a spark inside the strand
+    "    float d = length(vP - vA), core = 1. - smoothstep(vR.x - px, vR.x + px, d);",
+    "    vec3 c = mix(uInk, mix(uLite, vec3(1.), .7), uDark); float a = core * alpha * dim, h = fall(d / (vR.x * 7.)) * 1.3 * alpha * dim;",
+    "    o = vec4(c * a + lamp * h, a + h * mix(1., 0., uDark)); return;",
     "  }",
-    "  if (cover * alpha < .004) discard;",
-    "  float rr = 1. - n.z, rim = rr * rr * (.4 + .6 * rr);",
-    // The liquid stands level inside the orb, so its surface is seen from a little above.
-    "  float y = vP.y / uNet * cos(uTilt) + (z + n.z * r / uNet) * sin(uTilt);",
-    "  float wave = .018 * sin(vP.x * 9. + uTime * 1.1) + .012 * sin(vP.x * 17. - uTime * 1.7 + z * 6.);",
-    "  float gap = uLevel + wave - y; float full = smoothstep(-.012, .012, gap); float line = exp(-gap * gap / .0006) * step(uLevel, 1.15) * step(-1.15, uLevel);",
-    "  vec3 L = normalize(vec3(-.48, .72, .5)); float lit = dot(n, L) * .5 + .5, through = clamp(dot(n.xy, -L.xy) * .9 + .25, 0., 1.);",
-    // Filled: deep where the light goes in, bright where it comes out on the other side.
-    "  vec3 wet = mix(mix(uDeep, uInk, .35), uInk, smoothstep(.1, .8, 1. - lit)); wet = mix(wet, uDeep, (1. - through) * smoothstep(.25, .9, lit) * mix(.7, .85, uDark)); wet += (uLite - uInk) * through * through * (.75 + .35 * uDark); wet = mix(wet, uDeep, rim * mix(.5, .05, uDark));",
-    "  float wetA = mix(.94, .9, uDark) * (kind > .5 ? .74 : 1.);",
-    // Empty: clear, and seen only by its edge.
-    "  vec3 dry = mix(uInk, uLite, mix(.18, .5, uDark)); float dryA = mix(.1, .07, uDark) + mix(.5, .46, uDark) * rim + .12 * through; if (kind > .5) dryA *= .8;",
-    "  vec3 c = mix(dry, wet, full); float a = mix(dryA, wetA, full); c = mix(c, uLite, line * .5); a = clamp(a + line * .3, 0., 1.);",
-    "  float edge = rim * uDark * .5; c += uLite * edge * full;",
-    // A window reflected high on each bead, a point of light in it, and a thin light along the lower edge.
-    "  vec2 w = (n.xy - vec2(-.34, .46)) * mat2(.83, -.56, .56, .83); float pane = (1. - smoothstep(.1, .24, max(abs(w.x) * .72, abs(w.y) * 1.25))) * (kind > .5 ? .35 : .8);",
-    "  float spark = pow(max(dot(n, normalize(vec3(-.36, .5, .78))), 0.), 90.) * (kind > .5 ? .4 : 1.);",
-    "  float under = pow(max(dot(n, normalize(vec3(.5, -.62, .42))), 0.), 14.) * .4;",
-    "  float shine = clamp(pane * .62 + spark + under * mix(.6, 1., uDark), 0., 1.) * (.25 + .75 * near);",
-    "  float dim = mix(.26, 1., near * near * .55 + near * .45);", // the far side recedes
-    "  a *= dim; float k = cover * alpha; o = vec4(c * a * k * (1. - shine) + mix(uLite, vec3(1.), .8) * shine * k, clamp(a * (1. - shine) + shine, 0., 1.) * k);",
+    "  if (kind > .5) {",
+    "    vec2 e = vB - vA; float l = max(length(e), 1e-5); vec2 u = e / l; float s = dot(vP - vA, u), side = abs(dot(vP - vA, vec2(-u.y, u.x)));",
+    "    float soft = px * (1. + .8 * (1. - near)), core = 1. - smoothstep(vR.z - soft, vR.z + soft, side); alpha *= smoothstep(vR.x - px, vR.x + px, s) * smoothstep(vR.y - px, vR.y + px, l - s);",
+    "    float y = (vP.y * cos(uTilt) + z * uNet * sin(uTilt)) / uShell; alpha *= smoothstep(uCut - .006, uCut + .006, y);", // the ending: what the light has passed is gone
+    "    float gap = uLevel - y, full = smoothstep(-.006, .006, gap), line = exp(-gap * gap / .0004);",
+    "    float mid = 1. - smoothstep(0., vR.z, side);", // a lit strand is brightest along its middle, like the lines on the pyramid
+    "    vec3 on = mix(uInk, mix(uLite, vec3(1.), .25), mid * uDark * .75 + line * .5); vec3 off = mix(uInk, uLite, mix(.1, .5, uDark));",
+    "    float a = core * mix(mix(.14, .2, uDark), mix(.8, .85, uDark), full) * alpha * dim;",
+    "    float h = fall(side / (vR.z * 9.)) * full * mix(.16, .55, uDark) * alpha * dim * (1. + uFlare);",
+    "    vec3 c = mix(off, on, full); o = vec4(c * a + lamp * h, a + h * mix(1., 0., uDark)); return;",
+    "  }",
+    "  float r = vR.x; vec2 k = (vP - vA) / r; float d = length(k) * r; if (d > r + 2. * px) discard;",
+    "  vec3 n = vec3(k, sqrt(max(1. - dot(k, k), 0.))); float soft = px * (1. + .8 * (1. - near)), cover = 1. - smoothstep(r - soft, r + soft, d);",
+    "  float rr = 1. - n.z, on = clamp(vK.y, 0., 1.), hot = clamp(vK.y - 1., 0., 1.);",
+    // Off: clear glass, seen by a fine edge and what shines through at the bottom.
+    "  float edge = smoothstep(.62, .95, rr); vec3 dry = mix(uInk, uLite, mix(.12, .55, uDark)); float dryA = mix(.1, .07, uDark) + edge * mix(.5, .5, uDark) + .16 * smoothstep(.2, .9, -k.y) * rr;",
+    // On: a lamp. White-hot in the middle in the dark, its own full color in the light, with a clean edge.
+    "  vec3 hotc = mix(uLite, vec3(1.), .72); vec3 wetD = mix(mix(uInk, uLite, .12), hotc, smoothstep(.05, .85, n.z) * (.3 + .55 * near + .3 * hot));",
+    "  vec3 wetL = mix(uDeep, uInk, smoothstep(.0, .7, n.z)); wetL = mix(wetL, uLite, smoothstep(.35, 1., dot(k, normalize(vec2(.45, -.8)))) * .55 + hot * n.z * .45);",
+    "  vec3 c = mix(dry, mix(wetL, wetD, uDark), on); float a = mix(dryA, .97, on);",
+    // One small sharp reflection.
+    "  vec2 w = (k - vec2(-.36, .44)) * mat2(.8, -.6, .6, .8); float e2 = 1.6 * px / r, pane = (1. - smoothstep(.2 - e2, .2 + e2, abs(w.x))) * (1. - smoothstep(.115 - e2, .115 + e2, abs(w.y)));",
+    "  float shine = pane * mix(.9, mix(.92, .0, uDark), on) * (.35 + .65 * near);",
+    "  a *= dim; float q = cover * alpha; o = vec4(mix(c * a, vec3(1.), shine) * q, mix(a, 1., shine) * q);",
     "}",
   ].join("\n");
 
   var QUAD = "#version 300 es\nlayout(location=0) in vec2 q; out vec2 v; void main(){ v = q; gl_Position = vec4(q, 0., 1.); }";
-  // The orb itself: it bends the network near its edge, splits the colors there, and catches the light of the room.
+  // The orb itself: a clear ball with a fine edge and sharp reflections. It bends the network a little near its edge.
   var GLASS = [
     "#version 300 es",
     "precision highp float;",
-    "in vec2 v; out vec4 o; uniform sampler2D uTex; uniform float uPx, uShell, uTime, uLevel, uTilt, uGone, uDark, uLod; uniform vec3 uInk, uDeep, uLite;",
+    "in vec2 v; out vec4 o; uniform sampler2D uTex; uniform float uPx, uShell, uLevel, uTilt, uCut, uDark; uniform vec3 uInk, uDeep, uLite;",
     "vec4 look(vec2 p){ return textureLod(uTex, p * .5 + .5, 0.); }",
+    "float px;",
+    // A level circle on the ball: x is the line, y the light around it.
+    "vec2 circle(float at){ if (abs(at) > .985) return vec2(0.); float R = uShell * sqrt(1. - at * at); vec2 e = vec2(v.x, (v.y - at * cos(uTilt) * uShell) / sin(uTilt)); float q = length(e) - R, w = fwidth(q);",
+    "  float far = e.y < 0. ? 1. : .4, t = abs(q) / max(w, 1e-5) * px; return vec2(1. - smoothstep(.6, 1.7, t / px), pow(max(1. - t / .1, 0.), 5.)) * far; }",
     "void main(){",
-    "  float d = length(v) / uShell; vec2 dir = v / max(length(v), 1e-5); float z = sqrt(max(1. - d * d, 0.)), rr = 1. - z;",
-    "  float bend = smoothstep(.72, 1., d); bend *= bend; vec2 at = v * (1. - bend * .12);",
-    "  vec4 g = look(at); float split = .0015 + bend * .0065; vec4 c = vec4(look(at + dir * split).r, g.g, look(at - dir * split).b, g.a);",
-    "  c.a = max(g.a, max(look(at + dir * split).a, look(at - dir * split).a) * .85);",
-    "  vec4 glow = textureLod(uTex, at * .5 + .5, uLod) * .5 + textureLod(uTex, at * .5 + .5, uLod + 1.6) * .5; glow *= mix(.16, .5, uDark);",
-    "  float in1 = 1. - smoothstep(1. - 2.2 / (uPx * uShell), 1., d), keep = 1. - uGone;",
-    "  vec3 n = vec3(v / uShell, z); float fres = rr * rr * rr;",
-    "  float top = clamp(dot(n, normalize(vec3(-.45, .75, .35))), 0., 1.), low = clamp(dot(n, normalize(vec3(.4, -.8, .3))), 0., 1.);",
-    // Body: a breath of color, a little more at the edge and where the light leaves.
-    "  float a = mix(.028, .04, uDark) + fres * mix(.3, .26, uDark) + low * low * low * mix(.12, .15, uDark) * (rr + .25);",
-    "  vec3 body = mix(mix(uInk, uLite, .25), uLite, low * low * .7 * mix(.6, 1., uDark)); body = mix(body, uDeep, fres * mix(.45, 0., uDark));",
-    // The level of the liquid on the far and the near wall, so the ring reads as a surface.
-    "  float ring = 0.; if (uLevel > -.98 && uLevel < .98) {",
-    "    float R = uShell * sqrt(max(1. - uLevel * uLevel * .92, .0)) * .985; vec2 e = vec2(v.x, (v.y - uLevel * cos(uTilt) * uShell * .8) / sin(uTilt)); float q = length(e);",
-    "    float w = fwidth(q) * 1.1 + .0035; ring = (1. - smoothstep(0., w, abs(q - R))) * (e.y < 0. ? .5 : .22); a += (1. - smoothstep(R - w, R, q)) * mix(.045, .06, uDark); }",
-    "  a = clamp(a + ring * mix(.7, .8, uDark), 0., 1.); body = mix(body, mix(uInk, uLite, uDark), ring);",
-    // Reflections: a soft window high on the left that follows the curve, a crescent under it, a glint low on the right.
-    "  vec2 w = vec2(atan(v.x, v.y) + .62, d); float win = (1. - smoothstep(.1, .52, abs(w.x))) * smoothstep(.76, .82, w.y) * (1. - smoothstep(.88, .945, w.y));",
-    "  float cres = pow(top, 5.) * .16 * (1. - fres); float line = smoothstep(.955, .985, d) * (1. - smoothstep(.988, 1., d)); line *= .18 + .82 * pow(abs(dot(dir, normalize(vec2(-.55, .83)))), 5.);",
-    "  float glint = (1. - smoothstep(.04, .3, abs(atan(v.x, -v.y) - .66))) * smoothstep(.87, .91, d) * (1. - smoothstep(.93, .96, d));",
-    "  float shine = clamp(win * mix(.75, .4, uDark) + cres * mix(1., .45, uDark) + line * mix(.95, .6, uDark) + glint * mix(.6, .34, uDark), 0., 1.) * in1 * keep;",
-    "  a *= in1 * keep; vec4 back = vec4(body * a, a); c *= mix(1., 1. - smoothstep(.985, 1., d), keep);",
-    "  vec4 r = c + back * (1. - c.a); glow *= in1 * keep; r += vec4(glow.rgb, glow.a * mix(1., .35, uDark)) * (1. - r.a); r = r * (1. - shine) + vec4(mix(uLite, vec3(1.), .85) * shine, shine); o = r;",
+    "  px = 1. / uPx; float d = length(v) / uShell; vec2 dir = v / max(length(v), 1e-5); float z = sqrt(max(1. - d * d, 0.)), rr = 1. - z, one = px / uShell;",
+    "  float in1 = 1. - smoothstep(1. - 1.6 * one, 1., d);",
+    "  float bend = smoothstep(.8, 1., d); bend *= bend; vec2 at = v * (1. - bend * .06); vec4 c = look(at);",
+    "  float split = bend * .0035; c.r = look(at + dir * split).r; c.b = look(at - dir * split).b; c *= 1. - smoothstep(.985, 1., d);",
+    // The front of the ball clears where the light has passed.
+    "  float h = v.y / uShell * cos(uTilt) + z * sin(uTilt), keep = in1 * smoothstep(uCut - .008, uCut + .008, h);",
+    "  float lineA = smoothstep(1. - 4.5 * one, 1. - 2.8 * one, d), fres = pow(rr, 5.);",
+    "  float a = mix(.02, .022, uDark) + fres * mix(.26, .3, uDark); vec3 body = mix(mix(uInk, uLite, .3), uLite, uDark * .5);",
+    "  float rim = lineA * (.28 + .72 * pow(abs(dot(dir, normalize(vec2(-.55, .83)))), 3.)) * mix(.75, .8, uDark); vec3 rimC = mix(mix(uInk, uDeep, .2), mix(uLite, vec3(1.), .35), uDark);",
+    "  body = mix(body, rimC, rim); a = max(a, rim);",
+    // Reflections: one clear window high on the left that follows the curve, a thin one low on the right.
+    "  float ang = atan(v.x, v.y) + .66, e = 1.5 * one; float win = (1. - smoothstep(.3 - e, .3 + e, abs(ang))) * smoothstep(.862 - e, .862 + e, d) * (1. - smoothstep(.9 - e, .9 + e, d));",
+    "  win *= mix(.35, 1., smoothstep(.862, .9, d)) * mix(.3, 1., smoothstep(.3, -.2, ang)) * (1. - (1. - smoothstep(e * .6, e * 1.6, abs(ang - .06))) * .8);", // the bar across the window
+    "  float low = (1. - smoothstep(.2 - e, .2 + e, abs(atan(v.x, -v.y) - .66))) * smoothstep(.905 - e, .905 + e, d) * (1. - smoothstep(.922 - e, .922 + e, d));",
+    "  float shine = (win * mix(.85, .34, uDark) + low * mix(.7, .3, uDark)) * keep;",
+    "  vec2 ring = circle(uLevel), cut = circle(uCut) * 1.8; vec3 lamp = mix(uInk, uLite, uDark * .35), white = mix(uInk, mix(uLite, vec3(1.), .5), uDark);",
+    "  a *= keep; vec4 back = vec4(body * a, a); vec4 r = c + back * (1. - c.a);",
+    "  float line = clamp((ring.x * mix(.6, .7, uDark) * step(uCut, uLevel) + cut.x), 0., 1.) * in1, glow = (ring.y * mix(.1, .22, uDark) * step(uCut, uLevel) + cut.y * mix(.22, .5, uDark)) * in1;",
+    "  r += vec4(lamp * glow, glow * mix(1., 0., uDark)) * (1. - r.a * (1. - uDark)); r = mix(r, vec4(white, 1.), line);",
+    "  r = r * (1. - shine) + vec4(mix(vec3(1.), uLite, uDark * .45) * shine, shine); o = r;",
     "}",
   ].join("\n");
 
@@ -291,13 +305,13 @@
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, side, side, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
         [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach(function (k) { gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE); });
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
         gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
       }
-      var parts = network(s.t, 1 + s.gone * 0.3);
+      var parts = network(s.t, s.level, s.cut, s.flare);
       var n = Math.min(parts.length, MAX);
-      for (var i = 0; i < n; i++) for (var j = 0; j < 11; j++) data[i * STRIDE + j] = parts[i][j];
+      for (var i = 0; i < n; i++) for (var j = 0; j < STRIDE; j++) data[i * STRIDE + j] = parts[i][j];
       gl.bindVertexArray(vao);
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, n * STRIDE);
@@ -310,12 +324,12 @@
         gl.uniform1f(u.uNet, NET);
         gl.uniform1f(u.uLens, LENS);
         gl.uniform1f(u.uShell, SHELL);
-        gl.uniform1f(u.uTime, s.t % (20 * Math.PI)); // the ripples repeat there, and a small number stays exact for hours
+        gl.uniform1f(u.uHalo, HALO);
         gl.uniform1f(u.uTilt, TILT);
         gl.uniform1f(u.uLevel, s.level);
-        gl.uniform1f(u.uGone, s.gone);
+        gl.uniform1f(u.uCut, s.cut);
+        gl.uniform1f(u.uFlare, s.flare);
         gl.uniform1f(u.uDark, s.dark ? 1 : 0);
-        gl.uniform1f(u.uLod, Math.log2(Math.max(64, side) / 42));
         gl.uniform3fv(u.uInk, s.ink);
         gl.uniform3fv(u.uDeep, s.deep);
         gl.uniform3fv(u.uLite, s.lite);
@@ -330,7 +344,6 @@
       gl.disable(gl.BLEND);
       set(glass);
       gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.generateMipmap(gl.TEXTURE_2D);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     };
   }
@@ -344,12 +357,14 @@
       var R = h * NET;
       function css(c, a) { return "rgba(" + c.map(function (x) { return Math.round(x * 255); }).join(",") + "," + a.toFixed(3) + ")"; }
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.globalAlpha = 1 - s.gone;
-      network(s.t, 1 + s.gone * 0.3).forEach(function (p) {
+      ctx.globalAlpha = s.cut > 1 ? 0 : 1;
+      network(s.t, s.level, s.cut, 0).forEach(function (p) {
+        if (p[8] === 3) return;
         var ka = LENS / (LENS - p[2]);
         var kb = LENS / (LENS - p[5]);
         var z = (p[2] + p[5]) / 4 + 0.5;
-        var y = ((p[1] + p[4]) / 2) * Math.cos(TILT) + ((p[2] + p[5]) / 2) * Math.sin(TILT);
+        var y = ((((p[1] + p[4]) / 2) * Math.cos(TILT) + ((p[2] + p[5]) / 2) * Math.sin(TILT)) * NET) / SHELL;
+        if (y < s.cut) return;
         var full = y < s.level ? 1 : 0.3;
         ctx.strokeStyle = ctx.fillStyle = css(p[8] === 2 ? s.lite : s.ink, p[9] * full * (0.25 + 0.75 * z));
         ctx.beginPath();
@@ -366,6 +381,9 @@
     };
   }
 
+  var LEAVE = 0.48; // seconds the ending takes
+  function ramp(a, b, x) { x = Math.min(1, Math.max(0, (x - a) / (b - a))); return x * x * (3 - 2 * x); }
+
   /** Runs in the worker, or on the page when the browser cannot hand a canvas to a worker. */
   function makeOrb(canvas, onReady) {
     var paint = null;
@@ -377,6 +395,7 @@
     var still = false;
     var running = false;
     var leaving = 0;
+    var held = false;
     var last = 0;
     var first = true;
     var raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame.bind(self) : function (f) { return setTimeout(function () { f(performance.now()); }, 16); };
@@ -385,12 +404,15 @@
       if (!running) return;
       var dt = Math.min(0.05, last ? (now - last) / 1000 : 0);
       last = now;
+      if (held) dt = 0;
       if (!still) s.t += dt * SPEED;
-      shown += (goal - shown) * (1 - Math.exp(-dt * (leaving ? 12 : 4.5)));
+      shown += (goal - shown) * (1 - Math.exp(-dt * (leaving ? 20 : 4.5)));
       if (Math.abs(goal - shown) < 0.001) shown = goal;
       s.level = shown >= 1 ? 1.3 : -1.06 + shown * 2.14;
-      if (leaving) s.gone = Math.min(1, s.gone + dt / 0.5);
-      if (paint) paint({ t: s.t, level: s.level, gone: 1 - Math.pow(1 - s.gone, 2), dark: s.dark, ink: s.ink, deep: s.deep, lite: s.lite });
+      if (leaving) s.gone = Math.min(1, s.gone + dt / LEAVE);
+      // The ending: the ring of light goes up once more, and below it the glass is gone. Nothing grows, moves, or melts.
+      s.cut = s.gone >= 1 ? 1.2 : s.gone ? -1.02 + 2.03 * ramp(0.1, 1, s.gone) : -1.2;
+      if (paint) paint({ t: s.t, level: s.level, cut: s.cut, flare: 0.4 * ramp(0, 0.25, s.gone), dark: s.dark, ink: s.ink, deep: s.deep, lite: s.lite });
       if (first) { first = false; onReady(!!paint); }
       if (still && shown === goal && !leaving) { running = false; return; }
       raf(frame);
@@ -408,6 +430,8 @@
       if ("t" in m) s.t = m.t; // a set moment, for tests
       if ("progress" in m) { goal = m.progress == null ? 1 : m.progress; if (m.jump) shown = goal; }
       if ("leave" in m) { leaving = m.leave; if (!leaving) s.gone = 0; else goal = 1; }
+      if ("gone" in m) s.gone = m.gone; // a set moment of the ending, for tests
+      held = !!m.hold;
       if (m.stop) { running = false; return; }
       wake();
     };
@@ -416,7 +440,7 @@
   if (typeof document === "undefined") {
     var tell = null;
     self.onmessage = function (e) {
-      if (e.data.canvas) tell = makeOrb(e.data.canvas, function (ok) { self.postMessage({ ready: ok }); });
+      if (e.data.canvas) tell = makeOrb(e.data.canvas, function () {});
       if (tell) tell(e.data);
     };
     return;
@@ -440,6 +464,12 @@
   var tell = null;
   var moved = performance.now();
   var progressNow = null;
+  // A page that opens this soon shows no orb at all. A flash of it would only be noise.
+  var hold = Number((script && script.getAttribute("data-hold")) || (cover ? 0 : 1000));
+  var SEEN = 700; // an orb that was up for less than this leaves with a short fade
+  var since = 0; // when this wait began. The first one began with the page
+  var seenAt = 0; // when the orb shows, or will show
+  var ready = false;
 
   function option(name, dark) {
     if (!script) return "";
@@ -449,11 +479,14 @@
   function addStyle() {
     var style = document.createElement("style");
     style.textContent =
-      "#yl-loader canvas,.stage-loading canvas.lg-loader{width:min(560px,max(56vmin,74vw),86vh);height:min(560px,max(56vmin,74vw),86vh);display:block;opacity:0;transition:opacity .3s}" +
-      "#yl-loader canvas.is-in,.stage-loading canvas.lg-loader.is-in{opacity:1}" +
-      ".stage-loading.is-leaving{transform:none}" +
-      "#yl-loader{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;margin:0;overflow:hidden;overscroll-behavior:contain;touch-action:none;transition:opacity .55s cubic-bezier(.4,0,.2,1)}" +
-      "#yl-loader.is-leaving{opacity:0;pointer-events:none}" +
+      "#yl-loader canvas,.stage-loading canvas.lg-loader{width:min(560px,max(56vmin,74vw),86vh);height:min(560px,max(56vmin,74vw),86vh);display:block;opacity:0}" +
+      "#yl-loader canvas.is-in,.stage-loading canvas.lg-loader.is-in{opacity:1;animation:yl-orb-in .45s ease-in both}@keyframes yl-orb-in{from{opacity:0}}" +
+      ".stage-loading.is-leaving{opacity:1;transform:none}" +
+      ".stage-loading.is-leaving.is-going{opacity:0;transition:opacity .2s linear .3s}" +
+      ".stage-loading.is-leaving.is-quick{opacity:0;transition:opacity .16s linear}" +
+      "#yl-loader{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;margin:0;overflow:hidden;overscroll-behavior:contain;touch-action:none;transition:opacity .26s ease .24s}" +
+      "#yl-loader.is-leaving{pointer-events:none}#yl-loader.is-going{opacity:0}" +
+      "#yl-loader.is-quick{opacity:0;transition:opacity .2s linear}" +
       "#yl-loader p{position:absolute;margin:0;left:24px;right:24px;bottom:max(7vh,32px);text-align:center;font:500 15px/1.45 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;letter-spacing:0;opacity:.72}" +
       "#yl-loader p.lg-loader-label{left:0;right:auto;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}" +
       "html.yl-loading,html.yl-loading body{overflow:hidden!important}" +
@@ -527,9 +560,18 @@
     return m;
   }
 
+  /** Brings the orb in once the wait has lasted long enough to need it. The delay is CSS, so a busy page cannot hold it up. */
+  function arm() {
+    if (!ready || seenAt || !canvas || !showing() || stage.classList.contains("is-leaving")) return;
+    var left = Math.max(0, since + hold - performance.now());
+    seenAt = performance.now() + left;
+    canvas.style.animationDelay = left + "ms";
+    canvas.classList.add("is-in");
+  }
+  function orbReady() { ready = true; arm(); }
+
   function begin() {
     if (tell || !canvas) return;
-    function shownNow() { canvas.classList.add("is-in"); }
     var first = fresh();
     first.jump = true;
     if (reduced.matches) first.t = 2;
@@ -539,15 +581,14 @@
         var url = URL.createObjectURL(new Blob(["(" + orbLoader + ")()"], { type: "text/javascript" }));
         worker = new Worker(url);
         var off = canvas.transferControlToOffscreen();
-        worker.onmessage = shownNow;
-        worker.onerror = shownNow;
         first.canvas = off;
         worker.postMessage(first, [off]);
         tell = function (m) { if (worker) worker.postMessage(m); };
+        orbReady(); // now, because the page may soon be too busy to hear that the worker has drawn
         return;
       } catch (e) { worker = null; }
     }
-    tell = makeOrb(canvas, shownNow);
+    tell = makeOrb(canvas, orbReady);
     tell(first);
   }
 
@@ -565,6 +606,7 @@
     if (showing()) {
       if (!tell) begin();
       else if (!stage.classList.contains("is-leaving")) { var m = fresh(); m.leave = 0; tell(m); }
+      if (since == null) { since = performance.now(); arm(); }
     } else if (tell) tell({ stop: true });
   }
 
@@ -611,16 +653,45 @@
     return new Promise(function (ok) {
       waiting.push(ok);
       if (stage.classList.contains("is-leaving")) return;
+      var unseen = !seenAt || performance.now() < seenAt;
+      var quick = reduced.matches || unseen || performance.now() - seenAt < SEEN;
+      if (unseen && canvas) canvas.style.visibility = "hidden";
+      if (quick) stage.classList.add("is-quick");
       stage.classList.add("is-leaving");
       stage.setAttribute("aria-busy", "false");
-      if (tell && !reduced.matches) tell({ leave: 1 });
       if (cover) { root.classList.remove("yl-loading"); api.open = true; }
-      setTimeout(finish, reduced.matches ? 160 : 580);
+      if (!cover && unseen) finish(); // nobody saw an orb, so there is nothing to put away
+      else if (quick) setTimeout(finish, 210);
+      else calm(function () {
+        if (!stage.classList.contains("is-leaving")) return finish();
+        stage.classList.add("is-going");
+        if (tell) tell({ leave: 1 });
+        setTimeout(finish, 510);
+      });
     });
   }
 
+  /** Once the page draws freely, 0.4 s at most. A page that opens is busy for a moment, and the ending would lose its middle. */
+  function calm(go) {
+    var gone = false;
+    var last = 0;
+    var good = 0;
+    function once() { if (!gone) { gone = true; go(); } }
+    requestAnimationFrame(function step(now) {
+      good = last && now - last < 34 ? good + 1 : 0;
+      last = now;
+      if (good > 1) once();
+      else if (!gone) requestAnimationFrame(step);
+    });
+    setTimeout(once, 400); // also for a hidden tab, which has no frames
+  }
+
   function finish() {
-    if (!stage.classList.contains("is-leaving")) return; // a house page asked for the loader again
+    if (!stage.classList.contains("is-leaving")) { // a house page asked for the loader again
+      stage.classList.remove("is-quick", "is-going");
+      if (tell) tell({ leave: 0 });
+      return;
+    }
     if (cover) {
       opened = true;
       stage.remove();
@@ -629,7 +700,13 @@
       worker = tell = null;
     } else {
       stage.hidden = true;
-      stage.classList.remove("is-leaving");
+      stage.classList.remove("is-leaving", "is-quick", "is-going");
+      if (canvas) {
+        canvas.classList.remove("is-in");
+        canvas.style.visibility = "";
+      }
+      since = null;
+      seenAt = 0;
       api.open = true;
     }
     waiting.splice(0).forEach(function (f) { f(); });
@@ -637,17 +714,19 @@
   }
 
   /** An ordinary page shows its loader once more, from the start. A cover is gone after done(). */
-  function again() {
+  function again(likeALoad) {
     if (cover || !stage || !canvas) return;
-    progressNow = 0;
+    progressNow = likeALoad ? null : 0;
     if (plan) for (var k in plan.parts) plan.parts[k].done = 0;
     canvas.classList.remove("is-in");
-    if (tell) tell({ progress: 0, jump: true, leave: 0 });
-    stage.classList.remove("is-leaving");
+    seenAt = 0;
+    since = performance.now() - (likeALoad ? 0 : hold);
+    if (tell) tell({ progress: progressNow, jump: true, leave: 0 });
+    stage.classList.remove("is-leaving", "is-quick", "is-going");
     stage.setAttribute("aria-busy", "true");
     stage.hidden = false;
     api.open = false;
-    requestAnimationFrame(function () { requestAnimationFrame(function () { if (canvas) canvas.classList.add("is-in"); }); });
+    requestAnimationFrame(function () { requestAnimationFrame(arm); });
   }
 
   var api = (window.ylLoader = { part: part, progress: progress, note: note, done: done, again: again, open: opened, send: function (m) { if (tell) tell(m); } });
