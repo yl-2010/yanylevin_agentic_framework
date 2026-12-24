@@ -52,6 +52,7 @@ import { noteStudioInstall, startStudioSourceLoop } from "./app-build-studio.js"
 import { healthTokenMatches, writeHealthDump } from "./phone-health.js";
 import { writeLifeStateIntent } from "./life-state-intent.js";
 import { startDailyBriefingScheduler } from "./daily-briefing-agent.js";
+import { startUrgentFixScheduler } from "./urgent-fix-agent.js";
 import { startApStudyScheduler } from "./ap-study.js";
 import { startLocationHistoryScheduler } from "./location-history-agent.js";
 import { startLocationEnrichmentScheduler } from "./location-enrichment-agent.js";
@@ -1920,6 +1921,7 @@ app.listen(PORT, HOST, () => {
   if (schedulersOn) {
     startStudioSourceLoop();
     startDailyBriefingScheduler();
+    startUrgentFixScheduler();
     startApStudyScheduler();
     startLocationHistoryScheduler();
     startLocationEnrichmentScheduler();

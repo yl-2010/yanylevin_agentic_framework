@@ -28,9 +28,9 @@ export function youtubeSkipNote(...args) { return args[0]; }
 export function studyYoutubeLinkFromSite(...args) { return args[0]; }
 export function studyVideoFitsDay(...args) { return args[0]; }
 export function timeRatio(...args) { return args[0]; }
-export function insertApStudyCapsule(...args) { return args[0]; }
 export function videoPlanOk(...args) { return args[0]; }
 export function apStudyHm(...args) { return args[0]; }
+export function reportBroken(...args) { return args[0]; }
 export function startApStudyScheduler(...args) { return args[0]; }
 export async function loadState(...args) { return args[0]; }
 export async function seed(...args) { return args[0]; }
@@ -56,8 +56,6 @@ export async function gradeDay(...args) { return args[0]; }
 export async function markDay(...args) { return args[0]; }
 export async function publishPace(...args) { return args[0]; }
 export async function runDay(...args) { return args[0]; }
-export async function attachApStudyToBriefing(...args) { return args[0]; }
-export async function apStudyBriefingCapsule(...args) { return args[0]; }
 export async function statusReport(...args) { return args[0]; }
 export async function writeVideoPlan(...args) { return args[0]; }
 export async function adoptStudyPages(...args) { return args[0]; }

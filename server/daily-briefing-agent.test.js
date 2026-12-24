@@ -123,23 +123,20 @@ describe("briefing phase prompts", () => {
     const prompt = buildAgentRecapPrompt({
       dateKey: "2026-08-22",
       timezone: "America/Chicago",
+      fixReport: "/fixes/2026-08-22.json",
     });
     const rules = promptWithSkills(prompt);
     assert.match(prompt, /Follow \.cursor\/skills\/agent-recap\/SKILL\.md/);
     assert.match(prompt, new RegExp(NIGHTLY_STATUS_PATH.replace(/\//g, "\\/")));
     assert.match(prompt, /agent-recap-2026-08-22\.json/);
     assert.match(rules, /pipelineFinished/);
-    assert.match(rules, /lifeState\.issues/);
-    assert.match(rules, /healthShortcut\.issues/);
-    assert.match(rules, /URGENT/);
-    assert.match(rules, /last 7 recaps stays until you check/);
-    assert.match(rules, /A quiet night is not a fix/);
-    assert.match(rules, /School OneNote signed out/);
+    assert.match(prompt, /Fix report: \/fixes\/2026-08-22\.json/);
+    assert.match(rules, /only when the fix report has something under `open`/);
+    assert.match(rules, /add no bullet of your own/);
+    assert.match(rules, /leave out the heading too/);
+    assert.match(rules, /What nightly-actions did or skipped/);
+    assert.doesNotMatch(rules, /\*\*`Actions:`\*\*/);
     assert.match(rules, /noVote/);
-    assert.match(rules, /An old GPS pin is not urgent/);
-    assert.match(rules, /no-new-points/);
-    assert.match(rules, /`notes\.calendar` was written before actions ran/);
-    assert.match(rules, /Before you say an event stayed off the calendar, list that day/);
     assert.doesNotMatch(rules, /cloud agent|grok ?bot/i);
   });
 
@@ -160,7 +157,7 @@ describe("briefing phase prompts", () => {
     assert.match(rules, /Keep every URGENT bullet/);
     assert.match(rules, /If the news draft is missing, stop/);
     assert.match(rules, /The recap is first/);
-    assert.match(rules, /Do not add an AP Study capsule/);
+    assert.match(rules, /Add no card for AP study or for what the agents did/);
     assert.match(rules, /"done": false/);
     assert.match(rules, /not a copy of yesterday/);
     assert.match(rules, /taste\.md/);
