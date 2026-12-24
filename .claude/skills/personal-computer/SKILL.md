@@ -17,3 +17,4 @@ A website starts in Ardia (personal-browser skill).
 - Stay in one app, and do not take over the display. Never `killall` a browser.
 - Never wipe macOS system files (`/System` and the like) or download or open a zip bomb.
 - A phone cannot see the Studio, so say what happened. In a group chat, do not paste what was on a private screen.
+
