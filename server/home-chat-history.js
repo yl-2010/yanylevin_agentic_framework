@@ -1802,6 +1802,23 @@ export function persistChatHistory(opts) {
   return queueChatWrite(opts, persistChatHistoryNow);
 }
 
+/**
+ * Move a chat's file to another person's or workspace's folder.
+ * @param {{ email: string, sessionId: string, workspace?: string, root?: string }} from
+ * @param {{ email: string, workspace?: string }} to
+ */
+export function moveChatHistory(from, to) {
+  const fileOf = ({ email, workspace }) =>
+    absChatFile(email, chatHistoryFileRel(email, from.sessionId, workspace), workspace, from.root);
+  return queueChatWrite(from, async () => {
+    const target = fileOf(to);
+    await mkdir(dirname(target), { recursive: true });
+    await retryCloudRead(() => rename(fileOf(from), target)).catch((err) => {
+      if (err?.code !== "ENOENT") throw err;
+    });
+  });
+}
+
 async function persistChatHistoryNow(opts) {
   const email = canonicalizeEmail(opts?.email);
   const sessionId = sanitizeSessionId(opts?.sessionId);

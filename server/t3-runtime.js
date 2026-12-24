@@ -1727,6 +1727,7 @@ function createRun(opts) {
   function release() {
     if (!held || released) return released;
     released = true;
+    if (ticket) heldTickets.add(ticket);
     endPause();
     return true;
   }

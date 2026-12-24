@@ -15,13 +15,13 @@
 import { claudeEffortFromParams } from "./claude-models.js";
 import { isUncappedGuest, knownGuestSlug } from "./guest-agent.js";
 import { canonicalizeEmail, isFullAccessEmail, OWNER_EMAIL as YAN_EMAIL } from "./identity.js";
-import { jypeGivenName } from "./jype.js";
+import { jypeGivenName, jypeMember } from "./jype.js";
 import { hasSeveralSenders, LEDGER_HEAD, whoSaidWhat } from "./message-sender.js";
 import { HOOK_TEXT_MAX, REPORT_LINE } from "./subagent-limits.js";
 
 
 /**
- * @typedef {{ displayName?: string, slug?: string, audience?: object|null, familyAccess?: boolean }} GuestCaller
+ * @typedef {{ displayName?: string, slug?: string, audience?: object|null, familyAccess?: boolean, account?: string }} GuestCaller
  * @typedef {{ name: string, operator: boolean, mayGoHigher: boolean, guest: GuestCaller|null, email?: string }} PromptSender
  *   guest: set when the prompt came from a mention by someone who is not the operator
  *   email: the account, when they are signed in or the operator
@@ -90,15 +90,31 @@ export function senderFromRecord(from, guest) {
     (guest?.familyAccess === true) === familyAccess;
   return promptSender({
     email: "",
-    guestCaller: same
-      ? guest
-      : {
-          displayName: from.name,
-          slug: from.slug || "",
-          audience: guest?.audience || null,
-          ...(familyAccess ? { familyAccess } : {}),
-        },
+    guestCaller: {
+      ...(same
+        ? guest
+        : {
+            displayName: from.name,
+            slug: from.slug || "",
+            audience: guest?.audience || null,
+            ...(familyAccess ? { familyAccess } : {}),
+          }),
+      // Only from the record. The saved guest can be someone else with this name.
+      account: from.account || "",
+    },
   });
+}
+
+/**
+ * One key per person for anything that belongs to them in every chat, from the
+ * login or account the server checked. "" when it could not check one.
+ * @param {PromptSender|null|undefined} sender
+ */
+export function personKey(sender) {
+  if (!sender) return "";
+  if (sender.operator) return "owner";
+  if (sender.email) return jypeMember(sender.email)?.slug || `email:${sender.email}`;
+  return sender.guest?.account || "";
 }
 
 /** "Opus 5.6, high effort" */

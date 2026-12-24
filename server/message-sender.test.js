@@ -16,7 +16,7 @@ const { cleanAskedBy } = await import("./future-agents.js");
 const { formatChatHistoryMarkdown, parseChatHistoryMessages, sanitizeChannelOrigin } = await import("./home-chat-history.js");
 const { hasSeveralSenders, messageSender, sanitizeSender, senderLine, senderRecord, whoSaidWhat, withSenderLines } =
   await import("./message-sender.js");
-const { promptSender, senderFromRecord } = await import("./subagent-rules.js");
+const { personKey, promptSender, senderFromRecord } = await import("./subagent-rules.js");
 const { discardAgentSessionForTests, installAgentSessionForTests, messageAgent, persistSessionHistoryForTests, turnActor, turnMayUseVault } = await import("./personal-agent.js");
 
 after(() => rm(ROOT, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
@@ -86,6 +86,19 @@ describe("the saved sender", () => {
     assert.equal(channel(caller("Jordan")), undefined);
     assert.equal(cleanAskedBy({ name: "Jordan", familyAccess: true }).familyAccess, true);
     assert.equal(cleanAskedBy({ name: "Jordan" }).familyAccess, undefined);
+  });
+});
+
+describe("the account behind a saved sender", () => {
+  it("comes back from the chat file, and stays with the person it was saved for", () => {
+    const checked = { ...caller("Jordan"), account: "phone:12065550123" };
+    const record = senderRecord(mention(checked), { via: "imessage" });
+    const [back] = parseChatHistoryMessages(formatChatHistoryMarkdown({ sessionId: "s-3", email: YAN, messages: [{ role: "user", content: "hi", from: record }] }));
+    assert.equal(personKey(senderFromRecord(back.from)), "phone:12065550123");
+    assert.equal(personKey(senderFromRecord(back.from, caller("Someone Else"))), "phone:12065550123");
+    // An old row, or another Jordan, does not get it from the thread's saved guest.
+    assert.equal(personKey(senderFromRecord(jordan, checked)), "");
+    assert.equal(personKey(senderFromRecord(yan)), "owner");
   });
 });
 

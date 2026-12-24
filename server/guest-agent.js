@@ -106,6 +106,39 @@ function accountIsTheirs(platform, person, ids) {
 }
 
 /**
+ * One key per person, the same on every platform where their account is known:
+ * the people card their phone, email or handle is on. An account on no card is
+ * its own key, so it stays one person on its own platform. A display name never
+ * counts, and "" means nothing checked who it was.
+ * @param {string} platform
+ * @param {object|null} person
+ * @param {object[]|null|undefined} people
+ * @param {{ handle?: string, email?: string }} ids
+ */
+function checkedAccount(platform, person, people, { handle, email }) {
+  // These two find the card by the account itself, never by a name.
+  if (platform === "tiktok" || platform === "instagram") return personSlug(person);
+  const id = String(email || (platform === "imessage" ? handle : "") || "").trim();
+  if (!id) return "";
+  const cards = (people || []).filter((card) => identifierMatch(card, { handle: id, email }));
+  if (cards.length === 1 && personSlug(cards[0])) return personSlug(cards[0]);
+  // Not quotaKeyFor: it reads the digits in an email, or the end of a foreign number, as a US phone.
+  if (id.includes("@")) return knownGuestSlug({ email: id }) || `email:${normalizeEmail(id)}`;
+  const digits = phoneDigits(id);
+  return digits ? `phone:${digits.length === 10 ? `1${digits}` : digits}` : "";
+}
+
+/**
+ * True when a person can use a mention command without a cap, so nothing is
+ * saved by reaching that command's model through another one.
+ * @param {string} slug
+ * @param {string} command
+ */
+export function commandIsUncapped(slug, command) {
+  return mentionLimitFor(slug, "", command).kind === "unlimited";
+}
+
+/**
  * Rank slug for a quota check. A people-card slug wins. A leftover
  * id: or email: key still resolves through the known-guest map.
  * @param {string} [slug]
@@ -877,13 +910,15 @@ export async function takeGuestSlotNow(opts) {
  *   since: number,
  *   threads: string[],
  *   chat: string[],
+ *   app?: string,
  *   settled?: boolean,
  *   handedOff?: boolean,
  *   routerDone?: boolean,
  * }} MentionCharge
  * since: when the thread's turn for it began. 0 before that.
  * threads: the model threads that worked on it.
- * chat: ids of the chat it was written in.
+ * chat: ids of the chat its answer goes to.
+ * app: the one that chat is in, when a redirect moved it to another one.
  */
 
 /** @param {string} chargeId @param {any} row @param {string} statePath @returns {MentionCharge} */
@@ -897,6 +932,7 @@ function mentionCharge(chargeId, row, statePath) {
     since: Number(row.since) || 0,
     threads: Array.isArray(row.threads) ? row.threads.map(String) : [],
     chat: Array.isArray(row.chat) ? row.chat.map(String) : [],
+    app: String(row.app || ""),
   };
 }
 
@@ -971,14 +1007,14 @@ export async function settleCharge(charge, { answered }) {
 /**
  * Write down how far a mention got. The next worker reads it after a crash.
  * @param {MentionCharge[]} charges
- * @param {{ sessionId?: string, since?: number, thread?: string, chat?: string[] }} at
+ * @param {{ sessionId?: string, since?: number, thread?: string, chat?: string[], app?: string }} at
  */
 export async function noteMentionCharges(charges, at) {
   const open = charges.filter((charge) => !charge.settled);
   for (const charge of open) {
     if (at.sessionId) charge.sessionId = at.sessionId;
     if (at.since && !charge.since) charge.since = at.since;
-    if (at.chat?.length) charge.chat = at.chat;
+    if (at.chat?.length) Object.assign(charge, { chat: at.chat, app: at.app || "" });
     if (at.thread && !charge.threads.includes(at.thread)) charge.threads.push(at.thread);
   }
   for (const path of new Set(open.map((charge) => charge.statePath))) {
@@ -988,8 +1024,8 @@ export async function noteMentionCharges(charges, at) {
         for (const charge of open) {
           const row = charge.statePath === path && state.pending[charge.chargeId];
           if (!row) continue;
-          const { sessionId, since, threads, chat } = charge;
-          Object.assign(row, { sessionId, since, threads, chat });
+          const { sessionId, since, threads, chat, app } = charge;
+          Object.assign(row, { sessionId, since, threads, chat, app });
         }
         await saveLimitState(state, path);
       });
@@ -1008,7 +1044,7 @@ export async function noteMentionCharges(charges, at) {
 export async function mentionWasAnswered(charge) {
   if (!charge.since) return false;
   return channelHadSend({
-    kind: charge.platform,
+    kind: charge.app || charge.platform,
     ids: charge.chat,
     sinceMs: charge.since,
     answerFrom: charge.threads,
@@ -1484,6 +1520,7 @@ export async function evaluateGuestMention(opts) {
   // A live Teams row has no fromEmail. fromAccount is the directory's answer.
   const account = email || (platform === "teams" ? message.fromAccount : "");
   const familyAccess = accountIsTheirs(platform, person, { handle, email: account }) ? { familyAccess: true } : {};
+  const checked = checkedAccount(platform, person, people, { handle, email: account });
 
   const { slot, charge } = await openMentionCharge({
     platform,
@@ -1537,6 +1574,7 @@ export async function evaluateGuestMention(opts) {
         handle,
         inContacts,
         ...familyAccess,
+        ...(checked ? { account: checked } : {}),
         audience: describeGuestAudience(platform, message),
         model: mentionModelSpec(command),
         mentionCommand: command,
@@ -1557,6 +1595,7 @@ export async function evaluateGuestMention(opts) {
         handle,
         inContacts,
         ...familyAccess,
+        ...(checked ? { account: checked } : {}),
         audience: describeGuestAudience(platform, message),
         model: mentionModelSpec(command),
         mentionCommand: command,
@@ -1577,6 +1616,7 @@ export async function evaluateGuestMention(opts) {
         handle,
         inContacts,
         ...familyAccess,
+        ...(checked ? { account: checked } : {}),
         audience: describeGuestAudience(platform, message),
         model: mentionModelSpec("agent+"),
         mentionCommand: command,
@@ -1597,6 +1637,7 @@ export async function evaluateGuestMention(opts) {
       handle,
       inContacts,
       ...familyAccess,
+      ...(checked ? { account: checked } : {}),
       audience: describeGuestAudience(platform, message),
       model: messageIsJypeThread(message)
         ? jypeMentionModelSpec(platform)
