@@ -561,7 +561,7 @@ describe("the parts around it", () => {
   it("lets only launchd's own job past the vault's check", () => {
     const script = new URL("./passwords-sync.js", import.meta.url).pathname;
     const list = "PID\tStatus\tLabel\n50\t0\tcom.yanylevin.passwords-sync\n51\t0\tcom.yanylevin.passwords-sync-serve.96852391-514F-431C-9C7B-D53143F32E89\n52\t0\tcom.other\n";
-    const job = (pid, ...args) => isSyncJob(list, { pid, argv: ["node", ...args] });
+    const job = (pid, ...args) => isSyncJob(list, { pid, argv: ["node", ...args], options: "" });
     assert.equal(job(50, script, "run"), true);
     assert.equal(job(51, script, "serve"), true);
     assert.equal(job(52, script, "run"), false);
