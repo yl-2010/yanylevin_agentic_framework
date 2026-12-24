@@ -9,7 +9,8 @@
  * Claude Code's logs only say which session a call is in. Five more kinds of
  * row, kept with the usage rows, lead from there to a person:
  *   thread  the T3 thread a session belongs to, and the thread that started it
- *   turn    whose a thread is, and which job it ran from a moment on
+ *   turn    whose a thread is, and which job it ran from a moment on. A job that
+ *           runs without T3 has its session there
  *   first   whose a thread is, found later in the saved chats. It beats a turn,
  *           because until December 22, 2026 a turn had the sender of that turn
  *   start   the session whose shell started this one, as claude -p does
@@ -237,6 +238,8 @@ export function createPeople() {
     const row = sessions.get(id);
     if (row) return personOf(row.thread, seen);
     if (!id || seen.has(id)) return "";
+    const said = turns.get(id)?.person;
+    if (said) return said;
     seen.add(id);
     return personOfSession(starts.get(id), seen);
   }
@@ -281,6 +284,9 @@ export function createPeople() {
   function jobOfSession(id, time, seen = new Set()) {
     const row = sessions.get(id);
     if (row) return jobOfThread(row.thread, time, seen, row);
+    // A job that runs Claude Code without T3 is noted under its session.
+    const note = latest(jobs, id, time);
+    if (note) return note.job;
     const by = starts.get(id);
     return !by || asked(seen, id, time) ? "" : jobOfSession(by, time, seen);
   }
