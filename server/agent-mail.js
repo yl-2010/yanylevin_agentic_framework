@@ -20,6 +20,7 @@ export const ROUTER_RULE = [
   "One mention goes to one thread, once. Do not split it. Weather and a website in the same message is still one thread.",
   "Read the recent messages before you pick.",
   "- message_agent with that thread's sessionId: only when this mention continues that thread's job, and that thread's last work is less than 24 hours old. Use it even if the thread already finished. If it is still running, the call interrupts it, which is right for a correction of the same job.",
+  "- Work this person started from another chat, when it is listed: message_agent with its sessionId only when the mention is about that work, such as a correction, a new place for the result, or a stop. When several are listed, pick the one the words fit. If the mention is clearly about one of them and you cannot tell which, call start_thread with unsure true, and that thread asks. A new request gets start_thread, whatever else this person has running.",
   "- start_thread: everything else. That covers a different job, no recent match, and the case where every match is older than 24 hours, even when the topic is the same.",
   "A shared word, a person's name, or the same chat is not the same job.",
   "The server sends the original message. Do not rewrite or summarize it.",
@@ -37,6 +38,33 @@ export function routerThreadLines(preview) {
     return "No earlier messages were loaded. If the mention itself is not a thread's job, start_thread.";
   }
   return `Recent messages in this chat, oldest first. The last line is the newest. When the chat has moved on, start_thread.\n${body}`;
+}
+
+/**
+ * For the thread of a mention that is about earlier work, when the router could
+ * not tell which. It says nothing about that work, because a group can read the reply.
+ */
+export const UNSURE_NOTE =
+  "This message is about work this person already has going, and it does not say clearly which. Ask them in one line which request they mean, and do nothing else yet. Do not start that work over, do not say anything was changed or stopped, and do not say here that they have work going in another chat.";
+
+/**
+ * For a thread whose person wrote from another chat than the one it was working for.
+ * @param {{ name: string, from: string, running: boolean, steered?: boolean }} move
+ *   from: the chat it was working for. running: it was still at work.
+ */
+export function redirectNote({ name, from, running, steered = false }) {
+  const state = !running
+    ? `You had finished that work when this came in, so the answer may already be in ${from}.`
+    : steered
+      ? "Your subagents are still running. Stop the ones this message makes useless, and leave the others."
+      : "You were stopped partway, so a change on disk or a send may be half done.";
+  return [
+    `${name} started this work from ${from}, and wrote the message below from another chat. The chat in this prompt is now that new one, and "here" means it. This is about the same job, so keep what you have and do only what the message changes.`,
+    state,
+    `Send your reply to the new chat. If the message changes the work and says nothing about the place, the result still belongs in ${from}, where ${name} called you: post it there once, and confirm in one line in the new chat.`,
+    "Check what you already sent before you send again. What is posted stays posted, so say that it is, never that you stopped it, and do not post the same thing twice in one chat.",
+    `What each chat may see still holds. Do not mention ${from}, or anything from it, where someone who is not in it can read it.`,
+  ].join(" ");
 }
 
 const ROUTER_TOOL_NAMES = [

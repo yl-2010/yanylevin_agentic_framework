@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { isHomeUser, resolveNowScheduleContext } from "./home-data.js";
 import { notifyHomeClients, onHomeNotify } from "./home-events.js";
 import {
+  personKey,
   promptSender,
   senderFromRecord,
   SUBAGENT_RULE,
@@ -103,6 +104,7 @@ import {
   listChatHistory,
   listChatHistoryFiles,
   loadChatHistory,
+  moveChatHistory,
   parseChatHistoryMessages,
   parseChatHistoryMeta,
   markChatHistoryRead,
@@ -195,6 +197,7 @@ import {
   normalizeTeamsOrigin,
 } from "./teams-mention.js";
 import {
+  commandIsUncapped,
   copyModelSpec,
   formatGuestUserBubble,
   GUEST_HAIKU_SPEC,
@@ -245,8 +248,10 @@ import {
   incomingMailEffects,
   MAIL_WAITS,
   mailTurnNote,
+  redirectNote,
   routerThreadLines,
   routerToolAllowed,
+  UNSURE_NOTE,
   rolePrompt,
   unpinRouterForMention,
   THREAD_DOES_ITS_WORK,
@@ -401,6 +406,7 @@ export const PA_ERROR_REPLY =
  *   pendingCharge?: MentionCharge|null, what pendingMention was charged
  *   owedCharges?: MentionCharge[], mentions whose turn ended before their answer. The next turn takes them
  *   promptSender?: import("./subagent-rules.js").PromptSender, who sent the prompt it is working on
+ *   startedBy?: import("./subagent-rules.js").PromptSender|null, whose message began the work it is on. See runStarter
  *   speaker?: import("./brain-extraction.js").Speaker|null, who wrote the message it is working on, as TurnOpts.speaker
  *   resuming?: Set<string>, cut-off turns being resumed right now
  *   ownerWork?: boolean, what it is working on is Yan's own request, or one Yan approved. See turnActor
@@ -3611,6 +3617,123 @@ async function threadRosterLines(session) {
   return lines.join("\n");
 }
 
+/** How long after its last work a run can still be corrected from another chat. */
+const REDIRECT_AFTER_MS = 10 * 60 * 1000;
+
+/**
+ * Whose message began the work a thread is on. A message in the middle of it
+ * does not change that. Null for mail, and after a restart when the thread had
+ * more than one person, because then nothing says who it was.
+ * @param {Session} session
+ */
+function runStarter(session) {
+  if (session.startedBy !== undefined) return session.startedBy;
+  const rows = (session.messages || []).filter((m) => m?.role === "user");
+  const people = rows.map((m) => (m.from?.via === "mail" ? null : senderFromRecord(m.from, session.guestCaller)));
+  const [first] = people;
+  return first && people.every((from) => personKey(from) === personKey(first)) ? first : null;
+}
+
+/** The app and the id of the chat a thread answers in. @param {Session} session */
+function replyChat(session) {
+  const kind = originKind(session);
+  const origin = kind ? originForChannel(session, kind) : null;
+  return `${kind}:${origin?.chatId || origin?.to || ""}`;
+}
+
+/** @param {Session} session */
+function replyChatName(session) {
+  const kind = originKind(session);
+  const origin = originForChannel(session, kind);
+  return `the ${channelName(kind)} chat "${origin?.chat || origin?.to || origin?.chatId || "?"}"`;
+}
+
+/**
+ * True when a mention on this router may take over a thread that is not on
+ * its chat: the same person began that work, and it is going or just ended.
+ * The person is the account the server checked, see personKey. Yan's unfinished
+ * request stays Yan's. A command with a cap is not reached through another one,
+ * because the thread keeps its model. Runs from the web, the app, a voice call
+ * and a schedule have no mention behind them and are left out.
+ * @param {string} routerSid
+ * @param {Session} router
+ * @param {Session|null|undefined} thread
+ * @param {import("./subagent-rules.js").PromptSender|null|undefined} from who sent the mention
+ */
+function mayRedirect(routerSid, router, thread, from) {
+  const who = personKey(from);
+  if (!who || !originKind(router) || router.mentionPostsToChannel === false) return false;
+  if (thread?.role !== "thread" || thread.voiceHistory || !originKind(thread)) return false;
+  if (String(thread.routerSessionId || "") === routerSid) return false;
+  if (personKey(runStarter(thread)) !== who || (thread.ownerWork && !from.operator)) return false;
+  if (thread.turnQueue?.some((turn) => !turn.channelNudge)) return false;
+  const lock = String(thread.modelLock || "");
+  if (!lock || (lock !== router.modelLock && !from.operator && !commandIsUncapped(who, lock))) return false;
+  // One that was moved to this chat goes on here like any other thread.
+  const movedHere = !thread.routerSessionId && replyChat(thread) === replyChat(router);
+  return threadWorkIsRecent(thread, Date.now(), movedHere ? undefined : REDIRECT_AFTER_MS);
+}
+
+/**
+ * The work this person has in other chats, for the router. It is only in the
+ * router's own prompt, and a router posts nothing.
+ * @param {string} routerSid
+ * @param {Session} router
+ */
+function redirectLines(routerSid, router) {
+  return [...sessions]
+    .filter(([, thread]) => mayRedirect(routerSid, router, thread, router.pendingFrom))
+    .map(([id, thread]) => {
+      const title = String(thread.listTitle || id).replace(/^(?:Thread|iMessage|Teams):\s*/i, "");
+      const place = replyChat(thread) === replyChat(router) ? "in this chat" : `from ${replyChatName(thread)}`;
+      return `- ${id}: ${title} (${thread.status === "running" ? "running" : "finished"}, ${place})`;
+    })
+    .reverse()
+    .join("\n");
+}
+
+/**
+ * Move a thread to the chat its person wrote from. It leaves the old chat's
+ * router and joins no other one, so only that person can go on with it. The
+ * people of neither chat can reach what was said in the other.
+ * @param {string} sid
+ * @param {Session} thread
+ * @param {Session} router
+ * @param {import("./subagent-rules.js").PromptSender|null|undefined} from who sent the mention
+ */
+async function moveThreadToChat(sid, thread, router, from) {
+  const oldRouterId = String(thread.routerSessionId || "");
+  const old = { email: thread.email, workspace: sessionWorkspace(thread), root: thread.historyRoot };
+  // Its turn is stopped by now, so a file that will not load or move cannot end this.
+  const failed = (err) => {
+    console.error("[personal-agent] move thread", sid, err instanceof Error ? err.message : err);
+    return null;
+  };
+  const oldRouter = oldRouterId
+    ? await hydrateAgentSession(oldRouterId, old.email, { workspace: old.workspace, root: old.root }).catch(failed)
+    : null;
+  if (oldRouter) {
+    oldRouter.threadSessionIds = (oldRouter.threadSessionIds || []).filter((id) => id !== sid);
+    touchRouterChat(thread);
+    await persistSessionHistory(oldRouterId, oldRouter);
+  }
+  Object.assign(thread, chatOfRouter(router), {
+    routerSessionId: "",
+    channelReplyOwed: "",
+    guestCaller: from?.guest || null,
+    // A reminder to post in the old chat.
+    turnQueue: (thread.turnQueue || []).filter((turn) => !turn.channelNudge),
+  });
+  // All of a shared workspace can open its chats, and this one now has a private message.
+  if (old.workspace === "jype" && sessionWorkspace(router) !== "jype") {
+    thread.email = router.email;
+    thread.workspace = sessionWorkspace(router);
+    await moveChatHistory({ ...old, sessionId: sid }, { email: thread.email, workspace: thread.workspace }).catch(failed);
+    notifyHomeClients(old.email, "change", { source: "agent", sessionId: sid, status: "stopped", workspace: old.workspace });
+  }
+  await persistSessionHistory(sid, thread);
+}
+
 /**
  * Poller retry of a mention start() already left on this router.
  * A fallback thread here posts another chat reply, then the same start throws.
@@ -3623,6 +3746,34 @@ export function routerRetryingSameMention(session, text) {
   const pending = String(session.pendingMention || "").trim();
   const next = String(text || "").trim();
   return Boolean(pending) && pending === next;
+}
+
+/**
+ * Where a thread answers when it works for this router's chat.
+ * @param {Session} router
+ */
+function chatOfRouter(router) {
+  const relay = channelOriginForSchedule(router, (id) => sessions.get(id));
+  return {
+    imessageOrigin: router.imessageOrigin ? { ...router.imessageOrigin } : null,
+    imessageDeliverFinal: Boolean(router.imessageOrigin),
+    teamsOrigin: router.teamsOrigin ? { ...router.teamsOrigin } : null,
+    teamsDeliverFinal: Boolean(router.teamsOrigin),
+    tiktokOrigin: router.tiktokOrigin ? { ...router.tiktokOrigin } : null,
+    tiktokDeliverFinal: Boolean(router.tiktokOrigin),
+    instagramOrigin: router.instagramOrigin ? { ...router.instagramOrigin } : null,
+    instagramDeliverFinal: Boolean(router.instagramOrigin),
+    relayPlatform: router.teamsOrigin
+      ? "teams"
+      : router.imessageOrigin
+        ? "imessage"
+        : router.tiktokOrigin
+          ? "tiktok"
+          : router.instagramOrigin
+            ? "instagram"
+            : router.relayPlatform || "",
+    relayOrigin: relay.kind ? relay : null,
+  };
 }
 
 /**
@@ -3680,14 +3831,7 @@ async function createThreadSession(routerSid, router, text, from) {
     workingLabel: null,
     runPromise: null,
     turnQueue: [],
-    imessageOrigin: router.imessageOrigin ? { ...router.imessageOrigin } : null,
-    imessageDeliverFinal: Boolean(router.imessageOrigin),
-    teamsOrigin: router.teamsOrigin ? { ...router.teamsOrigin } : null,
-    teamsDeliverFinal: Boolean(router.teamsOrigin),
-    tiktokOrigin: router.tiktokOrigin ? { ...router.tiktokOrigin } : null,
-    tiktokDeliverFinal: Boolean(router.tiktokOrigin),
-    instagramOrigin: router.instagramOrigin ? { ...router.instagramOrigin } : null,
-    instagramDeliverFinal: Boolean(router.instagramOrigin),
+    ...chatOfRouter(router),
     guestCaller: guest,
     ephemeralPinned: false,
     role: "thread",
@@ -3697,19 +3841,6 @@ async function createThreadSession(routerSid, router, text, from) {
     cursorAgentId: agent?.agentId || "",
     ...(router.historyRoot ? { historyRoot: router.historyRoot } : {}),
     threadSessionIds: [],
-    relayPlatform: router.teamsOrigin
-      ? "teams"
-      : router.imessageOrigin
-        ? "imessage"
-        : router.tiktokOrigin
-          ? "tiktok"
-          : router.instagramOrigin
-            ? "instagram"
-            : router.relayPlatform || "",
-    relayOrigin: (() => {
-      const relay = channelOriginForSchedule(router, (id) => sessions.get(id));
-      return relay.kind ? relay : null;
-    })(),
     voiceHistory: fromVoiceRouter ? "thread" : "",
     voiceKeep: false,
     voiceMode: false,
@@ -3737,8 +3868,9 @@ async function createThreadSession(routerSid, router, text, from) {
  * @param {string} person the same, by the name their use counts under
  * @param {import("./brain-extraction.js").Speaker|null} speaker the same, as TurnOpts.speaker
  * @param {import("./subagent-rules.js").PromptSender|null} [who] the same, for what they may do
+ * @param {string} [note] a line of the server's for the thread
  */
-async function deliverMentionForward(fromSid, targetSid, bubble, from, person, speaker, who) {
+async function deliverMentionForward(fromSid, targetSid, bubble, from, person, speaker, who, note = "") {
   /** @type {import("./chat-models.js").AppTurn|null} */
   let app = null;
   /** @type {MentionCharge|null} */
@@ -3753,11 +3885,29 @@ async function deliverMentionForward(fromSid, targetSid, bubble, from, person, s
     const workspace = sessionWorkspace(sender);
     const target = await hydrateAgentSession(targetId, sender.email, { workspace });
     if (!target) return { ok: false, error: "target session not found" };
+    const elsewhere = mayRedirect(fromSid, sender, target, who);
     if (
-      target.role !== "thread" ||
-      String(target.routerSessionId) !== String(fromSid)
+      !elsewhere &&
+      (target.role !== "thread" ||
+        String(target.routerSessionId) !== String(fromSid))
     ) {
       return { ok: false, error: "not a thread on this chat" };
+    }
+    if (elsewhere && replyChat(target) !== replyChat(sender)) {
+      const running = target.status === "running";
+      const name = replyChatName(target);
+      let steered = false;
+      // Stopped first, so the old turn ends with the chat it was working for.
+      if (running) {
+        target.interrupting = true;
+        try {
+          steered = await endTurnForMessage(target);
+        } finally {
+          target.interrupting = false;
+        }
+      }
+      await moveThreadToChat(targetId, target, sender, who);
+      note = redirectNote({ name: who?.name || "The person", from: name, running, steered });
     }
     if (sender.mentionPostsToChannel === false) {
       target.teamsDeliverFinal = false;
@@ -3776,14 +3926,16 @@ async function deliverMentionForward(fromSid, targetSid, bubble, from, person, s
       target.instagramDeliverFinal = false;
       if (!target.voiceModelSpec) target.voiceModelSpec = copyModelSpec(VOICE_LIVE_MODEL_SPEC);
     }
-    const interrupt = agentMailInterrupts(
-      { role: "router", sessionId: fromSid },
-      {
-        role: "thread",
-        routerSessionId: target.routerSessionId,
-        status: target.status,
-      }
-    );
+    const interrupt = elsewhere
+      ? target.status === "running"
+      : agentMailInterrupts(
+          { role: "router", sessionId: fromSid },
+          {
+            role: "thread",
+            routerSessionId: target.routerSessionId,
+            status: target.status,
+          }
+        );
     // An app message keeps its sender, model and charge in the thread it goes to.
     app = sender.pendingApp || null;
     if (app) app.handedOff = true;
@@ -3791,7 +3943,7 @@ async function deliverMentionForward(fromSid, targetSid, bubble, from, person, s
     if (charge) charge.handedOff = true;
     const sent = await messageAgent(
       targetId,
-      sender.email,
+      elsewhere ? target.email : sender.email,
       body,
       [],
       {
@@ -3804,11 +3956,12 @@ async function deliverMentionForward(fromSid, targetSid, bubble, from, person, s
               : target.imessageOrigin
                 ? "imessage"
                 : "voice",
-        workspace,
+        workspace: elsewhere ? sessionWorkspace(target) : workspace,
       },
       interrupt,
       {
         mentionForward: true,
+        ...(note ? { note } : {}),
         sender: from,
         speaker,
         person,
@@ -3886,7 +4039,8 @@ export function applyVoiceRouterHistoryReply(session) {
  * The model text is ignored. The server sends the stashed mention.
  * @param {string} sid
  * @param {Session} session
- * @param {{ create?: boolean, targetId?: string }} choice
+ * @param {{ create?: boolean, targetId?: string, unsure?: boolean }} choice unsure: it is
+ *   about work this person has in another chat, and the router cannot tell which
  */
 async function routeMention(sid, session, choice) {
   if (session.role !== "router") return "only a router can route a mention";
@@ -3923,7 +4077,8 @@ async function routeMention(sid, session, choice) {
         from,
         person,
         speaker,
-        who
+        who,
+        choice.unsure === true ? UNSURE_NOTE : ""
       );
       if (!sent || sent.ok === false) {
         session.mentionRouted = false;
@@ -3986,7 +4141,7 @@ function agentMailTools(sid, session) {
   return {
     message_agent: {
       description: router
-        ? "Hand this mention to a thread that already has this job. Pass its sessionId. The server sends the original message."
+        ? "Hand this mention to a thread that already has this job, on this chat or in the list of work this person started from another chat. Pass its sessionId. A thread that is still working is stopped and given the mention. The server sends the original message."
         : "Mail another thread. Pass sessionId and text.",
       inputSchema: {
         type: "object",
@@ -4033,10 +4188,16 @@ function agentMailTools(sid, session) {
         "Open one new thread for this mention. The server sends the original message.",
       inputSchema: {
         type: "object",
-        properties: {},
+        properties: {
+          unsure: {
+            type: "boolean",
+            description:
+              "True only when the mention is about work this person started from another chat and you cannot tell which. The thread then asks.",
+          },
+        },
       },
-      async execute() {
-        return routeMention(sid, session, { create: true });
+      async execute({ unsure } = {}) {
+        return routeMention(sid, session, { create: true, unsure: unsure === true });
       },
     },
   };
@@ -4329,6 +4490,11 @@ async function endTurnForMessage(session) {
  */
 async function letGoOfRun(session, run) {
   if (session.steering && (await run?.stepAside?.().catch(() => false))) {
+    session.steered = true;
+    return;
+  }
+  // The reply is in, and only subagents are left. A cancel would end them.
+  if (session.steering && run?.held?.() && run.release?.()) {
     session.steered = true;
     return;
   }
@@ -7707,6 +7873,7 @@ async function noteTurnCharges(sid, session, opts) {
     chat: callingThreadKeys(
       session.teamsOrigin || session.imessageOrigin || session.tiktokOrigin || session.instagramOrigin
     ),
+    app: originKind(session),
   });
 }
 
@@ -7788,6 +7955,8 @@ async function executeAgentTurn(sid, session, opts) {
     session.promptSender = opts.promptSender;
     session.ownerWork = session.ownerWork === true || startsOwnerWork(opts.from);
     session.byMail = opts.from?.via === "mail";
+    // A message in the middle of someone's work, subagents included, does not make it theirs.
+    if (!opts.interrupted && !session.subagentsLeft) session.startedBy = session.byMail ? null : opts.promptSender;
     if (opts.mention) session.guestCaller = opts.promptSender.guest;
   }
   session.subagentsLeft = false;
@@ -9050,6 +9219,8 @@ async function acceptMessage(
         ? `Threads on this chat whose last work is less than 24 hours old:\n${roster}`
         : "No thread on this chat has worked in the last 24 hours."
     );
+    const elsewhere = mail ? "" : redirectLines(sid, session);
+    if (elsewhere) promptParts.push(`Work the person who wrote this mention started from another chat:\n${elsewhere}`);
     const showedThread =
       !mail &&
       Boolean(
@@ -9136,6 +9307,7 @@ async function acceptMessage(
   if (!router && interrupting && !mentionForward && !ownerBusy) {
     promptParts.push(interruptClarificationNote(session.channelReplyOwed, steered), "");
   }
+  if (opts?.note) promptParts.push(opts.note, "");
   if (mail && !router) {
     promptParts.push(mailTurnNote(mail.fromSessionId), "");
   }
@@ -9193,7 +9365,8 @@ async function acceptMessage(
     channel: channelParts.join("\n\n"),
     live,
     turn: promptParts.join("\n"),
-    verbatim: mentionForward,
+    // A thread that was moved needs the lines of its new chat.
+    verbatim: mentionForward && !opts?.note,
     rules: router ? "" : guestCallerLines(sentBy.guest, guestPlace(session)).join("\n"),
   };
   const prompt = composeTurnPrompt(promptPlan, null, null).text;
