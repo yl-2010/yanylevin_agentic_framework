@@ -2,281 +2,208 @@
  * The agent tree on /dashboard, by what starts each agent. /usage takes the
  * names from here too, see server/usage-jobs.js. `job` is what an agent's runs
  * are logged as. One with no `job` does not run on the Claude plan.
+ *
+ * An agent with `parts` is one agent made of several runs. The tree shows its
+ * parts after a click, and /usage counts them all under its name.
+ *
+ * `time` names a clock in `clocks` or says what the trigger is. The clocks here
+ * are the defaults. The dashboard gets the real ones from the Mac.
  */
 (function (root, factory) {
-  const bands = factory();
-  if (typeof module === "object" && module.exports) module.exports = bands;
-  else root.agentBands = bands;
+  const tree = factory();
+  if (typeof module === "object" && module.exports) module.exports = tree;
+  else root.agentTree = tree;
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
-  return [
+  const HAIKU = "Haiku 5.5 medium";
+  const SONNET = "Sonnet 5.6 medium";
+  const OPUS = "Opus 5.6 high";
+  const THEN = { edge: true };
+  const WAIT = { edge: true, wait: true };
+
+  const clocks = {
+    nightly: "01:00",
+    titles: "01:30",
+    cleanup: "01:30",
+    synthesis: "02:30",
+    brain: "03:00",
+    urgentFix: "03:15",
+    apStudy: "04:00",
+    briefing: "04:30",
+  };
+
+  const start = (id, name, model, job, more) => ({ id, name, model, job, kind: "clock", ...more });
+  const after = (id, name, model, job, more) => ({ id, name, model, job, kind: "after", ...more });
+  const parent = (id, name, parts) => ({ id, name, kind: "clock", parts });
+  const skips = { optional: true };
+
+  const bands = [
     {
-      time: "every 5m",
+      time: ["every 5m", "cleanup"],
       items: [
-        {
-          id: "life-state",
-          job: "life-state",
-          name: "Life state",
-          model: "gpt-oss 20b",
-          kind: "clock",
-        },
+        parent("life", "Life state", [
+          { time: ["every 5m"], items: [start("life-state", "Life state check", "gpt-oss 20b", "life-state")] },
+          { time: ["cleanup"], items: [start("life-state-cleanup", "Life-state cleanup", HAIKU, "life-state-cleanup")] },
+        ]),
       ],
     },
     {
-      time: "hourly",
+      time: ["hourly"],
       items: [
-        {
-          id: "home-agent",
-          job: "home-agent",
-          name: "Home agent",
-          model: "Sonnet 5.6 medium",
-          kind: "clock",
-        },
+        parent("home", "Home agent", [
+          {
+            time: ["hourly"],
+            items: [
+              start("home-agent", "Home check", SONNET, "home-agent", skips),
+              WAIT,
+              after("home-agent-confirm", "Vacuum confirm", SONNET, "home-agent-confirm", skips),
+            ],
+          },
+        ]),
       ],
     },
     {
-      time: "new assignment",
+      time: ["every 4h", "nightly"],
       items: [
-        {
-          id: "canvas-assignment",
-          job: "canvas-assignment",
-          name: "Canvas assignment",
-          model: "Sonnet 5.6 medium",
-          kind: "clock",
-        },
+        parent("location", "Location history", [
+          { time: ["every 4h"], items: [start("compose-4h", "Location compose", SONNET, "location-compose", skips)] },
+          {
+            time: ["nightly"],
+            items: [
+              start("compose-0100", "Location compose", SONNET, "location-compose", skips),
+              THEN,
+              after("enrichment", "Location enrichment", SONNET, "location-enrichment"),
+            ],
+          },
+        ]),
+        start("takeaways", "Health takeaways", SONNET, "health-takeaways", skips),
       ],
     },
     {
-      time: "every 4h",
+      time: ["new assignment", "nightly"],
       items: [
-        {
-          id: "compose-4h",
-          job: "location-compose",
-          name: "Location compose",
-          model: "Sonnet 5.6 medium",
-          kind: "clock",
-        },
+        parent("canvas", "Canvas sync", [
+          { time: ["new assignment"], items: [start("canvas-assignment", "Canvas assignment", SONNET, "canvas-assignment")] },
+          { time: ["nightly"], items: [start("canvas-nightly", "Canvas LMS sync", SONNET, "canvas-nightly")] },
+        ]),
       ],
     },
     {
-      time: "01:00",
+      time: ["new chat", "titles"],
       items: [
-        {
-          id: "compose-0100",
-          job: "location-compose",
-          name: "Location compose",
-          model: "Sonnet 5.6 medium",
-          kind: "clock",
-        },
-        { edge: true },
-        {
-          id: "enrichment",
-          job: "location-enrichment",
-          name: "Location enrichment",
-          model: "Sonnet 5.6 medium",
-          kind: "after",
-        },
-        { gap: true },
-        {
-          id: "takeaways",
-          job: "health-takeaways",
-          name: "Health takeaways",
-          model: "Sonnet 5.6 medium",
-          kind: "clock",
-        },
-        {
-          id: "canvas",
-          job: "canvas-nightly",
-          name: "Canvas LMS sync",
-          model: "Sonnet 5.6 medium",
-          kind: "clock",
-        },
+        parent("titles", "Chat titles", [
+          { time: ["new chat"], items: [start("chat-title", "Chat title", HAIKU, "chat-title")] },
+          { time: ["titles"], items: [start("chat-title-refresh", "Chat title refresh", HAIKU, "chat-title-refresh")] },
+        ]),
       ],
     },
     {
-      time: "01:30",
+      time: ["synthesis", "brain"],
       items: [
-        {
-          id: "titles",
-          job: "chat-title-refresh",
-          name: "Chat title refresh",
-          model: "Haiku 5.5 medium",
-          kind: "clock",
-        },
-        {
-          id: "life-state-cleanup",
-          job: "life-state-cleanup",
-          name: "Life-state cleanup",
-          model: "Haiku 5.5 medium",
-          kind: "clock",
-        },
+        parent("nightly-brain", "Nightly brain", [
+          {
+            time: ["synthesis"],
+            items: [
+              start("triage", "Nightly triage", SONNET, "triage"),
+              THEN,
+              after("entities", "Nightly entities", SONNET, "entities"),
+              THEN,
+              after("synthesis", "Nightly synthesis", OPUS, "synthesis"),
+              THEN,
+              after("actions", "Nightly actions", SONNET, "actions", skips),
+              THEN,
+              after("lint", "Nightly lint", HAIKU, "lint"),
+            ],
+          },
+          {
+            time: ["brain"],
+            items: [
+              start("location-brain", "Location brain", SONNET, "location-brain"),
+              WAIT,
+              after("health-brain", "Health brain", SONNET, "health-brain"),
+              WAIT,
+              after("fact-check", "Nightly fact-check", SONNET, "fact-check"),
+            ],
+          },
+        ]),
       ],
     },
     {
-      time: "02:30",
+      time: ["urgentFix", "briefing"],
       items: [
-        {
-          id: "triage",
-          job: "triage",
-          name: "Nightly triage",
-          model: "Sonnet 5.6 medium",
-          kind: "clock",
-        },
-        { edge: true },
-        {
-          id: "entities",
-          job: "entities",
-          name: "Nightly entities",
-          model: "Sonnet 5.6 medium",
-          kind: "after",
-        },
-        { edge: true },
-        {
-          id: "synthesis",
-          job: "synthesis",
-          name: "Nightly synthesis",
-          model: "Opus 5.6 high",
-          kind: "after",
-        },
-        { edge: true },
-        {
-          id: "actions",
-          job: "actions",
-          name: "Nightly actions",
-          model: "Sonnet 5.6 medium",
-          kind: "after",
-          optional: true,
-        },
-        { edge: true },
-        {
-          id: "lint",
-          job: "lint",
-          name: "Nightly lint",
-          model: "Haiku 5.5 medium",
-          kind: "after",
-        },
+        parent("daily-briefing", "Daily briefing", [
+          { time: ["urgentFix"], items: [start("urgent-fix", "Urgent fix", OPUS, "urgent-fix")] },
+          {
+            time: ["briefing"],
+            items: [
+              start("briefing-news", "Daily news", OPUS, "daily-briefing-news"),
+              THEN,
+              after("briefing-recap", "Agent recap", SONNET, "daily-briefing-agent-recap"),
+              THEN,
+              after("briefing-unslop", "Unslop", HAIKU, "daily-briefing-unslop"),
+            ],
+          },
+        ]),
       ],
     },
     {
-      time: "03:00",
+      time: ["apStudy"],
+      items: [start("ap-study", "AP study", OPUS, "ap-study")],
+    },
+    {
+      time: ["message or email"],
       items: [
-        {
-          id: "location-brain",
-          job: "location-brain",
-          name: "Location brain",
-          model: "Sonnet 5.6 medium",
-          kind: "clock",
-        },
-        { edge: true, wait: true },
-        {
-          id: "health-brain",
-          job: "health-brain",
-          name: "Health brain",
-          model: "Sonnet 5.6 medium",
-          kind: "clock",
-        },
-        { edge: true, wait: true },
-        {
-          id: "fact-check",
-          job: "fact-check",
-          name: "Nightly fact-check",
-          model: "Sonnet 5.6 medium",
-          kind: "after",
-        },
+        parent("calendar", "Calendar or todo", [
+          {
+            time: ["message or email"],
+            items: [
+              start("jev-calendar", "Jev", "yes or no"),
+              THEN,
+              after("calendar-on-demand", "Add event or todo", SONNET, "calendar-on-demand", skips),
+            ],
+          },
+        ]),
       ],
     },
     {
-      time: "04:00",
+      time: ["chat"],
       items: [
-        {
-          id: "ap-study",
-          job: "ap-study",
-          name: "AP study",
-          model: "Opus 5.6 high",
-          kind: "clock",
-        },
+        start("personal-chat", "Personal chat", "picked per chat", "personal-chat"),
       ],
     },
     {
-      time: "06:00",
+      time: ["@agent"],
       items: [
-        {
-          id: "briefing-news",
-          job: "daily-briefing-news",
-          name: "Daily news",
-          model: "Opus 5.6 high",
-          kind: "clock",
-        },
-        { edge: true },
-        {
-          id: "briefing-recap",
-          job: "daily-briefing-agent-recap",
-          name: "Agent recap",
-          model: "Sonnet 5.6 medium",
-          kind: "after",
-        },
-        { edge: true },
-        {
-          id: "briefing-unslop",
-          job: "daily-briefing-unslop",
-          name: "Unslop",
-          model: "Haiku 5.5 medium",
-          kind: "after",
-        },
+        start("imessage-agent", "iMessage agent", "picked per mention", "imessage-agent"),
+        start("tiktok-agent", "TikTok agent", "picked per mention", "tiktok-agent"),
+        start("instagram-agent", "Instagram agent", "picked per mention", "instagram-agent"),
       ],
     },
     {
-      time: "message or email",
-      items: [
-        {
-          id: "jev-calendar",
-          name: "Jev",
-          model: "yes or no",
-          kind: "clock",
-        },
-        { edge: true },
-        {
-          id: "calendar-on-demand",
-          job: "calendar-on-demand",
-          name: "Calendar or todo",
-          model: "Sonnet 5.6 medium",
-          kind: "after",
-        },
-      ],
+      time: ["after a reply"],
+      items: [start("brain-extraction", "Brain extraction", SONNET, "brain-extract")],
     },
     {
-      time: "fitness",
-      items: [
-        {
-          id: "fitness",
-          job: "fitness-agent",
-          name: "Fitness",
-          model: "Haiku 5.5 medium",
-          kind: "clock",
-        },
-      ],
+      time: ["its set time"],
+      items: [start("future-agent", "Future agent", "picked per task", "future-agent")],
     },
     {
-      time: "public question",
-      items: [
-        {
-          id: "public-faq",
-          name: "Site FAQ",
-          model: "GPT-OSS 20b",
-          kind: "clock",
-        },
-      ],
+      time: ["fitness"],
+      items: [start("fitness", "Fitness", HAIKU, "fitness-agent")],
     },
     {
-      time: "after a reply",
-      items: [
-        {
-          id: "brain-extraction",
-          job: "brain-extract",
-          name: "Brain extraction",
-          model: "Sonnet 5.6 medium",
-          kind: "clock",
-        },
-      ],
+      time: ["public question"],
+      items: [start("public-faq", "Site FAQ", "gpt-oss 20b")],
     },
   ];
+
+  const agentsOf = (list) => list.flatMap((band) => band.items).filter((item) => item.name);
+  /** Every agent, with the runs that are its own: [{ name, runs: [{ name, job, model }] }]. */
+  const agents = agentsOf(bands).map((item) => ({
+    ...item,
+    runs: item.parts ? agentsOf(item.parts) : [item],
+  }));
+  /** A band's label, with the clocks the Mac reports. */
+  const timeText = (time, now) => time.map((name) => now?.[name] || clocks[name] || name).join(", ");
+
+  return { clocks, bands, agents, timeText };
 });

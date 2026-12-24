@@ -17,6 +17,11 @@
   let devicesKey = "";
   let futurePoll = null;
   const agentsEl = document.getElementById("dash-agents");
+  const zoneEl = document.getElementById("dash-agents-zone");
+  agentsEl?.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-agent]");
+    if (button) toggleAgent(button);
+  });
   let userEmail = "";
   const shown = { actions: [], future: [], chats: [], devices: [] };
 
@@ -32,13 +37,15 @@
       "Sections on screen: Actions, Scheduled agents, Agents graph, App, Chat log.",
     ];
     lines.push("Agent graph:");
-    for (const band of AGENT_BANDS) {
-      const names = band.items
-        .filter((item) => item.name)
-        .map((item) => item.name + (item.optional ? " (can skip)" : ""))
-        .join(", ");
-      if (names) lines.push(`- ${band.time}: ${names}`);
-    }
+    const agentLines = (bands, indent) => {
+      for (const band of bands) {
+        const items = band.items.filter((item) => item.name);
+        const names = items.map((item) => item.name + (item.optional ? " (can skip)" : "")).join(", ");
+        lines.push(`${indent}- ${AGENTS.timeText(band.time, clocks)}: ${names}`);
+        for (const item of items) if (openAgents.has(item.id)) agentLines(item.parts, `${indent}  `);
+      }
+    };
+    agentLines(AGENTS.bands, "");
     lines.push("Actions:");
     if (!shown.actions.length) lines.push("- none");
     for (const entry of shown.actions.slice(0, 12)) {
@@ -80,7 +87,11 @@
     screen: dashboardScreen(),
   });
 
-  const AGENT_BANDS = window.agentBands || [];
+  const AGENTS = window.agentTree || { bands: [], timeText: () => "" };
+  /** Start times from the Mac, by the names in agents.js. Empty until they load. */
+  let clocks = {};
+  /** The agents whose parts are showing, by id. */
+  const openAgents = new Set();
 
   function show(name) {
     Object.keys(stages).forEach((key) => {
@@ -201,7 +212,6 @@
   }
 
   function renderAgentItem(item) {
-    if (item.gap) return `<span class="dash-agent-gap" aria-hidden="true"></span>`;
     if (item.edge) {
       const wait = item.wait ? " is-wait" : "";
       return `<span class="dash-agent-edge${wait}" aria-hidden="true"></span>`;
@@ -210,25 +220,62 @@
     const optional = item.optional ? " is-optional" : "";
     const kindClass = clock ? "dash-agent--clock" : "dash-agent--after";
     const radius = clock ? "" : ' data-lg-radius="22"';
-    return `<article class="dash-agent ${kindClass}${optional}" data-liquid-glass="${
-      clock ? "circle" : "rounded"
-    }"${radius} data-filter-id="lg-agent-${escapeHtml(item.id)}">
-      <p class="dash-agent-name">${escapeHtml(item.name)}</p>
-      <p class="dash-agent-model">${escapeHtml(item.model)}</p>
+    const glass = `data-liquid-glass="${clock ? "circle" : "rounded"}"${radius} data-filter-id="lg-agent-${escapeHtml(item.id)}"`;
+    const name = `<span class="dash-agent-name">${escapeHtml(item.name)}</span>`;
+    if (item.parts) {
+      const parts = new Set(item.parts.flatMap((band) => band.items).map((part) => part.name).filter(Boolean));
+      return `<button type="button" class="dash-agent ${kindClass}" ${glass} data-agent="${escapeHtml(item.id)}"
+        aria-expanded="${openAgents.has(item.id)}" aria-controls="dash-parts-${escapeHtml(item.id)}">
+        ${name}
+        <span class="dash-agent-model">${parts.size} nested</span>
+        <svg class="dash-agent-chevron" viewBox="0 0 12 8" aria-hidden="true"><path d="M1.5 1.5 6 6l4.5-4.5" /></svg>
+      </button>`;
+    }
+    return `<article class="dash-agent ${kindClass}${optional}" ${glass}>
+      ${name}
+      <span class="dash-agent-model">${escapeHtml(item.model)}</span>
     </article>`;
   }
 
+  function renderAgentBand(band) {
+    const parts = band.items
+      .filter((item) => item.parts)
+      .map((item) => `<div id="dash-parts-${escapeHtml(item.id)}" class="dash-agent-parts" role="group"
+        aria-label="${escapeHtml(item.name)}"${openAgents.has(item.id) ? "" : " hidden"}>${item.parts.map(renderAgentBand).join("")}</div>`)
+      .join("");
+    return `<div class="dash-agent-band">
+      <p class="dash-agent-time">${escapeHtml(AGENTS.timeText(band.time, clocks))}</p>
+      <div class="dash-agent-row">${band.items.map(renderAgentItem).join("")}</div>
+      ${parts}
+    </div>`;
+  }
+
   function renderAgents() {
-    if (!agentsEl || agentsEl.dataset.ready === "1") return;
-    agentsEl.innerHTML = AGENT_BANDS.map((band) => {
-      const row = band.items.map(renderAgentItem).join("");
-      return `<div class="dash-agent-band">
-        <p class="dash-agent-time">${escapeHtml(band.time)}</p>
-        <div class="dash-agent-row">${row}</div>
-      </div>`;
-    }).join("");
-    agentsEl.dataset.ready = "1";
+    if (!agentsEl) return;
+    const focused = agentsEl.contains(document.activeElement) ? document.activeElement.dataset.agent : "";
+    agentsEl.innerHTML = AGENTS.bands.map(renderAgentBand).join("");
+    if (focused) agentsEl.querySelector(`[data-agent="${focused}"]`)?.focus({ preventScroll: true });
     queueMicrotask(() => window.reinitLiquidGlass?.());
+  }
+
+  function toggleAgent(button) {
+    const id = button.dataset.agent;
+    const open = !openAgents.has(id);
+    if (open) openAgents.add(id);
+    else openAgents.delete(id);
+    button.setAttribute("aria-expanded", String(open));
+    document.getElementById(`dash-parts-${id}`).hidden = !open;
+    if (open) window.reinitLiquidGlass?.();
+  }
+
+  /** The tree with the start times the Mac's schedulers use now. */
+  function showSchedule(schedule) {
+    if (!schedule?.clocks || JSON.stringify(schedule.clocks) === JSON.stringify(clocks)) return;
+    clocks = schedule.clocks;
+    renderAgents();
+    if (!zoneEl) return;
+    const zone = new Intl.DateTimeFormat("en-US", { timeZone: schedule.timezone, timeZoneName: "longGeneric" });
+    zoneEl.textContent = zone.formatToParts(new Date()).find((part) => part.type === "timeZoneName").value.replace(/ Time$/, "");
   }
 
   function renderLogins(entries) {
@@ -514,6 +561,7 @@
       renderChats(Array.isArray(chat.entries) ? chat.entries : []);
       renderLogins(Array.isArray(logins.entries) ? logins.entries : []);
       renderActions(Array.isArray(actions.entries) ? actions.entries : []);
+      showSchedule(future.schedule);
       renderFutureAgents(
         Array.isArray(future.entries) ? future.entries : [],
         true,
@@ -568,6 +616,7 @@
     fetchFutureAgents()
       .then((data) => {
         if (!data) return;
+        showSchedule(data.schedule);
         renderFutureAgents(
           Array.isArray(data.entries) ? data.entries : [],
           false,
