@@ -244,6 +244,9 @@ function parseMcpBody(text) {
   return joined ? JSON.parse(joined) : null;
 }
 
+/** What T3 says to a session from before it restarted. It has not run the call. */
+const SESSION_GONE_RE = /unknown or expired mcp-session-id/i;
+
 export function createLiveT3Client() {
   /** @type {{ token: string, session: string, exp: number }|null} */
   let auth = null;
@@ -292,6 +295,20 @@ export function createLiveT3Client() {
     return parseMcpBody(text);
   }
 
+  async function openSession() {
+    await post({
+      jsonrpc: "2.0",
+      id: nextId++,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "yanylevin-agent-worker", version: "1" },
+      },
+    });
+    await post({ jsonrpc: "2.0", method: "notifications/initialized" });
+  }
+
   return {
     registerTools: true,
     /**
@@ -299,24 +316,14 @@ export function createLiveT3Client() {
      * @param {Record<string, unknown>} args
      */
     async call(name, args) {
-      if (!auth?.session) {
-        await post({
-          jsonrpc: "2.0",
-          id: nextId++,
-          method: "initialize",
-          params: {
-            protocolVersion: "2025-06-18",
-            capabilities: {},
-            clientInfo: { name: "yanylevin-agent-worker", version: "1" },
-          },
-        });
-        await post({ jsonrpc: "2.0", method: "notifications/initialized" });
-      }
-      const body = await post({
-        jsonrpc: "2.0",
-        id: nextId++,
-        method: "tools/call",
-        params: { name, arguments: args },
+      if (!auth?.session) await openSession();
+      const send = () =>
+        post({ jsonrpc: "2.0", id: nextId++, method: "tools/call", params: { name, arguments: args } });
+      const body = await send().catch(async (err) => {
+        if (!SESSION_GONE_RE.test(String(err?.message))) throw err;
+        if (auth) auth.session = "";
+        await openSession();
+        return send();
       });
       if (body?.error) {
         const err = new Error(body.error.message || "t3 tool failed");
