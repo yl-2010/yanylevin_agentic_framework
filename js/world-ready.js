@@ -9,8 +9,9 @@
  *   await worldReady({
  *     renderer, scene, camera,
  *     target: composer?.readBuffer,       // what the scene is drawn into. Shaders differ between a buffer and the screen
- *     spots: [0.5, 1, 1.5, 2],            // places along the scroll, about two for each scene
- *     visit: (at) => stage.rehearse(at),  // draw the page as it looks there, through its normal frame. null goes back to the real scroll
+ *     spots: spotsFor(8),                  // places along the scroll, two for each scene
+ *     glance: (at) => stage.place(at),    // move everything to where it is at that spot, without drawing. It is called at sixteen places from one spot to the next
+ *     visit: (at) => stage.rehearse(at),  // draw the page as it looks there, through its normal frame. null goes back to the real scroll and keeps drawing
  *     progress: (p) => ylLoader.part("draw", p),
  *   });
  *   ylLoader.done();
@@ -60,7 +61,7 @@ const loaded = (texture) => {
 };
 
 /** Waits until frames come evenly again. */
-async function settle(renderer, most) {
+export async function settle(renderer, most) {
   const from = performance.now();
   let last = await nextFrame();
   let best = 1000;
@@ -75,38 +76,84 @@ async function settle(renderer, most) {
   await cardDone(renderer, 500);
 }
 
-export async function worldReady({ renderer, scene, camera, target = null, spots = [], visit = null, progress = () => {}, limit = 25000 }) {
+const drawable = (o) => (o.isMesh || o.isPoints || o.isLine || o.isSprite) && o.material;
+
+/**
+ * Tells which visible objects would need a shader the page has not used yet. three.js writes a new shader for every
+ * material each time the mix of visible lights changes, so an object counts again under each new mix.
+ */
+function newcomers(scene) {
+  const met = new Map();
+  return () => {
+    const lights = [];
+    const here = [];
+    scene.traverseVisible((o) => {
+      if (o.isLight && !o.isAmbientLight) lights.push(o.type + (o.castShadow ? 1 : 0) + (o.map ? 1 : 0));
+      else if (drawable(o)) here.push(o);
+    });
+    const mix = `${lights.sort()}|${Boolean(scene.fog)}|${Boolean(scene.environment)}`;
+    return here.filter((o) => {
+      const key = [o.material].flat().map((m) => m.uuid) + mix;
+      const known = met.get(o) || met.set(o, new Set()).get(o);
+      return !known.has(key) && known.add(key);
+    });
+  };
+}
+
+/** The spots with `parts` steps between each two, for a look at everything on the way. */
+const between = (spots, parts) => spots.flatMap((at, i) => (i ? Array.from({ length: parts }, (_, n) => spots[i - 1] + ((at - spots[i - 1]) * (n + 1)) / parts) : [at]));
+
+export async function worldReady({ renderer, scene, camera, target = null, spots = [], glance = null, visit = null, progress = () => {}, limit = 25000 }) {
   const from = performance.now();
   const late = () => performance.now() - from > limit;
+  const unculled = [];
   try {
-    // 1. Shaders, a few at a time. The browser builds them side by side on its own threads.
-    const drawn = new Map();
-    const textures = new Set();
-    scene.traverse((o) => {
-      if (!(o.isMesh || o.isPoints || o.isLine || o.isSprite) || !o.material) return;
-      for (const m of [o.material, o.customDepthMaterial, o.customDistanceMaterial].flat()) {
-        if (!m) continue;
-        if (!drawn.has(m)) texturesOf(m, textures);
-        drawn.set(m, o);
+    // 1. Shaders. The browser builds them side by side on its own threads, as long as nothing is drawn with them yet.
+    const waits = [];
+    let built = 0;
+    const build = (objects) => {
+      for (let i = 0; i < objects.length; i += 12) {
+        const some = objects.slice(i, i + 12);
+        const was = renderer.getRenderTarget();
+        renderer.setRenderTarget(target);
+        const one = renderer.compileAsync({ traverse: (f) => some.forEach(f), traverseVisible: () => {} }, camera, scene);
+        renderer.setRenderTarget(was);
+        waits.push(one.catch(() => {}).then(() => { built += 1; }));
       }
+    };
+    const fresh = newcomers(scene);
+    const stops = new Set(spots);
+    const known = new Set();
+    let breath = performance.now();
+    const rest = async () => { if (performance.now() - breath > 12) { await later(); breath = performance.now(); } };
+    if (glance) {
+      const way = between(spots, 16);
+      for (const [i, at] of way.entries()) {
+        if (late()) break;
+        glance(at);
+        const some = fresh();
+        some.forEach((o) => known.add(o));
+        if (some.length) { stops.add(at); build(some); }
+        progress((i / way.length) * 0.15);
+        await rest();
+      }
+    }
+    const textures = new Set();
+    const others = []; // what no scene shows by itself, such as the sparks of a tap
+    scene.traverse((o) => {
+      if (!drawable(o)) return;
+      for (const m of [o.material, o.customDepthMaterial, o.customDistanceMaterial].flat()) if (m) texturesOf(m, textures);
+      if (!known.has(o)) others.push(o);
+      if (o.frustumCulled) { unculled.push(o); o.frustumCulled = false; } // so a visit sends what is just out of view too
     });
     for (const map of [scene.environment, scene.background]) if (map?.isTexture && !map.isRenderTargetTexture) textures.add(map);
-    const objects = [...new Set(drawn.values())];
-    const groups = [];
-    for (let i = 0; i < objects.length; i += 4) groups.push(objects.slice(i, i + 4));
-    let built = 0;
-    const waits = [];
-    for (const group of groups) {
-      if (late()) break;
-      const some = { traverse: (f) => group.forEach(f), traverseVisible: () => {} };
-      const was = renderer.getRenderTarget();
-      renderer.setRenderTarget(target);
-      const one = renderer.compileAsync(some, camera, scene);
-      renderer.setRenderTarget(was);
-      waits.push(one.catch(() => {}).then(() => progress((++built / groups.length) * 0.3)));
-      await later();
+    for (let i = 0; i < others.length; i += 12) { if (late()) break; build(others.slice(i, i + 12)); await rest(); }
+    const start = glance ? 0.15 : 0;
+    const till = performance.now() + Math.max(0, Math.min(12000, limit - (performance.now() - from)));
+    while (built < waits.length && performance.now() < till) {
+      progress(start + (built / waits.length) * (0.4 - start));
+      await later(30);
     }
-    await Promise.race([Promise.all(waits), later(Math.max(0, Math.min(8000, limit - (performance.now() - from))))]);
 
     // 2. Textures, one per turn.
     let sent = 0;
@@ -115,28 +162,31 @@ export async function worldReady({ renderer, scene, camera, target = null, spots
       if (loaded(texture)) {
         try { renderer.initTexture(texture); } catch { /* the first draw will send it */ }
       }
-      progress(0.3 + (++sent / textures.size) * 0.1);
-      await later();
+      progress(0.4 + (++sent / textures.size) * 0.1);
+      await rest();
     }
     await cardDone(renderer);
 
     // 3. Every scene drawn once, through the page's own frame, at its real size. Whatever the first two steps
-    //    could not know about, such as shadows, a mirror, or a lamp that changes every shader, happens here.
+    //    could not know about, such as shadows or a mirror, happens here.
     if (visit) {
       let seen = 0;
-      for (const at of spots) {
+      const all = typeof spots[0] === "number" ? [...stops].sort((x, y) => x - y) : [...stops];
+      for (const at of all) {
         if (late()) break;
         await visit(at);
         await cardDone(renderer);
-        progress(0.4 + (++seen / spots.length) * 0.55);
+        progress(0.5 + (++seen / all.length) * 0.45);
       }
-      await visit(null);
     }
-    await settle(renderer, 2500);
   } catch (err) {
     console.warn("[world-ready]", err);
-    try { await visit?.(null); } catch { /* the page's own loop goes on */ }
   }
+  unculled.forEach((o) => { o.frustumCulled = true; });
+  try {
+    await visit?.(null);
+    await settle(renderer, 2500);
+  } catch (err) { console.warn("[world-ready]", err); }
   progress(1);
 }
 
