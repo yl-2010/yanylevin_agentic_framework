@@ -360,6 +360,119 @@ final class WriteAcceptanceTests: XCTestCase {
         s.close()
     }
 
+    // MARK: Saving under fast writing
+
+    @MainActor
+    private func session(_ fake: FakeSync, _ queue: WriteOpQueue) -> WritePageSession {
+        WritePageSession(pageId: "p1", cache: WriteTileCache(snapshot: fake.snapshot), sync: fake, queue: queue, directory: dir, clientId: "c")
+    }
+
+    /// Ops that join a call while the server is answering for its first part were
+    /// dropped with it, so they showed on the iPad and were never saved.
+    @MainActor
+    func testStrokeThatJoinsACallOnItsWayIsStillSent() async throws {
+        let fake = FakeSync(page: Self.page(rev: 5))
+        let queue = WriteOpQueue(directory: dir)
+        let s = session(fake, queue)
+        s.commit([.put(Self.stroke("01FIRST", x: 10, y: 10))], call: "ipad:A")
+        fake.beforeReply = { [weak s] in s?.commit([.put(Self.stroke("01SECOND", x: 40, y: 10, seed: 2))], call: "ipad:A") }
+        await s.flush()
+        XCTAssertEqual(fake.posted.flatMap(\.ops).map(\.objectId), ["01FIRST", "01SECOND"])
+        XCTAssertTrue(queue.isEmpty)
+        s.close()
+    }
+
+    /// Each new stroke used to cancel the save already on its way.
+    @MainActor
+    func testNextStrokeDoesNotCancelASave() async throws {
+        let fake = FakeSync(page: Self.page(rev: 5))
+        fake.replyDelay = .milliseconds(200)
+        let s = session(fake, WriteOpQueue(directory: dir))
+        s.commit([.put(Self.stroke("01FIRST", x: 10, y: 10))])
+        try await Task.sleep(for: WritePageSession.flushDelay + .milliseconds(80))
+        s.commit([.put(Self.stroke("01SECOND", x: 40, y: 10, seed: 2))])
+        try await Task.sleep(for: .milliseconds(900))
+        XCTAssertEqual(fake.posted.count, 2, "nothing is sent twice")
+        XCTAssertFalse(s.isOffline)
+        s.close()
+    }
+
+    @MainActor
+    func testAFailedSaveIsSentAgainWithoutAnotherStroke() async throws {
+        let fake = FakeSync(page: Self.page(rev: 5))
+        let queue = WriteOpQueue(directory: dir)
+        let s = session(fake, queue)
+        fake.offline = true
+        s.commit([.put(Self.stroke("01FIRST", x: 10, y: 10))])
+        await s.flush()
+        XCTAssertFalse(queue.isEmpty)
+        fake.offline = false
+        try await Task.sleep(for: WritePageSession.retryDelay + .milliseconds(300))
+        XCTAssertTrue(queue.isEmpty)
+        s.close()
+    }
+
+    /// "Too many requests" is not a refusal. The stroke stays on the page and in the queue.
+    @MainActor
+    func testABusyServerDoesNotCostTheStroke() async throws {
+        let fake = FakeSync(page: Self.page(rev: 5))
+        let queue = WriteOpQueue(directory: dir)
+        let s = session(fake, queue)
+        fake.failure = WriteSyncError.http(status: 429, body: "")
+        s.commit([.put(Self.stroke("01FIRST", x: 10, y: 10))])
+        await s.flush()
+        XCTAssertNotNil(s.cache.object("01FIRST"))
+        XCTAssertEqual(queue.calls.count, 1)
+        s.close()
+    }
+
+    /// The answer to `ops?since` was made before the erase and arrives after it was saved.
+    @MainActor
+    func testALateAnswerDoesNotBringBackAnErasedStroke() async throws {
+        let fake = FakeSync(page: Self.page(rev: 5))
+        let s = session(fake, WriteOpQueue(directory: dir))
+        s.commit([.put(Self.stroke("01GONE", x: 10, y: 10))])
+        await s.flush()
+        var old = Self.stroke("01GONE", x: 10, y: 10)
+        old.rev = 6
+        old.updated = "2027-01-01T00:00:00.000Z"
+        fake.sinceResponse = WriteOpsSince(rev: 6, ops: [WriteJournalOp(rev: 6, call: "ipad:x", by: "ipad", op: .put(old))])
+        fake.beforeSince = { [weak s] in
+            s?.commit([.del("01GONE")])
+            await s?.flush()
+        }
+        await s.catchUp()
+        XCTAssertNil(s.cache.object("01GONE"))
+        s.close()
+    }
+
+    /// A snapshot taken before a stroke was saved is older than the stroke, not a refusal of it.
+    @MainActor
+    func testAForcedReloadKeepsAStrokeSavedAfterItsSnapshot() async throws {
+        let fake = FakeSync(page: Self.page(rev: 5))
+        let queue = WriteOpQueue(directory: dir)
+        let s = session(fake, queue)
+        s.commit([.put(Self.stroke("01NEW", x: 10, y: 10))])
+        await s.flush()
+        XCTAssertTrue(queue.isEmpty)
+        await s.catchUp(forceReload: true)
+        XCTAssertNotNil(s.cache.object("01NEW"))
+        s.close()
+    }
+
+    func testStrokesWithoutASeedKeepApart() {
+        let imported = (0..<5).map { i -> WriteObject in
+            var o = Self.stroke("01IMPORT\(i)", x: Double(i) * 30, y: 10)
+            o.seed = nil
+            o.t0 = nil
+            o.updated = "2026-12-01T00:00:00.000Z"
+            return o
+        }
+        var (drawing, table) = WriteDrawingConverter.drawing(from: imported)
+        XCTAssertEqual(Set(drawing.strokes.map(WriteStrokeKey.init)).count, 5)
+        XCTAssertTrue(WriteDrawingConverter.diff(drawing, table: &table).isEmpty)
+    }
+
     // MARK: Undo
 
     @MainActor
@@ -502,6 +615,12 @@ final class FakeSync: WriteSyncing {
     var historyQueries: [(by: String?, since: String?)] = []
     var fetchedKeys: [[String]] = []
     var sinceResponse: WriteOpsSince?
+    var failure: Error?
+    var replyDelay: Duration = .zero
+    /// Runs once, after the server took a call and before the iPad hears about it.
+    var beforeReply: (() async -> Void)?
+    /// Runs once, after an `ops?since` answer was made and before it arrives.
+    var beforeSince: (() async -> Void)?
 
     init(page: WritePage, tiles: [WriteTile] = []) {
         self.page = page
@@ -513,7 +632,7 @@ final class FakeSync: WriteSyncing {
         WritePageSnapshot(page: page, tiles: serverTiles.keys.sorted().compactMap { serverTiles[$0] })
     }
 
-    private func check() throws { if offline { throw URLError(.notConnectedToInternet) } }
+    private func check() throws { if let failure { throw failure }; if offline { throw URLError(.notConnectedToInternet) } }
 
     func openPage(_ pageId: String) async throws -> WritePageSnapshot { try check(); return snapshot }
 
@@ -525,14 +644,19 @@ final class FakeSync: WriteSyncing {
 
     func opsSince(_ pageId: String, rev: Int) async throws -> WriteOpsSince {
         try check()
-        return sinceResponse ?? WriteOpsSince(rev: self.rev, ops: [], reload: nil, tiles: nil)
+        let answer = sinceResponse ?? WriteOpsSince(rev: self.rev, ops: [], reload: nil, tiles: nil)
+        if let hook = beforeSince { beforeSince = nil; await hook() }
+        return answer
     }
 
     func postOps(_ pageId: String, _ request: WriteOpsRequest) async throws -> WriteOpsResult {
         try check()
         posted.append(request)
         rev += 1
-        return WriteOpsResult(ok: true, rev: rev, call: request.call)
+        let result = WriteOpsResult(ok: true, rev: rev, call: request.call)
+        if replyDelay > .zero { try await Task.sleep(for: replyDelay) }
+        if let hook = beforeReply { beforeReply = nil; await hook() }
+        return result
     }
 
     func undo(_ pageId: String, _ request: WriteUndoRequest) async throws -> WriteUndoResult {

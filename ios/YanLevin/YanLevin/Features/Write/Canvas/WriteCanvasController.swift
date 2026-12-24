@@ -131,15 +131,17 @@ final class WriteCanvasController: ObservableObject {
         host?.objectLayer.assets = assets
         host?.setNeedsLayout()
         host?.reloadAll(scrollHome: true)
+        host?.refreshPen()
         refreshRecenter()
         canRedo = session.canRedo
         WriteCanvasDemo.runScript(controller: self)
     }
 
     func closeSession() {
-        host?.commitOpenInk()
+        host?.commitOpenInk(closing: true)
         session?.close()
         session = nil
+        host?.refreshPen()
         agentic = WriteAgenticTracker()
         askAgentAnchor = nil
         undoChips = []
@@ -173,6 +175,7 @@ final class WriteCanvasController: ObservableObject {
 
     func undo() {
         guard let session else { return }
+        host?.commitOpenInk()
         Task {
             do {
                 _ = try await session.undo()

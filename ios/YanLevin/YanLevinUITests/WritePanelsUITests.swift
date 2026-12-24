@@ -13,7 +13,7 @@ final class WritePanelsUITests: XCTestCase {
 
     private func launch(env: [String: String] = [:], args: [String] = []) {
         app = XCUIApplication()
-        app.launchArguments = ["-YLSimTab", "write", "-YLWritePlaceholders", "YES", "-YLWriteProbe", "YES"] + args
+        app.launchArguments = ["-YLSimFullAccess", "YES", "-YLSimTab", "write", "-YLWritePlaceholders", "YES", "-YLWriteProbe", "YES"] + args
         app.launchEnvironment = ["WRITE_CANVAS_DEMO": "1"].merging(env) { $1 }
         app.launch()
         XCTAssertTrue(shellProbe.waitForExistence(timeout: 20))

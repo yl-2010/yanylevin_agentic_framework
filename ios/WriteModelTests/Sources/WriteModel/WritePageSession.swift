@@ -30,6 +30,9 @@ struct WriteEditOrigin: Equatable {
 @MainActor
 final class WritePageSession: ObservableObject {
     nonisolated static let flushDelay: Duration = .milliseconds(400)
+    /// Wait before a failed save is sent again. It doubles up to `retryLimit`.
+    nonisolated static let retryDelay: Duration = .seconds(2)
+    nonisolated static let retryLimit: Duration = .seconds(30)
     /// The server keeps 7 days of journal; history `since` takes an ISO time or a rev.
     nonisolated static let historyWindow: TimeInterval = 7 * 24 * 3600
     nonisolated static let iPadAuthor = "ipad"
@@ -50,6 +53,8 @@ final class WritePageSession: ObservableObject {
 
     private var flushTask: Task<Void, Never>?
     private var isFlushing = false
+    private var nextRetry = WritePageSession.retryDelay
+    private var isClosed = false
     private var isCatchingUp = false
     private var catchUpAgain = false
 
@@ -98,7 +103,10 @@ final class WritePageSession: ObservableObject {
     }
 
     func close() {
+        isClosed = true
         flushTask?.cancel()
+        // The last strokes would otherwise wait on this iPad until the page opens again.
+        if !queue.calls(forPage: pageId).isEmpty { Task { await flush() } }
         try? cache.save(directory: directory)
         WriteLiveEvents.unregister(self)
     }
@@ -125,12 +133,18 @@ final class WritePageSession: ObservableObject {
         flushTask = Task { [weak self] in
             if delay > .zero { try? await Task.sleep(for: delay) }
             guard !Task.isCancelled else { return }
-            await self?.flush()
+            // Its own task, so the next stroke does not cancel a save on its way.
+            Task { await self?.flush() }
         }
     }
 
+    /// 4xx answers that say "not now" and nothing about the call itself.
+    nonisolated static func refusesCall(_ status: Int) -> Bool {
+        (400..<500).contains(status) && ![408, 425, 429].contains(status)
+    }
+
     /// Sends queued calls for this page in order. Stops at the first network
-    /// failure; the queue stays on disk for the next try.
+    /// failure and tries again later; the queue stays on disk meanwhile.
     func flush() async {
         guard !isFlushing else { return }
         isFlushing = true
@@ -144,17 +158,23 @@ final class WritePageSession: ObservableObject {
             let result: WriteOpsResult
             do {
                 result = try await sync.postOps(pageId, request)
-            } catch WriteSyncError.http(let status, _) where (400..<500).contains(status) {
+            } catch WriteSyncError.http(let status, _) where Self.refusesCall(status) {
                 // The server will never take this call; drop it and resync.
-                queue.remove(call: next.call, pageId: pageId)
+                queue.remove(sent: next)
                 await catchUp(forceReload: true)
                 continue
             } catch {
                 isOffline = true
+                if !isClosed {
+                    scheduleFlush(after: nextRetry)
+                    nextRetry = min(nextRetry * 2, Self.retryLimit)
+                }
                 return
             }
             isOffline = false
-            queue.remove(call: next.call, pageId: pageId)
+            nextRetry = Self.retryDelay
+            queue.remove(sent: next)
+            stamp(next.ops, rev: result.rev)
             var change = WriteChange()
             // A skipped op left the server copy in place (an edit of something already deleted).
             for s in result.skipped ?? [] {
@@ -175,6 +195,16 @@ final class WritePageSession: ObservableObject {
             if !change.isEmpty { onChange?(change) }
         }
         try? cache.save(directory: directory)
+    }
+
+    /// Notes the rev the server gave these strokes, so an older snapshot that is
+    /// missing them does not take them off the page.
+    private func stamp(_ ops: [WriteOp], rev: Int) {
+        for case .put(let sent, _) in ops where sent.type == .stroke {
+            guard var o = cache.object(sent.id), WriteUndoEntry.sameContent(o, sent) else { continue }
+            o.rev = rev
+            cache.apply([.put(o)])
+        }
     }
 
     // MARK: Remote edits
@@ -198,9 +228,13 @@ final class WritePageSession: ObservableObject {
                 var change = WriteChange()
                 if forceReload {
                     let snap = try await sync.openPage(pageId)
+                    // A stroke saved after this snapshot was taken is not refused, only newer.
+                    let mentioned = Set(snap.tiles.flatMap(\.objects).map(\.id))
+                    let newer = cache.objects.filter { $0.type == .stroke && ($0.rev ?? 0) > snap.page.rev && !mentioned.contains($0.id) }
                     cache.removeTiles(Array(cache.tiles.keys))
                     cache.updateManifest(snap.page)
                     cache.replaceTiles(snap.tiles)
+                    retainLocalStrokes(newer)
                     rev = cache.rev
                     change.reloaded = true
                     change.authoritative = true
@@ -210,6 +244,9 @@ final class WritePageSession: ObservableObject {
                     continue
                 }
                 let res = try await sync.opsSince(pageId, rev: cache.rev)
+                // Saves that finished meanwhile moved the page past this answer. It
+                // could only bring back an older copy of what they changed.
+                if res.rev < cache.rev { continue }
                 // The rev moved and the journal named nothing. A stale journal
                 // read does this. The page snapshot has the agent's text.
                 // A stroke already on the canvas that this snapshot never
@@ -493,11 +530,11 @@ enum WriteQueueReplay {
             let request = WriteOpsRequest(baseRev: next.baseRev, clientId: clientId, call: next.call, dryRun: nil, ops: next.ops)
             do {
                 _ = try await sync.postOps(next.pageId, request)
-            } catch WriteSyncError.http(let status, _) where (400..<500).contains(status) {
+            } catch WriteSyncError.http(let status, _) where WritePageSession.refusesCall(status) {
             } catch {
                 return
             }
-            queue.remove(call: next.call, pageId: next.pageId)
+            queue.remove(sent: next)
         }
     }
 }
