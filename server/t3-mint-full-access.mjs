@@ -7,10 +7,9 @@
  * (ELECTRON_RUN_AS_NODE) so it can call issueMcpClientSession in-process
  * against the agent-home data dir. Stdout is one JSON line. Do not log it.
  *
- * The desktop app updates itself, so it can be newer than the agent-home
- * server. The CLI's own database layer migrates the database when it opens it,
- * and refuses to while an older server is running. So this opens the database
- * with T3's plain SQLite client, which never changes the schema.
+ * The desktop app and the agent-home server have to be on the same version.
+ * When the app is newer and has database migrations, T3 refuses to open the
+ * database here until the server is updated.
  */
 
 import { readdir, readFile } from "node:fs/promises";
@@ -121,51 +120,14 @@ async function binding(dist, source, local) {
   return value;
 }
 
-/**
- * The CLI's auth layer with its database layer swapped for the plain client.
- * T3 builds it as auth.pipe(provide(a), provide(merge(secrets, sqlite)), provide(b)).
- */
-async function authLayerWithoutMigrations(dist, names, source, authLayerName, layerProvide) {
-  const { exported, specifier } = locateBinding(source, authLayerName);
-  const auth = await loadModule(dist, specifier);
-  const authSource = await readFile(join(dist, specifier), "utf8");
-  const exportList = authSource.slice(authSource.lastIndexOf("export{"));
-  const local = exportList.match(new RegExp(`[{,](${ID}) as ${escaped(exported)}[,}]`))?.[1];
-  const def =
-    local &&
-    authSource.match(
-      new RegExp(
-        `[ ,;]${escaped(local)}=(${ID})\\.pipe\\((${ID})\\((${ID})\\),\\2\\((${ID})\\),\\2\\((${ID})\\)\\)`
-      )
-    );
-  if (!def) throw new Error("t3 auth layer is not built the way this script expects");
-  const baseExport = exportList.match(new RegExp(`[{,]${escaped(def[1])} as (${ID})[,}]`))?.[1];
-  const merged = authSource.match(
-    new RegExp(`[ ,;]${escaped(def[4])}=(${ID})\\((${ID}),(${ID})\\)`)
-  );
-  if (!baseExport || !merged || !locateBinding(authSource, merged[3]).specifier.startsWith("./Sqlite-")) {
-    throw new Error("t3 auth layer no longer takes its database from Sqlite");
-  }
-  const clientName = names.find((name) => name.startsWith("nodeSqliteClient-") && name.endsWith(".mjs"));
-  if (!clientName) throw new Error("t3 SQLite client was not in the desktop app");
-  const sqlite = named(await loadModule(dist, `./${clientName}`), "layer");
-  const merge = await binding(dist, authSource, merged[1]);
-  const stores = merge(
-    await binding(dist, authSource, merged[2]),
-    sqlite({ filename: agentPaths(home).dbPath })
-  );
-  const inner = layerProvide(auth[baseExport], await binding(dist, authSource, def[3]));
-  return layerProvide(layerProvide(inner, stores), await binding(dist, authSource, def[5]));
-}
-
 const MINT_CALL = new RegExp(
   `(${ID})=yield\\*(${ID}),${ID}=yield\\*${ID}\\(\\1\\.issueMcpClientSession\\(\\{[^}]*access:\`full-access\``
 );
 
-/** The chunk that holds the `t3 thread` mint. It moved out of binCli in 0.1.17. */
+/** The chunk that holds the `t3 thread` mint. */
 async function findMint(dist, names) {
   for (const name of names) {
-    if (!/^(thread|binCli)-.*\.mjs$/.test(name)) continue;
+    if (!/^thread-.*\.mjs$/.test(name)) continue;
     const source = await readFile(join(dist, name), "utf8");
     const tagMatch = source.match(MINT_CALL);
     if (tagMatch) return { source, tagMatch };
@@ -208,8 +170,8 @@ async function main() {
 
   const EnvironmentAuth = await binding(dist, source, tagMatch[2]);
   const provide = await binding(dist, source, provideName);
+  const authLayer = await binding(dist, source, authLayerName);
   const layerProvide = await binding(dist, source, layerProvideName);
-  const authLayer = await authLayerWithoutMigrations(dist, names, source, authLayerName, layerProvide);
   const configLayer = await binding(dist, source, configLayerName);
   const succeed = await binding(dist, source, succeedName);
   const logTag = await binding(dist, source, logTagName);
