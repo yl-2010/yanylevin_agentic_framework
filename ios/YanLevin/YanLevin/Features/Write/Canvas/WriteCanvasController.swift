@@ -105,7 +105,11 @@ final class WriteCanvasController: ObservableObject {
         opening?.cancel()
         closeSession()
         self.pageId = pageId
-        guard let pageId else { return }
+        guard let pageId else {
+            backgroundHex = nil
+            host?.clearPage()
+            return
+        }
         opening = Task { [weak self] in
             guard let self else { return }
             let session: WritePageSession

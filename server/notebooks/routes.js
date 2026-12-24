@@ -605,7 +605,11 @@ export function attachWriteRoutes(app, deps = {}) {
 
   app.get(`${prefix}/notebooks`, guard, wrap(async (req, res) => {
     const version = req.writeStore.treeVersion;
-    res.json({ ok: true, version, notebooks: withThumbs(await req.writeStore.listTree()) });
+    let tree = await req.writeStore.listTree();
+    // An app build from before `hidden` lists whatever it gets, so hidden
+    // notebooks go only to a caller that asks for them.
+    if (req.query.hidden !== "1") tree = tree.filter((nb) => !nb.hidden);
+    res.json({ ok: true, version, notebooks: withThumbs(tree) });
   }));
 
   app.get(`${prefix}/tree-version`, guard, wrap(async (req, res) => {
@@ -625,6 +629,7 @@ export function attachWriteRoutes(app, deps = {}) {
     const notebook = await req.writeStore.updateNotebook(id, {
       title: req.body?.title,
       color: req.body?.color,
+      hidden: req.body?.hidden,
       sectionOrder: req.body?.sectionOrder,
     });
     res.json({ ok: true, ...notebook });

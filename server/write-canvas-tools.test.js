@@ -401,6 +401,16 @@ describe("write canvas tools", () => {
       const renamedNb = jsonOf(await tools.write_rename_notebook.execute({ notebookId: nb.id, title: "Physics C" }));
       assert.equal(renamedNb.title, "Physics C");
 
+      const hid = jsonOf(await tools.write_hide_notebook.execute({ notebookId: nb.id, hidden: true }));
+      assert.equal(hid.hidden, true);
+      assert.equal(treeEvents.at(-1).version, store.treeVersion);
+      const listed = jsonOf(await tools.write_list_notebooks.execute({})).notebooks[0];
+      assert.equal(listed.title, "Physics C");
+      assert.equal(listed.hidden, true);
+      const back = jsonOf(await tools.write_hide_notebook.execute({ notebookId: nb.id, hidden: false }));
+      assert.equal(back.hidden, false);
+      assert.equal(await tools.write_hide_notebook.execute({ notebookId: nb.id }), "hidden must be true or false");
+
       const gone = jsonOf(await tools.write_delete_section.execute({ sectionId: sec.id }));
       assert.equal(gone.ok, true);
       assert.equal(jsonOf(await tools.write_list_notebooks.execute({})).notebooks[0].sections.length, 0);

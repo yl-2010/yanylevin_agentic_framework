@@ -97,4 +97,53 @@ final class WriteNavMemoryTests: XCTestCase {
         let saved = WriteNavMemory.Selection(notebookID: "nb1", sectionID: "nov", pageID: "n1")
         XCTAssertEqual(WriteNavMemory.resolve(saved, in: moved)?.notebookID, "nb2")
     }
+
+    private func tree(hiding ids: String...) -> [WriteNavNotebook] {
+        tree().map { notebook in
+            var notebook = notebook
+            notebook.hidden = ids.contains(notebook.id)
+            return notebook
+        }
+    }
+
+    func testHidingTheOpenNotebookOpensTheFirstOneStillShown() {
+        let model = WriteShellModel(notebooks: tree(), loadsFromAPI: false, memory: WriteNavMemory(defaults: suite))
+        model.selectPage("d2")
+        model.show(tree(hiding: "nb1"))
+        XCTAssertEqual(model.notebook?.id, "nb2")
+        XCTAssertEqual(model.page?.id, "p1")
+        model.show(tree())
+        XCTAssertEqual(model.page?.id, "p1")
+    }
+
+    func testHidingAnotherNotebookLeavesTheOpenPage() {
+        let model = WriteShellModel(notebooks: tree(), loadsFromAPI: false, memory: WriteNavMemory(defaults: nil))
+        model.selectPage("d2")
+        model.show(tree(hiding: "nb2"))
+        XCTAssertEqual(model.page?.id, "d2")
+    }
+
+    func testLastOpenedNotebookIsHiddenAtLaunch() {
+        let saved = WriteNavMemory.Selection(notebookID: "nb1", sectionID: "dec", pageID: "d2")
+        let pick = WriteNavMemory.resolve(saved, in: tree(hiding: "nb1"))
+        XCTAssertEqual(pick, WriteNavMemory.Selection(notebookID: "nb2", sectionID: "s", pageID: "p1"))
+    }
+
+    func testEveryNotebookHiddenOpensNothingUntilOneIsBack() {
+        let model = WriteShellModel(notebooks: tree(), loadsFromAPI: false, memory: WriteNavMemory(defaults: nil))
+        model.show(tree(hiding: "nb1", "nb2"))
+        XCTAssertNil(model.notebook)
+        XCTAssertNil(model.selectedPageID)
+        model.show(tree(hiding: "nb1"))
+        XCTAssertEqual(model.page?.id, "p1")
+    }
+
+    func testALinkToAHiddenNotebookOpensAndStays() {
+        let model = WriteShellModel(notebooks: tree(hiding: "nb1"), loadsFromAPI: false, memory: WriteNavMemory(defaults: nil))
+        XCTAssertEqual(model.page?.id, "p1")
+        model.open(pageId: "d2")
+        XCTAssertEqual(model.notebook?.id, "nb1")
+        model.show(tree(hiding: "nb1"))
+        XCTAssertEqual(model.page?.id, "d2")
+    }
 }

@@ -60,9 +60,10 @@ final class WriteNavMemory: ObservableObject {
     }
 
     /// Picks what to show once the tree is known. A deleted page falls back to
-    /// its section, a deleted section to its notebook, a deleted notebook to
-    /// the first one.
-    static func resolve(_ saved: Selection, in notebooks: [WriteNavNotebook]) -> Selection? {
+    /// its section, a deleted section to its notebook, a deleted or
+    /// hidden notebook to the first one in the picker.
+    static func resolve(_ saved: Selection, in all: [WriteNavNotebook]) -> Selection? {
+        let notebooks = all.filter { !$0.hidden }
         guard let first = notebooks.first else { return nil }
         if let pageID = saved.pageID {
             for notebook in notebooks {
@@ -79,13 +80,13 @@ final class WriteNavMemory: ObservableObject {
 
 extension WriteShellModel {
     /// Opens the saved notebook, section, and page, or the nearest thing that
-    /// still exists.
+    /// still exists. Nothing is open when the picker is empty.
     func restoreNavSelection() {
         navMemoryApplied = true
-        guard let pick = WriteNavMemory.resolve(navMemory.selection, in: notebooks) else { return }
-        selectedNotebookID = pick.notebookID
-        selectedSectionID = pick.sectionID
-        selectedPageID = pick.pageID
+        let pick = WriteNavMemory.resolve(navMemory.selection, in: notebooks)
+        selectedNotebookID = pick?.notebookID
+        selectedSectionID = pick?.sectionID
+        selectedPageID = pick?.pageID
     }
 
     func startSavingNavSelection() {

@@ -247,7 +247,7 @@ final class WriteShellModel: ObservableObject {
     }
 
     var notebook: WriteNavNotebook? {
-        notebooks.first { $0.id == selectedNotebookID } ?? notebooks.first
+        notebooks.first { $0.id == selectedNotebookID } ?? notebooks.first { !$0.hidden }
     }
 
     var section: WriteNavSection? {
@@ -348,27 +348,30 @@ final class WriteShellModel: ObservableObject {
     /// selection when that page is still in the tree.
     func loadNotebooks() async {
         guard loadsFromAPI else { return }
-        let keepPage = selectedPageID
         do {
             let (version, next) = try await WriteAPI.notebooksWithVersion()
             treeVersion = version
-            notebooks = next
-            navMemoryApplied = true
-            if let keepPage, page(keepPage) != nil {
-                alignSelection(toPage: keepPage)
-            } else if !notebooks.isEmpty {
-                restoreNavSelection()
-            } else {
-                selectedNotebookID = nil
-                selectedSectionID = nil
-                selectedPageID = nil
-            }
+            show(next)
             if let url = queuedPDF, selectedPageID != nil {
                 queuedPDF = nil
                 await importPDF(from: url)
             }
         } catch {
             // A failed refresh leaves the open page alone.
+        }
+    }
+
+    /// Keeps the open page when `next` still has it, unless its notebook was
+    /// just hidden. A page opened by a link in an already hidden notebook stays.
+    func show(_ next: [WriteNavNotebook]) {
+        let shown = Set(notebooks.filter { !$0.hidden }.map(\.id))
+        notebooks = next
+        navMemoryApplied = true
+        if let open = selectedPageID, let hit = notebookAndSection(containing: open),
+           !(shown.contains(hit.notebook) && next.contains { $0.id == hit.notebook && $0.hidden }) {
+            alignSelection(toPage: open)
+        } else {
+            restoreNavSelection()
         }
     }
 

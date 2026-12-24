@@ -7,6 +7,8 @@ struct WriteNavNotebook: Identifiable, Hashable {
     var sections: [WriteNavSection]
     /// `#RRGGBB` from the notebook, or nil when none is set.
     var colorHex: String? = nil
+    /// Left out of the picker. Yan asks the agent to hide or unhide it.
+    var hidden = false
 
     /// The notebook color, else its first section's.
     var color: Color? {
@@ -166,7 +168,7 @@ struct WriteNavigatorView: View {
         HStack(spacing: 10) {
             Menu {
                 Section {
-                    ForEach(model.notebooks) { notebook in
+                    ForEach(model.notebooks.filter { !$0.hidden }) { notebook in
                         Button {
                             YLHaptics.tap()
                             model.selectNotebook(notebook.id)

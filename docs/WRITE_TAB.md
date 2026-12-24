@@ -11,7 +11,7 @@ Notebooks live under `NOTEBOOKS_DIR`. The default is `Projects/.backend/Notebook
 ```
 Notebooks/
   Physics/                          notebook folder, display name
-    notebook.json                   id, title, color, sectionOrder, created
+    notebook.json                   id, title, color, hidden, sectionOrder, created
     Mechanics/
       section.json                  id, title, color, pageOrder
       Torque problems-01JNK7Q8/     "<title>-<first 8 of the page id>"
@@ -31,6 +31,12 @@ Notebooks/
 Folder names are for Finder. Code uses ids. The API keeps an id-to-path index, builds it on boot, and refreshes it from `fs.watch`. Renaming a notebook, section, or page renames the folder and leaves the id alone. Deletes move the folder to `Notebooks/.trash/`.
 
 OneDrive conflict copies such as `0_0-Mac-Studio.json` are merged by object id and then deleted. The index skips those names.
+
+### Hidden notebooks
+
+`hidden: true` in `notebook.json` keeps a notebook out of the iPad's picker. Yan asks the agent to hide or unhide it, and the app has no button for it. Nothing else changes: its pages save and sync, and a link to one of them still opens. If the open page's notebook gets hidden, the app opens the first page of the first notebook that still shows. With every notebook hidden, no page is open, and the agent panel still works.
+
+An app build from before December 23, 2026 does not know the flag, so `GET /notebooks` leaves hidden notebooks out unless the caller sends `?hidden=1`. In that build a link to a page in a hidden notebook opens the page inside whichever notebook is selected.
 
 ## Page format
 
@@ -76,10 +82,10 @@ Agent tools use `Authorization: Bearer <loopback token>` and `X-Write-By: agent:
 
 | Route | What it does |
 | --- | --- |
-| `GET /notebooks` | Tree, plus `version`. Each page stub includes `thumb`. Notebooks and sections carry `color`, `#RRGGBB` or null. |
+| `GET /notebooks` | Tree, plus `version`. Each page stub includes `thumb`. Notebooks and sections carry `color`, `#RRGGBB` or null. Hidden notebooks are left out. `?hidden=1` includes them, and each notebook carries `hidden`. |
 | `GET /tree-version` | `{ version }`. Changes on every notebook, section, or page create, edit, move, or delete, and on every API restart. The iPad polls this every 1.5 s and reloads the tree when it differs. |
 | `POST /notebooks` | `{ title, color }`. `color` is `#RRGGBB`, or null or empty for none. Anything else is 400. |
-| `PATCH /notebooks/:id` | `{ title, color, sectionOrder }`. `color: null` clears it. |
+| `PATCH /notebooks/:id` | `{ title, color, hidden, sectionOrder }`. `color: null` clears it. `hidden` is true or false. |
 | `DELETE /notebooks/:id` | Move to `.trash/` |
 | `POST /sections` | `{ notebookId, title, color }` |
 | `PATCH /sections/:id` | `{ title, color, pageOrder, notebookId }` |
@@ -137,6 +143,7 @@ The tools exist only on a write-origin session. `pageId` defaults to the open pa
 | `write_create_notebook` | New notebook from `title`, optional `color` (`#RRGGBB`) |
 | `write_rename_notebook` | Rename a notebook by `notebookId` |
 | `write_set_notebook_color` | Set a notebook color to `#RRGGBB`, empty string clears it |
+| `write_hide_notebook` | Hide a notebook from the picker, or show it again with `hidden` false |
 | `write_delete_notebook` | Move a notebook to the trash |
 | `write_create_section` | New section in `notebookId`, optional `color` |
 | `write_rename_section` | Rename a section by `sectionId` |

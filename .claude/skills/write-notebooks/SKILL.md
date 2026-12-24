@@ -81,4 +81,6 @@ When Yan wants something back, find the call with `write_history` (`by` `ipad` f
 
 ## Notebooks and sections
 
-The iPad cannot create, rename, recolor, or delete a notebook or section, so you do it when Yan asks. Get the ids from `write_list_notebooks`, then use `write_create_notebook`, `write_rename_notebook`, `write_set_notebook_color`, `write_delete_notebook`, or the same four for a section: `write_create_section`, `write_rename_section`, `write_set_section_color`, `write_delete_section`. Turn "teal" into a `#RRGGBB` yourself. An empty string clears a color. The iPad updates in a few seconds. Delete only when he asked. It goes to the trash.
+The iPad cannot create, rename, recolor, hide, or delete a notebook or section, so you do it when Yan asks. Get the ids from `write_list_notebooks`, then use `write_create_notebook`, `write_rename_notebook`, `write_set_notebook_color`, `write_delete_notebook`, or the same four for a section: `write_create_section`, `write_rename_section`, `write_set_section_color`, `write_delete_section`. Turn "teal" into a `#RRGGBB` yourself. An empty string clears a color. The iPad updates in a few seconds. Delete only when he asked. It goes to the trash.
+
+When Yan asks to hide a notebook, call `write_hide_notebook` with `hidden` true. It leaves the notebook picker on the iPad, and its pages stay as they are. When he wants it back, call it with `hidden` false. `write_list_notebooks` still lists hidden notebooks, with `hidden` true, so look there first when he names one.
