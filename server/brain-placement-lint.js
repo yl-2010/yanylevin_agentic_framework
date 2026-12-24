@@ -29,7 +29,7 @@ const PHONE_RE = /(?:\+1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/g;
 const KEYWORD_RE =
   /\b(?:spelling|alias(?:es)?|nickname|born|never took Levin)\b/i;
 
-function normalizePhone(raw) {
+export function normalizePhone(raw) {
   const digits = String(raw).replace(/\D/g, "");
   return digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
 }

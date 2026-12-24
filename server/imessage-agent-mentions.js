@@ -3,6 +3,7 @@
  * Each hit starts a normal Personal Agent session (app + website).
  */
 
+import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +12,7 @@ import { findChatGuid } from "./imessage-send.js";
 import {
   deliverGuestRateLimit,
   evaluateGuestMention,
+  isYanHandle,
   settleCharge,
 } from "./guest-agent.js";
 import {
@@ -28,6 +30,9 @@ export const POLL_MS = 3_000;
 export const POLL_LIMIT = 40;
 const SEEN_MAX = 400;
 const OVERLAP_MS = 5_000;
+
+/** Copies of one text to yourself are up to 14 s apart in chat.db. */
+const COPY_MS = 30_000;
 
 
 /** A file written more recently than this may hold a commit readers cannot see yet. */
@@ -104,6 +109,36 @@ function messageAtIso(message) {
   const ms = Date.parse(withZ);
   if (!Number.isFinite(ms)) return "";
   return new Date(ms).toISOString();
+}
+
+/**
+ * Messages saves a text Yan sends to himself as sent and again as received,
+ * sometimes several times, each with its own guid. This key says which text it is.
+ * @param {object} message
+ */
+function yanTextKey(message) {
+  const text = String(message.text || "").replace(/\uFFFC/g, "").replace(/\s+/g, " ").trim();
+  const hash = createHash("sha256").update(text).digest("hex").slice(0, 16);
+  const way = message.fromMe === true ? "sent" : "received";
+  return `yan:${way}:${Date.parse(messageAtIso(message)) || 0}:${hash}`;
+}
+
+/**
+ * The key of the copy that already started, or "". Two sent rows are two texts.
+ * Rows from the same second are copies even when an edit changed one of them.
+ * @param {string[]} seenIds
+ * @param {string} key
+ */
+function startedCopy(seenIds, key) {
+  const [, way, at, hash] = key.split(":");
+  return (
+    seenIds.find((id) => {
+      const [kind, otherWay, otherAt, otherHash] = id.split(":");
+      if (kind !== "yan" || (way === "sent" && otherWay === "sent")) return false;
+      const gap = Math.abs(Number(at) - Number(otherAt));
+      return gap === 0 || (gap <= COPY_MS && hash === otherHash);
+    }) || ""
+  );
 }
 
 /**
@@ -199,6 +234,22 @@ export async function pollIMessageAgentMentions(deps = {}) {
     /** What this mention was charged. Null for Yan. */
     let charge = null;
     if (isMutedChatThread(message)) continue;
+    let yanKey = "";
+    if (message.fromMe === true || isYanHandle(message.handle || message.chatId)) {
+      // Anyone can fake the sender of an SMS. Apple checks the one on an iMessage.
+      if (message.fromMe !== true && message.service !== "iMessage") continue;
+      yanKey = yanTextKey(message);
+      const copy = startedCopy(nextSeen, yanKey);
+      // The sent row takes over the key, so the same words sent again still start.
+      if (copy && message.fromMe === true) removeSeenMentionKey(nextSeen, seen, copy);
+      if (!copy || message.fromMe === true) nextSeen.push(yanKey);
+      await saveMentionState(
+        { lastAt: state.lastAt, seenIds: nextSeen.slice(-SEEN_MAX) },
+        path
+      );
+      if (copy) continue;
+      message.fromMe = true;
+    }
     if (!message.chatGuid) {
       try {
         const guid =
@@ -258,6 +309,7 @@ export async function pollIMessageAgentMentions(deps = {}) {
       console.error("[imessage-agent] start", err);
       await settleCharge(charge, { answered: false });
       removeSeenMentionKey(nextSeen, seen, key);
+      removeSeenMentionKey(nextSeen, seen, yanKey);
       const createdMs = Date.parse(messageAtIso(hit));
       if (Number.isFinite(createdMs)) {
         failedCreatedMs = Number.isFinite(failedCreatedMs)

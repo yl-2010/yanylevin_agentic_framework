@@ -49,6 +49,7 @@ CREATE TABLE message (
   attributedBody BLOB,
   date INTEGER,
   is_from_me INTEGER DEFAULT 0,
+  service TEXT DEFAULT 'iMessage',
   handle_id INTEGER,
   associated_message_guid TEXT,
   associated_message_type INTEGER DEFAULT 0,
