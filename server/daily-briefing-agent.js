@@ -1,5 +1,6 @@
 /**
  * Morning Daily Briefing, in three phases. Each is one scheduled agent.
+ * urgent-fix-agent.js runs before it and repairs what broke. The recap waits for it.
  *   1. news         Opus 5.6 high      draft news capsules
  *   2. agent-recap  Sonnet 5.6 medium  overnight agent recap card
  *   3. unslop       Haiku 5.5 medium   unslop + write todo.json + taste.md
@@ -373,7 +374,7 @@ async function recentHomeCommits(dateKey) {
 }
 
 /**
- * Write structured overnight agent status for the recap phase.
+ * Write structured overnight agent status for the urgent fix and the recap.
  * @param {string} dateKey
  * @param {string} timezone
  */
@@ -577,11 +578,12 @@ export function buildNewsPrompt({ dateKey, timezone, force }) {
   ]);
 }
 
-export function buildAgentRecapPrompt({ dateKey, timezone, force }) {
+export function buildAgentRecapPrompt({ dateKey, timezone, fixReport, force }) {
   return jobPrompt([
     `Follow ${skillPath("agent-recap")}.`,
     `Today: ${dateKey} (${timezone}).`,
     `Nightly status: ${NIGHTLY_STATUS_PATH}`,
+    `Fix report: ${fixReport}`,
     `Brain folder: ${BRAIN_DIR}`,
     `Home folder: ${YAN_HOME_DIR}`,
     `Write the card to ${agentRecapDraftPath(dateKey)}.`,
@@ -711,8 +713,6 @@ async function runDailyBriefingOnce({ force = false, dateKey: dateKeyOpt } = {})
       `[daily-briefing] compiling ${dateKey} tz=${timezone} news=${newsModel.id} recap=${recapModel.id} unslop=${unslopModel.id}`
     );
 
-    await prefetchNightlyStatus(dateKey, timezone);
-
     const newsDraft = newsDraftPath(dateKey);
     const recapDraft = agentRecapDraftPath(dateKey);
     let outcome = { result: { status: "skipped" }, transientFailed: false };
@@ -729,10 +729,14 @@ async function runDailyBriefingOnce({ force = false, dateKey: dateKeyOpt } = {})
     }
 
     if (force || !(await draftFileExists(recapDraft))) {
+      // Done long before this on a normal night.
+      const { fixReportPath, settleUrgentFix } = await import("./urgent-fix-agent.js");
+      await settleUrgentFix(dateKey);
+      await prefetchNightlyStatus(dateKey, timezone);
       outcome = await runPhase(
         "agent-recap",
         handle,
-        buildAgentRecapPrompt({ dateKey, timezone, force }),
+        buildAgentRecapPrompt({ dateKey, timezone, fixReport: fixReportPath(dateKey), force }),
         recapModel
       );
       if (outcome.transientFailed) return phaseFailed("agent-recap", outcome, dateKey);
@@ -747,11 +751,6 @@ async function runDailyBriefingOnce({ force = false, dateKey: dateKeyOpt } = {})
       unslopModel
     );
     if (outcome.transientFailed) return phaseFailed("unslop", outcome, dateKey);
-
-    const { attachApStudyToBriefing } = await import("./ap-study.js");
-    await attachApStudyToBriefing(dateKey).catch((err) =>
-      console.error("[daily-briefing] ap study capsule", err)
-    );
 
     await gitAddCommitPush({
       paths: [YAN_HOME_DIR],
