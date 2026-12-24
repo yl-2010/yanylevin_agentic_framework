@@ -13,6 +13,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { finishFile } from "./briefing-text.js";
 import { gitAddCommitPush } from "./git-publish.js";
 import { scheduleNowParts, scheduleTodayKey } from "./home-data.js";
 import { zonedLocalToUtc } from "./local-clock.js";
@@ -751,6 +752,10 @@ async function runDailyBriefingOnce({ force = false, dateKey: dateKeyOpt } = {})
       unslopModel
     );
     if (outcome.transientFailed) return phaseFailed("unslop", outcome, dateKey);
+
+    await finishFile(briefingTodoPath(dateKey), newsDraft)
+      .then((off) => off.forEach((line) => console.warn(`[daily-briefing] ${line}`)))
+      .catch((err) => console.error("[daily-briefing] story text", err));
 
     await gitAddCommitPush({
       paths: [YAN_HOME_DIR],

@@ -1896,6 +1896,134 @@ a.home-score {
   word-break: break-word;
 }
 
+/* A story from its parts (home/briefing-parts.js): what happened, then what to pick out. */
+.home-capsule-parts {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  font-size: 1.02rem;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.home-capsule-parts > * {
+  margin: 0;
+}
+
+.home-capsule-parts [data-part="lead"] {
+  font-size: 1.1rem;
+  font-weight: 500;
+  line-height: 1.38;
+}
+
+.home-capsule-parts [data-part="figures"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem 1.8rem;
+  padding: 0.15rem 0;
+}
+
+.home-capsule-parts [data-part="figures"] > div {
+  flex: 0 1 auto;
+  max-width: 15rem;
+}
+
+.home-capsule-parts dt {
+  font-size: 1.85rem;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.home-capsule-parts dd {
+  margin: 0.2rem 0 0;
+  font-size: 0.92rem;
+  line-height: 1.3;
+  color: var(--muted);
+}
+
+.home-capsule-parts [data-part="point"] {
+  position: relative;
+  padding-left: 1rem;
+}
+
+.home-capsule-parts [data-part="point"]::before {
+  content: "";
+  position: absolute;
+  left: 0.1rem;
+  top: 0.58em;
+  width: 0.34rem;
+  height: 0.34rem;
+  border-radius: 50%;
+  background: color-mix(in srgb, currentColor 45%, transparent);
+}
+
+.home-capsule-parts [data-part="point"] + [data-part="point"] {
+  margin-top: -0.25rem;
+}
+
+.home-capsule-parts strong {
+  font-weight: 700;
+}
+
+.home-capsule-parts [data-part="quote"] {
+  padding-left: 0.9rem;
+  border-left: 3px solid var(--accent);
+  font-size: 1.16rem;
+  line-height: 1.35;
+}
+
+.home-capsule-parts [data-part="quote"] p {
+  margin: 0;
+}
+
+.home-capsule-parts cite {
+  display: block;
+  margin-top: 0.2rem;
+  font-size: 0.92rem;
+  font-style: normal;
+  color: var(--muted);
+}
+
+.home-capsule-parts [data-part="before"],
+.home-capsule-parts [data-part="next"] {
+  font-size: 0.95rem;
+}
+
+.home-capsule-parts [data-part="before"] {
+  color: var(--muted);
+}
+
+.home-capsule-parts [data-label] {
+  margin-right: 0.3rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+/* On a phone the numbers line up in one column, each with its label beside it. */
+@media (max-width: 600px) {
+  .home-capsule-parts [data-part="figures"] {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0.45rem 0.8rem;
+  }
+
+  .home-capsule-parts [data-part="figures"] > div {
+    display: contents;
+  }
+
+  .home-capsule-parts dt {
+    font-size: 1.6rem;
+  }
+
+  .home-capsule-parts dd {
+    margin: 0;
+    align-self: center;
+  }
+}
+
 .home-capsule--open {
   cursor: default;
 }

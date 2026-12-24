@@ -2866,7 +2866,17 @@ private struct EducationBriefingCapsule: View {
 
     @ViewBuilder
     private var bodyContent: some View {
-        if !capsule.displayBody.isEmpty {
+        if !capsule.parts.isEmpty {
+            VStack(alignment: .leading, spacing: 11) {
+                ForEach(Array(capsule.parts.enumerated()), id: \.offset) { _, part in
+                    EducationCapsulePartView(part: part)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        } else if !capsule.displayBody.isEmpty {
             Text(capsule.displayBody)
                 .font(.body)
                 .foregroundStyle(YLTheme.fg(colorScheme))
@@ -2901,6 +2911,68 @@ private struct EducationBriefingCapsule: View {
         .buttonStyle(.plain)
         .accessibilityLabel(label)
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// A piece of a news story. The website draws the same ones in `.home-capsule-parts`.
+private struct EducationCapsulePartView: View {
+    let part: EducationCapsulePart
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.ylPalette) private var palette
+
+    private var fg: Color { YLTheme.fg(colorScheme) }
+    private var muted: Color { YLTheme.muted(colorScheme) }
+    private var accent: Color { YLTheme.accent(colorScheme, palette: palette) }
+
+    /// The text with its `**key phrase**` in bold.
+    private var text: Text {
+        var out = AttributedString()
+        for (i, piece) in (part.text ?? "").components(separatedBy: "**").enumerated() {
+            var run = AttributedString(piece)
+            if i % 2 == 1 { run.inlinePresentationIntent = .stronglyEmphasized }
+            out += run
+        }
+        return Text(out)
+    }
+
+    var body: some View {
+        switch part.kind {
+        case "lead":
+            text.font(.headline.weight(.medium)).foregroundStyle(fg)
+        case "figures":
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                ForEach(Array((part.items ?? []).enumerated()), id: \.offset) { _, figure in
+                    GridRow {
+                        Text(figure.value)
+                            .font(.title.weight(.bold))
+                            .foregroundStyle(accent)
+                            .fixedSize()
+                        Text(figure.label ?? "")
+                            .font(.subheadline)
+                            .foregroundStyle(muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        case "quote":
+            VStack(alignment: .leading, spacing: 3) {
+                text.font(.title3).foregroundStyle(fg)
+                if let by = part.by, !by.isEmpty {
+                    Text(by).font(.subheadline).foregroundStyle(muted)
+                }
+            }
+            .padding(.leading, 12)
+            .overlay(alignment: .leading) { accent.frame(width: 3) }
+        case "before", "next":
+            (Text(part.kind == "before" ? "Before  " : "Next  ").bold().foregroundColor(muted) + text)
+                .font(.subheadline)
+                .foregroundStyle(part.kind == "before" ? muted : fg)
+        default:
+            HStack(alignment: .firstTextBaseline, spacing: 9) {
+                Circle().fill(muted).frame(width: 5, height: 5).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 4 }
+                text.font(.body).foregroundStyle(fg)
+            }
+        }
     }
 }
 

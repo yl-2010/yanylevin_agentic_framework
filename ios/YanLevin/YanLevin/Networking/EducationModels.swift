@@ -865,17 +865,32 @@ struct EducationCitation: Decodable, Hashable, Identifiable {
     }
 }
 
+/// One piece of a news story, as its writer built it. `server/briefing-text.js` says what each kind is.
+struct EducationCapsulePart: Decodable, Hashable {
+    struct Figure: Decodable, Hashable {
+        let value: String
+        let label: String?
+    }
+
+    let kind: String
+    let text: String?
+    let by: String?
+    let items: [Figure]?
+}
+
 struct EducationCapsule: Decodable, Identifiable, Hashable {
     let id: String
     let category: String?
     let title: String?
     let body: String?
+    /// Empty for a card that is plain `body`.
+    let parts: [EducationCapsulePart]
     var vote: String?
     let noVote: Bool?
     let citations: [EducationCitation]
 
     enum CodingKeys: String, CodingKey {
-        case id, category, title, body, vote, noVote, citations, sources
+        case id, category, title, body, parts, vote, noVote, citations, sources
     }
 
     init(from decoder: Decoder) throws {
@@ -885,6 +900,7 @@ struct EducationCapsule: Decodable, Identifiable, Hashable {
         category = try c.decodeIfPresent(String.self, forKey: .category)
         title = try c.decodeIfPresent(String.self, forKey: .title)
         body = try c.decodeIfPresent(String.self, forKey: .body)
+        parts = (try? c.decodeIfPresent([EducationCapsulePart].self, forKey: .parts)) ?? []
         vote = try c.decodeIfPresent(String.self, forKey: .vote)
         noVote = try c.decodeIfPresent(Bool.self, forKey: .noVote)
         let fromCitations = (try? c.decodeIfPresent([EducationCitation].self, forKey: .citations)) ?? nil
