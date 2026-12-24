@@ -3260,13 +3260,16 @@
         const titleHtml = href
           ? `<a class="home-capsule-link" href="${escapeHtml(href)}">${escapeHtml(title)}</a>`
           : escapeHtml(title);
-        const bodyHtml = body
-          ? href
-            ? `<a class="home-capsule-link home-capsule-body-link" href="${escapeHtml(
-                href
-              )}"><p class="home-capsule-body">${escapeHtml(body)}</p></a>`
-            : `<p class="home-capsule-body">${escapeHtml(body)}</p>`
-          : "";
+        const parts = window.briefingParts?.html(c) || "";
+        const text = parts
+          ? `<div class="home-capsule-parts">${parts}</div>`
+          : body
+            ? `<p class="home-capsule-body">${escapeHtml(body)}</p>`
+            : "";
+        const bodyHtml =
+          text && href
+            ? `<a class="home-capsule-link home-capsule-body-link" href="${escapeHtml(href)}">${text}</a>`
+            : text;
         const votesHtml = noVote
           ? ""
           : `<div class="home-capsule-votes" role="group" aria-label="Rate this story. Thumbs up means more like this, thumbs down means less, and neither is a neutral rating.">
