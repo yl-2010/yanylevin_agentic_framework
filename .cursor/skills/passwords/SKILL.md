@@ -45,7 +45,7 @@ A good fill prints `filled`. If not:
 
 ## This Mac's own password
 
-It comes from the vault. Use it right away with one of these two commands. Do not search for it with `list`, which never shows it, and do not ask Yan for it.
+It comes from the vault, on the Mac Studio and on the MacBook. Each Mac uses its own. Use it right away with one of these two commands. Do not search for it with `list`, and do not ask Yan for it.
 
 - **A command that needs root:** `sudo`, below.
 - **A password dialog or a System Settings sheet:** `unlock-dialog`, below that.
@@ -63,7 +63,7 @@ From another folder, use the full path, `$HOME/yanylevin_agentic_framework/serve
 - One exact command after `--`, with its full path. Shells, interpreters, and the sudo settings are refused. For several steps, run it several times.
 - Use it only when the command really needs an administrator, and pick the narrowest command that does the job.
 - The reason and the whole command are logged, so never put a secret in either. To write a root file, pipe the text in: `... -- /usr/bin/tee /etc/example.conf < file`.
-- `sudo refused the saved Mac password`: Yan changed it. Do not try again or guess. Ask for the new one with T3's private card (`request_secret`, `delivery: "file"`), run `node server/passwords.js set-mac < FILE`, and delete the file.
+- `sudo refused the saved Mac password`: Yan changed it. Do not try again or guess. Ask for the new one with T3's private card (`request_secret`, `delivery: "file"`), run `node server/passwords.js set-mac < FILE`, and delete the file. That also updates the copy on the other Mac.
 - A script or an installer that calls `sudo` itself cannot get the password. Read it, run its root steps one at a time with this command, and run the rest as usual. A `.pkg` is one step: `-- /usr/sbin/installer -pkg /full/path.pkg -target /`.
 
 ### Password dialogs and System Settings sheets
@@ -101,6 +101,54 @@ node server/passwords.js add --title "GitHub" --url https://github.com/login --u
 
 To also put logins in the Passwords app, run `apple-csv --ids ID,ID --reason "..."`, import that file with File, Import Passwords, then run `clear-outbox` right away, because the file holds the passwords in plain text.
 
+## Change or remove a login
+
+After you change a password on a site, change it here too. Both commands reach the other Mac by themselves.
+
+```bash
+node server/passwords.js edit --id ID --password-stdin < FILE
+node server/passwords.js remove --id ID --reason "Yan closed the account"
+```
+
+- `edit` also takes `--generate`, as `add` does, and `--title "New name"`. Remove a login only when Yan asked for it.
+- The older value stays on this Mac, sealed. `history` lists what is kept, without passwords, and `restore --name NAME` puts one back.
+- Each Mac's own login password is a login too, with the Mac's name as the title and its account name (`whoami`) as the username. A change to it, on either Mac, changes what `sudo` uses on that Mac.
+
+## Two Macs
+
+The MacBook and the Studio have the same vault. The MacBook connects to the Studio at login, every minute, and a few seconds after a change on the MacBook. That works only on the home network. Away from home, changes wait and go through after it is back.
+
+```bash
+node server/passwords-sync.js status
+```
+
+It shows the last successful sync and what waits. On the MacBook, `now` syncs right away, and `check` also compares every login on both Macs without showing one.
+
+- The newest change of a login wins. When both Macs changed it, the older value is in `history` on the Mac that had it.
+- Only `remove` deletes. An empty, locked, or lost vault is filled again from the other one.
+- The activity log, the kept copies, and the mark for a refused Mac password stay on their own Mac.
+
+When it does not work, run `status` on both Macs. The log is `~/Library/Logs/personal-agent/yanylevin-passwords-sync.log`.
+
+- `not reachable`: the MacBook is away, or the Studio is off. At home, check that Remote Login is on for the Studio, and that `node` is allowed under Privacy & Security, Local Network on the MacBook.
+- `something else answers`: this is another network, or the Studio has a new SSH host key. Compare the key at the Studio itself before you pair again.
+- `its sync job is not loaded`, or nothing happens: run `bash deploy/launchagents/install-passwords-sync.sh` on that Mac.
+- `the login keychain on this Mac is locked`: somebody has to log in on that Mac.
+- A login differs in `check`: on the Mac with the right one, run `node server/passwords-sync.js push --id ID`.
+- A Mac lost its keychain but still has the list: move `~/.yanylevin/passwords/index.json` to the Trash on that Mac and pair again. The other Mac fills it.
+- `pause` and `resume` stop and start it.
+
+To pair again, run `prepare` on the Studio and `prepare --client` on the MacBook. They print public keys, which may go in a message. `STUDIO` is what `scutil --get LocalHostName` prints on the Studio, and its host key is in `/etc/ssh/ssh_host_ed25519_key.pub`:
+
+```bash
+# on the Studio
+node server/passwords-sync.js pair --peer-name "MacBook" --peer-key KEY --ssh-key "ssh-ed25519 ..."
+# on the MacBook
+node server/passwords-sync.js pair --peer-name "Mac Studio" --peer-key KEY --host STUDIO.local --host-key "ssh-ed25519 ..." --user "$(whoami)"
+# on both
+bash deploy/launchagents/install-passwords-sync.sh
+```
+
 ## Import
 
 Yan puts an Apple Passwords CSV in `~/.yanylevin/passwords/inbox/`. Then:
@@ -109,6 +157,6 @@ Yan puts an Apple Passwords CSV in `~/.yanylevin/passwords/inbox/`. Then:
 node server/passwords.js import ~/.yanylevin/passwords/inbox/Passwords.csv
 ```
 
-It prints counts and deletes the file. New rows are added, changed rows are updated, and rows missing from the file stay. Never read the CSV into the chat, commit it, or put it in OneDrive or the repo.
+It prints counts and deletes the file. New rows are added, changed rows are updated with the older value kept in `history`, and rows missing from the file stay. Never read the CSV into the chat, commit it, or put it in OneDrive or the repo.
 
 `set-mac` stores a new Mac login password from stdin. Never pass it as an argument or repeat it.
