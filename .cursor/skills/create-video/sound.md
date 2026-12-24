@@ -61,6 +61,25 @@ Make a few takes and line up the best one's beats with the cuts, moving the cuts
 
 Anything that visibly moves near the lens makes a sound. `music.py` has `wind`, `whoosh`, `hit`, `rustle`, and `tick`, all made from filtered noise. Write more in the same way. Under every film goes one quiet bed, such as wind or a room, since true silence sounds like a fault. Put an effect one or two frames early rather than late.
 
+## A loop for a web page
+
+`mix` fades the end, so its file cannot repeat. Use `loop`, with a length that is a whole number of bars:
+
+```python
+s = music.Score(bpm=80, seconds=96)      # 32 bars of 4
+s.loop("audio/bed.m4a")                  # -20 LUFS, and it checks the seam
+```
+
+It lays the ring of the last notes over the start, and it adds a quarter second of the other end on each side. An encoder puts silence at the start of a file, and this keeps that outside the loop:
+
+```js
+source.loop = true; source.loopStart = 0.25; source.loopEnd = 0.25 + seconds;
+source.start(now, 0.25 + ((now - zero) % seconds));   // zero is when the first layer started
+```
+
+- For music that follows the page, write a few layers of the same length and fade their gains. With one `zero` they stay in time, also when one loads late.
+- Decoded sound is large. A stereo loop of 96 seconds takes 37 MB at 48 kHz. On a phone, decode it with `new OfflineAudioContext(2, 1, 24000).decodeAudioData(data)`, which halves it and loses what is above 12 kHz.
+
 ## Checking what you cannot hear
 
 `mix` prints these and says PROBLEM when one is off:

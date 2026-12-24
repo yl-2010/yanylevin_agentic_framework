@@ -8,6 +8,16 @@
  * A folder is served from the repo root, so root paths work as they do live.
  * --click presses that element at both sizes, with a tap on the phone.
  * Exits 1 when something is broken.
+ *
+ *   node .cursor/skills/create-fun-site/check-page.mjs <folder|url> --moves
+ *     --size computer|phone|sideways   one size. Leave it out for all three
+ *     --from 10 --to 20                a part of the page, in screens
+ *     --step 0.25                      how far to scroll between two shots, in screens
+ *     --ready "window.worldReady"      wait until this is true, for a page that takes time to build
+ *     --light                          the light theme. Without it, dark
+ *
+ * --moves is for a page that scroll moves a camera through. It only takes pictures: one every quarter
+ * of a screen, put together in order on a few sheets, so what happens between two scenes shows.
  */
 import { createReadStream, mkdirSync, mkdtempSync, statSync } from "node:fs";
 import { createServer } from "node:http";
@@ -34,14 +44,20 @@ const args = process.argv.slice(2);
 const clicks = [];
 let target = "";
 let out = "";
+const moves = { on: false, size: "", from: 0, to: Infinity, step: 0.25, ready: "", light: false };
 while (args.length) {
   const arg = args.shift();
   if (arg === "--click") clicks.push(args.shift() || "");
   else if (arg === "--out") out = args.shift() || "";
+  else if (arg === "--moves") moves.on = true;
+  else if (arg === "--light") moves.light = true;
+  else if (arg === "--size" || arg === "--ready") moves[arg.slice(2)] = args.shift() || "";
+  else if (arg === "--from" || arg === "--to" || arg === "--step") moves[arg.slice(2)] = Number(args.shift());
   else target = arg;
 }
-if (!target) {
-  console.error('usage: check-page.mjs <folder|url> [--click "<selector>"]... [--out <dir>]');
+const sizes = { ...SIZES, sideways: { ...SIZES.phone, viewport: { width: 844, height: 390 } } };
+if (!target || (moves.size && !sizes[moves.size]) || !(moves.step > 0) || !(moves.to > moves.from)) {
+  console.error('usage: check-page.mjs <folder|url> [--click "<selector>"]... [--out <dir>]\n       check-page.mjs <folder|url> --moves [--size computer|phone|sideways] [--from 10] [--to 20] [--step 0.25] [--ready "<js>"] [--light] [--out <dir>]');
   process.exit(2);
 }
 if (out) mkdirSync(out, { recursive: true });
@@ -130,11 +146,60 @@ async function check(browser, size) {
   return facts.title;
 }
 
+/** Shots of the whole scroll in small steps, in order, on sheets. */
+async function showMoves(browser, size) {
+  const options = { ...sizes[size], deviceScaleFactor: 1, colorScheme: moves.light ? "light" : "dark" };
+  const { width, height } = options.viewport;
+  const open = async () => {
+    const page = await browser.newPage(options);
+    page.on("pageerror", (e) => problems.add(`${size}: script error: ${e.message}`));
+    await page.goto(url, { waitUntil: "load", timeout: 20000 });
+    if (moves.ready) await page.waitForFunction(moves.ready, null, { timeout: 60000 });
+    await page.waitForTimeout(1200);
+    return page;
+  };
+  const first = await open();
+  const end = Math.min(moves.to, await first.evaluate(() => (document.documentElement.scrollHeight - innerHeight) / innerHeight));
+  const spots = [];
+  for (let at = moves.from; at < end + moves.step / 2; at += moves.step) spots.push(Math.min(at, end));
+  // Two pages share the scroll, each with its own half.
+  const half = spots.length > 24 ? Math.ceil(spots.length / 2) : spots.length;
+  const pictures = await Promise.all([spots.slice(0, half), spots.slice(half)].filter((part) => part.length).map(async (part, i) => {
+    const page = i ? await open() : first;
+    const taken = [];
+    for (const at of part) {
+      await page.evaluate((y) => window.scrollTo({ top: y * innerHeight, behavior: "instant" }), at);
+      await page.waitForTimeout(taken.length ? 330 : 1500);
+      taken.push({ at, data: (await page.screenshot({ type: "jpeg", quality: 70 })).toString("base64") });
+    }
+    await page.close();
+    return taken;
+  }));
+  const across = width > height ? 5 : 9;
+  const wide = Math.floor(1800 / across);
+  const all = pictures.flat();
+  const each = across * (width > height ? 6 : 3);
+  const sheet = await browser.newPage({ viewport: { width: 1800, height: 100 } });
+  for (let i = 0; i < all.length; i += each) {
+    const cells = all.slice(i, i + each).map((s) => `<figure><img src="data:image/jpeg;base64,${s.data}"><figcaption>${s.at.toFixed(2)}</figcaption></figure>`);
+    await sheet.setContent(`<style>body{margin:0;background:#000;display:flex;flex-wrap:wrap}figure{margin:0;width:${wide}px;position:relative}img{width:100%;display:block}figcaption{position:absolute;left:3px;top:3px;padding:1px 5px;background:#000;color:#ff0;font:14px monospace}</style>${cells.join("")}`);
+    const path = join(out, `moves-${size}-${String(i / each + 1).padStart(2, "0")}.jpg`);
+    await sheet.screenshot({ path, fullPage: true, type: "jpeg", quality: 80 });
+    shots.push(path);
+  }
+  await sheet.close();
+  console.log(`${size}: ${end.toFixed(1)} screens, ${all.length} shots`);
+}
+
 let browser = null;
 try {
   browser = await chromium.launch({ channel: "chrome", args: ["--use-angle=metal", "--hide-scrollbars"] });
-  const [title] = await Promise.all(Object.keys(SIZES).map((size) => check(browser, size)));
-  console.log(`title: ${title}`);
+  if (moves.on) {
+    await Promise.all((moves.size ? [moves.size] : Object.keys(sizes)).map((size) => showMoves(browser, size)));
+  } else {
+    const [title] = await Promise.all(Object.keys(SIZES).map((size) => check(browser, size)));
+    console.log(`title: ${title}`);
+  }
 } catch (err) {
   problems.add(err.message);
 } finally {
@@ -143,5 +208,5 @@ try {
 }
 for (const path of shots.sort()) console.log(`shot: ${path}`);
 for (const text of problems) console.log(`PROBLEM ${text}`);
-console.log(problems.size ? `${problems.size} to fix` : "nothing broken. Open the shots.");
+console.log(problems.size ? `${problems.size} to fix` : moves.on ? "Open the sheets." : "nothing broken. Open the shots.");
 process.exitCode = problems.size ? 1 : 0;

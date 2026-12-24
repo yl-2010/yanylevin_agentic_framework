@@ -14,6 +14,8 @@ environment, "$V/venv/bin/python" (see voice.py).
 
 `at` counts beats in play() and seconds everywhere else. s.beat(4.0) gives the beat of a
 cut, so a chord can land on it.
+
+For a web page, s.loop("bed.m4a") writes a bed that repeats with no seam. See sound.md.
 """
 import json
 import math
@@ -211,10 +213,8 @@ class Score:
         subprocess.run([str(exe), str(work / "score.json"), str(work)], check=True, stdout=subprocess.DEVNULL)
         return {k: sf.read(work / f"{k}.wav")[0] for k in used}
 
-    def mix(self, out, loudness=-16, duck=-9):
-        """Writes the finished track, and its music and voice alone beside it."""
-        out = Path(out)
-        work = out.parent / "stems"
+    def _bed(self, work):
+        """The music in its room, with the effects apart, for self.seconds."""
         work.mkdir(parents=True, exist_ok=True)
         n = int(self.seconds * RATE)
         clock = np.arange(n) / RATE
@@ -240,7 +240,53 @@ class Score:
             if m > 0:
                 fx[i:i + m] += a[:m] * db(gain)
                 wet[i:i + m] += a[:m] * db(gain) * room
-        bed = dry + convolve(wet, hall())
+        return dry + convolve(wet, hall()), fx
+
+    def loop(self, out, loudness=-20, ring=8, lap=0.25):
+        """
+        A track that repeats every self.seconds with no seam, as .m4a. Make that a whole number of bars.
+        What still rings after the end, up to `ring` seconds, is laid over the start. The file also carries
+        `lap` seconds of the other end on each side, so the silence an encoder adds stays outside the loop.
+        Play it from `lap` to `lap` + self.seconds. Leave its volume, and mix layers in the page.
+        """
+        out, length = Path(out), self.seconds
+        n = round(length * RATE)
+        try:
+            self.seconds = length + ring
+            bed, fx = self._bed(out.parent / "stems" / out.stem)
+        finally:
+            self.seconds = length
+        whole = bed + fx
+        a = whole[:n].copy()
+        for i in range(n, len(whole), n):
+            rest = whole[i:i + n]
+            a[:len(rest)] += rest
+        k = round(lap * RATE)
+        raw = out.parent / "stems" / out.stem / "_loop.wav"
+        sf.write(raw, a, RATE, subtype="FLOAT")
+        meter = _loudness(raw)
+        a = a * db(min(loudness - meter["I"], -1.5 - meter["Peak"]))
+        sf.write(raw, np.concatenate([a[-k:], a, a[:k]]), RATE, subtype="FLOAT")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(raw), "-c:a", "aac_at", "-b:a", "112k", str(out)], check=True)
+        # Listen across the seam: what follows the end of the loop has to be what the loop starts with
+        back = raw.with_name("_back.wav")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(out), "-ar", str(RATE), "-c:a", "pcm_f32le", str(back)], check=True)
+        b = sf.read(back)[0]
+        w = round(lap * RATE * 0.8)
+        start, after = b[k:k + w], b[k + n:k + n + w]
+        ok = len(after) == w and level(after - start) < level(start) - 12
+        m = _loudness(out)
+        print(("ok      " if ok else "PROBLEM ") + f"the end runs into the start, off by {level(after - start) - level(start) if len(after) == w else 0:.0f} dB, wanted under -12")
+        print(f"info    {out.name}: loudness {m['I']:.1f} LUFS, true peak {m['Peak']:.1f} dB. Play from {lap} to {lap + length:g} seconds")
+        return ok
+
+    def mix(self, out, loudness=-16, duck=-9):
+        """Writes the finished track, and its music and voice alone beside it."""
+        out = Path(out)
+        work = out.parent / "stems"
+        n = int(self.seconds * RATE)
+        clock = np.arange(n) / RATE
+        bed, fx = self._bed(work)
         voice = np.zeros((n, 2))
         spans = []
         for wav, at, gain in self.voice:
