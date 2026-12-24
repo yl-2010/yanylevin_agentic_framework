@@ -458,10 +458,14 @@ async function handleMcp(req, res) {
 }
 
 /**
+ * One start per process, also while the first is still under way. At boot the
+ * worker and a waiting chat ask at the same time. A second listener finds the
+ * port taken by the first, so the worker took itself for another process, never
+ * registered its token, and every custom tool answered 401 until it restarted.
  * @param {number} [port]
  */
 export function startAgentToolsServer(port = Number(process.env.AGENT_TOOLS_PORT) || 4784) {
-  if (server) return listenPromise || Promise.resolve({ port, url: `http://127.0.0.1:${port}/mcp` });
+  if (listenPromise) return listenPromise;
   listenPromise = new Promise((resolve, reject) => {
     const httpServer = http.createServer((req, res) => {
       const path = String(req.url || "").split("?")[0];
@@ -476,12 +480,13 @@ export function startAgentToolsServer(port = Number(process.env.AGENT_TOOLS_PORT
       });
     });
     httpServer.on("error", (err) => {
+      // The next call tries again.
+      if (!server) listenPromise = null;
       if (err && err.code === "EADDRINUSE") {
         // Another yanylevin process (the agent worker) already hosts the tools
         // MCP on this port. Use it instead of failing the turn. It can serve
         // this process's cua-only tickets from the shared ticket directory.
         externalHost = true;
-        server = null;
         resolve({ port, url: "http://127.0.0.1:" + port + "/mcp", external: true });
         return;
       }
@@ -489,6 +494,7 @@ export function startAgentToolsServer(port = Number(process.env.AGENT_TOOLS_PORT
     });
     httpServer.listen(port, "127.0.0.1", () => {
       server = httpServer;
+      externalHost = false;
       const addr = httpServer.address();
       const bound = typeof addr === "object" && addr ? addr.port : port;
       resolve({ port: bound, url: `http://127.0.0.1:${bound}/mcp` });

@@ -6,6 +6,10 @@
 export const AGENT_MAIL_RULE =
   'You can mail another thread in this workspace with message_agent, which takes sessionId and text. list_agent_threads gives the ids and titles, hidden threads too. A mail arrives as a user bubble that starts with From "thread title":. Answer it with message_agent to the session id in the turn notes. If it already answers what you asked, use it and stop. Do not mail a thread to deliver a reply that belongs in the chat that called you.';
 
+/** What message_agent answers when the other thread is in the middle of a turn. */
+export const MAIL_WAITS =
+  "mailed, but that thread is still working and reads this only when it is done. It cannot change what that work posts, or where.";
+
 /** In the prompt of every thread that does its own work: web, the app, and one a router started. */
 export const THREAD_DOES_ITS_WORK =
   "Do the work in this thread. Do not follow the t3-coordinator rule or start a T3 delegate. A subagent from the Agent tool is part of this thread and is allowed. Never start a cloud agent.";
