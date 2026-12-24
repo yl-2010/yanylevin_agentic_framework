@@ -13,7 +13,7 @@ import { appendFile, mkdir, readdir, readFile, rename, writeFile } from "node:fs
 import { basename, join } from "node:path";
 import { claudeCost, claudeModelName } from "./claude-rates.js";
 import { createJsonlTail } from "./jsonl-tail.js";
-import { JOB_LABELS, JOB_NOTES, jobLabel, kindFromFirstLine } from "./usage-jobs.js";
+import { JOB_LABELS, JOB_NOTES, jobLabel, kindFromFirstLine, VAGUE_KINDS } from "./usage-jobs.js";
 import { USAGE_LIVE_DIR } from "./usage-log.js";
 import { claudeUsageDir, createPeople, peopleInOrder } from "./usage-people.js";
 
@@ -168,13 +168,16 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
   /** When the turn behind a call began. A subagent's is the one that started it. */
   const promptTime = (row) => sentAt.get(row.by) ?? sentAt.get(row.prompt) ?? Date.parse(row.at);
 
-  /** Give the threads of older runs the job their prompt was logged under. Nothing on disk changes. */
+  /** Give the threads of older runs the job their prompt was logged under, or the one it asks for. Nothing on disk changes. */
   function nameOldRuns() {
     for (const row of prompts.values()) {
       const thread = T3_NOTE.test(row.text) && people.agentThread(row.session);
-      if (!thread || people.jobOf(row, Date.parse(row.at))) continue;
+      const said = thread && people.jobOf(row, Date.parse(row.at));
+      if (!thread || (said && !VAGUE_KINDS.has(said))) continue;
       const key = promptKey(row.text);
-      people.addJob(thread, row.at, jobByPrompt.get(key) || kindFromFirstLine(key));
+      const logged = said || jobByPrompt.get(key);
+      const kind = logged && !VAGUE_KINDS.has(logged) ? logged : kindFromFirstLine(key) || logged;
+      if (kind !== said) people.addJob(thread, row.at, kind);
     }
   }
 

@@ -99,7 +99,6 @@ export function personFromGuest(guest) {
 export function kindFromPrefix(prefix) {
   const p = String(prefix || "").trim();
   if (!p || p === "test") return "unspecified";
-  if (p.startsWith("daily-briefing")) return "daily-briefing";
   if (p.startsWith("nightly-")) return p.slice("nightly-".length) || "context-synthesis";
   if (p.startsWith("health-history")) return "health-history";
   if (p === "location-history") return "location-compose";

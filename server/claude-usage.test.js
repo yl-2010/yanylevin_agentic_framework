@@ -3,8 +3,11 @@ import { appendFile, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import agentBands from "../dashboard/agents.js";
 import { createClaudeUsage, limitKey } from "./claude-usage.js";
+import { JOB_DOES_ITS_WORK } from "./job-prompt.js";
 import { subagentHookOutput } from "./subagent-limits.js";
+import { jobLabel } from "./usage-jobs.js";
 import { personFromEmail, VISITORS } from "./usage-log.js";
 
 let dir = "";
@@ -262,7 +265,7 @@ const NOTE = "[T3 Code: this message came through T3 Code's tools, not from the 
 test("every agent is listed before it has run, and nothing sorts use by chat or subagent", async () => {
   const { names } = await createClaudeUsage(dir).index({ now: NOW });
   assert.deepEqual(Object.keys(names).sort(), ["job", "model", "person", "project", "session"]);
-  for (const label of ["nightly synthesis", "daily briefing", "chat title refresh", "personal chat"]) assert.ok(names.job.includes(label), label);
+  for (const label of ["Nightly synthesis", "Daily news", "Chat title refresh", "Personal chat"]) assert.ok(names.job.includes(label), label);
   assert.equal(new Set(names.job).size, names.job.length);
 });
 
@@ -285,10 +288,10 @@ test("a run has the job it said when it started, and so does everything it start
     ],
   });
   const index = await usage.index({ now: NOW });
-  assert.deepEqual(byJob(index), { "nightly synthesis": 15, "some new job": 16, other: 32, "coding chats": 192 });
+  assert.deepEqual(byJob(index), { "Nightly synthesis": 15, "Some new job": 16, Other: 32, "Coding chats": 192 });
   assert.equal(total(byJob(index)), total(byPerson(index)));
   const { prompts } = await usage.sessionPrompts({ session: "child" });
-  assert.deepEqual(prompts[0].parts.map((part) => part.job), ["nightly synthesis"]);
+  assert.deepEqual(prompts[0].parts.map((part) => part.job), ["Nightly synthesis"]);
 });
 
 test("one chat's turns can be different jobs", async () => {
@@ -300,7 +303,7 @@ test("one chat's turns can be different jobs", async () => {
       call("m1", { app: "t3-code", out: 1, prompt: "p1", at: ago(3) }), call("m2", { app: "t3-code", out: 2, prompt: "p2", at: ago(1) }),
     ],
   });
-  assert.deepEqual(byJob(await usage.index({ now: NOW })), { "personal chat": 1, "future agent": 2 });
+  assert.deepEqual(byJob(await usage.index({ now: NOW })), { "Personal chat": 1, "Future agent": 2 });
 });
 
 test("a turn from before jobs were noted has the job its chat says next, and its thread keeps its person", async () => {
@@ -316,7 +319,7 @@ test("a turn from before jobs were noted has the job its chat says next, and its
     ],
   });
   const index = await usage.index({ now: NOW });
-  assert.deepEqual(byJob(index), { "personal chat": 7, other: 8 });
+  assert.deepEqual(byJob(index), { "Personal chat": 7, Other: 8 });
   assert.deepEqual(byPerson(index), { Ana: 15 });
 });
 
@@ -344,9 +347,18 @@ test("an older run gets its job from the agents' log, by its whole prompt, and n
   });
   const stored = async () => lines("rows/" + (await readdir(join(dir, "rows")))[0]);
   const before = await stored();
-  assert.deepEqual(byJob(await usage.index({ now: NOW })), { "location history": 1, other: 2, "chat title": 4, "coding chats": 8, "imessage agent": 16 });
+  assert.deepEqual(byJob(await usage.index({ now: NOW })), { "Location history": 1, Other: 2, "Chat title": 4, "Coding chats": 8, "iMessage agent": 16 });
   assert.deepEqual(await stored(), before);
 });
+
+test("an agent in the dashboard's tree has the same name here", async () => {
+  const { names } = await createClaudeUsage(dir).index({ now: NOW });
+  const inTree = agentBands.flatMap((band) => band.items).filter((item) => item.job);
+  assert.ok(inTree.length > 20);
+  for (const item of inTree) assert.equal(jobLabel(item.job), item.name);
+  for (const name of ["Daily news", "Agent recap", "Unslop"]) assert.ok(names.job.includes(name), name);
+});
+
 
 test("the T3 home splits the agents' project from this one, and only another repo keeps its name", async () => {
   const usage = createClaudeUsage(dir);
