@@ -70,6 +70,9 @@ export function projectRepo(folderName, home = homedir(), exists = existsSync) {
   return basename(current);
 }
 
+/** Folders that hold tests and scratch work. A repo in one is not a project. */
+const TEMP = /^(\/private)?\/(tmp|var\/folders)(\/|$)|\/\.t3(-agent)?\/scratch(\/|$)/;
+
 /**
  * The repo a folder belongs to. A worktree or a scratch copy counts as its repo.
  * @param {string} cwd
@@ -82,15 +85,16 @@ export function projectOf(cwd, home = homedir()) {
   if (worktree) return worktree[1];
   // Claude Code's scratch folder is /private/tmp/claude-<uid>/<project path with dashes>/<session>.
   const scratch = path.match(/\/claude-\d+\/-([^/]+)/);
-  if (scratch) return projectRepo(scratch[1], home);
+  if (scratch) return scratch[1].match(/--t3-worktrees-(.+?)-(?:t3-[0-9a-f]{8}|main)(?:-|$)/)?.[1] || projectRepo(scratch[1], home);
   if (path === home) return "Home folder";
   for (let dir = path; dir !== dirname(dir); dir = dirname(dir)) {
     const git = join(dir, ".git");
     if (!existsSync(git)) continue;
-    if (statSync(git).isDirectory()) return basename(dir);
-    const main = readFileSync(git, "utf8").match(/gitdir:\s*(.+?)\/\.git\/worktrees\//);
-    return basename(main ? main[1] : dir);
+    const main = statSync(git).isDirectory() ? null : readFileSync(git, "utf8").match(/gitdir:\s*(.+?)\/\.git\/worktrees\//);
+    const repo = main ? main[1] : dir;
+    return TEMP.test(repo) ? "temp" : basename(repo);
   }
+  if (TEMP.test(path)) return "temp";
   const gone = path.startsWith(`${home}/github/`) ? path.slice(home.length + 8).split("/")[0] : "";
   return gone || basename(path) || "Other";
 }

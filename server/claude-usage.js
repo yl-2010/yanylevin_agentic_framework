@@ -26,23 +26,12 @@ const SLOT = 10 * 60 * 1000;
 const LIMIT_BEAT = 30 * 60 * 1000;
 const PROMPTS_MAX = 200;
 
-const APPS = {
-  "t3-code": "T3 Code",
-  cli: "Terminal",
-  // claude -p, which T3 Code's agents run from a shell.
-  "sdk-cli": "T3 Code",
-  "sdk-ts": "Agent SDK",
-  "sdk-py": "Agent SDK",
-  "claude-vscode": "VS Code",
-  "claude-desktop": "Claude desktop app",
-};
-
 /**
  * Agents that no row names the job of, so their prompt does. Each is a filter
- * under Agents like those in usage-jobs.js, and its use goes to `project`
- * whatever folder it ran in, and to the Mac's owner. `text` is part of the
- * agent's prompt, and `model` keeps out a chat that only quotes it.
- * @type {{ name: string, project: string, model: RegExp, text: string }[]}
+ * under Agents like those in usage-jobs.js, and its use goes to the Mac's
+ * owner. `text` is part of the agent's prompt, and `model` keeps out a chat
+ * that only quotes it.
+ * @type {{ name: string, model: RegExp, text: string }[]}
  */
 const JOBS = [
 ];
@@ -52,11 +41,17 @@ const T3_NOTE = /^\[T3 Code: [^\]]*\]\s*/;
 const SAME_CHARS = 1800;
 const promptKey = (text) => String(text || "").replace(T3_NOTE, "").trim().slice(0, SAME_CHARS);
 
-/** The agents' own project. One that works in a folder named for the day is still at work on it. */
+/** Agents that work on this code, from the owner's own T3 Code. */
 const HOME_PROJECT = basename(join(import.meta.dirname, ".."));
-const DAY_FOLDER = /^\d{4}-\d\d-\d\d$/;
+/** Agents this server starts through its own T3 Code, whatever folder they are in. */
+const AGENTS_PROJECT = `${HOME_PROJECT}-agents`;
+/**
+ * What a row says for a folder in no repo. Until December 24, 2026 it said the
+ * name of a scratch folder: T3 Code's start with the day, and the short names
+ * are from tests on that day.
+ */
+const NO_REPO = /^(|Other|temp|Home folder|\d{4}-\d\d-\d\d.*|[A-F]|(agentsmd|claudemd|control)-\d)$/;
 
-const appName = (raw) => APPS[raw] || raw || "Claude Code";
 /** The same limit in every reading. Model limits also carry the model's name. */
 export const limitKey = (limit) => (limit.scope ? `${limit.kind}:${limit.scope}` : limit.kind);
 const signature = (row) => JSON.stringify(Object.entries({ ...row, machine: undefined }).filter(([, value]) => value !== undefined).sort());
@@ -185,13 +180,13 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
 
   /** What a call counts under. A subagent's counts under the agent that started it. */
   function countsUnder(row) {
-    const project = DAY_FOLDER.test(row.project) && people.agentThread(row.session) ? HOME_PROJECT : row.project || "Other";
+    const project = people.homeOf(row.session) === "agents" ? AGENTS_PROJECT : NO_REPO.test(row.project || "") ? HOME_PROJECT : row.project;
     const job = jobLabel(people.jobOf(row, promptTime(row)));
     const { person } = people.whose(row);
     const text = prompts.get(row.prompt)?.text || "";
     // A chat that quotes the prompt can have a subagent on that model.
     const named = !row.sub && JOBS.find((job) => job.model.test(row.model) && text.includes(job.text));
-    return named ? { project: named.project, person: people.owner(), job: named.name } : { project, person, job };
+    return named ? { project, person: people.owner(), job: named.name } : { project, person, job };
   }
 
   async function readStatus() {
@@ -275,8 +270,8 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     const usual = defaultFrom(status.reading, now);
     const start = Number.isFinite(wanted) ? Math.max(now - MAX_BACK, Math.min(wanted, usual)) : usual;
     const jobs = [...JOB_LABELS, ...JOBS.map((job) => job.name)];
-    const names = { session: [], model: [], project: [], app: [], job: jobs };
-    const places = { session: new Map(), model: new Map(), project: new Map(), app: new Map(), job: new Map(jobs.map((name, i) => [name, i])) };
+    const names = { session: [], model: [], project: [], job: jobs };
+    const places = { session: new Map(), model: new Map(), project: new Map(), job: new Map(jobs.map((name, i) => [name, i])) };
     const place = (key, name) => {
       if (!places[key].has(name)) {
         places[key].set(name, names[key].length);
@@ -299,11 +294,11 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
         place("session", row.session),
         place("model", claudeModelName(row.model)),
         place("project", project),
-        place("app", appName(row.app)),
+        person,
         place("job", job),
       ];
-      const key = `${Math.floor(at / SLOT)}|${who.join("|")}|${person}`;
-      const slot = slots.get(key) || [at, ...who, 0, 0, 0, 0, 0, 0, 0, person];
+      const key = `${Math.floor(at / SLOT)}|${who.join("|")}`;
+      const slot = slots.get(key) || [at, ...who, 0, 0, 0, 0, 0, 0, 0];
       const cost = claudeCost(row.model, use(row));
       slot[0] = Math.max(slot[0], at);
       slot[6] += row.in;
@@ -316,7 +311,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
       slots.set(key, slot);
     }
     const everyone = peopleInOrder(firstUse);
-    for (const slot of slots.values()) slot[13] = everyone.indexOf(slot[13]);
+    for (const slot of slots.values()) slot[4] = everyone.indexOf(slot[4]);
     const shown = new Set(names.session);
     /** @type {Record<string, string>} */
     const labels = {};
@@ -359,10 +354,9 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
       }
       const model = claudeModelName(row.model);
       const { project, person, job } = countsUnder(row);
-      const app = appName(row.app);
-      const key = [model, row.effort, project, app, person, job].join("|");
+      const key = [model, row.effort, project, person, job].join("|");
       const part = group.parts.get(key) || {
-        model, effort: row.effort || "", project, app, person, job,
+        model, effort: row.effort || "", project, person, job,
         calls: 0, cost: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       };
       part.calls += 1;
@@ -388,7 +382,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
       if (!why) continue;
       const chat = chats.get(row.session) || {
         session: row.session, thread: people.threadOf(row.session), why, at: row.at, calls: 0, tokens: 0,
-        app: appName(row.app), project: row.project || "", title: titles.get(row.session) || "", prompt: prompts.get(row.prompt)?.text || "",
+        app: row.app || "", project: row.project || "", title: titles.get(row.session) || "", prompt: prompts.get(row.prompt)?.text || "",
       };
       if (row.at < chat.at) chat.at = row.at;
       chat.calls += 1;

@@ -121,7 +121,7 @@ const turn = (name, hours, person) => ({ t: "turn", id: `${name}|${hours}`, at: 
 /** Tokens by person, from what the page is sent. */
 const byPerson = ({ names, events }) => {
   const sums = {};
-  for (const event of events) sums[names.person[event[13]]] = (sums[names.person[event[13]]] || 0) + event[7];
+  for (const event of events) sums[names.person[event[4]]] = (sums[names.person[event[4]]] || 0) + event[7];
   return sums;
 };
 
@@ -183,22 +183,6 @@ test("use that nothing puts a name to counts as the owner's, and the reason is k
     ["agents", 1, false], ["gone", 1, true], ["late", 1, false], ["script", 1, true],
   ]);
   for (const chat of list) assert.ok(!JSON.stringify(index).includes(chat.why));
-});
-
-test("claude -p counts as T3 Code, and the terminal keeps its own name", async () => {
-  const usage = createClaudeUsage(dir);
-  await usage.ingest({
-    machine: "studio",
-    rows: [
-      call("m1", { app: "t3-code", out: 1 }), call("m2", { app: "sdk-cli", out: 2 }),
-      call("m3", { app: "cli", out: 4, session: "typed", prompt: "t" }),
-    ],
-  });
-  const { names, events } = await usage.index({ now: NOW });
-  assert.deepEqual(names.app, ["T3 Code", "Terminal"]);
-  assert.deepEqual(events.map((event) => [names.app[event[4]], event[7]]).sort(), [["T3 Code", 3], ["Terminal", 4]]);
-  const { prompts } = await usage.sessionPrompts({ session: "s1" });
-  assert.deepEqual(prompts[0].parts.map((part) => [part.app, part.calls]), [["T3 Code", 2]]);
 });
 
 test("a guest's use stays theirs when their agent runs claude in a shell, starts a thread or schedules a task", async () => {
@@ -277,7 +261,7 @@ const NOTE = "[T3 Code: this message came through T3 Code's tools, not from the 
 
 test("every agent is listed before it has run, and nothing sorts use by chat or subagent", async () => {
   const { names } = await createClaudeUsage(dir).index({ now: NOW });
-  assert.deepEqual(Object.keys(names).sort(), ["app", "job", "model", "person", "project", "session"]);
+  assert.deepEqual(Object.keys(names).sort(), ["job", "model", "person", "project", "session"]);
   for (const label of ["nightly synthesis", "daily briefing", "chat title refresh", "personal chat"]) assert.ok(names.job.includes(label), label);
   assert.equal(new Set(names.job).size, names.job.length);
 });
@@ -364,19 +348,28 @@ test("an older run gets its job from the agents' log, by its whole prompt, and n
   assert.deepEqual(await stored(), before);
 });
 
-test("an agent at work in a folder named for the day is under its own project, not the date", async () => {
+test("the T3 home splits the agents' project from this one, and only another repo keeps its name", async () => {
   const usage = createClaudeUsage(dir);
+  const home = basename(join(import.meta.dirname, ".."));
   const day = { app: "t3-code", project: "2030-01-10" };
   await usage.ingest({
     machine: "studio",
     rows: [
       thread("s1"), call("m1", { ...day, out: 1 }),
-      thread("own", { home: "own" }), call("m2", { ...day, out: 2, session: "own", prompt: "o" }),
+      call("m2", { project: home, out: 2 }),
+      { t: "start", id: "shell", by: "s1" }, call("m3", { project: home, app: "sdk-cli", out: 4, session: "shell", prompt: "s" }),
+      thread("own", { home: "own" }), call("m4", { ...day, out: 8, session: "own", prompt: "o" }),
+      call("m5", { project: "temp", app: "sdk-cli", out: 16, session: "test", prompt: "t" }),
+      call("m6", { project: home, out: 32, session: "own", prompt: "o" }),
+      call("m7", { project: "demo", out: 64, session: "own", prompt: "o" }),
     ],
   });
   const { names, events } = await usage.index({ now: NOW });
-  const home = basename(join(import.meta.dirname, ".."));
-  assert.deepEqual(events.map((event) => [names.project[event[3]], event[7]]).sort((a, b) => a[1] - b[1]), [[home, 1], ["2030-01-10", 2]]);
+  const sums = {};
+  for (const event of events) sums[names.project[event[3]]] = (sums[names.project[event[3]]] || 0) + event[7];
+  assert.deepEqual(sums, { [`${home}-agents`]: 7, [home]: 56, demo: 64 });
+  const { prompts } = await usage.sessionPrompts({ session: "shell" });
+  assert.deepEqual(prompts[0].parts.map((part) => part.project), [`${home}-agents`]);
 });
 
 test("the same thread, turn or start is stored once", async () => {
