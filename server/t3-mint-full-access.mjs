@@ -6,6 +6,11 @@
  * runtime_mode_escalation_denied. This process is the T3 desktop binary
  * (ELECTRON_RUN_AS_NODE) so it can call issueMcpClientSession in-process
  * against the agent-home data dir. Stdout is one JSON line. Do not log it.
+ *
+ * The desktop app updates itself, so it can be newer than the agent-home
+ * server. The CLI's own database layer migrates the database when it opens it,
+ * and refuses to while an older server is running. So this opens the database
+ * with T3's plain SQLite client, which never changes the schema.
  */
 
 import { readdir, readFile } from "node:fs/promises";
@@ -18,9 +23,18 @@ function distDir() {
   return join(dirname(process.execPath), "../Resources/app.asar/apps/server/dist");
 }
 
+/** A minified name, which can hold a "$". */
+const ID = "[\\w$]+";
+
+function escaped(name) {
+  return name.replaceAll("$", "\\$");
+}
+
 function locateBinding(source, local) {
-  const re = new RegExp(`(?:import\\{|,)([\\w$]+) as ${local}(?:,|\\})`);
-  const found = re.exec(source);
+  const name = escaped(local);
+  const found =
+    new RegExp(`(?:import\\{|,)(${ID}) as ${name}(?:,|\\})`).exec(source) ||
+    new RegExp(`import\\{(?:[^}]*,)?(${name})(?:,[^}]*)?\\}from`).exec(source);
   if (!found) throw new Error(`t3 CLI does not import ${local}`);
   const from = source.slice(found.index).match(/\}from"(\.\/[^"]+)"/);
   if (!from) throw new Error(`t3 CLI import for ${local} has no module`);
@@ -107,17 +121,73 @@ async function binding(dist, source, local) {
   return value;
 }
 
+/**
+ * The CLI's auth layer with its database layer swapped for the plain client.
+ * T3 builds it as auth.pipe(provide(a), provide(merge(secrets, sqlite)), provide(b)).
+ */
+async function authLayerWithoutMigrations(dist, names, source, authLayerName, layerProvide) {
+  const { exported, specifier } = locateBinding(source, authLayerName);
+  const auth = await loadModule(dist, specifier);
+  const authSource = await readFile(join(dist, specifier), "utf8");
+  const exportList = authSource.slice(authSource.lastIndexOf("export{"));
+  const local = exportList.match(new RegExp(`[{,](${ID}) as ${escaped(exported)}[,}]`))?.[1];
+  const def =
+    local &&
+    authSource.match(
+      new RegExp(
+        `[ ,;]${escaped(local)}=(${ID})\\.pipe\\((${ID})\\((${ID})\\),\\2\\((${ID})\\),\\2\\((${ID})\\)\\)`
+      )
+    );
+  if (!def) throw new Error("t3 auth layer is not built the way this script expects");
+  const baseExport = exportList.match(new RegExp(`[{,]${escaped(def[1])} as (${ID})[,}]`))?.[1];
+  const merged = authSource.match(
+    new RegExp(`[ ,;]${escaped(def[4])}=(${ID})\\((${ID}),(${ID})\\)`)
+  );
+  if (!baseExport || !merged || !locateBinding(authSource, merged[3]).specifier.startsWith("./Sqlite-")) {
+    throw new Error("t3 auth layer no longer takes its database from Sqlite");
+  }
+  const clientName = names.find((name) => name.startsWith("nodeSqliteClient-") && name.endsWith(".mjs"));
+  if (!clientName) throw new Error("t3 SQLite client was not in the desktop app");
+  const sqlite = named(await loadModule(dist, `./${clientName}`), "layer");
+  const merge = await binding(dist, authSource, merged[1]);
+  const stores = merge(
+    await binding(dist, authSource, merged[2]),
+    sqlite({ filename: agentPaths(home).dbPath })
+  );
+  const inner = layerProvide(auth[baseExport], await binding(dist, authSource, def[3]));
+  return layerProvide(layerProvide(inner, stores), await binding(dist, authSource, def[5]));
+}
+
+const MINT_CALL = new RegExp(
+  `(${ID})=yield\\*(${ID}),${ID}=yield\\*${ID}\\(\\1\\.issueMcpClientSession\\(\\{[^}]*access:\`full-access\``
+);
+
+/** The chunk that holds the `t3 thread` mint. It moved out of binCli in 0.1.17. */
+async function findMint(dist, names) {
+  for (const name of names) {
+    if (!/^(thread|binCli)-.*\.mjs$/.test(name)) continue;
+    const source = await readFile(join(dist, name), "utf8");
+    const tagMatch = source.match(MINT_CALL);
+    if (tagMatch) return { source, tagMatch };
+  }
+  throw new Error("t3 thread no longer mints with issueMcpClientSession");
+}
+
+/** Another process can hold the write lock for a moment. */
+function databaseIsBusy(err) {
+  for (let cause = err, depth = 0; cause && depth < 10; cause = cause.cause ?? cause.reason, depth += 1) {
+    if (cause.errcode === 5 || /database is locked/i.test(String(cause.message || ""))) return true;
+  }
+  return false;
+}
+
 async function main() {
   const dist = distDir();
   const names = await readdir(dist);
   const cliName = names.find((name) => name.startsWith("binCli-") && name.endsWith(".mjs"));
   if (!cliName) throw new Error("t3 CLI bundle was not in the desktop app");
-  const source = await readFile(join(dist, cliName), "utf8");
-
-  const tagMatch = source.match(
-    /(\w+)=yield\*(\w+),\w+=yield\*\w+\(\1\.issueMcpClientSession\(\{[^}]*access:`full-access`/
-  );
-  if (!tagMatch) throw new Error("t3 thread no longer mints with issueMcpClientSession");
+  const cliSource = await readFile(join(dist, cliName), "utf8");
+  const { source, tagMatch } = await findMint(dist, names);
   const provideMatch = source
     .slice(tagMatch.index, tagMatch.index + 1200)
     .match(
@@ -127,27 +197,28 @@ async function main() {
   const [, provideName, authLayerName, layerProvideName, configLayerName, , , succeedName, logTagName] =
     provideMatch;
 
-  const run = source.slice(source.indexOf("function runCli()"), source.indexOf("function runCli()") + 600);
+  const runAt = cliSource.indexOf("function runCli()");
+  const run = cliSource.slice(runAt, runAt + 1000);
   const runProvide = run.match(/,(\w+)\((\w+)\),/);
   if (!runProvide) throw new Error("t3 runCli no longer provides a platform layer");
-  const platformDef = source.match(
+  const platformDef = cliSource.match(
     new RegExp(`${runProvide[2]}=(\\w+)\\((\\w+),(\\w+),(\\w+),(\\w+)\\)`)
   );
   if (!platformDef) throw new Error("t3 platform layer was not a four-part merge");
 
   const EnvironmentAuth = await binding(dist, source, tagMatch[2]);
   const provide = await binding(dist, source, provideName);
-  const authLayer = await binding(dist, source, authLayerName);
   const layerProvide = await binding(dist, source, layerProvideName);
+  const authLayer = await authLayerWithoutMigrations(dist, names, source, authLayerName, layerProvide);
   const configLayer = await binding(dist, source, configLayerName);
   const succeed = await binding(dist, source, succeedName);
   const logTag = await binding(dist, source, logTagName);
-  const mergeAll = await binding(dist, source, platformDef[1]);
+  const mergeAll = await binding(dist, cliSource, platformDef[1]);
   const platform = mergeAll(
-    await binding(dist, source, platformDef[2]),
-    await binding(dist, source, platformDef[3]),
-    await binding(dist, source, platformDef[4]),
-    await binding(dist, source, platformDef[5])
+    await binding(dist, cliSource, platformDef[2]),
+    await binding(dist, cliSource, platformDef[3]),
+    await binding(dist, cliSource, platformDef[4]),
+    await binding(dist, cliSource, platformDef[5])
   );
 
   const schema = await loadModule(dist, locateBinding(source, provideName).specifier);
@@ -210,7 +281,15 @@ async function main() {
     "Error"
   );
 
-  const issued = await runPromiseFn(program);
+  let issued;
+  for (let attempt = 1; !issued; attempt += 1) {
+    try {
+      issued = await runPromiseFn(program);
+    } catch (err) {
+      if (attempt === 5 || !databaseIsBusy(err)) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
   const token = String(issued?.token || "");
   const ceiling = token ? ceilingOf(token) : "";
   if (ceiling !== "full-access") {
