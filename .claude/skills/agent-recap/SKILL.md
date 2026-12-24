@@ -32,7 +32,7 @@ Cover every overnight job except the briefing itself:
 
 ## Body
 
-**`URGENT:`** comes first, and only when the fix report has something under `open`. It is a bullet list with each `line` as it is written there, one bullet each. Add nothing to a bullet and add no bullet of your own. A job that failed, a reminder, or a problem you noticed goes in this list only through the report. With nothing open, leave out the heading too, and do not say that nothing is urgent.
+**`URGENT:`** comes first, and only when the fix report has something under `open`. It is a bullet list with each `line` as it is written there, one bullet each. Add nothing to a bullet and add no bullet of your own. A job that failed, a reminder, or a problem you noticed goes in this list only through the report. With nothing open, leave out the heading too, and do not say that nothing is urgent. Nowhere else in the card is anything called urgent, a deadline included.
 
 If there is no report, the repair job itself broke. Then the list is one bullet: "The overnight repair job did not run, so nothing was checked. Ask an agent to run urgent-fix."
 
