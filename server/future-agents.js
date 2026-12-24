@@ -985,7 +985,8 @@ export async function cancelFutureAgent(sessionId, opts = {}) {
   });
 }
 
-function ipcJson(method, path, body) {
+/** A request to the running server, over the local socket. */
+export function ipcJson(method, path, body) {
   const payload = body == null ? "" : JSON.stringify(body);
   return new Promise((resolvePromise, reject) => {
     const req = http.request(
