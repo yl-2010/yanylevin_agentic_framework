@@ -11,12 +11,12 @@
  * An ordinary page has the markup, and the orb takes the color of --accent:
  *   <div id="stage-loading" class="stage stage-loading" role="status">
  *     <p class="lg-loader-label">Loading</p><canvas class="lg-loader"></canvas></div>
- *   <script src="/js/orb-loader.js?v=2"></script>
+ *   <script src="/js/orb-loader.js?v=3"></script>
  *
  * A 3D page puts the script first in <body>. It makes a cover over everything. Put a preload for it in the head
  * before the other files, or on a slow connection they arrive first and the orb comes late:
- *   <link rel="preload" href="/js/orb-loader.js?v=2" as="script" fetchpriority="high" />
- *   <script src="/js/orb-loader.js?v=2" data-cover data-ink="#ff9a3c" data-ground="#ffdf9e"
+ *   <link rel="preload" href="/js/orb-loader.js?v=3" as="script" fetchpriority="high" />
+ *   <script src="/js/orb-loader.js?v=3" data-cover data-ink="#ff9a3c" data-ground="#ffdf9e"
  *           data-plan="files:3 build:4 draw:3"></script>
  *   data-ink, data-ground             the color of the beads, and what is behind them
  *   data-ink-dark, data-ground-dark   the same for the dark theme, when the page has two
@@ -219,7 +219,7 @@
   ].join("\n");
 
   var QUAD = "#version 300 es\nlayout(location=0) in vec2 q; out vec2 v; void main(){ v = q; gl_Position = vec4(q, 0., 1.); }";
-  // The orb itself: a clear ball with a fine edge and sharp reflections. It bends the network a little near its edge.
+  // The orb itself: a clear ball with a fine edge and soft reflections. It bends the network a little near its edge.
   var GLASS = [
     "#version 300 es",
     "precision highp float;",
@@ -240,16 +240,15 @@
     "  float a = mix(.02, .022, uDark) + fres * mix(.26, .3, uDark); vec3 body = mix(mix(uInk, uLite, .3), uLite, uDark * .5);",
     "  float rim = lineA * (.28 + .72 * pow(abs(dot(dir, normalize(vec2(-.55, .83)))), 3.)) * mix(.75, .8, uDark); vec3 rimC = mix(mix(uInk, uDeep, .2), mix(uLite, vec3(1.), .35), uDark);",
     "  body = mix(body, rimC, rim); a = max(a, rim);",
-    // Reflections: one clear window high on the left that follows the curve, a thin one low on the right.
-    "  float ang = atan(v.x, v.y) + .66, e = 1.5 * one; float win = (1. - smoothstep(.3 - e, .3 + e, abs(ang))) * smoothstep(.862 - e, .862 + e, d) * (1. - smoothstep(.9 - e, .9 + e, d));",
-    "  win *= mix(.35, 1., smoothstep(.862, .9, d)) * mix(.3, 1., smoothstep(.3, -.2, ang)) * (1. - (1. - smoothstep(e * .6, e * 1.6, abs(ang - .06))) * .8);", // the bar across the window
-    "  float low = (1. - smoothstep(.2 - e, .2 + e, abs(atan(v.x, -v.y) - .66))) * smoothstep(.905 - e, .905 + e, d) * (1. - smoothstep(.922 - e, .922 + e, d));",
-    "  float shine = (win * mix(.85, .34, uDark) + low * mix(.7, .3, uDark)) * keep;",
+    // Reflections: a soft window high on the left that follows the curve, a small glint low on the right.
+    "  float win = (1. - smoothstep(.08, .42, abs(atan(v.x, v.y) + .62))) * smoothstep(.78, .828, d) * (1. - smoothstep(.876, .928, d));",
+    "  float low = (1. - smoothstep(.03, .24, abs(atan(v.x, -v.y) - .66))) * smoothstep(.879, .911, d) * (1. - smoothstep(.927, .951, d));",
+    "  float shine = (win * mix(.8, .4, uDark) + low * mix(.7, .34, uDark)) * keep;",
     "  vec2 ring = circle(uLevel), cut = circle(uCut) * 1.8; vec3 lamp = mix(uInk, uLite, uDark * .35), white = mix(uInk, mix(uLite, vec3(1.), .5), uDark);",
     "  a *= keep; vec4 back = vec4(body * a, a); vec4 r = c + back * (1. - c.a);",
     "  float line = clamp((ring.x * mix(.6, .7, uDark) * step(uCut, uLevel) + cut.x), 0., 1.) * in1, glow = (ring.y * mix(.1, .22, uDark) * step(uCut, uLevel) + cut.y * mix(.22, .5, uDark)) * in1;",
     "  r += vec4(lamp * glow, glow * mix(1., 0., uDark)) * (1. - r.a * (1. - uDark)); r = mix(r, vec4(white, 1.), line);",
-    "  r = r * (1. - shine) + vec4(mix(vec3(1.), uLite, uDark * .45) * shine, shine); o = r;",
+    "  r = r * (1. - shine) + vec4(mix(vec3(1.), uLite, uDark * .15) * shine, shine); o = r;",
     "}",
   ].join("\n");
 
