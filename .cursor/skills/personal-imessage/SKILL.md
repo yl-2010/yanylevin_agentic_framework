@@ -56,7 +56,7 @@ node server/imessage-send.js --to "+14255550100" --text-file /tmp/body.txt
 - Do not pass `--via`, and do not write `@agent` in a text, because that starts another session.
 - It cannot attach a file, even though Messages reports success. Send a yanylevin.com link instead (personal-agent skill, What each channel can carry).
 - A green-bubble text goes out only if the iPhone forwards SMS to this Mac.
-- If a send times out or says Automation denied, ask Yan to click Allow on the Studio. `node` needs Automation for Messages and Full Disk Access.
+- `node` needs Automation for Messages and Full Disk Access. If a send times out, a macOS permission prompt may be waiting on the Studio. If it says Automation denied, ask Yan to turn it on in System Settings.
 
 Who may cause a send:
 
