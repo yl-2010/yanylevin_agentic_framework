@@ -20,7 +20,7 @@
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" media="(prefers-color-scheme: light)" />
     <link rel="icon" href="/favicon-dark.svg" type="image/svg+xml" media="(prefers-color-scheme: dark)" />
     <link rel="stylesheet" href="/home/styles.css?v=ride-2" />
-    <link rel="stylesheet" href="/dashboard/styles.css?v=agent-model1" />
+    <link rel="stylesheet" href="/dashboard/styles.css?v=agent-parts1" />
   </head>
   <body>
     <a
@@ -125,9 +125,10 @@
         <section class="dash-section dash-section-agents" aria-labelledby="dash-agents-title">
           <h2 id="dash-agents-title" class="dash-section-title">Agents</h2>
           <p class="dash-section-lede">
-            The label on the left is what starts the agent. Circles start from
-            that trigger. Rectangles wait until the one before them finishes.
-            Nightly actions is dashed because it can skip. Times are Pacific.
+            The label on the left is what starts the agent. Click one
+            to see the agents nested in it. Circles start from the trigger. Rectangles wait
+            until the one before them finishes. Dashed ones can skip a run.
+            Times are <span id="dash-agents-zone">Pacific</span>.
           </p>
           <div id="dash-agents" class="dash-agent-graph"></div>
         </section>
@@ -313,8 +314,8 @@
     <script src="/yl-home-link.js?v=5"></script>
     <script src="/js/mac-api.js?v=acct-2"></script>
     <script src="/home/markdown.js?v=katex-2"></script>
-    <script src="/dashboard/agents.js?v=1"></script>
-    <script src="/dashboard/app.js?v=agents-1"></script>
+    <script src="/dashboard/agents.js?v=2"></script>
+    <script src="/dashboard/app.js?v=agents-2"></script>
     <script src="/js/chat-send-flight.js?v=frac-width"></script>
     <script type="module" src="/js/chat-orb.js?v=2"></script>
     <script src="/home/chatbot.js?v=page-1"></script>

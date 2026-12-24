@@ -1,4 +1,4 @@
-import agentBands from "../dashboard/agents.js";
+import agentTree from "../dashboard/agents.js";
 import { JOB_DOES_ITS_WORK } from "./job-prompt.js";
 
 /**
@@ -8,13 +8,14 @@ import { JOB_DOES_ITS_WORK } from "./job-prompt.js";
  *
  * `kind` is what a run is logged as, see kindFromPrefix in usage-log.js. A new
  * job needs a line here. An agent in the dashboard's tree has its name from
- * there. Any other has the `label` here, or its kind with spaces.
+ * there, and one that is a part of another counts under that one. Any other has
+ * the `label` here, or its kind with spaces.
  * @type {{ kind: string, label?: string, note?: string }[]}
  */
 const JOB_KINDS = [
   { kind: "personal-chat" },
-  { kind: "imessage-agent", label: "iMessage agent" },
-  { kind: "tiktok-agent", label: "TikTok agent" },
+  { kind: "imessage-agent" },
+  { kind: "tiktok-agent" },
   { kind: "instagram-agent" },
   { kind: "future-agent" },
   { kind: "fitness-agent" },
@@ -40,9 +41,11 @@ export const CODING = "Coding chats";
 /** Runs no log says the job of. */
 export const OTHER_JOB = "Other";
 
-const treeNames = new Map(agentBands.flatMap((band) => band.items).map((item) => [item.job, item.name]));
+/** What each kind counts under: its agent in the tree. */
+const treeNames = new Map(agentTree.agents.flatMap(({ name, runs }) => runs.filter((run) => run.job).map((run) => [run.job, name])));
 const inWords = (kind) => kind.charAt(0).toUpperCase() + kind.slice(1).replace(/-/g, " ");
 const labels = new Map(JOB_KINDS.map(({ kind, label }) => [kind, treeNames.get(kind) || label || inWords(kind)]));
+labels.set("context-synthesis", labels.get("synthesis")); // the same pipeline, run by hand for people or before it had steps
 
 /**
  * The fixed first line of prompts whose runs were not logged, from before a run

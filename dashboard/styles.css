@@ -407,6 +407,10 @@ html.lg-chrome .dash-agent.lg-static.lg-refraction::after {
     animation: none;
   }
 
+  .dash-agent-chevron {
+    transition: none;
+  }
+
   .dash-rail-blur > span {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -580,6 +584,53 @@ a.dash-future-link {
 
 .dash-agent.is-optional {
   border-style: dashed;
+  border-color: color-mix(in srgb, var(--fg) 34%, transparent);
+}
+
+button.dash-agent {
+  appearance: none;
+  cursor: pointer;
+}
+
+button.dash-agent:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 3px;
+}
+
+.dash-agent-chevron {
+  position: relative;
+  z-index: 2;
+  width: 0.75rem;
+  margin-top: 0.15rem;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 0.3s var(--ease);
+}
+
+button.dash-agent[aria-expanded="true"] .dash-agent-chevron {
+  transform: rotate(180deg);
+}
+
+/* An agent's own runs, under it. */
+.dash-agent-parts {
+  grid-column: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  min-width: 0;
+  padding-left: 1.1rem;
+  border-left: 2px solid color-mix(in srgb, var(--fg) 18%, transparent);
+}
+
+.dash-agent-parts[hidden] {
+  display: none;
+}
+
+.dash-agent-parts .dash-agent-band {
+  grid-template-columns: 6.5rem minmax(0, 1fr);
 }
 
 .dash-agent-name,
@@ -604,8 +655,14 @@ a.dash-future-link {
 }
 
 @media (max-width: 560px) {
-  .dash-agent-band {
-    grid-template-columns: 1fr;
+  .dash-agent-band,
+  .dash-agent-parts .dash-agent-band {
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.4rem;
+  }
+
+  .dash-agent-parts {
+    grid-column: 1;
+    margin-top: 0.5rem;
   }
 }

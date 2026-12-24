@@ -3,7 +3,7 @@ import { appendFile, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import agentBands from "../dashboard/agents.js";
+import agentTree from "../dashboard/agents.js";
 import { createClaudeUsage, limitKey } from "./claude-usage.js";
 import { JOB_DOES_ITS_WORK } from "./job-prompt.js";
 import { subagentHookOutput } from "./subagent-limits.js";
@@ -265,7 +265,7 @@ const NOTE = "[T3 Code: this message came through T3 Code's tools, not from the 
 test("every agent is listed before it has run, and nothing sorts use by chat or subagent", async () => {
   const { names } = await createClaudeUsage(dir).index({ now: NOW });
   assert.deepEqual(Object.keys(names).sort(), ["job", "model", "person", "project", "session"]);
-  for (const label of ["Nightly synthesis", "Daily news", "Chat title refresh", "Personal chat"]) assert.ok(names.job.includes(label), label);
+  for (const label of ["Nightly brain", "Daily briefing", "Chat titles", "Personal chat"]) assert.ok(names.job.includes(label), label);
   assert.equal(new Set(names.job).size, names.job.length);
 });
 
@@ -288,10 +288,10 @@ test("a run has the job it said when it started, and so does everything it start
     ],
   });
   const index = await usage.index({ now: NOW });
-  assert.deepEqual(byJob(index), { "Nightly synthesis": 15, "Some new job": 16, Other: 32, "Coding chats": 192 });
+  assert.deepEqual(byJob(index), { "Nightly brain": 15, "Some new job": 16, Other: 32, "Coding chats": 192 });
   assert.equal(total(byJob(index)), total(byPerson(index)));
   const { prompts } = await usage.sessionPrompts({ session: "child" });
-  assert.deepEqual(prompts[0].parts.map((part) => part.job), ["Nightly synthesis"]);
+  assert.deepEqual(prompts[0].parts.map((part) => part.job), ["Nightly brain"]);
 });
 
 test("one chat's turns can be different jobs", async () => {
@@ -347,16 +347,33 @@ test("an older run gets its job from the agents' log, by its whole prompt, and n
   });
   const stored = async () => lines("rows/" + (await readdir(join(dir, "rows")))[0]);
   const before = await stored();
-  assert.deepEqual(byJob(await usage.index({ now: NOW })), { "Location history": 1, Other: 2, "Chat title": 4, "Coding chats": 8, "iMessage agent": 16 });
+  assert.deepEqual(byJob(await usage.index({ now: NOW })), { "Location history": 1, Other: 2, "Chat titles": 4, "Coding chats": 8, "iMessage agent": 16 });
   assert.deepEqual(await stored(), before);
 });
 
 test("an agent in the dashboard's tree has the same name here", async () => {
   const { names } = await createClaudeUsage(dir).index({ now: NOW });
-  const inTree = agentBands.flatMap((band) => band.items).filter((item) => item.job);
+  const inTree = agentTree.agents.flatMap(({ name, runs }) => runs.filter((run) => run.job).map((run) => ({ ...run, agent: name })));
   assert.ok(inTree.length > 20);
-  for (const item of inTree) assert.equal(jobLabel(item.job), item.name);
-  for (const name of ["Daily news", "Agent recap", "Unslop"]) assert.ok(names.job.includes(name), name);
+  for (const run of inTree) assert.equal(jobLabel(run.job), run.agent);
+  // A part has no row of its own.
+  const agents = new Set(agentTree.agents.map((agent) => agent.name));
+  for (const run of inTree) assert.ok(agents.has(run.name) || !names.job.includes(run.name), run.name);
+  assert.ok(names.job.includes("Daily briefing"));
+});
+
+test("an agent's parts add up under its name", async () => {
+  const usage = createClaudeUsage(dir);
+  const run = (id, job, out) => [thread(id), { ...turn(`t-${id}`, 3, OWNER), job }, call(`m-${id}`, { app: "t3-code", session: id, prompt: `p-${id}`, out })];
+  await usage.ingest({
+    machine: "studio",
+    rows: [
+      ...run("fix", "urgent-fix", 1), ...run("news", "daily-briefing-news", 2), ...run("recap", "daily-briefing-agent-recap", 4),
+      ...run("unslop", "daily-briefing-unslop", 8), ...run("old", "daily-briefing", 16),
+      ...run("compose", "location-compose", 32), ...run("triage", "triage", 64), ...run("people", "context-synthesis", 128),
+    ],
+  });
+  assert.deepEqual(byJob(await usage.index({ now: NOW })), { "Daily briefing": 31, "Location history": 32, "Nightly brain": 192 });
 });
 
 

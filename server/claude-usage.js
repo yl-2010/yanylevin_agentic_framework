@@ -27,11 +27,11 @@ const LIMIT_BEAT = 30 * 60 * 1000;
 const PROMPTS_MAX = 200;
 
 /**
- * Agents that no row names the job of, so their prompt does. Each is a filter
- * under Agents like those in usage-jobs.js, and its use goes to the Mac's
- * owner. `text` is part of the agent's prompt, and `model` keeps out a chat
+ * Agents that no row names the job of, so their prompt does. `kind` is the
+ * agent's line in usage-jobs.js, and its use goes to the Mac's owner. `text` is
+ * part of the agent's prompt, and `model` keeps out a chat
  * that only quotes it.
- * @type {{ name: string, model: RegExp, text: string }[]}
+ * @type {{ kind: string, model: RegExp, text: string }[]}
  */
 const JOBS = [
 ];
@@ -189,7 +189,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     const text = prompts.get(row.prompt)?.text || "";
     // A chat that quotes the prompt can have a subagent on that model.
     const named = !row.sub && JOBS.find((job) => job.model.test(row.model) && text.includes(job.text));
-    return named ? { project, person: people.owner(), job: named.name } : { project, person, job };
+    return named ? { project, person: people.owner(), job: jobLabel(named.kind) } : { project, person, job };
   }
 
   async function readStatus() {
@@ -272,7 +272,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     const wanted = Date.parse(from || "");
     const usual = defaultFrom(status.reading, now);
     const start = Number.isFinite(wanted) ? Math.max(now - MAX_BACK, Math.min(wanted, usual)) : usual;
-    const jobs = [...JOB_LABELS, ...JOBS.map((job) => job.name)];
+    const jobs = [...JOB_LABELS];
     const names = { session: [], model: [], project: [], job: jobs };
     const places = { session: new Map(), model: new Map(), project: new Map(), job: new Map(jobs.map((name, i) => [name, i])) };
     const place = (key, name) => {

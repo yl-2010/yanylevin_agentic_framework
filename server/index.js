@@ -53,6 +53,7 @@ import { healthTokenMatches, writeHealthDump } from "./phone-health.js";
 import { writeLifeStateIntent } from "./life-state-intent.js";
 import { startDailyBriefingScheduler } from "./daily-briefing-agent.js";
 import { startUrgentFixScheduler } from "./urgent-fix-agent.js";
+import { agentClocks } from "./agent-clocks.js";
 import { startApStudyScheduler } from "./ap-study.js";
 import { startLocationHistoryScheduler } from "./location-history-agent.js";
 import { startLocationEnrichmentScheduler } from "./location-enrichment-agent.js";
@@ -478,8 +479,12 @@ app.get("/api/future-agents", requireAuth, async (req, res) => {
     }
     const entries = (await listUpcomingFutureAgents()).map(publicFutureAgentEntry);
     const gradeWatches = await listPublicGradeWatches();
+    const schedule = await agentClocks().catch((err) => {
+      console.error("[/api/future-agents] clocks", err);
+      return null;
+    });
     res.setHeader("Cache-Control", "no-store");
-    res.json({ ok: true, count: entries.length, entries, gradeWatches });
+    res.json({ ok: true, count: entries.length, entries, gradeWatches, schedule });
   } catch (err) {
     console.error("[/api/future-agents]", err);
     res.status(500).json({

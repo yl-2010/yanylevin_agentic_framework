@@ -262,7 +262,7 @@ export function brainProjectionHm(meta) {
   return clockHm(meta?.brainProjectionLocalTime, DEFAULT_BRAIN_PROJECTION_HM);
 }
 
-function compileHm(meta) {
+export function compileHm(meta) {
   return clockHm(meta?.compileLocalTime, DEFAULT_COMPILE_HM);
 }
 
