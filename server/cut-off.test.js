@@ -293,7 +293,7 @@ const idle = (sid) => until(async () => (await state(sid)).status !== "running",
 async function used() {
   const all = JSON.parse(await readFile(process.env.GUEST_LIMITS_PATH, "utf8"));
   assert.deepEqual(all.pending || {}, {}, "every charge is settled");
-  return Object.values(all.jype || {}).reduce((sum, row) => sum + (row.bangDayCount || 0), 0);
+  return Object.values(all.jype || {}).reduce((sum, row) => sum + (row.bangHourCount || 0), 0);
 }
 
 /** The worker dies: nothing in it runs again, and nothing is cleaned up. */
