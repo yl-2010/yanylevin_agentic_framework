@@ -56,6 +56,8 @@ At 1920x1080, one Blender running, motion blur on:
 
 Older tutorials and your own memory are often about 4.x. Ask the installed copy when you are unsure: `blender -b --python-expr "import bpy; print(...)"`.
 
+- Python writes a `.pyc` into `Blender.app` the first time a script imports some modules, such as `numpy.random` or `xml.etree`. One new file breaks the signature, and macOS then says Blender is damaged and will not open it. Start a script that does not import `kit` first with `import sys; sys.dont_write_bytecode = True`. Blender ignores `PYTHONDONTWRITEBYTECODE`.
+- The folders in the app are read-only for the same reason. After you install or upgrade Blender, run `find /Applications/Blender.app/Contents/Resources -type d -exec chmod a-w {} +`. Python packages go outside the app.
 - `Action.fcurves` is gone. `kit.fcurves(ob)` finds them in the channelbags.
 - The EEVEE engine is `BLENDER_EEVEE`. Materials and worlds always use nodes, so `use_nodes` is gone.
 - The compositor is a stack of effects on the scene, `scene.compositor_effects`. `kit.effect("Bloom", strength=.2)` adds a built-in one.
