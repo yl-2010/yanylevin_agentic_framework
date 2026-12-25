@@ -8,6 +8,7 @@ import { createClaudeUsage, limitKey } from "./claude-usage.js";
 import { JOB_DOES_ITS_WORK } from "./job-prompt.js";
 import { subagentHookOutput } from "./subagent-limits.js";
 import { jobLabel } from "./usage-jobs.js";
+import { YAN_EMAILS, YAN_PHONES } from "./brain-placement-lint.js";
 import { personFromEmail, VISITORS } from "./usage-log.js";
 
 let dir = "";
@@ -146,6 +147,22 @@ test("a call goes to the person who wrote first, in a chat two people share", as
   assert.deepEqual(byPerson(index), { Ana: 22 });
   const { prompts } = await usage.sessionPrompts({ session: "s1" });
   assert.deepEqual(prompts.map((prompt) => [...new Set(prompt.parts.map((part) => part.person))]), [["Ana"], ["Ana"]]);
+});
+
+test("the owner's own number or email behind his name is him, and anyone else's is not", async () => {
+  const usage = createClaudeUsage(dir);
+  const names = [...YAN_PHONES].map((phone) => `${OWNER} (+1${phone})`).concat([...YAN_EMAILS].map((email) => `${OWNER} (${email})`));
+  const others = [`${OWNER} (yan-other)`, `${OWNER} (+15550100)`, `${OWNER} (guest)`, `${OWNER}ny`];
+  const people = [OWNER, ...names, ...others];
+  await usage.ingest({
+    machine: "studio",
+    rows: people.flatMap((person, i) => [thread(`s${i}`), turn(`t-s${i}`, 4, person), call(`m${i}`, { session: `s${i}`, prompt: `p${i}`, app: "t3-code", out: 1 })]),
+  });
+  const index = await usage.index({ now: NOW });
+  assert.deepEqual(byPerson(index), { [OWNER]: names.length + 1, ...Object.fromEntries(others.map((name) => [name, 1])) });
+  assert.equal(index.names.person.length, others.length + 1);
+  const { prompts } = await usage.sessionPrompts({ session: "s1" });
+  assert.equal(prompts[0].parts[0].person, OWNER);
 });
 
 test("a thread another one started is for the person who started that one", async () => {

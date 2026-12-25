@@ -24,6 +24,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { normalizePhone, YAN_EMAILS, YAN_PHONES } from "./brain-placement-lint.js";
 import { CODING } from "./usage-jobs.js";
 import { personFromEmail, personFromGuest, USAGE_LIVE_DIR, VISITORS } from "./usage-log.js";
 
@@ -39,6 +40,16 @@ const SCHEDULED_BY = /^\[T3 Code: scheduled task [^\]]*\]\s*\[For T3 thread "([^
 
 export const claudeUsageDir = () => process.env.CLAUDE_USAGE_DIR || join(USAGE_LIVE_DIR, "claude");
 const owner = () => personFromEmail("");
+
+/**
+ * The name to count under. Until December 24, 2026 a text the owner sent to
+ * himself was noted as a guest's, with his own number behind the name, see
+ * personFromGuest. Only for counting: who may do what never asks this.
+ */
+function countedName(person) {
+  const handle = person.startsWith(`${owner()} (`) ? person.slice(owner().length + 2, -1) : "";
+  return YAN_PHONES.has(normalizePhone(handle)) || YAN_EMAILS.has(handle.toLowerCase()) ? owner() : person;
+}
 
 /**
  * Say whose a thread is and which job it is about to do. Call it before the
@@ -311,7 +322,7 @@ export function createPeople() {
    */
   function whose(row) {
     const person = personOfSession(row.session);
-    if (person) return { person, why: "" };
+    if (person) return { person: countedName(person), why: "" };
     if (sessions.has(row.session)) return { person: owner(), why: "nothing says who wrote first in its T3 thread or in what started it" };
     return { person: owner(), why: byHand(row) ? "" : "it has no T3 thread, and no session on file started it" };
   }
