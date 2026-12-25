@@ -26,8 +26,8 @@
     cleanup: "01:30",
     synthesis: "02:30",
     brain: "03:00",
+    apStudy: "03:00",
     urgentFix: "03:15",
-    apStudy: "04:00",
     briefing: "05:30",
   };
 
@@ -128,6 +128,10 @@
       ],
     },
     {
+      time: ["apStudy"],
+      items: [start("ap-study", "AP study", OPUS, "ap-study")],
+    },
+    {
       time: ["urgentFix", "briefing"],
       items: [
         parent("daily-briefing", "Daily briefing", [
@@ -144,10 +148,6 @@
           },
         ]),
       ],
-    },
-    {
-      time: ["apStudy"],
-      items: [start("ap-study", "AP study", OPUS, "ap-study")],
     },
     {
       time: ["message or email"],
