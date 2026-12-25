@@ -31,6 +31,7 @@ export function timeRatio(...args) { return args[0]; }
 export function videoPlanOk(...args) { return args[0]; }
 export function apStudyHm(...args) { return args[0]; }
 export function reportBroken(...args) { return args[0]; }
+export function recoveryStep(...args) { return args[0]; }
 export function startApStudyScheduler(...args) { return args[0]; }
 export async function loadState(...args) { return args[0]; }
 export async function seed(...args) { return args[0]; }
