@@ -1,7 +1,7 @@
 /**
  * Tap-to-stop voice. The phone posts one recording. Parakeet writes the
  * transcript. A router routes it and never answers.
- * The thread's words are spoken by Orpheus Dan on 127.0.0.1:3016.
+ * The thread's words are spoken by speakText in voice-speech-client.js.
  *
  * The original file stays for 24 hours so that thread can open it.
  * This module does not take the website's open chat.
@@ -108,16 +108,36 @@ export function voiceRecordingType(header) {
 }
 
 /**
+ * The words to say for a reply: no markdown, a link by its site, and a
+ * full stop after each list item so the voice pauses there.
  * @param {string} raw
  */
 export function speakableText(raw) {
   return String(raw || "")
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/\[(.*?)\]\([^)]*\)/g, "$1")
-    .replace(/^\s*[-*]\s+/gm, "")
-    .replace(/[*_`#]/g, "")
+    .replace(/```[\s\S]*?(?:```|$)/g, "\nThe code is in the chat.\n")
+    .replace(/!?\[(.*?)\]\([^)]*\)/g, "$1")
+    .replace(/\bhttps?:\/\/(?:www\.)?([^\s/?#<>)"']+[^\s/?#<>)"'.,;:!?])[^\s<>)"']*?(?=[.,;:!?]*(?:[\s<>)"']|$))/gi, "$1")
+    .split("\n")
+    .map(speakableLine)
+    .join(" ")
+    .replace(/[*_`]/g, "")
+    .replace(/<\s*(?=[$\d])/g, "less than ")
+    .replace(/>\s*(?=[$\d])/g, "more than ")
+    .replace(/~\s*(?=[$\d])/g, "about ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/** A heading, a list item, or a table row as a sentence. Other lines stay as they are. */
+function speakableLine(line) {
+  if (/^[\s|:-]*-{3,}[\s|:-]*$/.test(line)) return "";
+  const row = /^\s*\|(.*)\|\s*$/.exec(line);
+  const item = row || /^\s*(?:[-*+•]|\d{1,2}[.)]|#{1,6})\s+(.*)$/.exec(line);
+  if (!item) return line;
+  const words = row
+    ? row[1].split("|").map((cell) => cell.trim()).filter(Boolean).join(", ")
+    : item[1].trim();
+  return !words || /[.!?:;,…][*_`"')]*$/.test(words) ? words : `${words}.`;
 }
 
 /**
@@ -586,6 +606,7 @@ export function createVoiceDesk(deps) {
       if (bytes.length > VOICE_AUDIO_MAX_BYTES) throw httpError(413, "audio too large");
       const id = randomUUID();
       busy.set(who, (busy.get(who) || 0) + 1);
+      deps.warm?.();
       const run = async () => {
         try {
           await handle(who, id, bytes, mime, sampleRate);
@@ -672,6 +693,7 @@ function productionDeps() {
   return {
     now: () => Date.now(),
     transcribe: (wav) => transcribeWav(wav),
+    warm: () => void import("./voice-speech-client.js").then((m) => m.warmNarrator()),
     speak: async (text) => {
       const { speakText } = await import("./voice-speech-client.js");
       return speakText(text);

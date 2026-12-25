@@ -9,6 +9,8 @@ import {
   createVoiceDesk,
   recordingPayload,
   setVoiceThreadsProbe,
+  speakableText,
+  voiceSummaryLine,
   wavFromPcm,
 } from "./voice-agent.js";
 
@@ -25,6 +27,30 @@ function deferred() {
   });
   return { promise, resolve };
 }
+
+describe("speakableText", () => {
+  const cases = [
+    ["plain words stay as they are", "It's 9:15, C# costs $12.50. See you at 5.", "It's 9:15, C# costs $12.50. See you at 5."],
+    ["list items and headings end like sentences", "## Today\n\n- **Milk**\n- Eggs!\n1. Pack\n2) Go", "Today. Milk. Eggs! Pack. Go."],
+    ["a link is its label or its site", "Read [the page](https://a.com/x?y=1) or https://www.yanylevin.com/trip/day-2?x=1. Then (http://b.org) go", "Read the page or yanylevin.com. Then (b.org) go"],
+    ["code is pointed to", "Run this:\n```js\nconst a = 1;\n```\nThen reload.", "Run this: The code is in the chat. Then reload."],
+    ["an open code block too", "Here:\n```\nls", "Here: The code is in the chat."],
+    ["a table is read by row", "| Day | Class |\n|---|:-:|\n| Mon | Calc |", "Day, Class. Mon, Calc."],
+    ["a line that starts with a year keeps it", "2027. That is the year.", "2027. That is the year."],
+    ["signs before a number", "It is <20%, >$5, or ~3 days.", "It is less than 20%, more than $5, or about 3 days."],
+    ["nothing to say", " \n---\n", ""],
+  ];
+  for (const [name, raw, said] of cases) {
+    it(name, () => {
+      assert.equal(speakableText(raw), said);
+      assert.equal(speakableText(said), said);
+    });
+  }
+
+  it("takes the card's line from the first item", () => {
+    assert.equal(voiceSummaryLine("- Milk\n- Eggs"), "Milk.");
+  });
+});
 
 describe("voice recording desk", () => {
   let root;
@@ -127,6 +153,17 @@ describe("voice recording desk", () => {
     assert.equal(gone.dismissed, true);
     const after = await desk.state({ email: YAN });
     assert.equal(after.replies.length, 0);
+  });
+
+  it("loads the narrator when a recording arrives", async () => {
+    let warmed = 0;
+    const desk = createVoiceDesk({
+      warm: () => (warmed += 1),
+      transcribe: async () => "",
+      route: async () => ({}),
+    });
+    await desk.recording({ email: "warm-voice@example.com", bytes: pcmWav(), mime: "audio/wav" });
+    assert.equal(warmed, 1);
   });
 
   it("adds a spoken card while the thread is still busy, then a second when it finishes", async () => {
