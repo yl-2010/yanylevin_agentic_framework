@@ -19,7 +19,7 @@ const LIMITS_EVERY_MS = 3 * 60 * 1000;
 /** Anthropic limits how often the usage page may be asked. Wait longer after each failure. */
 const LIMITS_SLOWEST_MS = 30 * 60 * 1000;
 const POST_ROWS = 2000;
-/** launchd restarts a tick that hangs. */
+/** launchd restarts a tick that hangs. process.exit waits for file reads, so it can hang on the same stuck one. */
 const TICK_LIMIT_MS = 10 * 60 * 1000;
 
 const studio = /mac-?studio/i.test(hostname());
@@ -91,7 +91,7 @@ console.log(`[claude-usage] ${machine} -> ${api}`);
 for (;;) {
   const watchdog = setTimeout(() => {
     console.error("[claude-usage] tick hung, exiting so launchd restarts");
-    process.exit(1);
+    process.kill(process.pid, "SIGKILL");
   }, TICK_LIMIT_MS);
   if (studio) await sendLimits();
   await sendThreads().catch((err) => console.error("[claude-usage] threads", reason(err)));
