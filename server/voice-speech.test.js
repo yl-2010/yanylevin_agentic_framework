@@ -14,6 +14,7 @@ import {
   mouthTurn,
   stepMouth,
   speechHealth,
+  speakText,
 } from "./voice-speech-client.js";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -21,6 +22,7 @@ const PY = join(REPO, "server", "voice-speech.py");
 const DOWNLOAD = join(REPO, "server", "download-voice-models.py");
 const savedUrl = process.env.VOICE_SPEECH_URL;
 const savedPort = process.env.VOICE_SPEECH_PORT;
+const savedNarrator = process.env.VOICE_NARRATOR_URL;
 
 afterEach(() => {
   forgetMouth();
@@ -28,6 +30,8 @@ afterEach(() => {
   else process.env.VOICE_SPEECH_URL = savedUrl;
   if (savedPort === undefined) delete process.env.VOICE_SPEECH_PORT;
   else process.env.VOICE_SPEECH_PORT = savedPort;
+  if (savedNarrator === undefined) delete process.env.VOICE_NARRATOR_URL;
+  else process.env.VOICE_NARRATOR_URL = savedNarrator;
 });
 
 function loud16(samples = 2134) {
@@ -81,6 +85,40 @@ describe("voice speech URL", () => {
     process.env.VOICE_SPEECH_URL = "http://example.com:3016";
     assert.throws(() => speechUrl(), /127\.0\.0\.1/);
   });
+});
+
+describe("spoken replies", () => {
+  const speaker = (status, name, asked) =>
+    listen((req, res) => {
+      asked.push(`${name} ${req.url}`);
+      req.resume();
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(status === 200 ? { ok: true, sampleRate: 24000, audio: Buffer.from(name).toString("base64") } : { error: "narrator-down" }));
+    });
+
+  for (const [name, status, said] of [
+    ["the narrator speaks", 200, "narrator"],
+    ["Dan steps in when the narrator fails", 503, "dan"],
+    ["Dan steps in when the narrator is down", 0, "dan"],
+  ]) {
+    it(name, async () => {
+      const asked = [];
+      const narrator = await speaker(status || 200, "narrator", asked);
+      const dan = await speaker(200, "dan", asked);
+      if (!status) await closeServer(narrator.server);
+      process.env.VOICE_NARRATOR_URL = narrator.url;
+      process.env.VOICE_SPEECH_URL = dan.url;
+      try {
+        const { pcm, sampleRate } = await speakText("Hello.");
+        assert.equal(pcm.toString(), said);
+        assert.equal(sampleRate, 24000);
+        assert.deepEqual(asked, status === 503 ? ["narrator /speak", "dan /speak"] : [`${said} /speak`]);
+      } finally {
+        if (status) await closeServer(narrator.server);
+        await closeServer(dan.server);
+      }
+    });
+  }
 });
 
 describe("mouth client", () => {

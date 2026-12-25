@@ -1,14 +1,16 @@
 /**
  * Client for server/voice-speech.py on 127.0.0.1.
  * A frame of caller audio goes in. A frame of model audio and text comes
- * out. Spoken replies are Orpheus Dan from /speak. This file does not
- * start a second speaker when Dan is down, and it does not wait on a
- * silence timer or a route word.
+ * out. It does not wait on a silence timer or a route word.
+ *
+ * Spoken replies come from the narrator service on port 3018 when there is
+ * one. If it is down or fails, Orpheus Dan says the reply through /speak.
  * Do not point it at a public host. There is no hosted speech API.
  */
 
 export const SPEECH_HOST = "127.0.0.1";
 export const SPEECH_PORT = 3016;
+export const NARRATOR_PORT = 3018;
 export const MOUTH_RATE = 24000;
 export const FRAME_SAMPLES = 3200;
 const STEP_MS = 60_000;
@@ -44,6 +46,10 @@ export function speechUrl() {
     process.env.VOICE_SPEECH_URL ||
     `http://${SPEECH_HOST}:${process.env.VOICE_SPEECH_PORT || SPEECH_PORT}`;
   return assertLocalSpeechUrl(raw);
+}
+
+export function narratorUrl() {
+  return assertLocalSpeechUrl(process.env.VOICE_NARRATOR_URL || `http://${SPEECH_HOST}:${NARRATOR_PORT}`);
 }
 
 function speechError(code, message) {
@@ -148,25 +154,42 @@ export async function closeMouth({ signal } = {}) {
   }
 }
 
-/**
- * Ask Orpheus Dan to say one finished line. Returns 24 kHz mono s16le.
- * @param {string} text
- */
-export async function speakText(text, { signal } = {}) {
-  const words = String(text || "").trim();
-  if (!words) throw speechError("empty-text");
+/** Load the narrator while the agent is still working. Never throws. */
+export async function warmNarrator() {
+  await fetch(`${narratorUrl()}/warm`, { method: "POST", signal: AbortSignal.timeout(1500) }).catch(() => {});
+}
+
+async function speakAt(base, words, signal) {
   const body = Buffer.from(JSON.stringify({ text: words }));
-  const res = await fetch(`${speechUrl()}/speak`, {
+  const res = await fetch(`${base}/speak`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "Content-Length": String(body.length) },
     body,
-    signal: withTimeout(signal, STEP_MS),
+    // A long reply takes longer than STEP_MS to say.
+    signal: withTimeout(signal, STEP_MS + words.length * 100),
   }).catch((error) => {
     throw asMouthError(error);
   });
   const data = await readJson(res);
   if (!res.ok || !data.audio) throw speechError(data.error || "haru-down");
   return { pcm: Buffer.from(data.audio, "base64"), sampleRate: data.sampleRate || MOUTH_RATE };
+}
+
+/**
+ * Say one finished line. Returns 24 kHz mono s16le.
+ * The narrator service speaks. Orpheus Dan steps in when it cannot.
+ * @param {string} text
+ */
+export async function speakText(text, { signal } = {}) {
+  const words = String(text || "").trim();
+  if (!words) throw speechError("empty-text");
+  try {
+    return await speakAt(narratorUrl(), words, signal);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    console.error("[voice] narrator", error?.code || error?.name || error);
+  }
+  return speakAt(speechUrl(), words, signal);
 }
 
 export async function speechHealth({ signal } = {}) {
