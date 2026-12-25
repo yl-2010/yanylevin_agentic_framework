@@ -25,11 +25,14 @@ and runs without a window:
 Frames that already exist are skipped in preview and final, so a stopped render
 picks up where it was. Delete the frames of a shot you changed, or pass --fresh.
 """
+import sys
+
+sys.dont_write_bytecode = True  # a new .pyc inside Blender.app breaks its signature, and macOS then calls it damaged
+
 import argparse
 import math
 import os
 import random
-import sys
 import time
 
 import bpy
