@@ -38,6 +38,7 @@ export async function rebuildCalendar(...args) { return args[0]; }
 export async function schoolTodos(...args) { return args[0]; }
 export async function captureSyllabi(...args) { return args[0]; }
 export async function planFor(...args) { return args[0]; }
+export async function youtubeIsGone(...args) { return args[0]; }
 export async function fetchYoutubeDurationSeconds(...args) { return args[0]; }
 export async function recheckYoutubeLearnDurations(...args) { return args[0]; }
 export async function packetLinks(...args) { return args[0]; }
