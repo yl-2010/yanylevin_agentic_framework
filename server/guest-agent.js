@@ -1686,7 +1686,9 @@ export async function deliverGuestRateLimit(opts) {
     }
     const send =
       opts.sendInstagram || (await import("./instagram-send.js")).sendInstagram;
-    return noteRateLimitSend(send({ threadId, text, serverPost: true }));
+    return noteRateLimitSend(
+      send({ threadId, text: applyAgentSentFooter(text, { platform: "instagram" }), serverPost: true })
+    );
   }
   if (guestPlatform(opts.platform) === "tiktok") {
     const chatId = message.chatId;
@@ -1699,7 +1701,7 @@ export async function deliverGuestRateLimit(opts) {
       send({
         chatId,
         sourceId: message.sourceId,
-        text,
+        text: applyAgentSentFooter(text, { platform: "tiktok" }),
         group: message.group,
         serverPost: true,
       })
@@ -1710,7 +1712,9 @@ export async function deliverGuestRateLimit(opts) {
     const chat = String(origin?.chatId || origin?.to || origin?.chat || "").trim();
     if (!chat) return { ok: false, skipped: "no-target" };
     const send = opts.sendTeamsMessage || sendTeamsMessage;
-    return noteRateLimitSend(send({ chat, text, serverPost: true }));
+    return noteRateLimitSend(
+      send({ chat, text: applyAgentSentFooter(text, { chat, platform: "teams" }), serverPost: true })
+    );
   }
   const origin = normalizeIMessageOrigin(message);
   const to =

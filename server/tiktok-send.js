@@ -95,13 +95,10 @@ export async function sendTikTok(opts = {}) {
   const session = requireTikTokSession(opts.session);
   const chatId = String(opts.chatId || "").trim();
   const sourceId = String(opts.sourceId || "").trim();
-  const textIn = String(opts.text ?? "");
+  const text = String(opts.text ?? "");
   if (!chatId) throw new Error("chatId is required");
   if (!sourceId) throw new Error("sourceId is required");
-  if (!textIn.trim()) throw new Error("text is required");
-  const text = textHasAgentSentFooter(textIn)
-    ? textIn
-    : applyAgentSentFooter(textIn, { platform: "tiktok", chat: chatId });
+  if (!text.trim()) throw new Error("text is required");
   const built = buildSendRequest(session, {
     chatId,
     sourceId,
@@ -120,7 +117,7 @@ export async function sendTikTok(opts = {}) {
 }
 
 function parseCliArgs(argv) {
-  const out = { chat: "", source: "", text: "", group: false, starting: false };
+  const out = { chat: "", source: "", text: "", group: false, starting: false, reply: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     const next = argv[i + 1];
@@ -137,6 +134,9 @@ function parseCliArgs(argv) {
       out.group = true;
     } else if (arg === "--starting") {
       out.starting = true;
+    } else if (arg === "--reply") {
+      // Answers the chat that called @agent, so the signature is added.
+      out.reply = true;
     }
   }
   return out;
@@ -163,14 +163,14 @@ if (runningAsCli()) {
   }
   if (!parsed.chat || !parsed.source || !parsed.text) {
     console.error(
-      "Usage: node server/tiktok-send.js --chat <id> --source <id> --text <text> [--group] [--starting]"
+      "Usage: node server/tiktok-send.js --chat <id> --source <id> --text <text> [--group] [--reply] [--starting]"
     );
     process.exit(1);
   }
   sendTikTok({
     chatId: parsed.chat,
     sourceId: parsed.source,
-    text: parsed.text,
+    text: parsed.reply ? applyAgentSentFooter(parsed.text, { platform: "tiktok", chat: parsed.chat }) : parsed.text,
     group: parsed.group,
     starting: parsed.starting,
     session,

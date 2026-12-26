@@ -6,7 +6,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { channelHadSend } from "./channel-send-log.js";
-import { applyAgentSentFooter } from "./imessage-mention.js";
 import { logTikTokIfAlreadyInThread, sendTikTok, TIKTOK_NO_FILES } from "./tiktok-send.js";
 import {
   decodeProtobuf,
@@ -75,7 +74,7 @@ describe("tiktok send", () => {
     assert.equal(called, false);
   });
 
-  it("adds the agent footer once, then reads the server message id", async () => {
+  it("posts the text as given, then reads the server message id", async () => {
     const previous = globalThis.fetch;
     globalThis.fetch = () => {
       throw new Error("live network");
@@ -108,10 +107,7 @@ describe("tiktok send", () => {
           assert.match(parsed.searchParams.get("X-Bogus") || "", /^[A-Za-z0-9\-_]{22,24}$/);
           assert.ok(parsed.searchParams.get("ztca-dpop"));
           const text = postedText(Buffer.from(init.body));
-          assert.equal(
-            text,
-            applyAgentSentFooter("hi", { platform: "tiktok", chat: "0:1:111:222" })
-          );
+          assert.equal(text, "hi");
           const top = decodeProtobuf(Buffer.from(init.body));
           assert.equal(fieldScalar(top, 2), "10009");
           assert.equal(fieldScalar(top, 6), "0");

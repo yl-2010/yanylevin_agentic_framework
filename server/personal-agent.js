@@ -82,6 +82,7 @@ import {
   JOKES_STAY_RULE,
   MATH_RULE,
   PAGE_RULE,
+  SIGNATURE_RULE,
   TELL_RULE,
   USAGE_RULE,
   appTurnLine,
@@ -2691,7 +2692,7 @@ function gradeWatchTools(sid, session) {
   return {
     start_grade_watch: {
       description:
-        "Send messages the moment a grade is posted on one Canvas assignment in a class Yan is taking. Read the grade-watch skill first. It says who may start one. Write the messages in this call. {grade}, {score}, {points}, {percent}, {assignment}, and {course} are filled in when they go out. Do not schedule a future agent for this.",
+        "Send messages the moment a grade is posted on one Canvas assignment in a class Yan is taking. Read the grade-watch skill first. It says who may start one. Write the messages in this call, each with the signature at the end. {grade}, {score}, {points}, {percent}, {assignment}, and {course} are filled in when they go out. Do not schedule a future agent for this.",
       inputSchema: {
         type: "object",
         properties: {
@@ -4774,7 +4775,7 @@ export async function deliverTeamsFinalReply(origin, content, opts = {}) {
   if (!chat) return { ok: false, skipped: "no-target" };
   return sendTeamsMessage({
     chat,
-    text: body,
+    text: applyAgentSentFooter(body, { chat, platform: "teams" }),
     ...(opts.starting === true ? { starting: true } : { serverPost: true }),
   });
 }
@@ -4846,7 +4847,7 @@ export function outboundResumePrompt(channel, error, text) {
   return [
     `The ${where} send failed. This turn is not done.`,
     `Error: ${error || "send failed"}`,
-    "Send the text below to that same chat. If the error is a rejected chat id, send to the person or phone and leave chatGuid off.",
+    "Send the text below to that same chat, with --reply on the send command. If the error is a rejected chat id, send to the person or phone and leave chatGuid off.",
     "Do not stop until a send returns ok. Do not redo work that already finished.",
     "",
     String(text || "").trim(),
@@ -5095,10 +5096,10 @@ export function channelSendReminder(channel, content, origin, latestAssistant = 
           ? instagramThreadId(origin)
           : String(origin?.to || origin?.chat || origin?.handle || "").trim();
   const command = {
-    teams: "node server/school-teams.js send",
-    imessage: "node server/imessage-send.js",
-    tiktok: "node server/tiktok-send.js",
-    instagram: "node server/instagram-send.js",
+    teams: "node server/school-teams.js send --reply",
+    imessage: "node server/imessage-send.js --reply",
+    tiktok: "node server/tiktok-send.js --reply",
+    instagram: "node server/instagram-send.js --reply",
   }[channel];
   const shown = transcriptAlreadyHasLine(latestAssistant, content);
   return [
@@ -5874,6 +5875,7 @@ export function systemPrompt(email, opts = {}) {
     channel === "teams" ? TEAMS_EXTRA_RULES : "",
     TELL_RULE,
     JOKES_STAY_RULE,
+    SIGNATURE_RULE,
     USAGE_RULE,
     ...(isOwner
       ? [

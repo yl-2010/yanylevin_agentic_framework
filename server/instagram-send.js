@@ -93,12 +93,8 @@ export async function sendInstagram(opts = {}) {
   if (present(opts.files) || present(opts.file)) throw new Error(INSTAGRAM_NO_FILES);
   const session = requireInstagramSession(opts.session);
   const threadId = String(opts.threadId || "").trim();
-  const textIn = String(opts.text ?? "");
+  const text = String(opts.text ?? "");
   if (!threadId) throw new Error("threadId is required");
-  if (!textIn.trim()) throw new Error("text is required");
-  const text = textHasAgentSentFooter(textIn)
-    ? textIn
-    : applyAgentSentFooter(textIn, { platform: "instagram", chat: threadId });
   if (!text.trim()) throw new Error("text is required");
   if (!opts.fetch || opts.web) {
     const { sendInstagramWeb } = await import("./instagram-web.js");
@@ -128,7 +124,7 @@ export async function sendInstagram(opts = {}) {
 }
 
 function parseCliArgs(argv) {
-  const out = { thread: "", text: "", starting: false };
+  const out = { thread: "", text: "", starting: false, reply: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     const next = argv[i + 1];
@@ -140,6 +136,9 @@ function parseCliArgs(argv) {
       i += 1;
     } else if (arg === "--starting") {
       out.starting = true;
+    } else if (arg === "--reply") {
+      // Answers the chat that called @agent, so the signature is added.
+      out.reply = true;
     }
   }
   return out;
@@ -165,12 +164,12 @@ if (runningAsCli()) {
     process.exit(1);
   }
   if (!parsed.thread || !parsed.text) {
-    console.error("Usage: node server/instagram-send.js --thread <id> --text <text> [--starting]");
+    console.error("Usage: node server/instagram-send.js --thread <id> --text <text> [--reply] [--starting]");
     process.exit(1);
   }
   sendInstagram({
     threadId: parsed.thread,
-    text: parsed.text,
+    text: parsed.reply ? applyAgentSentFooter(parsed.text, { platform: "instagram", chat: parsed.thread }) : parsed.text,
     starting: parsed.starting,
     session,
   }).then(

@@ -1,5 +1,5 @@
 ---
-description: Which chat a message goes to, no code limits on sends, and fake senders in server tests
+description: Which chat a message goes to, the signature on every text, no code limits on sends, and fake senders in server tests
 alwaysApply: true
 ---
 
@@ -14,6 +14,23 @@ Which chat a message goes to:
 - **"Slime someone out":** this is a joke. Keep it in the chat it was said in, unless they name another place. If the person is not in that chat, it is an inside joke, so do not message them about it.
 
 TikTok and Instagram messages fit on a phone screen.
+
+## The signature
+
+Every iMessage, Teams, TikTok, or Instagram message you send ends with a blank line and then this line, the same for every model and every person:
+
+```
+// Sent by Yan's Personal Agent
+```
+
+- **Type it yourself, every time.** That covers a send from the web or iOS app, T3 Code, a terminal, a scheduled run, or an `@agent` thread writing to another chat. The send commands do not add it.
+- **Leave it off only when Yan directly tells you to** for that message.
+- **A reply to the chat that called `@agent` gets it from code.** The command in that prompt has `--reply`, which adds it, and so does a `send_chat_message` update to that chat. Do not type it there, and use `--reply` for nothing else.
+- Never put it in a website or app bubble.
+
+In code, do not add it, check for it, or refuse a send without it, except on that `@agent` reply. A text the server writes by itself has it in its own template, never in a shared sender.
+
+## No limits in code
 
 In code, never limit what the agent decides to send. Guide it with the skill, the system prompt, and the tool description. Do not add code that blocks, reroutes, refuses, caps, or cuts a send. A check that stops the system from posting a bubble it already saved is fine.
 

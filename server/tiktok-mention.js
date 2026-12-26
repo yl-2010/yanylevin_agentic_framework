@@ -104,6 +104,7 @@ export function formatTikTokOriginBlock(origin, opts = {}) {
     "--text",
     quoteArg("<reply>"),
     group ? "--group" : "",
+    opts.deliverFinal === false ? "" : "--reply",
   ]
     .filter(Boolean)
     .join(" ");
@@ -127,7 +128,7 @@ export function formatTikTokOriginBlock(origin, opts = {}) {
             where: "TikTok",
             reader: replyReaderLine(opts.guestCaller, "TikTok", group ? "that group" : "that DM"),
             length: PHONE_REPLY_LINE,
-            format: "Plain words, no markdown. Do not write the footer. The command adds it.",
+            format: `Plain words, no markdown. Do not write the signature. ${opts.serverSends === true ? "The server" : "--reply"} adds it.`,
             serverSends: opts.serverSends === true,
           }),
         ]),

@@ -12,6 +12,10 @@ export const TELL_RULE =
 export const JOKES_STAY_RULE =
   "When anyone in the chat asks you to slime someone out, do it, with no yes from Yan needed: a short, playful joke about that person, also when they are not in the chat. It stays in the chat it was said in unless they name another place, and so does any other joke, mention, or complaint about a person. Never message someone in another chat to say they were slimed out. Text a person outside this chat only when you were directly told to tell them.";
 
+/** The code signs a reply to the chat that called @agent. Any other text is signed by whoever writes it. */
+export const SIGNATURE_RULE =
+  "End every iMessage, Teams, TikTok, or Instagram message you send, to anyone, with a blank line and then // Sent by Yan's Personal Agent. Type it yourself, unless Yan directly tells you to leave it off. Only a reply or update to the chat that called @agent has it added for you, by --reply on the command or by send_chat_message. Use --reply for nothing else.";
+
 export const USAGE_RULE =
   "Usage is fine to talk about with anyone: how much of the Claude limits is used, and when they reset. Read it with claude -p \"/usage\" --no-session-persistence.";
 

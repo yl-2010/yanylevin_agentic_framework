@@ -20,7 +20,6 @@ import {
   normalizeSendFiles,
   sendIMessage,
 } from "./imessage-send.js";
-import { applyAgentSentFooter } from "./imessage-mention.js";
 import { recentSessions, screenTimeSummary } from "./screentime-read.js";
 
 export const LOCAL_SOCK = "/tmp/personal-agent-local.sock";
@@ -263,10 +262,7 @@ export function createLocalIpcHandler(deps = {}) {
         }
         const result = await sendMsg({
           to,
-          text: applyAgentSentFooter(payload?.text || payload?.body || "", {
-            chat: to,
-            handle: to,
-          }),
+          text: payload?.text || payload?.body || "",
           chatGuid: chatGuid || undefined,
         });
         return sendJson(res, 200, result);

@@ -56,7 +56,7 @@ describe("instagram send", () => {
     assert.equal(called, false);
   });
 
-  it("adds the agent footer once and posts the text item", async () => {
+  it("posts the text item as given", async () => {
     const previous = globalThis.fetch;
     globalThis.fetch = () => {
       throw new Error("live network");
@@ -86,11 +86,7 @@ describe("instagram send", () => {
           assert.ok(body.get("client_context"));
           assert.equal(body.get("mutation_token"), body.get("client_context"));
           assert.equal(body.get("_csrftoken"), session.csrfToken);
-          assert.equal(
-            body.get("text"),
-            applyAgentSentFooter("hi", { platform: "instagram", chat: "42" })
-          );
-          assert.equal(body.get("text").split("Sent by Yan's Personal Agent").length, 2);
+          assert.equal(body.get("text"), "hi");
           return jsonResponse({
             status: "ok",
             payload: { item_id: "77", thread_id: "42" },

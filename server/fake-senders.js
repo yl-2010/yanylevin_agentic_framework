@@ -12,6 +12,7 @@ import { join } from "node:path";
 
 const DIR = mkdtempSync(join(tmpdir(), "fake-senders-"));
 const LOG = join(DIR, "imessages.txt");
+const BODIES = join(DIR, "bodies.txt");
 process.on("exit", () => rmSync(DIR, { recursive: true, force: true }));
 
 // Any other script (Mail, Calendar) fails.
@@ -20,6 +21,8 @@ writeFileSync(
   `#!/bin/sh
 case "$1" in */imessage-send.applescript) ;; *) exit 1 ;; esac
 printf '%s\\n' "$2" >> "${LOG}"
+cat "$3" >> "${BODIES}"
+printf '\\0' >> "${BODIES}"
 echo sent-chat
 `,
   { mode: 0o755 }
@@ -35,4 +38,9 @@ for (const app of ["TIKTOK", "INSTAGRAM"]) {
 /** Who the stand-in was asked to text, in order. */
 export function fakeIMessages() {
   return existsSync(LOG) ? readFileSync(LOG, "utf8").trim().split("\n") : [];
+}
+
+/** The text of each of those, in order. */
+export function fakeIMessageBodies() {
+  return existsSync(BODIES) ? readFileSync(BODIES, "utf8").split("\0").slice(0, -1) : [];
 }
