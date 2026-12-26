@@ -120,8 +120,9 @@ async function binding(dist, source, local) {
   return value;
 }
 
+/** Since 0.1.18 the auth module comes from a dynamic import: `s=yield*x(()=>import("./EnvironmentAuth-….mjs"))`. */
 const MINT_CALL = new RegExp(
-  `(${ID})=yield\\*(${ID}),${ID}=yield\\*${ID}\\(\\1\\.issueMcpClientSession\\(\\{[^}]*access:\`full-access\``
+  `(${ID})=yield\\*(${ID})\\.EnvironmentAuth,${ID}=yield\\*${ID}\\(\\1\\.issueMcpClientSession\\(\\{[^}]*access:\`full-access\``
 );
 
 /** The chunk that holds the `t3 thread` mint. */
@@ -153,10 +154,14 @@ async function main() {
   const provideMatch = source
     .slice(tagMatch.index, tagMatch.index + 1200)
     .match(
-      /(\w+)\((\w+)\.pipe\((\w+)\((\w+)\((\w+)\)\),(\w+)\((\w+)\((\w+),(\w+)\)\)\)\)/
+      /(\w+)\((\w+)\.layerRuntime\.pipe\((\w+)\((\w+)\((\w+)\)\),(\w+)\((\w+)\((\w+),(\w+)\)\)\)\)/
     );
-  if (!provideMatch) throw new Error("t3 thread mint no longer provides its auth layer");
-  const [, provideName, authLayerName, layerProvideName, configLayerName, , , succeedName, logTagName] =
+  if (!provideMatch || provideMatch[2] !== tagMatch[2]) throw new Error("t3 thread mint no longer provides its auth layer");
+  const authImport = source
+    .slice(0, tagMatch.index)
+    .match(new RegExp(`[ ,]${escaped(tagMatch[2])}=yield\\*${ID}\\(\\(\\)=>import\\(\`(\\./[^\`]+)\`\\)\\)[^]{0,80}$`));
+  if (!authImport) throw new Error("t3 thread no longer imports its auth module");
+  const [, provideName, , layerProvideName, configLayerName, , , succeedName, logTagName] =
     provideMatch;
 
   const runAt = cliSource.indexOf("function runCli()");
@@ -168,9 +173,9 @@ async function main() {
   );
   if (!platformDef) throw new Error("t3 platform layer was not a four-part merge");
 
-  const EnvironmentAuth = await binding(dist, source, tagMatch[2]);
+  const { EnvironmentAuth, layerRuntime: authLayer } = await loadModule(dist, authImport[1]);
+  if (!EnvironmentAuth || !authLayer) throw new Error(`t3 auth module ${authImport[1]} has no auth layer`);
   const provide = await binding(dist, source, provideName);
-  const authLayer = await binding(dist, source, authLayerName);
   const layerProvide = await binding(dist, source, layerProvideName);
   const configLayer = await binding(dist, source, configLayerName);
   const succeed = await binding(dist, source, succeedName);
