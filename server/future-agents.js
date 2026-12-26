@@ -28,6 +28,7 @@ import {
   replaceFile,
   withScheduledTitlePrefix,
 } from "./home-chat-history.js";
+import { applyAgentSentFooter } from "./imessage-mention.js";
 import { choiceFromLock, choiceLabel, choiceToLock, scheduleChoice } from "./chat-models.js";
 import { canonicalizeEmail, isJypeAccessEmail } from "./identity.js";
 import { LOCAL_SOCK } from "./local-ipc.js";
@@ -513,7 +514,7 @@ export async function deliverScheduledTikTok(origin, text, opts = {}) {
   return sendTikTok({
     chatId,
     sourceId,
-    text: body,
+    text: applyAgentSentFooter(body, { platform: "tiktok" }),
     group: origin?.group === "1" || origin?.group === true,
     starting: opts.starting === true,
   });
@@ -534,7 +535,11 @@ export async function deliverScheduledInstagram(origin, text, opts = {}) {
   const body = String(text || "").trim();
   if (!body) return { ok: false, skipped: "empty" };
   const { sendInstagram } = await import("./instagram-send.js");
-  return sendInstagram({ threadId, text: body, starting: opts.starting === true });
+  return sendInstagram({
+    threadId,
+    text: applyAgentSentFooter(body, { platform: "instagram" }),
+    starting: opts.starting === true,
+  });
 }
 
 function normalizeWorkspace(raw) {

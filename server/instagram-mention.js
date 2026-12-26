@@ -95,6 +95,7 @@ export function formatInstagramOriginBlock(origin, opts = {}) {
     quoteArg(threadId),
     "--text",
     quoteArg("<reply>"),
+    ...(opts.deliverFinal === false ? [] : ["--reply"]),
   ].join(" ");
   const guestLines = guestCallerLines(opts.guestCaller, "Instagram");
   const preview = String(origin.threadPreview || "").trim();
@@ -115,7 +116,7 @@ export function formatInstagramOriginBlock(origin, opts = {}) {
             where: "Instagram",
             reader: replyReaderLine(opts.guestCaller, "Instagram", group ? "that group" : "that DM"),
             length: PHONE_REPLY_LINE,
-            format: "Plain words, no markdown. Do not write the footer. The command adds it.",
+            format: `Plain words, no markdown. Do not write the signature. ${opts.serverSends === true ? "The server" : "--reply"} adds it.`,
             serverSends: opts.serverSends === true,
           }),
         ]),

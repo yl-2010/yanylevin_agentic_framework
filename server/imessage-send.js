@@ -711,8 +711,8 @@ export async function sendIMessage(opts = {}, deps = {}) {
 }
 
 function parseCliArgs(argv) {
-  /** @type {{ to: string, text: string, textFile: string, files: string[], actionAgent: string, starting: boolean }} */
-  const out = { to: "", text: "", textFile: "", files: [], actionAgent: "", starting: false };
+  /** @type {{ to: string, text: string, textFile: string, files: string[], actionAgent: string, starting: boolean, reply: boolean }} reply: answers the chat that called @agent, so the signature is added */
+  const out = { to: "", text: "", textFile: "", files: [], actionAgent: "", starting: false, reply: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = argv[i + 1];
@@ -733,6 +733,8 @@ function parseCliArgs(argv) {
       i += 1;
     } else if (a === "--starting") {
       out.starting = true;
+    } else if (a === "--reply") {
+      out.reply = true;
     }
   }
   return out;
@@ -750,7 +752,7 @@ if (isCli) {
     }
     const sent = await sendIMessage({
       to: parsed.to,
-      text: applyAgentSentFooter(text, { chat: parsed.to, handle: parsed.to }),
+      text: parsed.reply ? applyAgentSentFooter(text, { chat: parsed.to, handle: parsed.to }) : text,
       files: parsed.files,
       starting: parsed.starting,
     });

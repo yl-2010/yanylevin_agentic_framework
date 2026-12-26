@@ -1,6 +1,5 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { applyAgentSentFooter } from "./imessage-mention.js";
 import { sendInstagram } from "./instagram-send.js";
 import {
   assertInstagramWebUrl,
@@ -292,8 +291,7 @@ describe("instagram web", () => {
       tokens,
       fetch: async (_url, init) => {
         const variables = JSON.parse(new URLSearchParams(init.body).get("variables"));
-        const expected = applyAgentSentFooter("hi", { platform: "instagram", chat: "42" });
-        assert.equal(variables.text.sensitive_string_value, expected);
+        assert.equal(variables.text.sensitive_string_value, "hi");
         assert.equal(new URLSearchParams(init.body).get("doc_id"), SEND_DOC_ID);
         return {
           status: 200,
