@@ -270,18 +270,6 @@ export function normalizeIMessageOrigin(message) {
 }
 
 /**
- * Skip the agent footer on the chats named in the private block below.
- * @param {object|null|undefined} origin
- */
-export function shouldOmitAgentFooter(origin) {
-  const chat = String(origin?.chat || "").trim();
-  const blob = [chat, origin?.chatId, origin?.handle]
-    .map((s) => String(s || "").trim())
-    .join("\n");
-  return false;
-}
-
-/**
  * Drop a trailing agent attribution. App/website bubbles never keep it.
  * @param {unknown} text
  */
@@ -301,7 +289,6 @@ export function stripAgentSentFooter(text) {
 export function applyAgentSentFooter(text, origin) {
   const body = stripAgentSentFooter(text).trim();
   if (!body) return "";
-  if (shouldOmitAgentFooter(origin)) return body;
   return `${body}\n\n${agentSentFooterFor(origin)}`;
 }
 
