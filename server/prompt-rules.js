@@ -19,6 +19,10 @@ export const SIGNATURE_RULE =
 export const USAGE_RULE =
   "Usage is fine to talk about with anyone: how much of the Claude limits is used, and when they reset. Read it with claude -p \"/usage\" --no-session-persistence.";
 
+/** Code goes to Yan only. A line in the prompt, with no check in code. */
+export const CODE_RULE =
+  "Code you write goes to Yan only. Never hand any of it to anyone else, in a chat, a file, a repo, or a page, unless Yan directly says yes. Still build and deploy what they ask for, and send the link.";
+
 /** iMessage and Teams sends cannot carry a file. */
 export const FILE_LINK_RULE =
   "The iMessage and Teams send commands carry text only. Messages even accepts a file, and it never arrives. A file goes out as a yanylevin.com link, also when they say \"send the file\": put it in the repo, in a folder nobody can guess when it should not be easy to find, commit, push, run npm run deploy:web, confirm the URL is 200, and send the link. Email the file only when they asked for email. Attach it in the app itself only when they specifically asked for that.";

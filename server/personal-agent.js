@@ -78,6 +78,7 @@ import {
   originIsJypeThread,
 } from "./jype.js";
 import {
+  CODE_RULE,
   FILE_LINK_RULE,
   JOKES_STAY_RULE,
   MATH_RULE,
@@ -5877,6 +5878,7 @@ export function systemPrompt(email, opts = {}) {
     JOKES_STAY_RULE,
     SIGNATURE_RULE,
     USAGE_RULE,
+    CODE_RULE,
     ...(isOwner
       ? [
           "To send to a person who is not in this chat, with no channel named: iMessage, then Teams, then email (personal-agent skill, Send to a person). A named channel wins. TikTok and Instagram only when named, or when this turn came from there. School Outlook cannot send.",
