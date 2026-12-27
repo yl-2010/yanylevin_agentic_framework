@@ -1900,7 +1900,7 @@ process.on("unhandledRejection", (reason) => {
   console.error("[yanylevin-server] unhandled rejection", reason);
 });
 
-app.listen(PORT, HOST, () => {
+const httpServer = app.listen(PORT, HOST, () => {
   console.log(
     `[yanylevin-server] listening on http://${HOST}:${PORT} (auth=${authConfigured() ? "configured" : "missing"})`
   );
