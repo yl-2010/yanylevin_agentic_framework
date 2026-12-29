@@ -93,7 +93,8 @@ describe("tiktok-mention", () => {
       /node server\/tiktok-send\.js --chat "dm-1" --source "src-dm" --text "<reply>"/
     );
     assert.doesNotMatch(dm, /--group/);
-    assert.match(dm, /--reply adds it/);
+    assert.match(dm, /--reply adds the signature\. In a send without --reply, type it yourself/);
+    assert.match(dm, /keep --reply and add --starting/);
     assert.match(dm, /Plain words, no markdown/);
     assert.match(dm, /Do not open tiktok\.com\/messages, and do not mark the chat read/);
     assert.match(dm, /node server\/tiktok-watch\.js --item <id/);

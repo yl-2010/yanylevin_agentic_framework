@@ -55,7 +55,7 @@ node server/imessage-send.js --to "+14255550100" --text-file /tmp/body.txt
 - `to` is a phone number, an iMessage email, a unique Contacts name, or the name of an existing group such as `JYPE`. You cannot start a new group. Never send with `osascript`.
 - For a chat id from live context, set `to` to the chat name. Do not pass that id as `chatGuid`, because Messages would open a new chat with that name.
 - iMessage shows no markdown. When there is more than one point, put each on its own line with • or a dash.
-- **Sign every text.** End it with a blank line and `// Sent by Yan's Personal Agent`, as above, whoever it goes to. The command does not add it. Leave it off only when Yan directly tells you to for that message, and never put it in an app or website bubble. Only a reply to the chat that called `@agent` is different: the command in that prompt has `--reply`, which adds it.
+- **Sign every text.** End it with a blank line and `// Sent by Yan's Personal Agent`, as above, whoever it goes to. The command does not add it. Leave it off only when Yan directly tells you to for that message, and never put it in an app or website bubble. Only a message to the chat that called `@agent` is different, the answer or a `--starting` line: keep the `--reply` that the command in that prompt has, and it adds the signature.
 - Do not pass `--via`, and do not write `@agent` in a text, because that starts another session.
 - It cannot attach a file, even though Messages reports success. Send a yanylevin.com link instead (personal-agent skill, What each channel can carry).
 - A green-bubble text goes out only if the iPhone forwards SMS to this Mac.

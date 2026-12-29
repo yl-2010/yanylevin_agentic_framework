@@ -12,7 +12,7 @@ import {
   replyReaderLine,
   textHasAgentSentFooter,
 } from "./imessage-mention.js";
-import { appTurnLine, mentionReplyLines } from "./prompt-rules.js";
+import { appTurnLine, mentionReplyLines, REPLY_SIGNATURE_LINE, startingNote } from "./prompt-rules.js";
 
 /** TikTok and Instagram are read on a phone. */
 export const PHONE_REPLY_LINE =
@@ -114,7 +114,7 @@ export function formatTikTokOriginBlock(origin, opts = {}) {
   return [
     ...(guestLines.length ? guestLines : ["Called from TikTok by Yan's own @agent."]),
     `- ${place}: ${String(origin.chat || origin.handle || "").trim() || "?"}`,
-    `- Send there with: ${command} (add --starting when it is not the answer yet)`,
+    `- Send there with: ${command} ${startingNote(opts.deliverFinal !== false)}`,
     preview
       ? `Recent messages, oldest first. The last line is the newest. A line with Sent by Yan's Personal Agent is yours, not Yan's.\n${preview}`
       : "The recent messages could not be loaded. If you need them to answer, say so.",
@@ -128,7 +128,7 @@ export function formatTikTokOriginBlock(origin, opts = {}) {
             where: "TikTok",
             reader: replyReaderLine(opts.guestCaller, "TikTok", group ? "that group" : "that DM"),
             length: PHONE_REPLY_LINE,
-            format: `Plain words, no markdown. Do not write the signature. ${opts.serverSends === true ? "The server" : "--reply"} adds it.`,
+            format: `Plain words, no markdown. ${opts.serverSends === true ? "Do not write the signature. The server adds it." : REPLY_SIGNATURE_LINE}`,
             serverSends: opts.serverSends === true,
           }),
         ]),

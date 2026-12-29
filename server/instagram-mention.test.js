@@ -100,7 +100,8 @@ describe("instagram-mention", () => {
       /node server\/instagram-send\.js --thread "th-dm" --text "<reply>"/
     );
     assert.doesNotMatch(dm, /--group/);
-    assert.match(dm, /--reply adds it/);
+    assert.match(dm, /--reply adds the signature\. In a send without --reply, type it yourself/);
+    assert.match(dm, /keep --reply and add --starting/);
     assert.match(dm, /Plain words, no markdown/);
     assert.match(dm, /Do not open instagram\.com\/direct/);
     assert.match(dm, /mark the chat seen/);

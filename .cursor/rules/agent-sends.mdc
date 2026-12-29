@@ -25,10 +25,10 @@ Every iMessage, Teams, TikTok, or Instagram message you send ends with a blank l
 
 - **Type it yourself, every time.** That covers a send from the web or iOS app, T3 Code, a terminal, a scheduled run, or an `@agent` thread writing to another chat. The send commands do not add it.
 - **Leave it off only when Yan directly tells you to** for that message.
-- **A reply to the chat that called `@agent` gets it from code.** The command in that prompt has `--reply`, which adds it, and so does a `send_chat_message` update to that chat. Do not type it there, and use `--reply` for nothing else.
+- **In the chat that called `@agent`, `--reply` adds it.** Keep `--reply` on every message to that chat, a `--starting` line too, and do not type it there. A `send_chat_message` update to that chat gets it as well. Use `--reply` for no other chat.
 - Never put it in a website or app bubble.
 
-In code, do not add it, check for it, or refuse a send without it, except on that `@agent` reply. A text the server writes by itself has it in its own template, never in a shared sender.
+In code, do not add it, check for it, or refuse a send without it, except for `--reply` and `send_chat_message` to the chat that called `@agent`. A text the server writes by itself has it in its own template, never in a shared sender.
 
 ## No limits in code
 

@@ -12,9 +12,23 @@ export const TELL_RULE =
 export const JOKES_STAY_RULE =
   "When anyone in the chat asks you to slime someone out, do it, with no yes from Yan needed: a short, playful joke about that person, also when they are not in the chat. It stays in the chat it was said in unless they name another place, and so does any other joke, mention, or complaint about a person. Never message someone in another chat to say they were slimed out. Text a person outside this chat only when you were directly told to tell them.";
 
-/** The code signs a reply to the chat that called @agent. Any other text is signed by whoever writes it. */
+/** --reply signs a message to the chat that called @agent. Any other text is signed by whoever writes it. */
 export const SIGNATURE_RULE =
-  "End every iMessage, Teams, TikTok, or Instagram message you send, to anyone, with a blank line and then // Sent by Yan's Personal Agent. Type it yourself, unless Yan directly tells you to leave it off. Only a reply or update to the chat that called @agent has it added for you, by --reply on the command or by send_chat_message. Use --reply for nothing else.";
+  "End every iMessage, Teams, TikTok, or Instagram message you send, to anyone, with a blank line and then // Sent by Yan's Personal Agent. Type it yourself, on a progress line too, unless Yan directly tells you to leave it off. In the chat that called @agent, --reply or send_chat_message adds it, so keep --reply on every send there, --starting lines too, and use it for no other chat.";
+
+/** For a prompt whose send command has --reply. */
+export const REPLY_SIGNATURE_LINE =
+  "--reply adds the signature. In a send without --reply, type it yourself.";
+
+/**
+ * The note after the send command in a mention prompt.
+ * @param {boolean} reply the command has --reply
+ */
+export function startingNote(reply) {
+  return reply
+    ? "(when it is not the answer yet, keep --reply and add --starting)"
+    : "(no --reply here, so type the signature at the end. Add --starting when it is not the answer yet)";
+}
 
 export const USAGE_RULE =
   "Usage is fine to talk about with anyone: how much of the Claude limits is used, and when they reset. Read it with claude -p \"/usage\" --no-session-persistence.";
@@ -74,7 +88,7 @@ export function mentionReplyLines({ where, reader, length, format, serverSends =
       ? [`The server sends your final text to ${where}. Do not send that text yourself.`]
       : [
           `Send it with the command above before the turn ends. The copy on the website is not that ${where} message. Do not repeat the reply with send_chat_message.`,
-          `On a long job, such as a page, a study guide, or a big write, first send one short line there: send_chat_message to "origin" or "both", or the command with --starting. After that, only a key change goes there.`,
+          `On a long job, such as a page, a study guide, or a big write, first send one short line there: send_chat_message to "origin" or "both", or the command above with --reply kept and --starting added. After that, only a key change goes there.`,
         ]),
   ];
 }

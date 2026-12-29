@@ -4,7 +4,7 @@
  * Who may start a session is the poller's job.
  */
 
-import { appTurnLine, mentionReplyLines } from "./prompt-rules.js";
+import { appTurnLine, mentionReplyLines, REPLY_SIGNATURE_LINE, startingNote } from "./prompt-rules.js";
 
 export { POSTED_TEXT_LINE } from "./prompt-rules.js";
 
@@ -397,7 +397,7 @@ export function formatIMessageOriginBlock(origin, opts = {}) {
     `- iMessage chat: ${chat || "?"}`,
     handle ? `- handle: ${handle}` : "",
     to
-      ? `- Send there with: node server/imessage-send.js --to ${JSON.stringify(to)}${deliver ? " --reply" : ""} --text "<reply>" (add --starting when it is not the answer yet)`
+      ? `- Send there with: node server/imessage-send.js --to ${JSON.stringify(to)}${deliver ? " --reply" : ""} --text "<reply>" ${startingNote(deliver)}`
       : "",
     opaqueThreadId
       ? `- Thread id, for reads only: ${chatId}. It is not a Messages guid. Never pass it as chatGuid, because that opens a new chat.`
@@ -415,7 +415,7 @@ export function formatIMessageOriginBlock(origin, opts = {}) {
             reader: replyReaderLine(opts.guestCaller, "iMessage", chat),
             length: SHORT_REPLY_LINE,
             format:
-              "iMessage shows plain text: no markdown, no HTML, and equations in plain words. When there is more than one point, put each on its own line with • or a dash. Do not write @agent or the signature. --reply adds the signature.",
+              `iMessage shows plain text: no markdown, no HTML, and equations in plain words. When there is more than one point, put each on its own line with • or a dash. Do not write @agent. ${REPLY_SIGNATURE_LINE}`,
           }),
           mentionPageThemeLine(origin),
         ]
