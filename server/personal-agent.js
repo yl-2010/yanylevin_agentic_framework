@@ -64,7 +64,7 @@ import { chatRevision, compareRevision, createChatPublisher, revisionToken } fro
 import { canonicalizeEmail, isJypeAccessEmail, isFullAccessEmail, OWNER_EMAIL as YAN_EMAIL } from "./identity.js";
 import { usageCreditTools } from "./usage-credit-tools.js";
 import { logSdkResult, personFromEmail, personFromGuest } from "./usage-log.js";
-import { personOfChat, personOfThread } from "./usage-people.js";
+import { personOfChat, personOfThread, threadsAbove } from "./usage-people.js";
 import { saveSubagentLimits } from "./subagent-limits.js";
 import { rememberToolSchemas } from "./t3-agent-tools.js";
 import { readVaultAccess, saveVaultAccess } from "./vault-access.js";
@@ -2716,8 +2716,9 @@ function scheduledFor(session, workspace) {
       account: account || (one.email ? knownGuestSlug({ email: one.email }) : ""),
     };
   };
-  // A member's own account says enough in the workspace they share.
-  const named = guest || alongside.length || workspace !== "jype";
+  // A member's own account says enough in the workspace they share, and in their own personal chat.
+  const own = sessionWorkspace(session) !== "jype" && email && email !== YAN_EMAIL && email === canonicalizeEmail(session.email);
+  const named = guest || alongside.length || (workspace !== "jype" && !own);
   const askedBy = named ? cleanAskedBy({ ...asked(known || { guest, email }), alongside: alongside.map(asked) }) : null;
   return { owner: false, askedBy, email: jypeEmailForSlug(askedBy?.slug) || email || session.email };
 }
@@ -11559,21 +11560,45 @@ async function continueRepeatedFutureAgent(record) {
   return futureAgents.scheduleNext(next, scheduleFutureAgentLive);
 }
 
+/**
+ * The chat that a delegate comes from, when one person the server checked wrote
+ * all of it. With a second person in it, nothing says whose the delegate is.
+ * @param {string[]} above the threads over the delegate, from T3's own record
+ * @returns {Session|null}
+ */
+function chatOfOnePerson(above) {
+  const all = [...sessions.values()];
+  const chat = above.map((id) => all.find((row) => row.cursorAgentId === id)).find(Boolean);
+  if (!chat) return null;
+  restoreSender(chat);
+  const { sender } = turnRights(chat);
+  const theirs = (one) => Boolean(one && !one.operator && !one.alongside?.length && personKey(one) && samePerson(one, sender));
+  const wrote = (chat.messages || []).filter(opensTurn).map((row) => senderFromRecord(row.from, chat.guestCaller));
+  // Someone else can have written to a subagent, and the chat has read its report.
+  const started = subagentTasks((task) => task.parentId === chat.sid).map((task) => task.sender);
+  return wrote.length && [sender, ...wrote, ...started].every(theirs) ? chat : null;
+}
+
 /** `thread` is the T3 thread it was scheduled from. The run belongs to whoever that thread belongs to. */
 export async function scheduleFutureAgentLive({ thread, ...input }) {
   const person = (await personOfThread(thread).catch(() => "")) || input.person;
   // A shell command cannot say who asked, but the chat it ran in can.
-  const chat = thread ? [...sessions.values()].find((row) => row.cursorAgentId === thread) : null;
-  if (thread && !chat) {
+  let chat = thread ? [...sessions.values()].find((row) => row.cursorAgentId === thread) : null;
+  // A chat that was loaded again does not know yet who wrote last.
+  if (chat) restoreSender(chat);
+  else if (thread) {
     // A delegate, or a thread from before a restart. Yan's own sessions have nothing on file but Yan's name.
     const turn = readVaultAccess(thread, process.env.VAULT_ACCESS_DIR || undefined);
     const other = person && person !== personFromEmail(YAN_EMAIL) ? person : turn === "other" ? "someone" : "";
-    if (other && turn !== "owner") input.askedBy = { name: other };
+    if (other && turn !== "owner") {
+      input.askedBy = { name: other };
+      chat = chatOfOnePerson(await threadsAbove(thread).catch(() => []));
+    }
   }
-  // A chat that was loaded again does not know yet who wrote last.
-  if (chat) restoreSender(chat);
-  const by = chat ? scheduledFor(chat, normalizeJypeWorkspace(input.workspace)) : null;
-  const held = by && !by.owner ? { askedBy: by.askedBy, ...(normalizeJypeWorkspace(input.workspace) === "jype" ? { email: by.email } : {}) } : {};
+  const workspace = normalizeJypeWorkspace(input.workspace);
+  const by = chat ? scheduledFor(chat, workspace) : null;
+  // With no askedBy the account is all that says whose it is, so it is never one the command names.
+  const held = by && !by.owner ? { askedBy: by.askedBy, ...(workspace === "jype" || !by.askedBy ? { email: by.email } : {}) } : {};
   const result = await scheduleFutureAgent({ ...input, person, ...held });
   futureAgents.arm(result.record);
   notifyScheduledThread(

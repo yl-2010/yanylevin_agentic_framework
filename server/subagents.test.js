@@ -1,11 +1,12 @@
 import "./fake-senders.js";
-import { after, afterEach, beforeEach, describe, it } from "node:test";
+import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { closeSync, constants, openSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 // Before any import: everything this file writes stays in a folder of its own.
 const ROOT = await mkdtemp(join(tmpdir(), "subagents-"));
@@ -32,6 +33,7 @@ const { FULL_ACCESS_EMAILS } = await import("./identity.js");
 const { isMessageRow, isSubagentRow } = await import("./message-sender.js");
 const { listOpenTurns } = await import("./open-turns.js");
 const { changeSubagentTasks, latestTask, MAX_WAKE_TRIES, reloadSubagentTasksForTests, subagentTasks, wakeText } = await import("./subagents.js");
+const { noteTurn } = await import("./usage-people.js");
 const { readVaultAccess, saveVaultAccess } = await import("./vault-access.js");
 const { setT3ChatSendEventsForTests, setT3ClientForTests, setT3DelegatePollForTests } = await import("./t3-runtime.js");
 const {

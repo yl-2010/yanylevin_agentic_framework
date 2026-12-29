@@ -166,6 +166,21 @@ export function readT3Threads(homes = HOMES) {
   return rows;
 }
 
+/**
+ * The threads that a delegate hangs from, nearest first, as T3 saved them. Only
+ * in the home whose agents work for many people.
+ * @param {string} thread
+ * @param {{ home: string, dir: string }[]} [homes]
+ * @returns {Promise<string[]>}
+ */
+export async function threadsAbove(thread, homes = HOMES) {
+  const parents = new Map(readT3Threads(homes.filter((row) => row.home === "agents")).map((row) => [row.thread, row.parent]));
+  /** @type {string[]} */
+  const above = [];
+  for (let id = parents.get(thread); id && id !== thread && !above.includes(id); id = parents.get(id)) above.push(id);
+  return above;
+}
+
 /** Put `item` in a list kept oldest first. A later one at the same time wins. */
 function insert(map, key, item) {
   const list = map.get(key) || [];
