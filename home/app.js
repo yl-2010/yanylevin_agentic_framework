@@ -4600,7 +4600,10 @@
             console.warn("[edu chat refresh]", err);
           }
         },
-        onError: (err) => console.warn("[edu sse]", err),
+        onError: (err) => {
+          if (err?.status === 401) chat?.signedOut?.();
+          console.warn("[edu sse]", err);
+        },
       });
     };
     open();

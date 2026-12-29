@@ -1,12 +1,15 @@
 /**
  * Orange "working" thought-orb for the chat working bubble.
  * Engine: thinking-orbs by Jakub Antalik (MIT, js/vendor/thinking-orbs/LICENSE).
- * window.YLOrb.mount(canvas, { size? }) -> { destroy() }. Fires `ylorb-ready`
- * on window once set, since chatbot.js (classic script) can run first.
+ * window.YLOrb.mount(canvas, { size?, dot?, ink?, fps?, still? }) -> { destroy() }. Fires
+ * `ylorb-ready` on window once set, since chatbot.js (classic script) can run first.
  */
 import { MODE_FRAMES, paintFrame, resolvePreset } from "./vendor/thinking-orbs/engine.es.js?v=2";
 
 const PRESET_SIZE = 64;
+/** Orbs with the same look and rate move as one, so a frame is painted once for all of them. */
+/** @type {Map<string, { ctx: CanvasRenderingContext2D, slot: number }>} */
+const sharedFrames = new Map();
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const darkScheme = window.matchMedia("(prefers-color-scheme: dark)");
 
@@ -43,7 +46,10 @@ function readTint(canvas) {
 
 /**
  * @param {HTMLCanvasElement} canvas
- * @param {{ size?: number }} [opts] CSS px edge; defaults to the canvas box.
+ * @param {{ size?: number, dot?: number, ink?: number, fps?: number, still?: boolean }} [opts]
+ *   size: CSS px edge; defaults to the canvas box. A small orb is hard to see, so
+ *   dot makes its dots larger, and ink under 1 fades the far ones less.
+ *   still: one frame, for work that is over.
  */
 function mount(canvas, opts = {}) {
   const ctx = canvas.getContext("2d");
@@ -67,12 +73,43 @@ function mount(canvas, opts = {}) {
     if (canvas.height !== px) canvas.height = px;
   };
 
-  const draw = (tSec) => {
+  const paint = (to, tSec) => {
     const k = (dpr * cssSize) / PRESET_SIZE;
+    to.setTransform(1, 0, 0, 1, 0, 0);
+    to.clearRect(0, 0, canvas.width, canvas.height);
+    to.setTransform(k, 0, 0, k, 0, 0);
+    const frame = frameFn(PRESET_SIZE, tSec, modeOpts);
+    if (opts.dot || opts.ink) {
+      for (const d of frame.dots) {
+        d.r *= opts.dot || 1;
+        d.white *= opts.ink ?? 1;
+      }
+    }
+    paintFrame(to, frame, dark, tint);
+  };
+
+  /** @param {number} tSec @param {number} [slot] the step of a slow orb. Its twins show the same one */
+  const draw = (tSec, slot) => {
+    if (slot == null) {
+      paint(ctx, tSec);
+      return;
+    }
+    const key = [canvas.width, opts.dot, opts.ink, opts.fps, dark, tint.r, tint.g, tint.b].join();
+    let shared = sharedFrames.get(key);
+    if (!shared) {
+      const sheet = document.createElement("canvas");
+      sheet.width = canvas.width;
+      sheet.height = canvas.height;
+      shared = { ctx: sheet.getContext("2d"), slot: -1 };
+      sharedFrames.set(key, shared);
+    }
+    if (shared.slot !== slot) {
+      shared.slot = slot;
+      paint(shared.ctx, tSec);
+    }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.setTransform(k, 0, 0, k, 0, 0);
-    paintFrame(ctx, frameFn(PRESET_SIZE, tSec, modeOpts), dark, tint);
+    ctx.drawImage(shared.ctx.canvas, 0, 0);
   };
 
   const now = () => (performance.now() / 1000) * speed;
@@ -82,12 +119,19 @@ function mount(canvas, opts = {}) {
   let visible = true;
   let destroyed = false;
 
-  const loop = () => {
-    draw(now());
+  let lastSlot = -1;
+
+  const loop = (at) => {
+    if (!opts.fps) draw(now());
+    else {
+      const slot = Math.floor((at * opts.fps) / 1000);
+      if (slot !== lastSlot) draw(now(), slot);
+      lastSlot = slot;
+    }
     if (running) raf = requestAnimationFrame(loop);
   };
   const start = () => {
-    if (running || destroyed || reduceMotion.matches) return;
+    if (running || destroyed || opts.still || reduceMotion.matches) return;
     running = true;
     raf = requestAnimationFrame(loop);
   };
@@ -95,7 +139,7 @@ function mount(canvas, opts = {}) {
     running = false;
     cancelAnimationFrame(raf);
   };
-  const redraw = () => draw(reduceMotion.matches ? 0.6 : now());
+  const redraw = () => draw(opts.still || reduceMotion.matches ? 0.6 : now());
 
   const onTheme = () => {
     dark = pageIsDark();

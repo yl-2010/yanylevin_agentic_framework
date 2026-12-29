@@ -15,6 +15,11 @@ const landedBlock = source.split("// landed-start")[1]?.split("// landed-end")[0
 assert.ok(landedBlock, "home/chatbot.js lost its landed markers");
 const landedAt = new Function("agentMailId", `//${landedBlock}\nreturn landedAt;`)((m) => m.agentMailId || "");
 
+/** The part that says where the boxes of ended subagents stand. */
+const boxBlock = source.split("// subagent-boxes-start")[1]?.split("// subagent-boxes-end")[0];
+assert.ok(boxBlock, "home/chatbot.js lost its subagent-boxes markers");
+const placeResults = new Function(`//${boxBlock}\nreturn placeResults;`)();
+
 /** Small repeatable random numbers, so a failure can be run again. */
 function random(seed) {
   let x = seed;
@@ -90,6 +95,61 @@ describe("the web chat's copy of one chat", () => {
     assert.equal(core.chatEventStep(short, { ...partial, base: "aa.4" }), "read");
     assert.equal(core.chatEventStep(short, { rev: "aa.6.4-x", base: "aa.1" }), "read");
     assert.equal(core.chatEventStep(undefined, partial), "ignore");
+  });
+});
+
+describe("what is at work in a chat", () => {
+  const base = { rev: "aa.1.0-x", messages: [] };
+  const sub = { sessionId: "c1", title: "Find hotels", status: "running", lastUpdate: null };
+
+  it("tells the main agent from its subagents", () => {
+    const only = core.mergeChat(undefined, { ...base, status: "running", main: { status: "idle" }, subagents: [sub] }, "");
+    assert.equal(only.status, "running");
+    assert.equal(only.mainBusy, false);
+    assert.deepEqual(only.subagents, [{ sessionId: "c1", title: "Find hotels", lastUpdate: "" }]);
+    const woken = { rev: "aa.2.0-x", keep: 0, messages: [], status: "running", main: { status: "running", workingLabel: "Reading" }, subagents: [] };
+    const next = core.mergeChat(only, woken, only.rev);
+    assert.equal(next.mainBusy, true);
+    assert.equal(next.workingLabel, "Reading");
+    assert.deepEqual(next.subagents, []);
+  });
+
+  it("shows one box for an older server, which has no main", () => {
+    const busy = core.mergeChat(undefined, { ...base, status: "running", workingLabel: "Working" }, "");
+    assert.equal(busy.mainBusy, true);
+    assert.deepEqual(busy.subagents, []);
+    assert.equal(core.mergeChat(undefined, { ...base, status: "idle" }, "").mainBusy, false);
+  });
+
+  it("keeps whose subagent a thread is when an event leaves it out", () => {
+    const opened = { ...base, status: "running", parent: { sessionId: "p", title: "Trip" }, subagent: { title: "Find hotels" } };
+    const copy = core.mergeChat(undefined, opened, "");
+    const next = core.mergeChat(copy, { rev: "aa.2.1-x", keep: 0, messages: [{ role: "assistant", content: "a" }], status: "idle" }, copy.rev);
+    assert.equal(next.parent.sessionId, "p");
+    assert.equal(next.title, "Find hotels");
+  });
+});
+
+describe("where the boxes of ended subagents stand", () => {
+  const said = { role: "assistant", content: "ok" };
+  const ended = (...ids) => ({ subagentResults: ids.map((sessionId) => ({ sessionId, title: sessionId, status: "completed" })) });
+  const place = (list, ...working) => {
+    const { rows, tail } = placeResults(list, working.map((sessionId) => ({ sessionId })));
+    const ids = (results) => results.map((r) => r.sessionId);
+    return { rows: [...rows].map(([at, results]) => [at, ids(results)]), tail: ids(tail) };
+  };
+
+  it("keeps the newest ones with the working boxes until a message comes after them", () => {
+    assert.deepEqual(place([said, ended("a"), ended("b", "c")], "d"), { rows: [], tail: ["a", "b", "c"] });
+    assert.deepEqual(place([said, ended("a"), ended("b"), said]), { rows: [[1, ["a", "b"]]], tail: [] });
+    assert.deepEqual(place([ended("a"), said, ended("b")]), { rows: [[0, ["a"]]], tail: ["b"] });
+    assert.deepEqual(place([ended("a"), { ...said, queued: true }]), { rows: [], tail: ["a"] });
+  });
+
+  it("draws a subagent once, at its latest result, and not while it works", () => {
+    assert.deepEqual(place([ended("a", "b"), said, ended("a"), said]), { rows: [[2, ["a"]], [0, ["b"]]].reverse(), tail: [] });
+    assert.deepEqual(place([ended("a"), said, ended("b")], "a", "b"), { rows: [], tail: [] });
+    assert.deepEqual(place([said]), { rows: [], tail: [] });
   });
 });
 

@@ -82,7 +82,14 @@
   /** @type {string|null} */
   let sessionId = null;
   let starting = false;
+  /** The open chat has work going on: its main agent, or any subagent under it. */
   let sending = false;
+  /** The open chat's main agent is working. A message sent now waits in the queue. */
+  let mainBusy = false;
+  const NO_SUBS = Object.freeze([]);
+  /** Subagents of the open chat that are still working, in launch order. */
+  /** @type {SubagentRow[]} */
+  let openSubagents = NO_SUBS;
   /** @type {{ role: string, content: string, queued?: boolean, queueId?: string, widgets?: object[] }[]} */
   let messages = [];
   /** @type {{ pointerId: number, index: number, content: string, queueId: string, startX: number, startY: number, armed: boolean, timer: ReturnType<typeof setTimeout>|null }|null} */
@@ -184,7 +191,11 @@
   /*
    * Chat sync. docs/AGENT_SYNC.md is the contract.
    *
-   * @typedef {{ rev: string, rows: object[], status: string, workingLabel: string }} ChatCopy
+   * @typedef {{ sessionId: string, title: string, lastUpdate: string }} SubagentRow
+   * @typedef {{ sessionId: string, title: string, status: string }} SubagentResult
+   * @typedef {{ rev: string, rows: object[], status: string, workingLabel: string, mainBusy: boolean,
+   *   subagents: SubagentRow[], parent: { sessionId: string, title: string }|null, title: string }} ChatCopy
+   *   parent: set for a subagent's own thread, and title is that subagent's
    * @typedef {{ cursor: string, rows: Map<string, object>, drafts: object[] }} ListCopy
    */
   // sync-core-start: server/web-chat-sync.test.js runs this block on its own.
@@ -202,10 +213,13 @@
     /** True when `a` is a later state than `b` of the same epoch. */
     const newer = (a, b) => sameEpoch(a, b) && parse(a).n > parse(b).n;
     const atOrPast = (a, b) => sameEpoch(a, b) && parse(a).n >= parse(b).n;
+    /** An older server has no `main`, and shows one box for all the work. */
+    const mainRunning = (data) => String(data.main?.status || data.status || "") === "running";
 
     return {
       sameEpoch,
       newer,
+      mainRunning,
       /**
        * @param {ChatCopy|undefined} copy what is held now
        * @param {any} data a reply or a `chat` event with messages
@@ -227,7 +241,20 @@
           rev,
           rows: keep > 0 ? copy.rows.slice(0, keep).concat(data.messages) : data.messages,
           status: String(data.status || "idle"),
-          workingLabel: String(data.workingLabel || ""),
+          workingLabel: String(data.main?.workingLabel || data.workingLabel || ""),
+          mainBusy: mainRunning(data),
+          subagents: (Array.isArray(data.subagents) ? data.subagents : [])
+            .filter((row) => row?.sessionId)
+            .map((row) => ({
+              sessionId: String(row.sessionId),
+              title: String(row.title || "Subagent"),
+              lastUpdate: String(row.lastUpdate || ""),
+            })),
+          // Whose subagent a thread is never changes, so an answer may leave it out.
+          parent: data.parent?.sessionId
+            ? { sessionId: String(data.parent.sessionId), title: String(data.parent.title || "") }
+            : copy?.parent || null,
+          title: String(data.subagent?.title || copy?.title || ""),
         };
       },
       /** @returns {"ignore"|"read"|"apply"} */
@@ -309,6 +336,22 @@
     if (!had || had.rows !== copy.rows || had.rev !== copy.rev) saveCopySoon(sid);
   }
 
+  /** Who started a subagent opened here, until its own copy says so. */
+  /** @type {Map<string, string>} */
+  const openedFrom = new Map();
+
+  /** The chat a subagent works for. Empty for any other chat. */
+  function parentOf(sid) {
+    return (sid && (chatCopies.get(sid)?.parent?.sessionId || openedFrom.get(sid))) || "";
+  }
+
+  /** The listed chat at the top. A subagent can have subagents of its own. */
+  function rootOf(sid) {
+    let id = sid;
+    for (let up = parentOf(id), n = 0; up && n < 20; up = parentOf(id), n += 1) id = up;
+    return id;
+  }
+
   function dropCopy(sid) {
     chatCopies.delete(sid);
     missedRevs.delete(sid);
@@ -360,17 +403,22 @@
     if (!copy) return;
     settleLostSend(copy.rows);
     applyServerMessages(copy.rows);
+    syncBack();
+    const wasMain = mainBusy;
     if (copy.status === "running") {
-      setBusy(true);
-      setBusyLabel(copy.workingLabel || "Working…");
-      return;
+      setBusy(true, copy.mainBusy, copy.subagents);
+      if (mainBusy) setBusyLabel(copy.workingLabel);
+    } else {
+      setBusy(false);
+      if (messages.length) preferPanel = true;
     }
-    const wasSending = sending;
-    setBusy(false);
-    if (messages.length) preferPanel = true;
-    // The run may have edited todos. An idle read on its own changed nothing.
-    if (wasSending) window.__homeRefresh?.();
+    // The turn may have edited todos. An idle read on its own changed nothing.
+    if (wasMain && !mainBusy) window.__homeRefresh?.();
   }
+
+  /** Chats whose main agent the live events last said was working. */
+  /** @type {Set<string>} */
+  const mainAtWork = new Set();
 
   function onChatEvent(event) {
     const sid = String(event.sessionId || "");
@@ -382,7 +430,11 @@
         /* ignore */
       }
     }
-    if (event.ended) window.__homeRefresh?.();
+    // `ended` waits for the subagents too. The page data can be new after each turn.
+    const turnOver = mainAtWork.has(sid) && !syncCore.mainRunning(event);
+    if (syncCore.mainRunning(event)) mainAtWork.add(sid);
+    else mainAtWork.delete(sid);
+    if (event.ended || turnOver) window.__homeRefresh?.();
     const open = sid === sessionId;
     const seen = document.visibilityState !== "hidden";
     const had = chatCopies.get(sid);
@@ -424,8 +476,8 @@
 
   /** Read what may have been missed. Small, because both reads name the copy held here. */
   function catchUp() {
-    if (document.visibilityState === "hidden") return;
-    if (sessionId) pollState().catch(() => {});
+    // A hidden tab still needs the list, for its tab icon.
+    if (sessionId && document.visibilityState !== "hidden") pollState().catch(() => {});
     if (historyLoaded || chatsInflight) refreshChats().catch(() => {});
   }
 
@@ -448,6 +500,10 @@
       } else if (name === "chat") onChatEvent(data);
       else if (name === "chats") onListEvent(data);
       else if (name === "resync") catchUp();
+    },
+    signedOut() {
+      signedOut = true;
+      syncTabIcon();
     },
   };
 
@@ -586,11 +642,18 @@
       savedChats.set(sid, { at: row.at, size: row.text.length });
       if (now - row.at > SAVED_KEEP_MS || total > SAVED_TOTAL_CHARS) continue;
       if (chatCopies.has(sid)) continue;
+      const status = String(row.status || "idle");
+      // Saved by an older page, which did not know what was at work. Read it again.
+      const partial = status === "running" && typeof row.mainBusy !== "boolean";
       chatCopies.set(sid, {
-        rev: String(row.rev || ""),
+        rev: partial ? "" : String(row.rev || ""),
         rows: JSON.parse(row.text),
-        status: String(row.status || "idle"),
+        status,
         workingLabel: String(row.workingLabel || ""),
+        mainBusy: row.mainBusy ?? status === "running",
+        subagents: Array.isArray(row.subagents) ? row.subagents : [],
+        parent: null,
+        title: "",
       });
     }
     const list = got.list.result;
@@ -631,14 +694,15 @@
     for (const sid of unsavedCopies) {
       const copy = chatCopies.get(sid);
       // Without a rev the next visit could not ask for changes only.
-      if (!copy?.rev || !copy.rows.length) continue;
+      // A subagent's thread would push out a chat from the list.
+      if (!copy?.rev || !copy.rows.length || parentOf(sid)) continue;
       const text = JSON.stringify(copy.rows);
       if (text.length > SAVED_CHAT_CHARS) {
         if (savedChats.delete(sid)) drops.push(savedChatKey(sid));
         continue;
       }
-      const { rev, status, workingLabel } = copy;
-      puts.push([savedChatKey(sid), { at: now, rev, status, workingLabel, text }]);
+      const { rev, status, workingLabel, mainBusy: main, subagents } = copy;
+      puts.push([savedChatKey(sid), { at: now, rev, status, workingLabel, mainBusy: main, subagents, text }]);
       savedChats.set(sid, { at: now, size: text.length });
     }
     unsavedCopies.clear();
@@ -716,6 +780,12 @@
 
   /** @type {HTMLElement|null} */
   let workingEl = null;
+  /** Holds the row of subagent boxes, and the main agent's box under it. */
+  /** @type {HTMLElement|null} */
+  let workEl = null;
+  /** Boxes on screen by subagent, working or ended. A subagent has only one. */
+  /** @type {Map<string, { el: HTMLButtonElement, orb: { destroy(): void }|null, ended: boolean }>} */
+  const subBoxes = new Map();
   /** @type {{ destroy: () => void }|null} */
   let workingOrb = null;
   let orbWaiting = false;
@@ -771,7 +841,7 @@
       localStorage.setItem(
         storageKey(),
         JSON.stringify({
-          sessionId,
+          sessionId: rootOf(sessionId),
           preferPanel,
         })
       );
@@ -2678,7 +2748,7 @@
     const wasShowing = showingHistory;
     showingHistory = false;
     historyPointerRow = null;
-    if (opts.markVisibleRead && wasShowing && sessionId && !sending) {
+    if (opts.markVisibleRead && wasShowing && sessionId && !mainBusy) {
       markChatRead(sessionId);
     }
     syncLayout();
@@ -2950,6 +3020,7 @@
    * nothing flashes when a title lands or a pending row is accepted.
    */
   function renderHistoryList() {
+    syncTabIcon();
     if (!historyEl) return;
     if (!historyShowing()) {
       // Up to 500 rows nobody can see. syncLayout paints them on show.
@@ -3040,8 +3111,28 @@
     return sending || lastChats.some((c) => c && c.working);
   }
 
+  /** The session ended, here or in another tab, so the list says nothing new. */
+  let signedOut = false;
+
+  /** The browser tab says what the list says, also while the tab is hidden. */
+  function syncTabIcon() {
+    if (signedOut) {
+      window.YLTabIcon?.set({ working: false, unread: false });
+      return;
+    }
+    // A hidden tab leaves `sending` on when its run ends. The chat's row knows better.
+    const listed =
+      document.visibilityState === "hidden" &&
+      lastChats.some((c) => c && c.sessionId === rootOf(sessionId));
+    window.YLTabIcon?.set({
+      working: (sending && !listed) || lastChats.some((c) => c && c.working),
+      unread: lastChats.some((c) => c && c.unread && !c.working),
+    });
+  }
+
   /** Thread panel beams while the viewed chat runs; the closed circle beams for any run. */
   function syncBeams() {
+    syncTabIcon();
     const closed = state() === "closed";
     setBeam(threadComposer.panel, sending && !closed);
     setBeam(historyComposer.pill, closed && anyChatWorking());
@@ -3128,7 +3219,10 @@
    * @param {number} startedAt when what the copy now holds was asked for. 0: a saved copy
    */
   function applyListCopy(startedAt) {
-    if (startedAt) listIsSaved = false;
+    if (startedAt) {
+      listIsSaved = false;
+      signedOut = false;
+    }
     const before = lastChats;
     lastChats = [...listCopy.rows.values()]
       .map((row) => ({ ...row }))
@@ -3184,7 +3278,8 @@
       if (!res.ok) throw new Error(data.error || `chats failed (${res.status})`);
       syncCore.mergeList(listCopy, data);
       applyListCopy(startedAt);
-    } catch {
+    } catch (err) {
+      if (err?.status === 401) signedOut = true;
       if (fetchGen !== historyFetchGen || !historyEl) return;
       syncBeams();
       if (historyLoaded || lastChats.length) return;
@@ -3238,7 +3333,7 @@
     bootResumeDone = true;
     const alreadyOpen = id === sessionId;
     // POST /agent/resume below marks the chat read itself.
-    if (alreadyOpen) markChatRead(id);
+    if (alreadyOpen && !parentOf(id)) markChatRead(id);
     else noteRead(id);
     const listed = lastChats.find((c) => c && c.sessionId === id);
     if (listed) listed.unread = false;
@@ -3251,8 +3346,7 @@
       viewGen += 1;
       stopPolling();
       sessionId = id;
-      sending = false;
-      root.classList.remove("is-busy");
+      clearWork();
       messages = localMessages(chatCopies.get(id)?.rows || []);
       // A message still on its way to this chat is not in the server's copy.
       for (const send of liveSends) if (send.sid === id) messages.push(send.msg);
@@ -3344,8 +3438,7 @@
     sessionId = null;
     startingChoice = null;
     messages = [];
-    sending = false;
-    root.classList.remove("is-busy");
+    clearWork();
     clearMessagesDom();
     persistLocal();
   }
@@ -3447,14 +3540,59 @@
   function markCurrentHistoryRow() {
     if (!historyEl) return;
     const viewedDraft = !sessionId && showThread ? threadComposer.draftId : null;
+    // A subagent has no row, so the chat it works for stays marked.
+    const listed = rootOf(sessionId);
     historyEl.querySelectorAll(".yan-chat-history-row").forEach((row) => {
       const on = sessionId
-        ? row.dataset.sessionId === sessionId
+        ? row.dataset.sessionId === listed
         : Boolean(viewedDraft) && row.dataset.draftId === viewedDraft;
       row.classList.toggle("is-current", on);
       if (on) row.setAttribute("aria-current", "true");
       else row.removeAttribute("aria-current");
     });
+  }
+
+  const threadLabel = threadComposer.panel?.getAttribute("aria-label") || "";
+
+  /** In a subagent's thread the X is an arrow back to the chat it works for. */
+  function syncBack() {
+    const inside = Boolean(parentOf(sessionId));
+    root.classList.toggle("is-subagent", inside);
+    closeThreadBtns.forEach((btn) => {
+      if (inside && !btn.querySelector(".yan-chat-back")) {
+        btn.insertAdjacentHTML(
+          "beforeend",
+          '<svg class="yan-chat-back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.8 5.2L8 12l6.8 6.8"/></svg>'
+        );
+      }
+      btn.setAttribute(
+        "aria-label",
+        inside ? "Back to main chat" : layoutDual ? "Hide this chat" : "Close this chat"
+      );
+    });
+    const title = inside ? chatCopies.get(sessionId)?.title || "" : "";
+    threadComposer.panel?.setAttribute("aria-label", inside ? `Subagent: ${title || "working"}` : threadLabel);
+  }
+
+  /** @param {string} sid @param {string} [from] the chat the subagent works for */
+  function openSubagent(sid, from = sessionId || "") {
+    if (!sid || !from || sid === from) return;
+    openedFrom.set(sid, from);
+    openRelated(sid);
+  }
+
+  function openRelated(sid) {
+    openHistoryChat(sid);
+    // Live events kept this copy up to date, so its boxes need not wait for the answer.
+    if (syncLive()) showCopy();
+  }
+
+  /** @returns {boolean} false when this is no subagent's thread */
+  function backToParent() {
+    const up = showThread && state() === "panel" ? parentOf(sessionId) : "";
+    if (!up) return false;
+    openRelated(up);
+    return true;
   }
 
   function syncLayout() {
@@ -3466,9 +3604,7 @@
     else if (wasDual && showThread && open) showingHistory = false;
     layoutDual = dual;
     root.classList.toggle("is-dual", dual);
-    closeThreadBtns.forEach((btn) => {
-      btn.setAttribute("aria-label", dual ? "Hide this chat" : "Close this chat");
-    });
+    syncBack();
     if (dual && !wasDual) renderHistory().catch(() => {});
     syncHistoryFrost();
 
@@ -3673,10 +3809,10 @@
     const submit = threadComposer.sendBtn;
     if (submit) {
       // Keep enabled while busy so hold-to-interrupt still works at queue cap.
-      submit.disabled = full && !sending;
-      submit.title = full && !sending
+      submit.disabled = full && !mainBusy;
+      submit.title = full && !mainBusy
         ? `Queue full (max ${MAX_QUEUED}). Wait for a reply.`
-        : sending
+        : mainBusy
           ? `Hold send or Enter ${HOLD_LABEL} to interrupt instead of queueing`
           : "";
     }
@@ -3709,7 +3845,7 @@
 
   function clearMessagesDom() {
     if (!messagesEl) return;
-    removeWorkingEl();
+    clearWorkBoxes();
     pinObserver?.disconnect();
     pinObserver?.observe(messagesEl);
     messagesEl.innerHTML = "";
@@ -3748,6 +3884,7 @@
           widgets: m.widgets || null,
           mailFrom: agentMailId(m),
           resume: resumeId(m),
+          results: m.subagentResults || null,
         };
       })
     );
@@ -3767,65 +3904,252 @@
     workingEl = null;
   }
 
+  /** Nine boxes can turn at once. The small ones do it at half the rate. */
+  const SUB_ORB = { size: 35, dot: 1.7, ink: 0.45, fps: 30 };
+
   /** chat-orb.js is a deferred module; mount once it has set window.YLOrb. */
-  function mountWorkingOrb() {
-    if (!workingEl || workingOrb || !workingEl.isConnected) return;
-    const canvas = workingEl.querySelector(".yan-chat-working-orb");
-    if (!canvas) return;
-    if (window.YLOrb && typeof window.YLOrb.mount === "function") {
-      workingOrb = window.YLOrb.mount(canvas, { size: 48 });
+  function mountOrbs() {
+    if (!workingEl && !subBoxes.size) return;
+    if (typeof window.YLOrb?.mount !== "function") {
+      if (orbWaiting) return;
+      orbWaiting = true;
+      window.addEventListener(
+        "ylorb-ready",
+        () => {
+          orbWaiting = false;
+          mountOrbs();
+        },
+        { once: true }
+      );
       return;
     }
-    if (orbWaiting) return;
-    orbWaiting = true;
-    window.addEventListener(
-      "ylorb-ready",
-      () => {
-        orbWaiting = false;
-        mountWorkingOrb();
-      },
-      { once: true }
+    if (workingEl && !workingOrb) {
+      workingOrb = window.YLOrb.mount(workingEl.querySelector("canvas"), { size: 70 });
+    }
+    for (const box of subBoxes.values()) {
+      if (box.orb) continue;
+      const canvas = box.el.querySelector("canvas");
+      box.orb = window.YLOrb.mount(canvas, box.ended ? { ...SUB_ORB, still: true } : SUB_ORB);
+    }
+  }
+
+  /** @template {keyof HTMLElementTagNameMap} T @param {T} tag @param {string} name */
+  function buildWorkBox(tag, name) {
+    const el = document.createElement(tag);
+    el.className = `yan-chat-bubble yan-chat-bubble--assistant yan-chat-working ${name}`.trim();
+    el.dataset.liquidGlass = "rounded";
+    const canvas = document.createElement("canvas");
+    canvas.className = "yan-chat-working-orb";
+    canvas.setAttribute("aria-hidden", "true");
+    el.appendChild(canvas);
+    return el;
+  }
+
+  /** Take what is empty out of the message list. */
+  function trimWorkEl() {
+    if (!workEl) return;
+    const row = workEl.querySelector(":scope > .yan-chat-subs");
+    if (row && !row.childElementCount) row.remove();
+    if (workEl.childElementCount) return;
+    pinObserver?.unobserve(workEl);
+    workEl.remove();
+    workEl = null;
+  }
+
+  /** Another chat takes the screen, so nothing fades. */
+  function clearWorkBoxes() {
+    removeWorkingEl();
+    for (const box of subBoxes.values()) box.orb?.destroy();
+    subBoxes.clear();
+    workEl?.remove();
+    workEl = null;
+  }
+
+  /** The box the keyboard is on. Moving it in the page takes the focus away. */
+  function focusedBox() {
+    const el = document.activeElement;
+    return [...subBoxes.values()].find((box) => box.el === el)?.el || null;
+  }
+
+  /** @param {HTMLElement|null} el */
+  function refocusBox(el) {
+    if (!el || document.activeElement === el) return;
+    if (el.isConnected) el.focus({ preventScroll: true });
+    // On a phone the message box would open the keyboard.
+    else if (desktopEnterSends()) threadComposer.input?.focus({ preventScroll: true });
+  }
+
+  // subagent-boxes-start: server/web-chat-sync.test.js runs this block on its own.
+  /**
+   * Where the boxes of ended subagents go. Each subagent has one, at its latest
+   * result. Results with no message between them share a row. The newest ones
+   * share the row of the working boxes until a message comes after them.
+   * @param {{ queued?: boolean, subagentResults?: SubagentResult[] }[]} list
+   * @param {{ sessionId: string }[]} working these have a working box, so no gray one
+   * @returns {{ rows: Map<number, SubagentResult[]>, tail: SubagentResult[] }}
+   *   rows: by the index of the message each row stands at
+   */
+  function placeResults(list, working) {
+    const live = new Set(working.map((sub) => sub.sessionId));
+    /** @type {Map<string, { row: number, result: SubagentResult }>} */
+    const latest = new Map();
+    let row = -1;
+    list.forEach((msg, i) => {
+      // Queued messages wait under the working boxes.
+      if (msg.queued) return;
+      if (!msg.subagentResults) row = -1;
+      else if (row < 0) row = i;
+      for (const result of msg.subagentResults || []) {
+        latest.delete(result.sessionId);
+        latest.set(result.sessionId, { row, result });
+      }
+    });
+    /** @type {Map<number, SubagentResult[]>} */
+    const rows = new Map();
+    for (const { row: at, result } of latest.values()) {
+      if (live.has(result.sessionId)) continue;
+      if (!rows.has(at)) rows.set(at, []);
+      rows.get(at).push(result);
+    }
+    const tail = rows.get(row) || [];
+    rows.delete(row);
+    return { rows, tail };
+  }
+  // subagent-boxes-end
+
+  const RESULT_WORDS = { completed: "finished", failed: "failed", cancelled: "stopped" };
+
+  /** The order subagents were first seen at work here, so a box stays where it is when it ends. */
+  /** @type {Map<string, number>} */
+  const launchOrder = new Map();
+
+  /** Ended ones that never worked while this page looked come first. */
+  function inLaunchOrder(rows) {
+    return [...rows].sort(
+      (a, b) => (launchOrder.get(a.sessionId) ?? -1) - (launchOrder.get(b.sessionId) ?? -1)
     );
+  }
+
+  /**
+   * Put one box per row into a container. The caller drops the boxes no row used.
+   * @param {Element} container
+   * @param {{ sessionId: string, title: string, lastUpdate?: string, status?: string }[]} rows status: how it ended. None while it works
+   * @param {Set<string>} used
+   * @returns {boolean} true when a box was added
+   */
+  function placeSubBoxes(container, rows, used) {
+    let added = false;
+    /** @type {Element|null} */
+    let before = null;
+    for (const sub of rows) {
+      const sid = sub.sessionId;
+      const ended = sub.status != null;
+      used.add(sid);
+      let box = subBoxes.get(sid);
+      if (!box) {
+        const el = buildWorkBox("button", "yan-chat-sub");
+        el.type = "button";
+        el.dataset.filterId = `lg-home-chat-sub-${++bubbleSeq}`;
+        el.addEventListener("click", () => openSubagent(sid));
+        box = { el, orb: null, ended };
+        subBoxes.set(sid, box);
+        added = true;
+      }
+      if (box.ended !== ended) {
+        box.orb?.destroy();
+        box.orb = null;
+        box.ended = ended;
+      }
+      const { el } = box;
+      el.classList.toggle("is-ended", ended);
+      const state = ended ? RESULT_WORDS[sub.status] || RESULT_WORDS.completed : "working";
+      el.setAttribute("aria-label", `${sub.title}, ${state}`);
+      el.title = ended ? `${sub.title}, ${state}` : [sub.title, sub.lastUpdate].filter(Boolean).join("\n");
+      const slot = before ? before.nextElementSibling : container.firstElementChild;
+      if (slot !== el) container.insertBefore(el, slot);
+      before = el;
+    }
+    return added;
+  }
+
+  function buildSubRow() {
+    const row = document.createElement("div");
+    row.className = "yan-chat-subs";
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", "Subagents");
+    // The list around it reads every change aloud.
+    row.setAttribute("aria-live", "off");
+    return row;
+  }
+
+  /** @returns {boolean} true when a box was added */
+  function syncSubBoxes() {
+    for (const sub of openSubagents) {
+      if (!launchOrder.has(sub.sessionId)) launchOrder.set(sub.sessionId, launchOrder.size);
+    }
+    const { rows, tail } = placeResults(messages, openSubagents);
+    const used = new Set();
+    let added = false;
+    for (const [at, results] of rows) {
+      const turn = messagesEl.querySelector(`:scope > [data-results-at="${at}"]`);
+      if (turn) added = placeSubBoxes(turn, inLaunchOrder(results), used) || added;
+    }
+    const last = inLaunchOrder([...tail, ...openSubagents]);
+    if (last.length) {
+      let row = workEl.querySelector(":scope > .yan-chat-subs");
+      if (!row) {
+        row = buildSubRow();
+        workEl.prepend(row);
+      }
+      added = placeSubBoxes(row, last, used) || added;
+    }
+    for (const [sid, box] of subBoxes) {
+      if (used.has(sid)) continue;
+      subBoxes.delete(sid);
+      box.orb?.destroy();
+      box.el.remove();
+    }
+    return added;
   }
 
   function syncWorkingEl() {
     if (!messagesEl) return;
-    // A follow-up still waiting on its POST stays faded. Leave the orb off
+    const focused = focusedBox();
+    // A follow-up still waiting on its POST stays faded. Leave the big orb off
     // until that send lands, then put it under the message. Queued turns are
     // already on the server, so the orb can sit above those.
-    if (!sending || messages.some((m) => m && m.pending)) {
-      removeWorkingEl();
-      return;
+    const showMain = mainBusy && !messages.some((m) => m && m.pending);
+    const { tail } = placeResults(messages, openSubagents);
+    if (!workEl && (showMain || openSubagents.length || tail.length)) {
+      workEl = document.createElement("div");
+      workEl.className = "yan-chat-work";
+      pinObserver?.observe(workEl);
     }
-    let created = false;
-    if (!workingEl) {
-      workingEl = document.createElement("div");
-      workingEl.className =
-        "yan-chat-bubble yan-chat-bubble--assistant yan-chat-working";
-      workingEl.dataset.liquidGlass = "rounded";
+    let created = syncSubBoxes();
+    if (!showMain) removeWorkingEl();
+    else if (!workingEl) {
+      workingEl = buildWorkBox("div", "");
       workingEl.dataset.filterId = "lg-home-chat-working";
       workingEl.setAttribute("role", "status");
       workingEl.setAttribute("aria-label", busyLabel);
-      const canvas = document.createElement("canvas");
-      canvas.className = "yan-chat-working-orb";
-      canvas.width = 80;
-      canvas.height = 80;
-      canvas.setAttribute("aria-hidden", "true");
-      workingEl.appendChild(canvas);
+      workEl.appendChild(workingEl);
       created = true;
     }
-    const firstQueued = [...messagesEl.querySelectorAll(":scope > .yan-chat-turn")].find(
-      (el) => el.classList.contains("yan-chat-turn--queued")
-    );
-    if (firstQueued) {
-      if (workingEl.nextSibling !== firstQueued) {
-        messagesEl.insertBefore(workingEl, firstQueued);
-      }
-    } else if (messagesEl.lastElementChild !== workingEl) {
-      messagesEl.appendChild(workingEl);
-    }
-    mountWorkingOrb();
+    trimWorkEl();
+    placeWorkEl();
+    refocusBox(focused);
+    mountOrbs();
     if (created) refreshGlass();
+  }
+
+  /** At the end of the chat, above the messages that wait for their turn. */
+  function placeWorkEl() {
+    if (!workEl) return;
+    const firstQueued = messagesEl.querySelector(":scope > .yan-chat-turn--queued");
+    const placed = firstQueued
+      ? workEl.nextElementSibling === firstQueued
+      : messagesEl.lastElementChild === workEl;
+    if (!placed) messagesEl.insertBefore(workEl, firstQueued);
   }
 
   function syncQueuedTurn(turn, msg) {
@@ -3861,6 +4185,14 @@
   function syncResume(turn, msg) {
     const button = turn.querySelector(":scope > .yan-chat-resume");
     if (button) button.disabled = resuming.has(resumeId(msg));
+  }
+
+  /** A row of ended subagents that a message came after. syncSubBoxes fills it. */
+  function buildResultsTurn(key) {
+    const turn = buildSubRow();
+    turn.classList.add("yan-chat-turn");
+    turn.dataset.reuseKey = key;
+    return turn;
   }
 
   function buildTurn(msg, msgIndex) {
@@ -3908,6 +4240,7 @@
     const nearBottom =
       messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 80;
     const prevScroll = messagesEl.scrollTop;
+    const focused = focusedBox();
     /** @type {Map<string, number>} */
     const widgetScrolls = new Map();
     for (const row of messagesEl.querySelectorAll(".yan-chat-widgets")) {
@@ -3915,8 +4248,6 @@
       const key = turn?.dataset.reuseKey || "";
       if (key) widgetScrolls.set(key, row.scrollLeft);
     }
-
-    if (workingEl) workingEl.remove();
 
     const existing = [...messagesEl.querySelectorAll(":scope > .yan-chat-turn")];
     /** @type {Map<string, HTMLElement>} */
@@ -3933,8 +4264,18 @@
     /** @type {HTMLElement[]} */
     const nextTurns = [];
     let addedGlass = false;
+    const { rows: resultRows } = placeResults(messages, openSubagents);
     for (let i = 0; i < messages.length; i++) {
       const msg = messages[i];
+      if (msg.subagentResults) {
+        if (!resultRows.has(i)) continue;
+        const rowKey = `results-${i}`;
+        const row = pool.get(rowKey) || buildResultsTurn(rowKey);
+        pool.delete(rowKey);
+        row.dataset.resultsAt = String(i);
+        nextTurns.push(row);
+        continue;
+      }
       const key = messageReuseKey(msg);
       let turn = pool.get(key);
       if (turn) {
@@ -3955,17 +4296,15 @@
 
     let anchor = null;
     for (const turn of nextTurns) {
-      if (anchor) {
-        if (anchor.nextSibling !== turn) {
-          messagesEl.insertBefore(turn, anchor.nextSibling);
-        }
-      } else if (messagesEl.firstElementChild !== turn) {
-        messagesEl.insertBefore(turn, messagesEl.firstChild);
-      }
+      const slot = anchor ? anchor.nextElementSibling : messagesEl.firstElementChild;
+      // The working boxes stay where they are, so none of them starts over.
+      const next = slot && slot === workEl ? slot.nextElementSibling : slot;
+      if (next !== turn) messagesEl.insertBefore(turn, slot);
       anchor = turn;
     }
 
     syncWorkingEl();
+    refocusBox(focused);
 
     for (const row of messagesEl.querySelectorAll(".yan-chat-widgets")) {
       const turn = row.closest(".yan-chat-turn");
@@ -4044,35 +4383,52 @@
     });
   }
 
-  function setBusy(busy) {
-    const next = Boolean(busy);
-    if (!next) setBusyLabel("Working…");
+  /** The view changes, so nothing of the last chat's work may linger. */
+  function clearWork() {
+    sending = false;
+    mainBusy = false;
+    openSubagents = NO_SUBS;
+    root.classList.remove("is-busy");
+  }
+
+  /**
+   * @param {boolean} busy anything in the open chat is at work
+   * @param {boolean} [main] its main agent is
+   * @param {SubagentRow[]} [subs] its subagents that are
+   */
+  function setBusy(busy, main = busy, subs = NO_SUBS) {
     const wasSending = sending;
-    if (sending === next) {
-      if (next) startPolling();
-      return;
-    }
-    sending = next;
-    root.classList.toggle("is-busy", busy);
+    const wasMain = mainBusy;
+    const hadSubs = openSubagents;
+    sending = Boolean(busy);
+    mainBusy = sending && Boolean(main);
+    openSubagents = sending ? subs : NO_SUBS;
+    if (!mainBusy) setBusyLabel("Working…");
+    if (sending) startPolling();
+    else stopPolling();
+    if (sending === wasSending && mainBusy === wasMain && openSubagents === hadSubs) return;
+    root.classList.toggle("is-busy", sending);
     const nearBottom =
       !messagesEl ||
       messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 80;
-    syncWorkingEl();
+    // A subagent that starts or ends can move a box between the rows of the chat.
+    if (openSubagents !== hadSubs) renderMessagesDom();
+    else syncWorkingEl();
     if (sending && nearBottom && messagesEl) {
       messagesEl.scrollTop = messagesEl.scrollHeight;
     }
-    if (sending) startPolling();
-    else stopPolling();
-    if (wasSending && !next && sessionId && !threadCol.hidden) {
+    if (mainBusy !== wasMain) updateComposerEnabled();
+    if (wasMain && !mainBusy && sessionId && !threadCol.hidden && !parentOf(sessionId)) {
       markChatRead(sessionId);
     }
-    if (!next && sessionId) {
+    if (sending === wasSending) return;
+    if (!sending && sessionId) {
       const chat = lastChats.find((c) => c && c.sessionId === sessionId);
       if (chat) chat.working = false;
     }
     renderHistoryList();
     syncBeams();
-    if (wasSending && !next && !syncLive()) refreshChats().catch(() => {});
+    if (wasSending && !sending && !syncLive()) refreshChats().catch(() => {});
   }
 
   function stopPolling() {
@@ -4112,6 +4468,16 @@
         const mailFrom = agentMailId(m);
         if (mailFrom) out.mailFrom = mailFrom;
         if (m.resume?.id) out.resume = { id: String(m.resume.id), by: String(m.resume.by || "") };
+        const results = (Array.isArray(m.subagentResults) ? m.subagentResults : []).filter(
+          (r) => r?.sessionId
+        );
+        if (results.length) {
+          out.subagentResults = results.map((r) => ({
+            sessionId: String(r.sessionId),
+            title: String(r.title || "Subagent"),
+            status: String(r.status || ""),
+          }));
+        }
         return out;
       });
   }
@@ -4213,8 +4579,13 @@
       return;
     }
     if (res.status === 404 || res.status === 403) {
+      const up = parentOf(requested);
       // Cleared on another device (or TTL) — wipe local transcript too.
       dropCopy(requested);
+      if (up) {
+        openHistoryChat(up);
+        return;
+      }
       rescuePick(requested);
       sessionId = null;
       messages = [];
@@ -4545,7 +4916,7 @@
   async function sendMessage(raw, opts = {}) {
     const composer = opts.composer || threadComposer;
     const fresh = composer.role === "history";
-    const interrupt = Boolean(opts.interrupt) && !fresh;
+    const interrupt = Boolean(opts.interrupt) && !fresh && mainBusy;
     const text = String(raw || "").trim();
     const items = composer.pendingFiles.slice();
     if (!text && !items.length) return;
@@ -4584,8 +4955,7 @@
       stopPolling();
       sessionId = null;
       messages = [];
-      sending = false;
-      root.classList.remove("is-busy");
+      clearWork();
       clearMessagesDom();
       if (again) sessionId = again.sid;
     }
@@ -4608,10 +4978,10 @@
     if (state() !== "panel") root.classList.add("is-send-flight");
 
     messages = messages.filter((m) => m && !m.notice);
-    const willQueue = !fresh && sending && !interrupt;
+    const willQueue = !fresh && mainBusy && !interrupt;
     // Idle chat: show the turn faded until the server accepts it. No orb or
     // beam yet. A busy chat keeps the queued / interrupt path.
-    const usePending = !sending;
+    const usePending = !mainBusy;
     const held = localMessages(chatCopies.get(sessionId)?.rows || []);
     /** Where to look for it in the server's list. null: that list is not here yet. */
     const place = again
@@ -4648,7 +5018,9 @@
       const draftRow = Boolean(draftId) && !draftSessionId;
       const followUp = !fresh && sessionId ? sessionId : "";
       // The server hides this chat, such as a scheduled agent that has not run.
-      const unlisted = followUp && historyLoaded && !lastChats.some((c) => c?.sessionId === followUp);
+      const unlisted =
+        followUp &&
+        (parentOf(followUp) || (historyLoaded && !lastChats.some((c) => c?.sessionId === followUp)));
       if (!unlisted) pendingRows.set(rowId, {
         key: followUp ? `s:${followUp}` : draftRow ? `d:${draftId}` : `p:${rowId}`,
         title: (text.split("\n")[0] || items[0]?.name || "Chat").slice(0, 80),
@@ -4773,8 +5145,7 @@
         }
         // Drop the optimistic bubble on failure.
         removeLocalMsg();
-        if (!willQueue && !usePending) setBusy(false);
-        else renderMessagesDom();
+        renderMessagesDom();
         restoreComposer();
         if ((newChat || again?.fresh) && res.status === 404) {
           // The worker restarted before it saved the new chat. The next send starts one.
@@ -4854,8 +5225,7 @@
       }
       if (!refusal) console.error("[home-chat]", err);
       removeLocalMsg();
-      if (!willQueue && !usePending) setBusy(false);
-      else renderMessagesDom();
+      renderMessagesDom();
       restoreComposer();
       appendBubble(
         "assistant",
@@ -4971,7 +5341,7 @@
   }
 
   function warmOnTyping(composer) {
-    if (composer.role !== "thread" || !sessionId || sending) return;
+    if (composer.role !== "thread" || !sessionId || mainBusy) return;
     if (!String(composer.input?.value || "").trim() || !coldChats.delete(sessionId)) return;
     window.YanMacApi?.macFetch(`${API}/agent/warm`, {
       method: "POST",
@@ -5042,7 +5412,7 @@
     btn.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      closeThreadPanel();
+      if (!backToParent()) closeThreadPanel();
     });
   });
 
@@ -5071,14 +5441,14 @@
     if (pointerId != null) sendHoldPointerId = pointerId;
     sendHoldTimer = window.setTimeout(() => {
       sendHoldTimer = null;
-      if (!sending) return;
+      if (!mainBusy) return;
       sendHoldArmed = true;
       threadComposer.sendBtn?.classList.add("is-interrupt-armed");
     }, HOLD_MS);
   }
 
   function finishInterruptHold(event) {
-    const armed = sendHoldArmed && sending;
+    const armed = sendHoldArmed && mainBusy;
     clearSendHold();
     if (!armed) return false;
     event.preventDefault();
@@ -5572,7 +5942,7 @@
 
   window.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || state() === "closed") return;
-    closeAllChats();
+    if (!backToParent()) closeAllChats();
   });
 
   window.addEventListener(
@@ -5720,7 +6090,7 @@
     // A label change alone does not save the chat, so it does not move the row.
     if (!row.working || !label) row.updated = String(p.at || new Date(now).toISOString());
     row.working = true;
-    if (open && label && sending) setBusyLabel(label);
+    if (open && label && mainBusy) setBusyLabel(label);
     renderHistoryList();
     syncBeams();
     return { poll, list: "" };

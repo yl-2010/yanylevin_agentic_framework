@@ -2279,6 +2279,10 @@ html[data-resolved-theme="dark"] .yan-chat-pill.corner.lg-refraction::after {
 .yan-chat.is-dual [data-home-chat-close-thread] svg rect[height="15"] {
   display: none;
 }
+/* In a subagent's thread it goes back to the chat above. */
+.yan-chat .yan-chat-back { display: none; }
+.yan-chat.is-subagent [data-home-chat-close-thread] svg { display: none; }
+.yan-chat.is-subagent [data-home-chat-close-thread] .yan-chat-back { display: block; width: 56%; height: 56%; }
 
 .yan-chat-form {
   position: absolute; inset: 0; z-index: 4; display: flex; align-items: center; gap: 0.45rem;
@@ -3095,20 +3099,76 @@ html[data-resolved-theme="light"] .yan-chat-bubble {
 .yan-chat-bubble--assistant {
   align-self: flex-start;
 }
-.yan-chat-working {
-  align-self: flex-start;
+/* What is at work: a row of subagents, and the main agent under it. */
+.yan-chat-work {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  align-self: stretch;
   flex-shrink: 0;
+}
+.yan-chat-subs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.yan-chat-work .yan-chat-working,
+.yan-chat-subs .yan-chat-sub {
+  flex: none;
   display: grid;
   place-items: center;
-  width: 60px;
-  height: 60px;
+  width: 88px;
+  height: 88px;
+  max-width: none;
   padding: 0;
-  border-radius: 18px;
+  border: 0;
+  border-radius: 26px;
+  animation: yan-chat-work-in 0.35s var(--chat-spring) backwards;
 }
 .yan-chat-working-orb {
   display: block;
-  width: 48px;
-  height: 48px;
+  width: 70px;
+  height: 70px;
+}
+/* Half the main box each way. */
+.yan-chat-subs .yan-chat-sub {
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: scale 0.2s var(--ease);
+}
+/* A row that messages came after stands between them as a turn. */
+.yan-chat-subs.yan-chat-turn {
+  flex-direction: row;
+  gap: 8px;
+  width: 100%;
+  max-width: none;
+}
+.yan-chat-sub .yan-chat-working-orb {
+  width: 35px;
+  height: 35px;
+}
+.yan-chat-sub:active { scale: 0.94; }
+.yan-chat-sub:focus-visible { outline: 2px solid var(--chat-orange); outline-offset: 2px; }
+/* Ended: the same box, gray and still. */
+.yan-chat-subs .yan-chat-sub.is-ended {
+  --chat-orange-rgb: var(--muted);
+  opacity: 0.72;
+  animation: none;
+}
+/* `scale`, because the hover pull writes `transform`. */
+@keyframes yan-chat-work-in {
+  from { opacity: 0; scale: 0.7; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .yan-chat-work .yan-chat-working,
+  .yan-chat-subs .yan-chat-sub { animation: none; transition: none; }
+  .yan-chat-sub:active { scale: none; }
 }
 @media (prefers-color-scheme: dark) {
   html:not([data-resolved-theme="light"]) .yan-chat-bubble--user {
