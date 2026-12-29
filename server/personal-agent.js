@@ -2939,6 +2939,7 @@ function channelOriginRecord(session) {
       text: clip(src.text, 2000),
       threadPreview: clip(src.threadPreview, 8000),
       ...(src.group === "1" || src.group === "0" ? { group: String(src.group) } : {}),
+      ...(typeof src.groupName === "string" ? { groupName: clip(src.groupName, 80) } : {}),
       ...(clip(src.threadId) ? { threadId: clip(src.threadId) } : {}),
       ...(clip(src.chatType, 40) ? { chatType: clip(src.chatType, 40) } : {}),
       ...(Array.isArray(src.members) && src.members.length
@@ -3642,6 +3643,12 @@ function replyChat(session) {
   return `${kind}:${origin?.chatId || origin?.to || ""}`;
 }
 
+/** True in a group, false in a DM, null when the chat does not say. @param {Session} session */
+function inGroup(session) {
+  const kind = originKind(session);
+  return kind ? channelOriginIsGroup(kind, originForChannel(session, kind)) : null;
+}
+
 /** @param {Session} session */
 function replyChatName(session) {
   const kind = originKind(session);
@@ -3718,10 +3725,11 @@ async function moveThreadToChat(sid, thread, router, from) {
     touchRouterChat(thread);
     await persistSessionHistory(oldRouterId, oldRouter);
   }
-  const kind = originKind(router);
-  const inDm = channelOriginIsGroup(kind, originForChannel(router, kind)) === false;
+  // Yan's work takes the name of the DM it moves to, and none in a group.
+  const group = inGroup(router);
+  const starter = group ? from?.operator && from.name : group === false && router.starter;
   Object.assign(thread, chatOfRouter(router), {
-    ...(inDm && router.starter ? { starter: router.starter } : {}),
+    ...(starter ? { starter } : {}),
     routerSessionId: "",
     channelReplyOwed: "",
     guestCaller: from?.guest || null,
@@ -3818,7 +3826,9 @@ async function createThreadSession(routerSid, router, text, from) {
   const starter = resolveChatStarter({
     workspace,
     email,
-    starter: router.starter,
+    // A group's router can have a guest's name, so the owner's own thread there
+    // says who wrote it. The chat list shows the group in its place.
+    starter: inGroup(router) ? from?.name || jypeGivenName(YAN_EMAIL) : router.starter,
     guest,
   });
   const fromVoiceRouter =

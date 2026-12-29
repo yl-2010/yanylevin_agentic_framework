@@ -204,6 +204,24 @@ function otherUsernames(thread, session) {
   return names;
 }
 
+/**
+ * What the group itself is called. Instagram can fill the title of one with no
+ * name from its members, and that counts as none.
+ * @param {object} thread
+ */
+export function instagramGroupName(thread) {
+  const title = clean(thread?.thread_title || thread?.title);
+  if (thread?.named === false) return "";
+  const members = new Set(
+    (thread?.users || [])
+      .flatMap((user) => [clean(user?.username), clean(user?.full_name), clean(user?.full_name).split(" ")[0]])
+      .filter(Boolean)
+      .map((name) => name.toLowerCase())
+  );
+  const parts = title.toLowerCase().split(/, | and (?=\d+ others?$)/);
+  return parts.every((part) => members.has(part) || /^\d+ others?$/.test(part)) ? "" : title;
+}
+
 function chatLabel(thread, session, group) {
   const title = clean(thread?.thread_title || thread?.title);
   if (group) {
@@ -504,6 +522,7 @@ function shapeItem(item, thread, session) {
     chatId: threadId,
     chat: chatLabel(thread, session, group),
     group,
+    ...(group ? { groupName: instagramGroupName(thread) } : {}),
     threadId,
     media,
     mediaLines: mediaLines(media),

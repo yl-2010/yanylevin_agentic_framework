@@ -72,6 +72,7 @@ export function normalizeInstagramOrigin(message) {
     key: to,
     text: String(message.text || "").trim().slice(0, 10_000),
     group: groupFlag(message),
+    ...(typeof message.groupName === "string" ? { groupName: clip(message.groupName, 80) } : {}),
   };
 }
 

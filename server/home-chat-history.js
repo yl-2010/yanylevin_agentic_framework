@@ -70,6 +70,7 @@ const ROUTER_TITLE_PREFIXES = [
   "Orchestrator: ",
 ];
 const PREVIEW_MAX = 80;
+const OWNER_EMAIL = "you@example.com";
 const RECENT_LIMIT = 12;
 const LIST_MAX = 500;
 const CHAT_HISTORY_TZ = "America/Los_Angeles";
@@ -442,6 +443,30 @@ export function channelOriginIsGroup(platform, origin) {
   if (guid.includes(";-;")) return false;
   if (/^chat\d/i.test(chatId)) return true;
   return null;
+}
+
+/** A longer group name would leave no room for the title on a phone. */
+const GROUP_NAME_MAX = 24;
+
+/**
+ * What a group is called, or "" when it has no name of its own. A list of its
+ * members is not a name.
+ * @param {unknown} platform
+ * @param {{ chat?: string, chatId?: string, groupName?: string }|null|undefined} origin
+ */
+export function groupChatName(platform, origin) {
+  if (channelOriginIsGroup(platform, origin) !== true) return "";
+  const chat = String(origin?.chat || "");
+  let name = chat;
+  if (typeof origin?.groupName === "string") name = origin.groupName;
+  // iMessage gives the id, and TikTok a list with each name in isolate marks.
+  else if (platform === "imessage") name = chat === origin?.chatId || /^chat\d+$/i.test(chat) ? "" : chat;
+  else if (platform === "tiktok") name = /^\u2068[^\u2069]*\u2069(?:, |$)/.test(chat) ? "" : chat;
+  // Saved before groupName was, so it can be the members.
+  else if (chat === "(chat)" || chat.includes(", ")) name = "";
+  name = name.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/\s+/g, " ").trim();
+  const letters = [...new Intl.Segmenter().segment(name)].map((part) => part.segment);
+  return letters.length > GROUP_NAME_MAX ? `${letters.slice(0, GROUP_NAME_MAX - 1).join("").trim()}…` : name;
 }
 
 /**
@@ -976,6 +1001,7 @@ export function sanitizeChannelOrigin(raw) {
     threadPreview: clip(origin.threadPreview, 8000),
   };
   if (origin.group === "1" || origin.group === "0") storedOrigin.group = String(origin.group);
+  if (typeof origin.groupName === "string") storedOrigin.groupName = clip(origin.groupName, 80);
   const threadId = clip(origin.threadId || origin.thread);
   if (threadId) storedOrigin.threadId = threadId;
   const chatType = clip(origin.chatType, 40);
@@ -1165,6 +1191,29 @@ function channelThreadListTitle(row) {
 }
 
 /**
+ * The title and the name in it, as the chat list sends them. The owner's own
+ * thread in a group shows the group where another thread shows a person. Only
+ * the list has it: the file keeps who started the thread, and its own title.
+ * The apps know no TikTok or Instagram prefix, so the name carries that.
+ * @param {{ title?: string, starter?: string, groupName?: string|null, channelKind?: string }} row
+ * @returns {{ title: string, starter: string }}
+ */
+function listedTitle(row) {
+  const title = channelThreadListTitle(row);
+  const starter = String(row.starter || "");
+  const owner = jypeGivenName(OWNER_EMAIL);
+  if (!title || typeof row.groupName !== "string" || (starter && starter !== owner)) return { title, starter };
+  const prefix = TITLE_ROLE_PREFIXES.find((lead) => title.startsWith(lead)) || "";
+  let bare = title.slice(prefix.length);
+  if (starter && bare.startsWith(`${starter}: `)) bare = bare.slice(starter.length + 2);
+  if (row.channelKind === "teams" || row.channelKind === "imessage") {
+    return { title: `${prefix}${row.groupName ? `${row.groupName}: ` : ""}${bare}`, starter: row.groupName };
+  }
+  const label = `${row.groupName} ${ROUTER_PLATFORM_LABEL[row.channelKind]}`.trim();
+  return { title: `${label}: ${bare}`, starter: label };
+}
+
+/**
  * Old list-index rows lack channelKind. Re-read a thread once so the
  * chat list can swap Thread: for iMessage: or Teams:. Rows saved before
  * 2026-12-23 lack neverRan, so a scheduled chat is read once more too.
@@ -1175,6 +1224,7 @@ function cachedChatListRowCurrent(row) {
   if (!Object.hasOwn(row, "neverRan") && String(row.preview || "").startsWith("Agent scheduled for ")) {
     return false;
   }
+  if (row.role === "thread" && !Object.hasOwn(row, "groupName")) return false;
   if (Object.prototype.hasOwnProperty.call(row, "channelKind")) return true;
   const role = String(row.role || "");
   const title = String(row.title || "");
@@ -2745,6 +2795,11 @@ async function scanChatFolder(dir, workspace, state) {
         role: meta.role || "",
         voice: meta.voice || "",
         channelKind: meta.channelOrigin?.kind || "",
+        // "" is a group with no name, and null is no thread of a group.
+        groupName:
+          meta.role === "thread" && channelOriginIsGroup(meta.channelOrigin?.kind, meta.channelOrigin?.origin)
+            ? groupChatName(meta.channelOrigin.kind, meta.channelOrigin.origin)
+            : null,
         appSpoke: meta.appSpoke === true,
         routerSession: meta.routerSession || "",
         neverRan: scheduledChatNeverRan(meta),
@@ -2913,10 +2968,11 @@ export async function listChatHistory(opts) {
     .filter((row) => chatIsListed(row, { list, now, workingIds }))
     .slice(0, limit)
     .map((row) => {
+      const { title, starter } = listedTitle(row);
       /** @type {Record<string, unknown>} */
       const item = {
         sessionId: row.sessionId,
-        title: channelThreadListTitle(row),
+        title,
         updated: row.updated,
         preview: row.preview,
         started: row.started,
@@ -2925,7 +2981,7 @@ export async function listChatHistory(opts) {
           : chatHistoryIsUnread(row.updated, lastRead[row.sessionId]),
       };
       // The apps style a leading "Name: " only when it is this name.
-      if (row.starter) item.starter = row.starter;
+      if (starter) item.starter = starter;
       if (row.origin) item.origin = row.origin;
       if (row.writePage) item.writePage = row.writePage;
       if (row.writeBatch) item.writeBatch = row.writeBatch;

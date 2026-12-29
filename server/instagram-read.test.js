@@ -7,6 +7,7 @@ import {
   INSTAGRAM_USER_AGENT,
   recentMessages,
   threadMessages,
+  instagramGroupName,
 } from "./instagram-read.js";
 
 const session = {
@@ -352,6 +353,19 @@ function assertRow(row) {
     assert.deepEqual(row.mediaLines, []);
   }
 }
+
+describe("instagram group names", () => {
+  it("does not take the members for a name", () => {
+    const users = [{ username: "alex.runs", full_name: "Alex Example" }, { username: "jordan" }];
+    const name = (thread_title, extra) => instagramGroupName({ thread_title, users, ...extra });
+    assert.equal(name("Book Club"), "Book Club");
+    assert.equal(name("Food, Friends"), "Food, Friends");
+    assert.equal(name(""), "");
+    assert.equal(name("alex.runs, jordan"), "");
+    assert.equal(name("Alex, Jordan and 3 others"), "");
+    assert.equal(name("Someone", { named: false }), "");
+  });
+});
 
 describe("instagram read", () => {
   it("reads inbox rows and leaves view-once media closed", async () => {

@@ -104,7 +104,7 @@ describe("the chat list index with the old names", () => {
     const other = "another@example.com";
     const folder = join(root, "home", other, ".chat-history");
     await mkdir(folder, { recursive: true });
-    const row = { visibility: "showing", ephemeral: false, updated: new Date().toISOString(), origin: "", channelKind: "tiktok" };
+    const row = { visibility: "showing", ephemeral: false, updated: new Date().toISOString(), origin: "", channelKind: "tiktok", groupName: null };
     const files = {};
     // The files are empty, so a title can only come from the index.
     for (const [id, more] of [

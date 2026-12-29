@@ -134,7 +134,14 @@ function storeChatTitle(title, loaded, firstUserMessage, starterOpts) {
  * @param {unknown} [starter] the chat's saved starter
  */
 export function isStubChatTitle(title, firstUserMessage, starter) {
-  const t = sanitizeChatTitle(title);
+  let raw = String(title || "");
+  // The list can have a group's name there, and that would count toward the title's length.
+  const lead = `${String(starter || "").trim()}: `;
+  const at = raw.indexOf(lead);
+  if (lead.length > 2 && at >= 0 && /^(?:[a-z ]+: )?$/i.test(raw.slice(0, at))) {
+    raw = raw.slice(0, at) + raw.slice(at + lead.length);
+  }
+  const t = sanitizeChatTitle(raw);
   if (!t) return true;
   if (/<\|/.test(String(title || "")) || /<\|/.test(t)) return true;
   if (PLATFORM_ECHO_RE.test(String(title || "")) || PLATFORM_ECHO_RE.test(t)) {

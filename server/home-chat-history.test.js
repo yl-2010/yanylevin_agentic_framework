@@ -691,6 +691,58 @@ describe("persist/list", () => {
     }
   });
 
+  it("lists the owner's own group threads under the group's name, and a guest's under theirs", async () => {
+    const root = await mkdtemp(join(tmpdir(), "home-chat-group-name-"));
+    const teams = (groupName, chat = groupName) => ({ kind: "teams", origin: { chat, chatId: "19:x@thread.v2", groupName } });
+    const text = (chat) => ({ kind: "imessage", origin: { chat, chatId: "chat1", to: chat, chatGuid: "any;+;chat1" } });
+    const tiktok = (chat) => ({ kind: "tiktok", origin: { chat, chatId: "1", to: "1", group: "1" } });
+    const TITLE = "Garden Bed Plan: Part 2";
+    const cases = [
+      [teams("Book Club"), "", "Book Club Teams", "Book Club"],
+      [teams("Book Club"), "Alex", "Alex Teams", "Alex"],
+      [teams("Build: Bot 🤖"), "", "Build: Bot 🤖 Teams", "Build: Bot 🤖"],
+      [teams("Teams: Night"), "", "Teams: Night Teams", "Teams: Night"],
+      [teams("Food, Friends"), "", "Food, Friends Teams", "Food, Friends"],
+      [teams("The Neighborhood Garden and Composting Group"), "", "The Neighborhood Garden… Teams", "The Neighborhood Garden…"],
+      [teams("🌱".repeat(30)), "", `${"🌱".repeat(23)}… Teams`, `${"🌱".repeat(23)}…`],
+      [text("Book Club"), "", "Book Club iMessage", "Book Club"],
+      [tiktok("Book Club"), "", "Book Club TikTok", "Book Club TikTok"],
+      // No name of its own. Its members are not one.
+      [teams("", "Alex Example, Jordan Example"), "", "Teams", undefined],
+      [teams(undefined, "Alex Example, Jordan Example"), "", "Teams", undefined],
+      [text("chat1"), "", "iMessage", undefined],
+      [tiktok("\u2068Alex\u2069, \u2068Jordan\u2069"), "", "TikTok", "TikTok"],
+      [tiktok("\u2068Alex\u2069, \u2068Jordan\u2069"), "Alex", "Alex Thread", "Alex"],
+    ];
+    const source = await readFile(new URL("../home/chatbot.js", import.meta.url), "utf8");
+    const block = source.match(/const TITLE_MODIFIERS = [\s\S]*?\n {2}}\n/)?.[0];
+    const split = new Function(`${block}\nreturn splitChatTitle;`)();
+    const id = (i) => `group-thread-${String(i).padStart(4, "0")}`;
+    try {
+      for (const [i, [channelOrigin, starter]] of cases.entries()) {
+        const row = { root, email: EMAIL, sessionId: id(i) };
+        await persistChatHistory({
+          ...row, role: "thread", starter, channelOrigin, title: withRoleTitlePrefix("thread", "Garden", channelOrigin.kind),
+          messages: [{ role: "user", content: "@agent plan the garden beds for the spring" }],
+        });
+        // The nightly job writes over the title line, and nothing there has the group.
+        await patchChatHistoryTitle({ ...row, title: channelOrigin.kind === "tiktok" && !starter ? `Thread: ${TITLE}` : TITLE });
+        await reapplyChatTitleStarters([row], root);
+        if (channelOrigin.kind === "tiktok" && starter) await patchChatHistoryTitle({ ...row, title: `Thread: ${starter}: ${TITLE}` });
+        const saved = await loadChatHistory(row);
+        assert.equal(saved.starter, starter);
+      }
+      const rows = new Map((await listChatHistory({ root, email: EMAIL })).map((row) => [row.sessionId, row]));
+      for (const [i, [, , label, starter]] of cases.entries()) {
+        const row = rows.get(id(i));
+        assert.equal(row.starter, starter, label);
+        assert.deepEqual(split(row.title, row.starter), { label, rest: TITLE });
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("keeps Name: on JYPE persist and nightly reapply", async () => {
     const root = await mkdtemp(join(tmpdir(), "home-chat-jype-starter-"));
     try {
@@ -1275,7 +1327,7 @@ describe("persist/list", () => {
       kind,
       origin: {
         chat,
-        chatId: kind === "teams" ? "19:dm@thread.v2" : chat,
+        chatId: kind === "teams" ? "19:dm@unq.gbl.spaces" : chat,
         to: chat,
       },
       guest: null,

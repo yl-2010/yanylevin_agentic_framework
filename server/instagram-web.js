@@ -8,7 +8,7 @@
 
 import { mediaPreviewLines } from "./instagram-mention.js";
 import { requireInstagramSession } from "./instagram-session.js";
-import { INSTAGRAM_APP_ID, INSTAGRAM_USER_AGENT } from "./instagram-read.js";
+import { INSTAGRAM_APP_ID, INSTAGRAM_USER_AGENT, instagramGroupName } from "./instagram-read.js";
 import { withTransientRetry } from "./net-retry.js";
 
 export const INSTAGRAM_WEB_ORIGIN = "https://www.instagram.com";
@@ -533,6 +533,7 @@ export function rowsFromWebThread(thread, session, sinceMs) {
       chatId: threadId,
       chat,
       group,
+      ...(group ? { groupName: instagramGroupName(thread) } : {}),
       threadId,
       media,
       mediaLines: mediaPreviewLines(media, text),

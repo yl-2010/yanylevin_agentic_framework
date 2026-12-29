@@ -171,6 +171,14 @@ describe("isStubChatTitle", () => {
     assert.equal(isStubChatTitle(saved, task, "Alex"), true);
   });
 
+  it("sees a copied message behind a group's name", () => {
+    const text = "@agent plan all of the garden beds for the spring";
+    const copy = fallbackChatTitle("plan all of the garden beds for the spring");
+    assert.equal(isStubChatTitle(`Teams: The Book Club: ${copy}`, text, "The Book Club"), true);
+    assert.equal(isStubChatTitle(`Book Club TikTok: ${copy}`, text, "Book Club TikTok"), true);
+    assert.equal(isStubChatTitle("Teams: The Book Club: Garden Bed Plan", text, "The Book Club"), false);
+  });
+
   it("flags harmony leftovers and platform echoes", () => {
     assert.equal(isStubChatTitle("<|channel|>final", "hello"), true);
     assert.equal(isStubChatTitle("Alex: <|channel|>", "hello"), true);
