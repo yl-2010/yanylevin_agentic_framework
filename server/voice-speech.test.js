@@ -449,14 +449,37 @@ print("ok")
 describe("download-voice-models.py", () => {
   it("does not download off the Mac Studio", () => {
     const dir = join(mkdtempSync(join(tmpdir(), "yl-voice-")), "should-not-exist");
-    const check = spawnSync("python3", [DOWNLOAD, "--check"], {
-      encoding: "utf8",
-      env: { ...process.env, VOICE_MODELS_DIR: dir },
-    });
-    assert.equal(check.status, 0, check.stderr || check.stdout);
-    assert.match(check.stdout, /download=no/);
-    assert.match(check.stdout, /reason=not-mac-studio/);
-    assert.match(check.stdout, /python3 server\/download-voice-models.py/);
+    // Runs the real script with a made-up computer name. The None blocks the download library.
+    const runOn = (name, ...args) =>
+      spawnSync(
+        "python3",
+        [
+          "-c",
+          `
+import runpy, socket, subprocess, sys
+name, *sys.argv = sys.argv[1:]
+sys.platform = "darwin"
+sys.modules["huggingface_hub"] = None
+socket.gethostname = lambda: name.replace(" ", "-") + ".local"
+subprocess.check_output = lambda *args, **kwargs: name + "\\n"
+runpy.run_path(sys.argv[0], run_name="__main__")
+`,
+          name,
+          DOWNLOAD,
+          ...args,
+        ],
+        { encoding: "utf8", env: { ...process.env, VOICE_MODELS_DIR: dir } }
+      );
+    for (const args of [["--check"], []]) {
+      const off = runOn("MacBook Pro", ...args);
+      assert.equal(off.status, 0, off.stderr || off.stdout);
+      assert.match(off.stdout, /download=no/);
+      assert.match(off.stdout, /reason=not-mac-studio/);
+      assert.match(off.stdout, /python3 server\/download-voice-models.py/);
+    }
+    const studio = runOn("Mac Studio", "--check");
+    assert.equal(studio.status, 0, studio.stderr || studio.stdout);
+    assert.match(studio.stdout, /download=yes/);
     assert.equal(existsSync(dir), false);
 
     const probe = spawnSync(
