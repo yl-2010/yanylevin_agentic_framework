@@ -374,7 +374,7 @@ async function cuaSnapshot({ app, ...args }) {
     if (app && !args.window_id && !args.pid) {
       const result = await cuaAppWindows(String(app), session);
       if (!result.windows.length) {
-        return { ok: true, result: `${app} is open with pid=${result.pid} and has no window. cua_key with that pid can open one, such as key n with modifiers [cmd].` };
+        return { ok: true, result: `${app} is open with pid=${result.pid} but has no window yet. Snapshot it again.` };
       }
       windows = result.windows;
     } else {
