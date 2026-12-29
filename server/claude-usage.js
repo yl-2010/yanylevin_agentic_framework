@@ -17,7 +17,7 @@ import { basename, join } from "node:path";
 import usagePace from "../usage/pace.js";
 import { claudeCost, claudeModelName } from "./claude-rates.js";
 import { createJsonlTail } from "./jsonl-tail.js";
-import { beats, promptParts } from "./prompt-parts.js";
+import { beats, promptParts, withSenderName } from "./prompt-parts.js";
 import { CODING, GENERIC_TITLES, JOB_LABELS, JOB_NOTES, jobLabel, kindFromFirstLine, OTHER_JOB, VAGUE_KINDS } from "./usage-jobs.js";
 import { askOf, createAttribution } from "./usage-attribution.js";
 import { personFromEmail, USAGE_LIVE_DIR } from "./usage-log.js";
@@ -264,7 +264,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
         // The id comes first, so most lines need no parsing.
         if (!ids.has(line.slice(7, line.indexOf('"', 7)))) continue;
         const row = parse(line);
-        if (row && beats(row, found.get(row.id))) found.set(row.id, row);
+        if (row && beats(row, found.get(row.id))) found.set(row.id, withSenderName(row));
       }
     }
     return found;

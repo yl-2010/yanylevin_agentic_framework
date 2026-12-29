@@ -27,7 +27,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { senderIsNotOwner } from "./prompt-parts.js";
+import { senderIsNotOwner, withSenderName } from "./prompt-parts.js";
 
 /** T3 Code opens a prompt with the thread that sent it. */
 const SENT_BY = /^\[T3 Code: the agent in T3 thread "([^"]+)" sent/;
@@ -277,7 +277,7 @@ export function createAttribution(people) {
 
   return {
     /** A resumed chat copies old messages into a new log. They belong to the first one. */
-    addAsk: change((row) => void (askBeats(row, asks.get(row.id)) && asks.set(row.id, row))),
+    addAsk: change((row) => void (askBeats(row, asks.get(row.id)) && asks.set(row.id, withSenderName(row)))),
     /** An ask for a prompt whose log was read before asks were kept. */
     addGuess: change((row) => void guessed.set(row.id, row)),
     addSent: change((row) => void sents.set(row.id, row)),

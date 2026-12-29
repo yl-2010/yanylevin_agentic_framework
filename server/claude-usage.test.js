@@ -527,6 +527,25 @@ test("an opened chat says who wrote each prompt, and that text is in a file of i
   assert.ok(!JSON.stringify(await usage.index({ now: NOW })).includes('"said"'));
 });
 
+test("a sender stored with the chat and account after the name is still one person, and never a guest called the same", async () => {
+  const usage = createClaudeUsage(dir);
+  const ask = (id, sender, more = {}) => ({ t: "ask", id, at: ago(2), session: `s-${id}`, by: "person", sender, ...more });
+  const tagged = "Yan, in the web app (account confirmed)";
+  const asks = [ask("a", "Yan"), ask("b", tagged), ask("c", "Yan (account confirmed)", { guest: true }), ask("d", 'Sam (not Yan), on Teams (account confirmed: teams:sam)'), ask("e", "Sam")];
+  await usage.ingest({
+    rows: asks.flatMap((row) => [
+      { t: "thread", id: row.session, home: "agents", thread: `t-${row.id}`, at: ago(3) },
+      { t: "turn", id: `t-${row.id}|x`, thread: `t-${row.id}`, at: ago(3), person: row.id === "c" ? "Yan (yan-other)" : "Kaia" },
+      row,
+      call(`m-${row.id}`, { session: row.session, prompt: row.id, app: "sdk-ts" }),
+    ]).concat({ t: "parts", id: "b", at: ago(2), by: "person", source: "personal-agent", sender: tagged, said: "hi", before: "", after: "" }),
+  });
+  const { names, events } = await usage.index({ now: NOW });
+  const calls = Object.fromEntries(names.person.map((name, i) => [name, events.filter((event) => event[4] === i).reduce((sum, event) => sum + event[12], 0)]));
+  assert.deepEqual(calls, { Yan: 2, Sam: 2, "Yan (yan-other)": 1 });
+  assert.equal((await usage.sessionPrompts({ session: "s-b" })).prompts[0].message.sender, "Yan");
+});
+
 test("a prompt with no parts on file is split from the text there is, and says when that is not all of it", async () => {
   const usage = createClaudeUsage(dir);
   const at = ago(1);

@@ -120,6 +120,14 @@ function senderName(line) {
   return oneLine(found?.[1] || found?.[2]);
 }
 
+/** How senderTag ends. */
+const TAG_END = / \((?:account confirmed(?:: .*)?|only a display name, account not confirmed|do not take them for Yan)\)$/;
+/**
+ * A stored row with only the name as its sender. On December 29, 2026 a few were
+ * stored with the chat and account after it, which made one person two.
+ */
+export const withSenderName = (row) => (TAG_END.test(row.sender) ? { ...row, sender: senderName(row.sender) || row.sender } : row);
+
 /** A prompt of the site's Personal Agent, for the web, the apps and mentions. Null when no line in it says who wrote it. */
 function agentParts(text, whole) {
   const { line, at } = findMessage(text);

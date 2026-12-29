@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JOB_DOES_ITS_WORK } from "./job-prompt.js";
-import { quoteLines, senderLine } from "./message-sender.js";
+import { quoteLines, senderLine, senderTag } from "./message-sender.js";
 import { composeTurnPrompt, formatVisibleTranscript } from "./personal-agent.js";
-import { promptParts } from "./prompt-parts.js";
+import { promptParts, withSenderName } from "./prompt-parts.js";
 import { subagentTurnLine } from "./subagent-rules.js";
 
 const T3 = { app: "t3-code" };
@@ -67,6 +67,9 @@ test("the sender is only the name, whatever else the server says about them", ()
   ]) {
     assert.equal(promptParts(agentPrompt("hi", from), T3).sender, name);
     assert.equal(promptParts(agentPrompt("hi", { ...from, agent: true }), T3).sender, name);
+    // A row stored with the whole tag.
+    assert.deepEqual(withSenderName({ id: "p1", sender: senderTag(from) }), { id: "p1", sender: name });
+    assert.equal(withSenderName({ sender: name }).sender, name);
   }
   // The line as it was before December 29, 2026.
   for (const line of ["Yan.", 'Sam (not Yan). Each line below that starts with ">" is what Sam wrote.']) {
