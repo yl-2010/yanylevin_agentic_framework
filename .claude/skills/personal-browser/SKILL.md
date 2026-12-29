@@ -15,11 +15,20 @@ Read `~/.claude/skills/ardia/SKILL.md` and drive it with `ardia browse`, `ardia 
 
 Open your own tabs in the `For agents` profile. Every profile shares the same logins, so a site Yan is signed in to works there too. The profile only keeps agent tabs out of his sidebars.
 
+Pick a session name for your task that no other agent would use, put it in every call, and close at the end:
+
 ```bash
-ardia browse open <url> --profile "For agents"
+ardia browse --session fix-note open <url> --profile "For agents"
+ardia browse --session fix-note close
 ```
 
-In a script:
+Always run a script with `--close`. It closes the tabs that run opened, also when the script fails or times out:
+
+```bash
+ardia browse --session fix-note script --close check.js
+```
+
+In the script:
 
 ```js
 await browse('open', url, '--profile', 'For agents'); // page is that tab now
@@ -33,7 +42,9 @@ const inAgents = async url => { // several tabs
 - These ignore the profile, so never open a new tab with them: `openTab`, `openTabs`, `withTab`, `withTabs`, `ardia call new_tab`, and `ardia browse read <urls>`. The generic Ardia skill recommends `withTab`, but this rule wins. To read a page, open it in `For agents`, then run `ardia browse read` with no URL.
 - Do not run `profiles.setDefault`. It moves Yan's own windows too.
 - Leave off `--show`, `--activate`, and `windows.switchProfile`, unless you are showing Yan something.
-- Close your tabs when you are done. `ardia browse close` closes only the ones your session opened. Leave Yan's tabs where they are.
+- **Close your tabs before your last message, also after an error.** The profile is for agents, and Yan still sees every tab left in it. `close` closes only the ones your session opened and prints how many. Leave one open only when Yan should see or use it, and say so. Leave every tab you did not open.
+- Without a session name, as in `ardia browse open <url> --profile "For agents"`, the session depends on the folder you are in. A `close` from another folder prints `closed (0 tabs it opened)` and leaves yours open.
+- `ardia browse close` takes no tab id. For one tab, use `ardia tabs close <tab-id>`.
 
 ### Another profile
 

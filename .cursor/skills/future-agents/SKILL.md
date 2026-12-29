@@ -61,6 +61,7 @@ Send the biology MA link in this Teams chat.
 - An update sent partway through goes to that chat only through `send_chat_message` with `origin` or `both`.
 - A repeating check can stay silent. Say so in the prompt: reply only when something changed, and otherwise reply with exactly `(no update)`. `(no response)` works too. The server posts neither to Teams or iMessage.
 - It can schedule another future agent.
+- When the task opens a page, put the closing command in `context` too, the one with `--close` and a session name from the personal-browser skill. A repeat that leaves one tab open each run fills the browser.
 
 ## A page they want held
 

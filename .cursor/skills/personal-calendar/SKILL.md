@@ -25,7 +25,7 @@ macOS refuses the calendar to `t3`, which agent chats run in. The command then h
 
 - **The API is not running:** check `curl -sS http://127.0.0.1:3004/health` and try again in a minute.
 - **The API did not finish the command:** it may still have run. Read that day's events before you try again.
-- **Calendar access denied:** the API lost its own access. Tell Yan, and ask him to give Full Access to `node` in System Settings, Privacy & Security, Calendars. A switch for `t3` there does not help. Never run `tccutil reset`, which wipes the Calendar permission of every app, and never edit the TCC database.
+- **Calendar access denied:** the API lost its own access. Give `node` Full Access yourself in System Settings, Privacy & Security, Calendars (personal-computer skill). A switch for `t3` there does not help. Never run `tccutil reset`, which wipes the Calendar permission of every app, and never edit the TCC database.
 
 ## Before you create
 
