@@ -47,6 +47,7 @@ ardia computer end_session '{"session":"fix-note"}'
 - A right click is `click` with `"button":"right"`. The driver refuses it in the background when the menu would raise the window. Look for the same command in the menu bar with `invoke_menu` first. `"delivery_mode":"foreground"` brings the window to the front and can move Yan's real mouse, so use it only when nothing else works.
 - Pass `'{}'` to a command that needs no arguments, such as `ardia computer list_apps '{}'`. Without it, the command can wait for stdin forever.
 - The driver is a LaunchAgent, `com.trycua.cua-driver`, that restarts itself. If a command says its daemon is not running, wait 10 seconds and run it again. If it still fails, see that row in `docs/STARTUP.md`.
+- A screen saver can look like a locked screen, and `caffeinate -u` does not end it. Press Shift once with `osascript -e 'tell application "System Events" to key code 56'`, and look at a new screenshot before you report a locked screen.
 - If the shell does not find `ardia`, run `~/.local/bin/ardia`. Use `ardia computer`, not plain `cua-driver`.
 - `ardia computer describe click` prints the arguments of a command. The cua-driver skill has the rest.
 
