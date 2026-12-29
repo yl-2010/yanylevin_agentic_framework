@@ -1,5 +1,5 @@
 /**
- * Public site chat: a visitor's question, answered by gpt-oss in LM Studio on
+ * Public site chat: a visitor's question, answered by the local model in LM Studio on
  * this Mac from the sections of yan.md that match it.
  *
  * Visitors are strangers. Their text goes to a plain completion with no tools,

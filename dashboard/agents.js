@@ -41,7 +41,7 @@
       time: ["every 5m", "cleanup"],
       items: [
         parent("life", "Life state", [
-          { time: ["every 5m"], items: [start("life-state", "Life state check", "gpt-oss 20b", "life-state")] },
+          { time: ["every 5m"], items: [start("life-state", "Life state check", "Gemma 4 26B", "life-state")] },
           { time: ["cleanup"], items: [start("life-state-cleanup", "Life-state cleanup", HAIKU, "life-state-cleanup")] },
         ]),
       ],
@@ -192,7 +192,7 @@
     },
     {
       time: ["public question"],
-      items: [start("public-faq", "Site FAQ", "gpt-oss 20b")],
+      items: [start("public-faq", "Site FAQ", "Gemma 4 26B")],
     },
   ];
 

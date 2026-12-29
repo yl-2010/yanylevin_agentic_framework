@@ -6,7 +6,7 @@ Yan Levin in this repo is a **placeholder** for the person who built the referen
 
 ## What you get
 
-- Express API on `:3004` (Claude Personal Agent through T3 Code + optional local gpt-oss visitor chatbot)
+- Express API on `:3004` (Claude Personal Agent through T3 Code + optional visitor chatbot on a local model)
 - `/home`, `/fitness`, `/dashboard` static UIs
 - File-tree brain (`home/<email>/brain/`) plus nightly jobs
 - Optional Apple Mail, Messages, Calendar, Contacts, Screen Time, Health, location

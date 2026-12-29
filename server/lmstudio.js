@@ -1,33 +1,35 @@
 /**
  * Thin OpenAI-compatible client for LM Studio on the Mac Studio.
- * Default model: openai/gpt-oss-20b (confirm with GET /v1/models).
+ * The model is the one in local-model.json. The login loader reads it there too.
  */
 
+import { readFileSync } from "node:fs";
+
 const DEFAULT_BASE = "http://127.0.0.1:1234/v1";
-const DEFAULT_MODEL = "openai/gpt-oss-20b";
+
+/** @type {{ id: string, label: string, contextLength: number, parallel: number }} */
+export const LOCAL_MODEL = JSON.parse(readFileSync(new URL("./local-model.json", import.meta.url), "utf8"));
+
+/** Gemma answers without thinking first. Thinking would use up max_tokens. */
+export const NO_THINKING = { reasoning_effort: "none" };
 
 
 export function getLmStudioConfig() {
   return {
     baseUrl: (process.env.LM_STUDIO_BASE_URL || DEFAULT_BASE).replace(/\/$/, ""),
-    model: process.env.LM_STUDIO_MODEL || DEFAULT_MODEL,
+    model: LOCAL_MODEL.id,
   };
 }
 
 /**
+ * Only the exact id counts. Another build of the same model is not this one.
  * @param {string[]} ids
  * @param {string} model
  */
 export function lmStudioModelLoaded(ids, model) {
   const list = Array.isArray(ids) ? ids.filter(Boolean).map(String) : [];
   const want = String(model || "").trim();
-  if (!want) return false;
-  if (list.includes(want)) return true;
-  const tail = want.split("/").pop();
-  if (!tail) return false;
-  return list.some(
-    (id) => id === tail || id.endsWith(`/${tail}`) || id.includes(tail)
-  );
+  return list.includes(want);
 }
 
 /**
@@ -50,6 +52,7 @@ export async function chatCompletions({
     messages,
     temperature,
     max_tokens: maxTokens,
+    ...NO_THINKING,
   };
 
   const res = await fetch(`${baseUrl}/chat/completions`, {
@@ -75,6 +78,11 @@ export async function chatCompletions({
     throw new Error(`LM Studio error ${res.status}: ${msg}`);
   }
 
+  // LM Studio can answer a name it has not loaded with whatever model it has.
+  if (data?.model !== model) {
+    throw new Error(`LM Studio answered with ${data?.model || "an unnamed model"}, not ${model}. Is ${model} loaded?`);
+  }
+
   const content = data?.choices?.[0]?.message?.content;
   if (typeof content !== "string") {
     throw new Error("LM Studio response missing choices[0].message.content");
@@ -82,7 +90,7 @@ export async function chatCompletions({
 
   return {
     content,
-    model: data.model || model,
+    model: data.model,
     usage: data.usage ?? null,
     raw: data,
   };
@@ -113,6 +121,7 @@ export async function* streamChatCompletions({
       messages,
       temperature,
       max_tokens: maxTokens,
+      ...NO_THINKING,
       stream: true,
     }),
     signal,

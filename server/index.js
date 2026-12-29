@@ -1,6 +1,6 @@
 /**
  * Yan Levin personal-site Mac Express API.
- * Pattern matches ExampleCo / ExampleNotes: JWT from Vercel, LM Studio GPT-OSS, Cloudflare Tunnel.
+ * Pattern matches ExampleCo / ExampleNotes: JWT from Vercel, LM Studio, Cloudflare Tunnel.
  *
  * Port 3004 — public hostname api.yanylevin.com (own tunnel; never expose :1234).
  */
@@ -269,7 +269,7 @@ app.get("/api/visitor-token", async (req, res) => {
 });
 
 /**
- * The public site chatbot: gpt-oss on this Mac, no agent and no tools.
+ * The public site chatbot: the local model on this Mac, no agent and no tools.
  * Requires Bearer JWT.
  */
 app.post("/api/chat", requireAuth, createSiteChatHandler());

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Install / reload com.yanylevin.lmstudio-gpt-oss LaunchAgent.
-# Mac Studio only. Opens LM Studio at login and loads gpt-oss-20b.
+# Install / reload com.yanylevin.lmstudio LaunchAgent.
+# Mac Studio only. Opens LM Studio at login and loads the local models.
 
 set -euo pipefail
 
 REPO="${YL_REPO:-$HOME/yanylevin_agentic_framework}"
-LABEL="com.yanylevin.lmstudio-gpt-oss"
+LABEL="com.yanylevin.lmstudio"
 SRC="$REPO/deploy/launchagents/${LABEL}.plist"
 DEST="$HOME/Library/LaunchAgents/${LABEL}.plist"
 
@@ -28,7 +28,7 @@ if [[ "$REPO" != "$HOME/yanylevin_agentic_framework" ]]; then
   /usr/bin/sed -i '' "s|$HOME/yanylevin_agentic_framework|${REPO}|g" "$DEST"
 fi
 
-chmod +x "$REPO/deploy/launchagents/load-gpt-oss.sh"
+chmod +x "$REPO/deploy/launchagents/load-lmstudio-models.sh"
 
 uid="$(id -u)"
 DOMAIN="gui/${uid}"
@@ -42,4 +42,4 @@ launchctl enable "$SERVICE" 2>/dev/null || true
 launchctl kickstart -k "$SERVICE"
 
 echo "installed ${LABEL}"
-echo "logs: $SERVICE_LOG_DIR/personal-agent-lmstudio-gpt-oss.log"
+echo "logs: $SERVICE_LOG_DIR/personal-agent-lmstudio.log"

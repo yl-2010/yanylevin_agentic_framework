@@ -5,6 +5,7 @@ import http from "node:http";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
+import { LOCAL_MODEL } from "./lmstudio.js";
 import { createSiteChatHandler, SITE_CHAT_OFFLINE } from "./site-chat.js";
 import { setT3OneShotForTests } from "./t3-runtime.js";
 
@@ -43,9 +44,9 @@ describe("site chat", () => {
   /** @type {(res: http.ServerResponse) => void} */
   let answer;
 
-  const reply = (content) => (res) => {
+  const reply = (content, model = LOCAL_MODEL.id) => (res) => {
     res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify({ model: "openai/gpt-oss-20b", choices: [{ message: { content } }] }));
+    res.end(JSON.stringify({ model, choices: [{ message: { content } }] }));
   };
 
   const ask = async (messages) => {
@@ -104,12 +105,14 @@ describe("site chat", () => {
     ]);
     assert.equal(status, 200);
     assert.equal(body.content, "Yan is a student");
-    assert.equal(body.model, "openai/gpt-oss-20b");
+    assert.equal(body.model, LOCAL_MODEL.id);
 
     const [call] = modelCalls;
     assert.deepEqual(call.messages.map((m) => m.role), ["system", "user"]);
     assert.match(call.messages[0].content, /RETRIEVED KNOWLEDGE/);
     assert.doesNotMatch(call.messages[0].content, /pirate/);
+    assert.ok(call.messages[0].content.startsWith(`You are ${LOCAL_MODEL.label}, `));
+    assert.doesNotMatch(call.messages[0].content, /\{\{/);
     assert.equal(call.max_tokens, 2048);
     assert.equal(logged.length, 1);
     assert.equal(logged[0].assistantContent, "Yan is a student");
@@ -126,6 +129,7 @@ describe("site chat", () => {
     const cases = {
       failing: () => (answer = (res) => { res.statusCode = 500; res.end('{"error":"secret detail"}'); }),
       stuck: () => (answer = () => {}),
+      "another model": () => (answer = reply("Yan is a student", "orpheus-3b-0.1-ft")),
       down: () => (process.env.LM_STUDIO_BASE_URL = "http://127.0.0.1:1/v1"),
     };
     for (const [name, arrange] of Object.entries(cases)) {

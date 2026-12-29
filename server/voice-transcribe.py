@@ -3,7 +3,7 @@
 
 Binds to 127.0.0.1 only. The weights are the Parakeet checkpoint already
 on this Mac, under voice-models/parakeet/. Nothing here calls a hosted
-speech API, gpt-oss, or LM Studio.
+speech API or LM Studio.
 
   ~/Library/Application Support/yanylevin/voice-speech-venv/bin/python3 \
     server/voice-transcribe.py

@@ -14,7 +14,7 @@ export const SERVICE_LOG_FILES = {
   agentWorker: "personal-agent-worker.log",
   claudeUsage: "personal-agent-claude-usage.log",
   homeSync: "personal-agent-home-sync.log",
-  lmstudioGptOss: "personal-agent-lmstudio-gpt-oss.log",
+  lmstudio: "personal-agent-lmstudio.log",
   voiceSpeech: "yanylevin-voice-speech.log",
   cloudflared: "cloudflared-personal-agent.log",
   computerUse: "personal-agent-computer-use.log",
@@ -29,7 +29,7 @@ export const SERVICE_LOGS = Object.fromEntries(
 export const SERVER_LOG_PATH = SERVICE_LOGS.server;
 export const AGENT_WORKER_LOG_PATH = SERVICE_LOGS.agentWorker;
 export const HOME_SYNC_LOG_PATH = SERVICE_LOGS.homeSync;
-export const LMSTUDIO_GPT_OSS_LOG_PATH = SERVICE_LOGS.lmstudioGptOss;
+export const LMSTUDIO_LOG_PATH = SERVICE_LOGS.lmstudio;
 export const VOICE_SPEECH_LOG_PATH = SERVICE_LOGS.voiceSpeech;
 export const CLOUDFLARED_LOG_PATH = SERVICE_LOGS.cloudflared;
 export const COMPUTER_USE_LOG_PATH = SERVICE_LOGS.computerUse;

@@ -1,6 +1,6 @@
 /**
  * Yan Levin site chatbot — liquid-glass pill + response panel.
- * Talks to Mac Studio GPT-OSS via same-origin /api/chat (prod)
+ * Talks to the local model on the Mac Studio via same-origin /api/chat (prod)
  * or local apiBase + /api/visitor-token (dev).
  * Theme preference is session-only (resets to system on refresh).
  */

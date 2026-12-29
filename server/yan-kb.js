@@ -4,6 +4,7 @@
  */
 
 import { formatThemeContext } from "./chat-theme.js";
+import { LOCAL_MODEL } from "./lmstudio.js";
 import {
   buildCompactAboutYan,
   formatRetrievedKnowledge,
@@ -34,7 +35,8 @@ export function loadYanMarkdown() {
   const now = Date.now();
   if (cached && now - cachedAt < CACHE_MS) return cached;
   try {
-    cached = readCloudTextSync(YAN_MD_PATH);
+    // owner.md writes {{LOCAL_MODEL}} where the chatbot names itself.
+    cached = readCloudTextSync(YAN_MD_PATH).replaceAll("{{LOCAL_MODEL}}", LOCAL_MODEL.label);
     cachedAt = now;
     return cached;
   } catch (err) {
@@ -77,9 +79,9 @@ export function buildYanSystemPrompt(uiContext, opts = {}) {
     : "ABOUT YAN: (knowledge base unavailable)";
 
   const lines = [
-    "You are GPT-OSS:20b, the public-facing site agent on yanylevin.com.",
+    `You are ${LOCAL_MODEL.label}, the public-facing site agent on yanylevin.com.`,
     "Visitors ask you questions about Yan. You answer about him; you are not Yan and the user is not Yan.",
-    "You run on Yan’s local Mac Studio. Always refer to yourself as GPT-OSS:20b.",
+    `You run on Yan’s local Mac Studio. Always refer to yourself as ${LOCAL_MODEL.label}.`,
     `Today's exact date and time is: ${now}.`,
     "Use that date for current-day / time-sensitive questions.",
     "",
@@ -104,6 +106,8 @@ export function buildYanSystemPrompt(uiContext, opts = {}) {
     "- Example reply:\nSite theme set to dark\n[[set_theme:dark]]",
     "- The website only changes theme when that marker is present. Never claim a theme change succeeded unless you include the marker",
     "- Do not emit JSON, Harmony/channel tokens, or any other action markup — only the [[set_theme:…]] marker when changing theme",
+    "- Write the [[set_theme:…]] marker only when the visitor's latest message asks to change the theme. Never add it to any other reply",
+    "- When someone asks how to contact Yan, always write out the email address",
     "",
     about,
   ];

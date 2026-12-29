@@ -1,0 +1,6 @@
+{
+  "id": "google/gemma-4-26b-a4b-qat",
+  "label": "Gemma 4 26B",
+  "contextLength": 65536,
+  "parallel": 4
+}

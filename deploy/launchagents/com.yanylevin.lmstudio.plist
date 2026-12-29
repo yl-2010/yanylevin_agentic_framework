@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>com.yanylevin.lmstudio-gpt-oss</string>
+  <string>com.yanylevin.lmstudio</string>
   <key>WorkingDirectory</key>
   <string>$HOME/yanylevin_agentic_framework</string>
   <key>ProgramArguments</key>
   <array>
     <string>/bin/bash</string>
-    <string>$HOME/yanylevin_agentic_framework/deploy/launchagents/load-gpt-oss.sh</string>
+    <string>$HOME/yanylevin_agentic_framework/deploy/launchagents/load-lmstudio-models.sh</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
@@ -26,8 +26,8 @@
   <key>ThrottleInterval</key>
   <integer>30</integer>
   <key>StandardOutPath</key>
-  <string>/Users/you/Library/Logs/personal-agent/personal-agent-lmstudio-gpt-oss.log</string>
+  <string>/Users/you/Library/Logs/personal-agent/personal-agent-lmstudio.log</string>
   <key>StandardErrorPath</key>
-  <string>/Users/you/Library/Logs/personal-agent/personal-agent-lmstudio-gpt-oss.log</string>
+  <string>/Users/you/Library/Logs/personal-agent/personal-agent-lmstudio.log</string>
 </dict>
 </plist>
