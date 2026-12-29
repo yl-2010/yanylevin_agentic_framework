@@ -289,6 +289,33 @@ test("an Ardia error never repeats the secret", async () => {
   assert.doesNotMatch(failed.out, /et-one/);
 });
 
+test("unlock-dialog types into iPhone Mirroring only on its lock page", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "yl-passwords-mirror-"));
+  const opts = { ...vaultOpts(dir), reason: "Open the phone", frontmostApp: async () => "iPhone Mirroring" };
+  await setMacPassword("studio-secret", opts);
+  let typed = "";
+  await assert.rejects(
+    () =>
+      unlockDialog({
+        ...opts,
+        mirrorLock: async ({ secret } = {}) => {
+          if (secret) typed = secret;
+          throw new Error("iPhone Mirroring is not asking for the password");
+        },
+      }),
+    /not asking/
+  );
+  assert.equal(typed, "");
+
+  await unlockDialog({
+    ...opts,
+    mirrorLock: async ({ secret } = {}) => {
+      if (secret) typed = secret;
+    },
+  });
+  assert.equal(typed, "studio-secret");
+});
+
 test("unlock-dialog types only when Passwords or a system dialog is in front", async () => {
   const dir = await mkdtemp(join(tmpdir(), "yl-passwords-mac-"));
   const opts = vaultOpts(dir);

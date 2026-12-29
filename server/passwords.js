@@ -1238,6 +1238,27 @@ end tell
   await run("osascript", ["-"], source);
 }
 
+/**
+ * iPhone Mirroring asks for the Mac password inside its own window. Only the field on its lock page
+ * gets it, never the mirrored phone. With no secret this only checks that the page is there.
+ */
+async function defaultMirrorLock({ secret } = {}) {
+  const type = secret
+    ? `set value of text field 1 of page to ${appleString(secret)}
+perform action "AXConfirm" of text field 1 of page`
+    : "";
+  const source = `tell application "System Events"
+if (name of first application process whose frontmost is true) is not "iPhone Mirroring" then error "Another app came to the front, so nothing was typed"
+tell process "iPhone Mirroring"
+set page to group 1 of group 1 of window 1
+if not (exists static text "iPhone Mirroring Is Locked" of page) or not (exists text field 1 of page) then error "iPhone Mirroring is not asking for the password. Press Use Password first"
+${type}
+end tell
+end tell
+`;
+  await run("osascript", ["-"], source);
+}
+
 /** The two macOS refusals an agent can clear by itself say how. */
 function dialogProblem(err) {
   const said = err.message || "could not type";
@@ -1259,9 +1280,15 @@ export async function unlockDialog(opts = {}) {
   const vault = resolveVault(opts);
   const frontmost = opts.frontmostApp || defaultFrontmost;
   const sheet = opts.sheet || (vault.backend === "file" ? null : defaultSheet);
+  const mirror = opts.mirrorLock || (vault.backend === "file" ? null : defaultMirrorLock);
   let asked = null;
+  let mirrored = false;
   try {
-    if (!isMacPasswordApp(await frontmost())) {
+    const front = await frontmost();
+    if (front === "iPhone Mirroring" && mirror) {
+      await mirror();
+      mirrored = true;
+    } else if (!isMacPasswordApp(front)) {
       if (!sheet) throw new Error("the Passwords app or a macOS password dialog has to be in front");
       asked = await sheet();
     }
@@ -1286,6 +1313,7 @@ export async function unlockDialog(opts = {}) {
   const typePassword = opts.typePassword || typeIntoFrontmost;
   try {
     if (asked) await sheet({ expected: asked.text, secret });
+    else if (mirrored) await mirror({ secret });
     else await typePassword({ secret });
   } catch (err) {
     throw new Error(redact(dialogProblem(err), secret));

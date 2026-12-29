@@ -75,6 +75,7 @@ node server/passwords.js unlock-dialog --reason "Approve Full Disk Access for th
 First read what the dialog asks for, and go on only when your own task opened it.
 
 - **A sheet in System Settings**, such as for Full Disk Access or System & App Protection Override: leave it open, bring System Settings to the front with `osascript -e 'tell application "System Events" to set frontmost of process "System Settings" to true'`, and run the command. If it says `No macOS password dialog is open`, check that System Settings really is in front. With the Passwords app or another password dialog in front, it types there. It finds the sheet, presses "Use Password" on a Touch ID page, fills the password field, and submits. No fingerprint is needed. It prints `entered in System Settings:` and what the sheet asked. Then check that the switch really changed.
+- **iPhone Mirroring Is Locked:** press "Use Password", bring iPhone Mirroring to the front with `osascript -e 'tell application "System Events" to set frontmost of process "iPhone Mirroring" to true'`, and run the command. It fills the field and submits.
 - **A dialog of its own, or the Passwords app:** bring it to the front first. The command types the password and prints `typed`. Press the button yourself. Never run it against a browser.
 - If it cannot confirm the dialog, it types nothing, and the error says what to do.
 - An Apple ID password is a different one. Look it up with `list`.
