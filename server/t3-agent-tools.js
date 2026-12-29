@@ -8,9 +8,9 @@
 
 import { randomBytes, randomUUID } from "node:crypto";
 import http from "node:http";
-import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 export const CUA_TOOL_NAMES = [
@@ -22,56 +22,65 @@ export const CUA_TOOL_NAMES = [
 ];
 
 const CUA_DRIVER_TOOL = {
-  cua_snapshot: "get_window_state",
   cua_click: "click",
   cua_type: "type_text",
   cua_key: "press_key",
   cua_scroll: "scroll",
 };
 
+const CUA_TARGET = {
+  element_token: { type: "string", description: "Row N of the last snapshot, as <snapshot_id>:N. Carries the window." },
+  pid: { type: "integer" },
+  window_id: { type: "integer" },
+  x: { type: "number", description: "Screenshot pixel, for what has no row. Needs y, pid and window_id." },
+  y: { type: "number" },
+};
+
 const CUA_SCHEMAS = {
   cua_snapshot: {
     description:
-      "Snapshot one Mac app window with cua-driver. Pass pid or app. Yan's turns only.",
+      "Read one Mac app window: its rows and a screenshot. Pass app, which opens the app in the background if needed and picks its front window, or pass pid and window_id. With no arguments it lists the open windows. Take a new one after each action, because old tokens go stale. Yan's turns only.",
     properties: {
-      pid: { type: "number" },
-      app: { type: "string" },
-      query: { type: "string" },
+      app: { type: "string", description: "App name or bundle id." },
+      pid: { type: "integer" },
+      window_id: { type: "integer" },
+      query: { type: "string", description: "Only rows with this text. a|b matches either." },
+      max_elements: { type: "integer", description: "Row limit, 250 by default. Raise it when the tree is truncated." },
+      include_screenshot: { type: "boolean", description: "Default true." },
     },
   },
   cua_click: {
-    description: "Click a cua-driver element_token in a Mac app. Yan's turns only.",
+    description: "Click in a Mac app: an element_token, or x and y. Yan's turns only.",
     properties: {
-      pid: { type: "number" },
-      element_token: { type: "string" },
-      x: { type: "number" },
-      y: { type: "number" },
+      ...CUA_TARGET,
+      button: { type: "string", enum: ["left", "right", "middle"] },
+      count: { type: "integer", description: "2 for a double-click. Only with x and y." },
     },
   },
   cua_type: {
-    description: "Type into a Mac app through cua-driver. Yan's turns only.",
-    properties: {
-      text: { type: "string" },
-      element_token: { type: "string" },
-      pid: { type: "number" },
-    },
+    description:
+      "Type text into a Mac app: into an element_token, or into the focused field of pid and window_id. For Return, Tab or a shortcut use cua_key. Yan's turns only.",
+    properties: { text: { type: "string" }, ...CUA_TARGET },
     required: ["text"],
   },
   cua_key: {
-    description: "Press one key in a Mac app through cua-driver. Yan's turns only.",
+    description:
+      "Press a key or a shortcut in a Mac app. Command-S is key s with modifiers [cmd]. Pass pid and window_id, or an element_token. Yan's turns only.",
     properties: {
-      key: { type: "string" },
-      pid: { type: "number" },
+      key: { type: "string", description: "return, tab, escape, up, down, left, right, space, delete, home, end, pageup, pagedown, f1 to f12, or one character." },
+      modifiers: { type: "array", items: { type: "string", enum: ["cmd", "shift", "option", "ctrl", "fn"] } },
+      ...CUA_TARGET,
     },
     required: ["key"],
   },
   cua_scroll: {
-    description: "Scroll a Mac app through cua-driver. Yan's turns only.",
+    description: "Scroll a Mac app at an element_token, or at x and y. Yan's turns only.",
     properties: {
-      pid: { type: "number" },
-      delta: { type: "number" },
-      element_token: { type: "string" },
+      direction: { type: "string", enum: ["up", "down", "left", "right"] },
+      amount: { type: "integer", description: "Wheel notches, 1 to 50. Default 3." },
+      ...CUA_TARGET,
     },
+    required: ["direction"],
   },
 };
 
@@ -82,7 +91,7 @@ const CUA_SCHEMAS = {
  */
 const OLD_TOOL_NAMES = { start_subagent: "start_thread" };
 
-/** @type {Map<string, { allow: Set<string>, tools: Record<string, { execute?: Function }>, allowCua: boolean }>} */
+/** @type {Map<string, { allow: Set<string>, tools: Record<string, { execute?: Function }>, allowCua: boolean, session: string }>} */
 const turns = new Map();
 
 /** @type {Map<string, { description: string, inputSchema: object }>} */
@@ -150,12 +159,12 @@ function sharedTicketPath(ticket) {
   return join(SHARED_TICKET_DIR, ticket + ".json");
 }
 
-function writeSharedCuaTicket(ticket) {
+function writeSharedCuaTicket(ticket, session) {
   try {
     mkdirSync(SHARED_TICKET_DIR, { recursive: true, mode: 0o700 });
     writeFileSync(
       sharedTicketPath(ticket),
-      JSON.stringify({ allow: CUA_TOOL_NAMES, allowCua: true, pid: process.pid, at: Date.now() }),
+      JSON.stringify({ allow: CUA_TOOL_NAMES, allowCua: true, session, pid: process.pid, at: Date.now() }),
       { mode: 0o600 }
     );
   } catch (err) {
@@ -189,7 +198,7 @@ function readSharedCuaTicket(ticket) {
     const row = JSON.parse(readFileSync(path, "utf8"));
     if (age > SHARED_TICKET_MAX_AGE_MS || !pidAlive(Number(row?.pid))) return null;
     if (row?.allowCua !== true) return null;
-    return { allow: new Set(CUA_TOOL_NAMES), tools: {}, allowCua: true };
+    return { allow: new Set(CUA_TOOL_NAMES), tools: {}, allowCua: true, session: String(row.session || ticket) };
   } catch {
     return null;
   }
@@ -199,7 +208,9 @@ function readSharedCuaTicket(ticket) {
  * @param {{
  *   tools?: Record<string, { description?: string, inputSchema?: object, execute?: Function }>,
  *   allowCua?: boolean,
- * }} opts
+ *   session?: string,
+ * }} opts session is the cua-driver session. One per chat keeps its element
+ *   tokens apart from another agent's and gives it a cursor of its own.
  * @returns {string} ticket
  */
 export function openToolTurn(opts = {}) {
@@ -210,8 +221,9 @@ export function openToolTurn(opts = {}) {
     for (const name of CUA_TOOL_NAMES) allow.add(name);
   }
   const ticket = randomUUID();
-  turns.set(ticket, { allow, tools, allowCua: opts.allowCua === true });
-  if (opts.allowCua === true && Object.keys(tools).length === 0) writeSharedCuaTicket(ticket);
+  const session = opts.session || ticket;
+  turns.set(ticket, { allow, tools, allowCua: opts.allowCua === true, session });
+  if (opts.allowCua === true && Object.keys(tools).length === 0) writeSharedCuaTicket(ticket, session);
   return ticket;
 }
 
@@ -244,7 +256,7 @@ export async function dispatchAgentTool(asked, args) {
   if (CUA_TOOL_NAMES.includes(name)) {
     if (!turn.allowCua) return { ok: false, error: "rejected: cua tools are Yan's turns only" };
     const { ticket: _ticket, ...rest } = args || {};
-    return runCua(name, rest);
+    return runCua(name, { ...rest, session: turn.session });
   }
   const tool = turn.tools[name];
   if (!tool || typeof tool.execute !== "function") {
@@ -259,49 +271,32 @@ export async function dispatchAgentTool(asked, args) {
   }
 }
 
-/**
- * @param {string} name
- * @param {Record<string, unknown>} args
- */
-/**
- * ~/.local/bin/cua-driver is an ardia wrapper, and it refuses to run while the
- * installed CuaDriver.app version differs from the one ardia pins. The app's
- * own binary still works, so use it when the wrapper is missing or refusing.
- */
-function cuaDriverBin() {
-  const appBin = "/Applications/CuaDriver.app/Contents/MacOS/cua-driver";
-  const wrapper = join(homedir(), ".local", "bin", "cua-driver");
-  for (const candidate of ["cua-driver", wrapper]) {
-    try {
-      const probe = spawnSync(candidate, ["--version"], { encoding: "utf8", timeout: 10000 });
-      const text = String(probe.stdout || "") + String(probe.stderr || "");
-      if (!probe.error && probe.status === 0 && !/ardia computer:/.test(text)) return candidate;
-    } catch {
-      /* try the next one */
-    }
-  }
-  return existsSync(appBin) ? appBin : "cua-driver";
-}
+const CUA_APP = "/Applications/CuaDriver.app";
+/** The app's own binary. ~/.local/bin/cua-driver is an old Ardia wrapper that prints a version warning first. */
+const CUA_APP_BIN = `${CUA_APP}/Contents/MacOS/cua-driver`;
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function runCua(name, args) {
-  const driverTool = CUA_DRIVER_TOOL[name];
-  const payload = JSON.stringify(args || {});
+/**
+ * @param {string} bin
+ * @param {string[]} argv
+ * @returns {Promise<{ ok: boolean, out: string, error: string }>}
+ */
+function runCommand(bin, argv) {
   return new Promise((resolve) => {
-    const child = spawn(cuaDriverBin(), ["call", driverTool, payload], {
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const child = spawn(bin, argv, { stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     let err = "";
-    child.stdout.on("data", (chunk) => {
+    child.stdout.setEncoding("utf8").on("data", (chunk) => {
       out += chunk;
     });
-    child.stderr.on("data", (chunk) => {
+    child.stderr.setEncoding("utf8").on("data", (chunk) => {
       err += chunk;
     });
     child.on("error", (error) => {
       const missing = error && error.code === "ENOENT";
       resolve({
         ok: false,
+        out: "",
         error: missing
           ? "cua-driver is not installed. Mac app control needs the cua-driver command."
           : error instanceof Error
@@ -310,16 +305,124 @@ function runCua(name, args) {
       });
     });
     child.on("close", (code) => {
-      if (code !== 0) {
-        resolve({
-          ok: false,
-          error: (err || out || `cua-driver ${driverTool} exited ${code}`).trim(),
-        });
-        return;
-      }
-      resolve({ ok: true, result: out.trim() || "ok" });
+      const error = code === 0 ? "" : (err.trim() || out.trim() || `${argv.slice(0, 3).join(" ")} exited ${code}`);
+      resolve({ ok: code === 0, out: out.trim(), error });
     });
   });
+}
+
+let runCuaCommand = runCommand;
+/** Tests put a stand-in here, so they touch no app. */
+export function setCuaCommandForTests(fn) {
+  runCuaCommand = fn || runCommand;
+}
+
+/** One driver call. Starts the driver and tries again when it is not running. */
+async function callCua(argv) {
+  const bin = existsSync(CUA_APP_BIN) ? CUA_APP_BIN : "cua-driver";
+  let result = await runCuaCommand(bin, ["call", ...argv]);
+  if (result.ok || !/daemon is not running/i.test(result.error)) return result;
+  // Through LaunchServices, so macOS uses the app's own permissions.
+  const opened = await runCuaCommand("/usr/bin/open", ["-n", "-g", CUA_APP, "--args", "serve"]);
+  if (!opened.ok) return { ...result, error: `${result.error}\n${opened.error}` };
+  for (let i = 0; i < 20 && !result.ok && /daemon is not running/i.test(result.error); i += 1) {
+    await pause(500);
+    result = await runCuaCommand(bin, ["call", ...argv]);
+  }
+  return result;
+}
+
+async function listCuaWindows(filter) {
+  const result = await callCua(["list_windows", JSON.stringify(filter)]);
+  if (!result.ok) throw new Error(result.error);
+  return (JSON.parse(result.out).windows || [])
+    .filter((win) => !win.kind && (win.layer === 0 || win.layer === 8))
+    .sort((a, b) => Number(b.is_on_screen) - Number(a.is_on_screen) || (b.z_index ?? -1) - (a.z_index ?? -1));
+}
+
+/** The windows of an app, front one first. Opens the app when it has none. */
+async function cuaAppWindows(app, session) {
+  const found = await listCuaWindows({ app, session });
+  // The driver matches part of a name, so "Word" also finds 1Password.
+  const asked = app.toLowerCase();
+  const name = (win) => String(win.app_name || "").toLowerCase();
+  const exact = found.filter((win) => name(win) === asked);
+  const windows = exact.length ? exact : found.filter((win) => ` ${name(win)} `.includes(` ${asked} `));
+  if (windows.length) return { windows };
+  const key = /^[\w-]+(\.[\w-]+){2,}$/.test(app) ? "bundle_id" : "name";
+  const opened = await callCua(["launch_app", JSON.stringify({ [key]: app, session })]);
+  if (!opened.ok) {
+    if (found.length) return { windows: found };
+    throw new Error(opened.error);
+  }
+  const { pid } = JSON.parse(opened.out);
+  for (let i = 0; i < 10; i += 1) {
+    const own = await listCuaWindows({ pid, session });
+    if (own.length) return { windows: own };
+    await pause(500);
+  }
+  return { windows: [], pid };
+}
+
+const cuaWindowLine = (win) => `- ${win.app_name} "${win.title || ""}" pid=${win.pid} window_id=${win.window_id}`;
+
+async function cuaSnapshot({ app, ...args }) {
+  const { session } = args;
+  let others = [];
+  if (!args.pid || !args.window_id) {
+    let windows;
+    if (app && !args.window_id && !args.pid) {
+      const result = await cuaAppWindows(String(app), session);
+      if (!result.windows.length) {
+        return { ok: true, result: `${app} is open with pid=${result.pid} and has no window. cua_key with that pid can open one, such as key n with modifiers [cmd].` };
+      }
+      windows = result.windows;
+    } else {
+      windows = await listCuaWindows(args.pid ? { pid: args.pid, session } : { session });
+      if (!args.pid && !args.window_id) return { ok: true, result: ["Open windows:", ...windows.map(cuaWindowLine)].join("\n") };
+      if (args.window_id) windows = windows.filter((win) => win.window_id === args.window_id);
+    }
+    if (!windows.length) return { ok: false, error: "No such window. Call cua_snapshot with no arguments to list the open windows." };
+    args.pid = windows[0].pid;
+    args.window_id = windows[0].window_id;
+    others = windows.slice(1);
+  }
+  const dir = mkdtempSync(join(tmpdir(), "cua-snapshot-"));
+  const shot = join(dir, "window.jpg");
+  try {
+    const payload = JSON.stringify({ screenshot_format: "jpeg", ...args });
+    const state = await callCua(["--text", "get_window_state", payload, "--screenshot-out-file", shot]);
+    if (!state.ok) return { ok: false, error: state.error };
+    return {
+      ok: true,
+      result: others.length ? [state.out, "", "Other windows of this app:", ...others.map(cuaWindowLine)].join("\n") : state.out,
+      ...(existsSync(shot) ? { image: { data: readFileSync(shot).toString("base64"), mimeType: "image/jpeg" } } : {}),
+    };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * @param {string} name
+ * @param {Record<string, unknown>} args
+ */
+async function runCua(name, args) {
+  try {
+    if (name === "cua_snapshot") return await cuaSnapshot(args);
+    let driverTool = CUA_DRIVER_TOOL[name];
+    let payload = args;
+    if (name === "cua_key" && Array.isArray(args.modifiers) && args.modifiers.length) {
+      // press_key never reaches the menus of an app in the background. hotkey does.
+      const { key, modifiers, ...rest } = args;
+      driverTool = "hotkey";
+      payload = { ...rest, keys: [...modifiers, key] };
+    }
+    const result = await callCua(["--text", driverTool, JSON.stringify(payload)]);
+    return result.ok ? { ok: true, result: result.out || "ok" } : { ok: false, error: result.error };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 function toolList() {
@@ -444,7 +547,7 @@ async function handleMcp(req, res) {
       jsonrpc: "2.0",
       id: msg.id,
       result: {
-        content: [{ type: "text", text }],
+        content: [{ type: "text", text }, ...(outcome.image ? [{ type: "image", ...outcome.image }] : [])],
         isError: outcome.ok !== true,
       },
     });

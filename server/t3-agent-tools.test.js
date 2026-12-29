@@ -5,6 +5,8 @@ import { createServer } from "node:net";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { writeFileSync } from "node:fs";
+import { closeToolTurn, dispatchAgentTool, openToolTurn, setCuaCommandForTests } from "./t3-agent-tools.js";
 
 const run = promisify(execFile);
 const here = new URL(".", import.meta.url);
@@ -62,5 +64,71 @@ describe("the tools server at boot", () => {
     } finally {
       owner.close();
     }
+  });
+});
+
+describe("the Mac app tools", () => {
+  const win = (app_name, window_id, z_index) => ({ app_name, window_id, z_index, pid: window_id * 10, title: "", layer: 0, is_on_screen: true });
+
+  /** Runs one tool against a fake driver, and returns what the driver was asked. */
+  async function drive(name, args, answer) {
+    const calls = [];
+    setCuaCommandForTests(async (bin, argv) => {
+      const words = argv.filter((word) => word !== "--text" && word !== "call");
+      const call = argv[0] === "call" ? { tool: words[0], args: JSON.parse(words[1]) } : { tool: bin, args: argv };
+      calls.push(call);
+      const shot = argv.indexOf("--screenshot-out-file");
+      if (shot > 0) writeFileSync(argv[shot + 1], "pixels");
+      return { ok: true, out: "", error: "", ...answer?.(call, calls.length) };
+    });
+    const ticket = openToolTurn({ allowCua: true, session: "agent-test" });
+    try {
+      return { calls, outcome: await dispatchAgentTool(name, { ticket, ...args }) };
+    } finally {
+      closeToolTurn(ticket);
+      setCuaCommandForTests(null);
+    }
+  }
+
+  it("finds the window of a named app, front one first, and returns the screenshot", async () => {
+    const windows = [win("1Password", 1, 9), win("Microsoft Word", 2, 3), win("Microsoft Word", 3, 5)];
+    const { calls, outcome } = await drive("cua_snapshot", { app: "Word" }, ({ tool }) => ({
+      out: tool === "list_windows" ? JSON.stringify({ windows }) : "rows",
+    }));
+    assert.deepEqual(calls.map((call) => call.tool), ["list_windows", "get_window_state"]);
+    assert.deepEqual(calls[1].args, { screenshot_format: "jpeg", session: "agent-test", pid: 30, window_id: 3 });
+    assert.match(outcome.result, /^rows[\s\S]*window_id=2/);
+    assert.deepEqual(outcome.image, { data: Buffer.from("pixels").toString("base64"), mimeType: "image/jpeg" });
+  });
+
+  it("opens an app that has no window", async () => {
+    const { calls, outcome } = await drive("cua_snapshot", { app: "Calculator" }, ({ tool, args }) => {
+      if (tool === "launch_app") return { out: JSON.stringify({ pid: 70 }) };
+      if (tool === "list_windows") return { out: JSON.stringify({ windows: args.pid ? [win("Calculator", 7, 1)] : [] }) };
+      return { out: "rows" };
+    });
+    assert.deepEqual(calls.map((call) => call.tool), ["list_windows", "launch_app", "list_windows", "get_window_state"]);
+    assert.equal(outcome.ok, true);
+  });
+
+  it("sends a shortcut as a hotkey and a plain key as a key, in the chat's own session", async () => {
+    const save = await drive("cua_key", { key: "s", modifiers: ["cmd"], pid: 4 });
+    assert.deepEqual(save.calls, [{ tool: "hotkey", args: { pid: 4, session: "agent-test", keys: ["cmd", "s"] } }]);
+    const enter = await drive("cua_key", { key: "return", pid: 4 });
+    assert.deepEqual(enter.calls, [{ tool: "press_key", args: { key: "return", pid: 4, session: "agent-test" } }]);
+  });
+
+  it("starts the driver when it is not running, and tries again", async () => {
+    const { calls, outcome } = await drive("cua_scroll", { direction: "down", pid: 4 }, (_call, n) =>
+      n === 1 ? { ok: false, error: "Cua Driver daemon is not running" } : {});
+    assert.deepEqual(calls.map((call) => call.tool), ["scroll", "/usr/bin/open", "scroll"]);
+    assert.equal(outcome.ok, true);
+  });
+
+  it("refuses a turn that is not Yan's", async () => {
+    const ticket = openToolTurn({ tools: { message_agent: {} } });
+    const { error } = await dispatchAgentTool("cua_snapshot", { ticket });
+    closeToolTurn(ticket);
+    assert.match(error, /not on this turn/);
   });
 });

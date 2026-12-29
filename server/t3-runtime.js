@@ -1537,7 +1537,7 @@ function createHandle(opts) {
       const tools = sendOpts.local?.customTools;
       const allowCua = sendOpts.local?.allowCua === true;
       const hasTools = tools && Object.keys(tools).length > 0;
-      const ticket = hasTools || allowCua ? openToolTurn({ tools, allowCua }) : "";
+      const ticket = hasTools || allowCua ? openToolTurn({ tools, allowCua, session: `agent-${threadId.slice(-8)}` }) : "";
       let text = typeof payload === "string" ? payload : String(payload?.text || "");
       if (sendOpts.replyStyle !== false) {
         text = ensureReplyStyle(text, { role: sendOpts.role, known: sendOpts.styleKnown === true });
