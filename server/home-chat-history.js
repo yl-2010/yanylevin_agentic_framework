@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { isCloudStoragePath, isTransientCloudError } from "./cloud-storage-io.js";
 import { SWEEP_THREAD_MIN, sweepStats } from "./dir-stat-sweep.js";
 import { canonicalizeEmail } from "./identity.js";
-import { isMessageRow, sanitizeSender } from "./message-sender.js";
+import { isMessageRow, sanitizeSender, UNKNOWN_NAME } from "./message-sender.js";
 import { formatWidgetsAsFences, parseAgentReply } from "./chat-widgets.js";
 import { stripAgentSentFooter } from "./imessage-mention.js";
 import {
@@ -1220,16 +1220,40 @@ function channelThreadListTitle(row) {
 }
 
 /**
+ * In the JYPE list every chat is from the same group, so a row shows who sent
+ * the first message and the platform, such as "Alex Teams". The saved
+ * starter can be the router's, so it counts only when no sender was saved.
+ * @param {{ sender?: string, channelKind?: string }} row
+ * @param {string} title
+ * @param {string} starter
+ * @returns {{ title: string, starter: string }}
+ */
+function jypeListedTitle(row, title, starter) {
+  const platform = ROUTER_PLATFORM_LABEL[row.channelKind];
+  if (!title || !platform || title.startsWith(VOICE_TITLE_PREFIX)) return { title, starter };
+  const known = String(row.sender || starter).trim();
+  const name = !known || known === UNKNOWN_NAME ? "Unknown" : known.split(/\s+/)[0];
+  let bare = stripLeadingRoleTitlePrefix(title);
+  if (starter && bare.startsWith(`${starter}: `)) bare = bare.slice(starter.length + 2);
+  if (row.channelKind === "teams" || row.channelKind === "imessage") {
+    return { title: `${platform}: ${name}: ${bare}`, starter: name };
+  }
+  // The apps know no TikTok or Instagram prefix, so the name carries that.
+  return { title: `${name} ${platform}: ${bare}`, starter: `${name} ${platform}` };
+}
+
+/**
  * The title and the name in it, as the chat list sends them. The owner's own
  * thread in a group shows the group where another thread shows a person. Only
  * the list has it: the file keeps who started the thread, and its own title.
  * The apps know no TikTok or Instagram prefix, so the name carries that.
- * @param {{ title?: string, starter?: string, groupName?: string|null, channelKind?: string }} row
+ * @param {{ title?: string, starter?: string, groupName?: string|null, channelKind?: string, workspace?: string, sender?: string }} row
  * @returns {{ title: string, starter: string }}
  */
 function listedTitle(row) {
   const title = channelThreadListTitle(row);
   const starter = String(row.starter || "");
+  if (row.workspace === "jype" && row.channelKind) return jypeListedTitle(row, title, starter);
   const owner = jypeGivenName(OWNER_EMAIL);
   if (!title || typeof row.groupName !== "string" || (starter && starter !== owner)) return { title, starter };
   const prefix = TITLE_ROLE_PREFIXES.find((lead) => title.startsWith(lead)) || "";
@@ -1245,7 +1269,8 @@ function listedTitle(row) {
 /**
  * Old list-index rows lack channelKind. Re-read a thread once so the
  * chat list can swap Thread: for iMessage: or Teams:. Rows saved before
- * 2026-12-23 lack neverRan, so a scheduled chat is read once more too.
+ * 2026-12-23 lack neverRan, so a scheduled chat is read once more too. JYPE
+ * rows saved before 2026-12-29 lack sender.
  * @param {object|null|undefined} row
  */
 function cachedChatListRowCurrent(row) {
@@ -1254,6 +1279,7 @@ function cachedChatListRowCurrent(row) {
     return false;
   }
   if (row.role === "thread" && !Object.hasOwn(row, "groupName")) return false;
+  if (row.workspace === "jype" && row.channelKind && !Object.hasOwn(row, "sender")) return false;
   if (Object.prototype.hasOwnProperty.call(row, "channelKind")) return true;
   const role = String(row.role || "");
   const title = String(row.title || "");
@@ -1764,15 +1790,14 @@ function chatReadFileAbs(email, opts) {
  * Router and thread rows stay read in web and the app while every
  * message arrived from Teams, iMessage, or another agent. Typing in that
  * thread from web or the app sets appSpoke. A pin from before that flag
- * counts as the same thing.
- * @param {{ role?: string, appSpoke?: boolean, ephemeral?: boolean }|null|undefined} row
+ * counts as the same thing, but not in JYPE, where every thread is pinned.
+ * @param {{ role?: string, appSpoke?: boolean, ephemeral?: boolean, workspace?: string }|null|undefined} row
  */
 export function historySkipsDelegatedUnread(row) {
   const role = row?.role;
   if (role !== "router" && role !== "thread") return false;
   if (row.appSpoke === true) return false;
-  if (row.ephemeral === false) return false;
-  return true;
+  return row.ephemeral !== false || row.workspace === "jype";
 }
 
 /**
@@ -2865,6 +2890,7 @@ async function scanChatFolder(dir, workspace, state) {
     try {
       const text = await retryCloudRead(() => readChatListHead(file.abs));
       const meta = parseChatHistoryMeta(text);
+      const jype = (meta.workspace || normalizeJypeWorkspace(workspace)) === "jype";
       const row = {
         sessionId: file.sessionId,
         title: meta.title,
@@ -2888,6 +2914,10 @@ async function scanChatFolder(dir, workspace, state) {
           meta.role === "thread" && channelOriginIsGroup(meta.channelOrigin?.kind, meta.channelOrigin?.origin)
             ? groupChatName(meta.channelOrigin.kind, meta.channelOrigin.origin)
             : null,
+        // Who sent the first message. Only the JYPE list shows it.
+        ...(jype && meta.channelOrigin?.kind
+          ? { sender: sanitizeSender(parseChatHistoryMessages(text).find(isMessageRow)?.from)?.name || "" }
+          : {}),
         appSpoke: meta.appSpoke === true,
         routerSession: meta.routerSession || "",
         neverRan: scheduledChatNeverRan(meta),

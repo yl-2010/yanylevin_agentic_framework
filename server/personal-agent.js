@@ -4004,6 +4004,8 @@ async function moveThreadToChat(sid, thread, router, from) {
   if (old.workspace === "jype" && sessionWorkspace(router) !== "jype") {
     thread.email = router.email;
     thread.workspace = sessionWorkspace(router);
+    // It was pinned for the JYPE list only.
+    thread.ephemeralPinned = thread.appSpoke === true;
     await moveChatHistory({ ...old, sessionId: sid }, { email: thread.email, workspace: thread.workspace }).catch(failed);
     notifyHomeClients(old.email, "change", { source: "agent", sessionId: sid, status: "stopped", workspace: old.workspace });
     await moveSubagents(sid, thread, old).catch(failed);
@@ -4182,7 +4184,8 @@ async function createThreadSession(routerSid, router, text, from) {
     turnQueue: [],
     ...chatOfRouter(router),
     guestCaller: guest,
-    ephemeralPinned: false,
+    // JYPE threads stay in the JYPE list.
+    ephemeralPinned: workspace === "jype" && !fromVoiceRouter,
     role: "thread",
     routerSessionId: routerSid,
     modelLock: router.modelLock || "",
@@ -6575,13 +6578,15 @@ export function noteDelegatedAppMessage(session, uiContext, mail) {
 }
 
 /**
- * @param {{ role?: string, appSpoke?: boolean, ephemeral?: boolean }|null|undefined} loaded
+ * A pinned thread without the flag is from before it. Every JYPE thread is
+ * pinned, so there only the flag counts.
+ * @param {{ role?: string, appSpoke?: boolean, ephemeral?: boolean, workspace?: string }|null|undefined} loaded
  */
 function delegatedAppSpokeFromHistory(loaded) {
   if (!loaded) return false;
   if (loaded.appSpoke === true) return true;
   if (loaded.role !== "router" && loaded.role !== "thread") return false;
-  return loaded.ephemeral === false;
+  return loaded.ephemeral === false && loaded.workspace !== "jype";
 }
 
 /**

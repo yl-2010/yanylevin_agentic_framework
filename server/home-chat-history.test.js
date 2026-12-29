@@ -782,6 +782,43 @@ describe("persist/list", () => {
     }
   });
 
+  it("lists a JYPE chat under the saved sender of its first message, and the nightly job changes nothing there", async () => {
+    const root = await mkdtemp(join(tmpdir(), "home-chat-jype-names-"));
+    const channelOrigin = { kind: "teams", origin: { chat: "JYPE", chatId: "19:x@thread.v2" } };
+    const cases = [
+      // role, starter, sender, first message, row
+      ["thread", "Yan", { name: "Yan", owner: true }, "hi", "Teams: Yan: Garden Bed Plan", "Yan"],
+      // A scheduled run can have the router's starter.
+      ["", "Alex", { name: "Jordan Example", owner: false, via: "schedule", agent: true }, "hi", "Teams: Jordan: Garden Bed Plan", "Jordan"],
+      ["thread", "Yan", { name: "someone", owner: false }, "hi", "Teams: Unknown: Garden Bed Plan", "Unknown"],
+      // The text never names the sender.
+      ["thread", "Alex", { name: "Alex", owner: false }, "From Jordan on Teams:\nhi", "Teams: Alex: Garden Bed Plan", "Alex"],
+      // Saved before senders were.
+      ["thread", "Alex", undefined, "hi", "Teams: Alex: Garden Bed Plan", "Alex"],
+    ];
+    const id = (i) => `jype-names-${String(i).padStart(4, "0")}`;
+    const list = async () => {
+      const rows = new Map((await listChatHistory({ root, email: EMAIL, workspace: "jype" })).map((row) => [row.sessionId, row]));
+      return cases.map((_, i) => [rows.get(id(i))?.title, rows.get(id(i))?.starter]);
+    };
+    const wanted = cases.map(([, , , , title, starter]) => [title, starter]);
+    try {
+      for (const [i, [role, starter, from, content]] of cases.entries()) {
+        await persistChatHistory({
+          root, email: EMAIL, workspace: "jype", sessionId: id(i), role, starter, channelOrigin, title: "Garden Bed Plan",
+          messages: [{ role: "user", content, from }, { role: "user", content: "later", from: { name: "Casey", owner: false } }],
+        });
+      }
+      assert.deepEqual(await list(), wanted);
+      const rows = cases.map((_, i) => ({ root, email: EMAIL, workspace: "jype", sessionId: id(i) }));
+      for (const row of rows) await patchChatHistoryTitle({ ...row, title: "Garden Bed Plan" });
+      await reapplyChatTitleStarters(rows, root);
+      assert.deepEqual(await list(), wanted);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("keeps Name: on JYPE persist and nightly reapply", async () => {
     const root = await mkdtemp(join(tmpdir(), "home-chat-jype-starter-"));
     try {
@@ -1348,6 +1385,9 @@ describe("persist/list", () => {
       const sub = pinned.find((row) => row.sessionId === subId);
       assert.equal(sub.unread, true);
       assert.equal(historySkipsDelegatedUnread({ role: "thread", ephemeral: false }), false);
+      // Every JYPE thread is pinned, so there only the flag counts.
+      assert.equal(historySkipsDelegatedUnread({ role: "thread", ephemeral: false, workspace: "jype" }), true);
+      assert.equal(historySkipsDelegatedUnread({ role: "thread", ephemeral: false, workspace: "jype", appSpoke: true }), false);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
