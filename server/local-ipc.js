@@ -412,6 +412,11 @@ export function createLocalIpcHandler(deps = {}) {
         const result = await scheduleFutureAgentLive(payload);
         return sendJson(res, 200, result);
       }
+      if (method === "POST" && path === "/future-agents/restart") {
+        const { sessionId } = (await readJsonBody(req)) || {};
+        const { restartFutureAgentLive } = await import("./agent-worker-client.js");
+        return sendJson(res, 200, { ok: true, next: await restartFutureAgentLive(sessionId) });
+      }
       if (method === "POST" && path === "/future-agents/update") {
         const { sessionId, ...changes } = (await readJsonBody(req)) || {};
         const { updateFutureAgentLive } = await import("./agent-worker-client.js");

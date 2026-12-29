@@ -11516,6 +11516,21 @@ export async function scheduleFutureAgentLive({ thread, ...input }) {
 }
 
 /**
+ * A repeat whose last run failed goes on, with everything from its record, who
+ * asked for it included. Null when its next run is there already.
+ * @param {string} sessionId the run that failed
+ * @param {{ root?: string }} [opts]
+ */
+export async function restartFutureAgentLive(sessionId, { root } = {}) {
+  const record = await readFutureAgent(sessionId, { root });
+  if (record?.status !== "failed" || !record.repeatMinutes) {
+    throw Object.assign(new Error("that is not a repeating agent whose run failed"), { status: 400 });
+  }
+  const next = await nextRepeatRun(record, { root, now: Date.now() + 60_000 });
+  return next && scheduleFutureAgentLive({ ...next, root });
+}
+
+/**
  * @param {string} sessionId
  * @param {{ model?: string, effort?: string, repeatMinutes?: number, history?: string }} changes
  * @param {Session|null} [session] the chat that asks. The local socket has none.

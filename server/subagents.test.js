@@ -28,7 +28,7 @@ const { setLocalAgentFactoryForTests } = await import("./agent-turns.js");
 const { recordChannelSend } = await import("./channel-send-log.js");
 const { evaluateGuestMention, loadLimitState, lostMentionCharges } = await import("./guest-agent.js");
 const { chatHistoryDirRel, isSubagentId, listChatHistory, loadChatHistory, parseChatHistoryMessages, parseChatHistoryMeta } = await import("./home-chat-history.js");
-const { readFutureAgent } = await import("./future-agents.js");
+const { markFutureAgentStatus, readFutureAgent } = await import("./future-agents.js");
 const { FULL_ACCESS_EMAILS } = await import("./identity.js");
 const { isMessageRow, isSubagentRow } = await import("./message-sender.js");
 const { listOpenTurns } = await import("./open-turns.js");
@@ -50,6 +50,7 @@ const {
   listAgentChats,
   messageAgent,
   recoverOpenTurns,
+  restartFutureAgentLive,
   resumeAgent,
   scheduleFutureAgentLive,
   settleLostMentions,

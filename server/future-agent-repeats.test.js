@@ -162,6 +162,33 @@ describe("a repeat, from run to run", () => {
     assert.equal(pacific(saved.runAt), "2027-01-06 08:30");
   });
 
+  it("keeps who asked through an edit, a new try to save the next run, and a run that a dead worker left", async () => {
+    const who = { ...asker, slug: "alex", place: "on Teams, in a DM", alongside: [{ name: "Jordan", kind: "", chat: "", account: "teams:jordan" }] };
+    const sid = await due(HOUR, { askedBy: who });
+    await updateFutureAgent(sid, { effort: "low", repeatMinutes: 60, history: "hidden" }, { root });
+    assert.deepEqual((await read(sid)).askedBy, who);
+
+    const dead = worker({ die: true });
+    await dead.scheduler.startChecks();
+    for (let i = 0; i < 300 && !dead.runs.length; i += 1) await sleep(10);
+    dead.scheduler.stop();
+    assert.deepEqual((await read(sid)).askedBy, who);
+    const { scheduler } = worker();
+    await scheduler.startChecks();
+    assert.deepEqual((await nextOf(sid)).askedBy, who);
+
+    let tries = 0;
+    const input = await nextRepeatRun(await read(await due(HOUR, { askedBy: who, prompt: "Another" })), { root });
+    await scheduler.scheduleNext({ ...input, root }, async (next) => {
+      tries += 1;
+      if (tries === 1) throw Object.assign(new Error("busy"), { code: "EDEADLK", retry: true });
+      return scheduleFutureAgent(next);
+    });
+    for (let i = 0; i < 300 && !(await read(input.sessionId)); i += 1) await sleep(10);
+    assert.equal(tries, 2);
+    assert.deepEqual((await read(input.sessionId)).askedBy, who);
+  });
+
   it("goes on after a restart between two runs", async () => {
     const sid = await due(HOUR);
     const one = worker();

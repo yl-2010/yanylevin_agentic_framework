@@ -110,6 +110,7 @@ export const warmAgent = proxy("warmAgent");
 export const markAgentChatRead = proxy("markAgentChatRead");
 export const resolveChatUploadFile = proxy("resolveChatUploadFile");
 export const scheduleFutureAgentLive = proxy("scheduleFutureAgentLive");
+export const restartFutureAgentLive = proxy("restartFutureAgentLive");
 export const updateFutureAgentLive = proxy("updateFutureAgentLive");
 export const cancelFutureAgentLive = proxy("cancelFutureAgentLive");
 export const postVoiceRecording = proxy("postVoiceRecording");

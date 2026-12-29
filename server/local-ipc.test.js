@@ -61,6 +61,29 @@ describe("local ipc", () => {
     assert.equal(got.files, undefined);
   });
 
+  it("restarts a repeat by its id alone, and drops an asker that a caller names", async () => {
+    const real = globalThis.fetch;
+    const calls = [];
+    globalThis.fetch = async (_url, { body }) => {
+      calls.push(JSON.parse(body));
+      return Response.json({ ok: true, result: { sessionId: "next", runAt: "later" } });
+    };
+    try {
+      const handler = createLocalIpcHandler();
+      const askedBy = { name: "Yan", owner: true };
+      const res = mockRes();
+      await handler(mockReq("POST", "/future-agents/restart", { sessionId: "old", askedBy, prompt: "Mine", root: "/tmp/x" }), res);
+      assert.deepEqual(res.out, { status: 200, body: { ok: true, next: { sessionId: "next", runAt: "later" } } });
+      await handler(mockReq("POST", "/future-agents/schedule", { prompt: "Check it", askedBy }), mockRes());
+      assert.deepEqual(calls, [
+        { method: "restartFutureAgentLive", args: ["old"] },
+        { method: "scheduleFutureAgentLive", args: [{ prompt: "Check it" }] },
+      ]);
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+
   it("refuses iMessage file attachments", async () => {
     let sent = false;
     const handler = createLocalIpcHandler({
