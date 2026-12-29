@@ -78,8 +78,9 @@ final class VoiceStore {
     }
 
     /// Second tap. Multipart field `audio`, plus `device` when this phone
-    /// already tells the Mac it is `phone` or `pad`.
-    func upload(file: URL) {
+    /// already tells the Mac it is `phone` or `pad`, plus `modelChoice` as the
+    /// chat sends it. A later pick does not change a recording that was sent.
+    func upload(file: URL, modelChoice: AgentModelChoice?) {
         let token = self.token
         let device = self.device.rawValue
         let surface = self.surface
@@ -90,7 +91,7 @@ final class VoiceStore {
             }
             guard let self, let token, !token.isEmpty else { return }
             do {
-                let (body, contentType) = try Self.multipart(file: file, device: device)
+                let (body, contentType) = try Self.multipart(file: file, device: device, modelChoice: modelChoice)
                 let _: VoiceRecordingResponse = try await APIClient.shared.upload(
                     "api/home/agent/voice/recording",
                     data: body,
@@ -366,7 +367,7 @@ final class VoiceStore {
     }
 
     /// `device` is the same phone or pad value the voice calls already post.
-    private static func multipart(file: URL, device: String) throws -> (Data, String) {
+    static func multipart(file: URL, device: String, modelChoice: AgentModelChoice?) throws -> (Data, String) {
         let boundary = "ylvoice\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
         let bytes = try Data(contentsOf: file)
         let m4a = file.pathExtension.lowercased() == "m4a"
@@ -385,6 +386,12 @@ final class VoiceStore {
             line("--\(boundary)\r\n")
             line("Content-Disposition: form-data; name=\"device\"\r\n\r\n")
             line("\(device)\r\n")
+        }
+        if let modelChoice {
+            line("--\(boundary)\r\n")
+            line("Content-Disposition: form-data; name=\"modelChoice\"\r\n\r\n")
+            body.append(try JSONEncoder().encode(modelChoice))
+            line("\r\n")
         }
         line("--\(boundary)--\r\n")
         return (body, "multipart/form-data; boundary=\(boundary)")

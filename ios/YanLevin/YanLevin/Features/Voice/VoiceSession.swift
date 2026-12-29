@@ -17,6 +17,9 @@ enum VoiceDeviceKind: String, Equatable {
 @MainActor
 final class VoiceSession: ObservableObject {
     let thisDevice: VoiceDeviceKind
+    /// What the next recording is sent with. The bar watches it.
+    let modelStore = AgentModelStore.voice()
+    private var modelLoad: Task<Void, Never>?
 
     /// Signed in with access to the Personal Agent. Guests never start the mic.
     var micEnabled: Bool {
@@ -112,6 +115,16 @@ final class VoiceSession: ObservableObject {
     func bind(token: String?) {
         VoiceStore.shared.attach(surface: self, token: token, device: thisDevice)
         VoiceStore.shared.setForeground(isForeground)
+    }
+
+    /// Asks which models are open to this person.
+    func reloadModelOptions(email: String?, token: String?) {
+        guard let email, let token, !token.isEmpty else { return }
+        modelStore.setAccount(email: email, workspace: "voice")
+        modelLoad?.cancel()
+        modelLoad = Task { [modelStore] in
+            await modelStore.load(base: "api/home", token: token)
+        }
     }
 
     /// First tap records. Second tap sends the file.
@@ -260,7 +273,7 @@ final class VoiceSession: ObservableObject {
         postNextFile = false
         uploadOutstanding = true
         sending = true
-        VoiceStore.shared.upload(file: file)
+        VoiceStore.shared.upload(file: file, modelChoice: modelStore.choiceToSend)
     }
 
     /// A stop that was not the send tap. The file must not sit around for a later post.

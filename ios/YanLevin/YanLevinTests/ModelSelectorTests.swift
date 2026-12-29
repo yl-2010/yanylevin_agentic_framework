@@ -263,6 +263,77 @@ final class ModelSelectorTests: XCTestCase {
         XCTAssertTrue(AgentThreadController.failure(for: APIError.offline("x")).content.hasPrefix("Home agent unavailable"))
     }
 
+    // MARK: the Voice tab
+
+    private func voice() -> AgentModelStore {
+        let store = AgentModelStore.voice(defaults: defaults)
+        store.setAccount(email: "a@x.com", workspace: "voice")
+        return store
+    }
+
+    func testVoiceOffersTheChatsModelsAndStartsOnSonnet() {
+        let voice = voice()
+        XCTAssertFalse(voice.shown)
+        XCTAssertNil(voice.choiceToSend)
+        voice.apply(options())
+        let chat = store()
+        chat.apply(options())
+        XCTAssertEqual(voice.models, chat.models)
+        XCTAssertEqual(voice.choice, .init(model: "sonnet", effort: "medium"))
+        XCTAssertEqual(chat.choice, .init(model: "opus", effort: "high"))
+    }
+
+    func testVoiceKeepsItsPickAcrossSendsAndRelaunchesAndApartFromChat() {
+        let first = voice()
+        first.apply(options())
+        first.pick(model: "fable")
+        first.pick(effort: "low")
+        let pick = AgentModelChoice(model: "fable", effort: "low")
+        XCTAssertEqual(first.choiceToSend, pick)
+        XCTAssertEqual(first.choiceToSend, pick, "A send does not use up the pick.")
+        XCTAssertEqual(voice().choiceToSend, pick, "Known before the network answers.")
+
+        let chat = store()
+        chat.apply(options())
+        XCTAssertEqual(chat.choice?.model, "opus")
+        chat.pick(model: "sonnet")
+        XCTAssertEqual(voice().choice, pick)
+    }
+
+    func testVoiceTakesTheServersDefaultWhenItsStartIsGone() {
+        let voice = voice()
+        voice.apply(AgentModelOptions(
+            models: [.init(key: "opus", name: "Opus", efforts: five)],
+            default: .init(model: "opus", effort: "high"),
+            current: nil
+        ))
+        XCTAssertEqual(voice.choiceToSend, .init(model: "opus", effort: "high"))
+    }
+
+    func testARecordingCarriesTheChoiceAsTheChatSendsIt() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("voice-model-test.wav")
+        try Data("RIFFtest".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        func parts(_ choice: AgentModelChoice?) throws -> [String: String] {
+            let (body, type) = try VoiceStore.multipart(file: file, device: "phone", modelChoice: choice)
+            let boundary = try XCTUnwrap(type.components(separatedBy: "boundary=").last)
+            var found: [String: String] = [:]
+            for part in String(decoding: body, as: UTF8.self).components(separatedBy: "--\(boundary)") {
+                let halves = part.components(separatedBy: "\r\n\r\n")
+                guard halves.count == 2, let name = halves[0].components(separatedBy: "; name=\"").last?.components(separatedBy: "\"").first else { continue }
+                found[name] = halves[1].trimmingCharacters(in: .newlines)
+            }
+            return found
+        }
+        let sent = try parts(.init(model: "opus", effort: "xhigh"))
+        XCTAssertEqual(Set(sent.keys), ["audio", "device", "modelChoice"])
+        XCTAssertEqual(sent["audio"], "RIFFtest")
+        XCTAssertEqual(sent["device"], "phone")
+        let choice = try JSONSerialization.jsonObject(with: Data(try XCTUnwrap(sent["modelChoice"]).utf8)) as? [String: String]
+        XCTAssertEqual(choice, ["model": "opus", "effort": "xhigh"])
+        XCTAssertEqual(Set(try parts(nil).keys), ["audio", "device"], "Without a list, the server uses its own.")
+    }
+
     // MARK: a model with no capacity
 
     func testReadsTheResumeUnderACutOffReply() throws {

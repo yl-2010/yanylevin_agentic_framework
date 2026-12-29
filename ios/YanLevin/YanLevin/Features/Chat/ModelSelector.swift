@@ -39,10 +39,12 @@ enum ModelWords {
 
 /// The model button in the chat's top bar, and the glass tray that grows out of it.
 /// Drawn over the navigation bar, centred on `anchor` (the bar's title slot).
+/// Voice has no bar and passes `.zero`, which puts it at the top of the safe area.
 ///
 /// Equatable, and it watches only `store`, so a streaming reply that redraws the
 /// chat does not come through here.
 struct ModelSelector: View, Equatable {
+    static let barHeight = ModelBar.height
     @ObservedObject var store: AgentModelStore
     let palette: YLPalette
     /// The title slot, in window space.
@@ -128,7 +130,7 @@ private struct ModelBar: View {
                 .accessibilityLabel("Model")
                 .accessibilityValue(spoken)
                 .accessibilityAddTraits(.isButton)
-                .accessibilityHint(store.trayOpen ? "Closes the model tray" : "Changes the model for this chat")
+                .accessibilityHint(store.trayOpen ? "Closes the model tray" : "Changes the model")
                 .accessibilityAction { toggle() }
                 .frame(maxWidth: room)
         }

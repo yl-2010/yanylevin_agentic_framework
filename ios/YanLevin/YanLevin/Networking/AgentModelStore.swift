@@ -98,6 +98,8 @@ final class AgentModelStore: ObservableObject {
     }
 
     private let defaults: UserDefaults
+    /// Set for voice, which has one choice and starts on its own model.
+    private let start: AgentModelChoice?
     private var scope = ""
     private var sessionId = ""
     private var saved = Saved()
@@ -109,12 +111,20 @@ final class AgentModelStore: ObservableObject {
     private var failed = false
     private var generation = 0
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, start: AgentModelChoice? = nil) {
         self.defaults = defaults
+        self.start = start
+    }
+
+    /// The Voice tab's choice. No chat is ever open in it, so its pick stays saved.
+    /// The start is `VOICE_LIVE_MODEL_SPEC` in `server/personal-agent.js`.
+    static func voice(defaults: UserDefaults = .standard) -> AgentModelStore {
+        AgentModelStore(defaults: defaults, start: .init(model: "sonnet", effort: "medium"))
     }
 
     static func storageKey(workspace: String, email: String) -> String {
-        "agent-model-v1:\(workspace == "jype" ? "jype:" : "")\(email.lowercased())"
+        let place = ["jype", "voice"].contains(workspace) ? "\(workspace):" : ""
+        return "agent-model-v1:\(place)\(email.lowercased())"
     }
 
     var option: AgentModelOption? { models.first { $0.key == choice?.model } }
@@ -230,6 +240,8 @@ final class AgentModelStore: ObservableObject {
             guard asked == generation, !Task.isCancelled else { return }
             // Offline is not an answer. Keep what is known until the Mac is back.
             if case APIError.offline = error, known != nil { return }
+            // Voice has no title to go back to, and must not send without its pick.
+            if start != nil, known != nil { return }
             failed = true
             refresh()
         }
@@ -257,7 +269,7 @@ final class AgentModelStore: ObservableObject {
     private func offered(in sid: String) -> [AgentModelOption] { offered[sid] ?? saved.options?.models ?? [] }
 
     private var serverChoice: AgentModelChoice? {
-        sessionId.isEmpty ? saved.options?.default : current[sessionId]
+        sessionId.isEmpty ? fitted(start) ?? saved.options?.default : current[sessionId]
     }
 
     /// A model or a level the server no longer offers must not be shown or sent.

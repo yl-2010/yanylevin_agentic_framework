@@ -23,9 +23,11 @@ struct VoiceView: View {
         .onAppear { syncPresence() }
         .onChange(of: auth.session?.token) { _, token in
             session.bind(token: token)
+            reloadModels()
         }
         .onChange(of: auth.hasFullAccess) { _, allowed in
             session.micEnabled = allowed
+            reloadModels()
         }
         .onChange(of: auth.isAuthenticated) { _, signedIn in
             if !signedIn {
@@ -37,6 +39,13 @@ struct VoiceView: View {
         }
         .onChange(of: nav.selectedTab) { _, _ in
             syncPresence()
+        }
+        .onChange(of: session.serverReached) { _, _ in
+            if session.modelStore.lacksOptions { reloadModels() }
+        }
+        .onReceive(session.modelStore.$trayOpen.removeDuplicates()) { open in
+            // A limit can start or end while the tab sits open.
+            if open { reloadModels() }
         }
         .onChange(of: session.orbPhase, initial: true) { _, phase in
             publishBeam(phase)
@@ -59,15 +68,23 @@ struct VoiceView: View {
     /// Poll and record only while Voice is the tab on screen.
     private func syncPresence() {
         let onVoice = nav.selectedTab == .voice
+        let arrived = !session.isForeground
         session.isForeground = onVoice && scenePhase != .background
         session.micEnabled = auth.hasFullAccess
         if onVoice { VoiceCapture.shared.prepare() }
         session.bind(token: auth.session?.token)
+        if arrived, session.isForeground { reloadModels() }
+    }
+
+    private func reloadModels() {
+        guard auth.hasFullAccess else { return }
+        session.reloadModelOptions(email: auth.session?.email, token: auth.session?.token)
     }
 }
 
 /// Glass circle and the working dots. Personal palette. iPhone landscape stays
-/// one column. iPad uses a larger circle. Reply cards pin to the top.
+/// one column. iPad uses a larger circle. The chat's model button is at the top,
+/// and reply cards pin under it.
 struct VoiceStage: View {
     @ObservedObject var session: VoiceSession
     /// Preview-only. Nil follows the real device.
@@ -76,6 +93,11 @@ struct VoiceStage: View {
     var onOrbTap: (() -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    /// The model button is up, so the cards start under it.
+    @State private var showsModels = false
+    /// The open tray covers the cards. Their color would show through its glass.
+    @State private var hidesCards = false
 
     private var isPad: Bool {
         prefersPadLayout ?? AdaptiveLayout.isPad
@@ -92,12 +114,39 @@ struct VoiceStage: View {
         orbPoints * 60 / 48
     }
 
+    private var landscapePhone: Bool { verticalSizeClass == .compact }
+
+    /// Where the chat's bar puts the same button. A phone on its side has no
+    /// status bar above it.
+    private var barTop: CGFloat { landscapePhone ? 24 : 0 }
+
+    private var barBottom: CGFloat { showsModels ? barTop + ModelSelector.barHeight : 0 }
+
     var body: some View {
         orbControl
+            // On its side the phone is too short for the orb and a card in the middle.
+            .padding(.top, landscapePhone && showsModels ? barBottom + 8 : 0)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .top) {
                 replyStack
                     .fixedSize(horizontal: false, vertical: true)
+                    .opacity(hidesCards ? 0 : 1)
+                    .animation(.easeOut(duration: 0.2), value: hidesCards)
+            }
+            .contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded {
+                if session.modelStore.trayOpen { session.modelStore.trayOpen = false }
+            })
+            .overlay {
+                ModelSelector(store: session.modelStore, palette: .standard, anchor: .zero)
+                    .equatable()
+                    .padding(.top, barTop)
+            }
+            .onReceive(session.modelStore.$shown) { shown in
+                if showsModels != shown { showsModels = shown }
+            }
+            .onReceive(session.modelStore.$trayOpen) { open in
+                if hidesCards != open { hidesCards = open }
             }
             .background {
                 YLTheme.pageFill(colorScheme, palette: .standard)
@@ -119,7 +168,7 @@ struct VoiceStage: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.top, 8)
+        .padding(.top, barBottom + 8)
         .frame(maxWidth: 420)
         .animation(.spring(response: 0.35, dampingFraction: 0.86), value: session.replies.map(\.id))
     }
