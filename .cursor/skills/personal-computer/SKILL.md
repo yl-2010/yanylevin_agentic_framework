@@ -5,16 +5,42 @@ description: Work in a Mac app by clicking and typing, including an existing Off
 
 # Mac apps
 
-Work in an app with `cua_snapshot`, `cua_click`, `cua_type`, `cua_key`, and `cua_scroll`. Take a snapshot first, then act on a token from it. Do not move the real mouse, and do not run `server/computer-use.js`, which is off.
+Any agent with a shell works in an app with `ardia computer`. An agent that has the `cua_*` tools can use those, and they run the same driver. Use the driver for normal app work, and keep System Events for the macOS prompts it refuses to click. Do not move the real mouse, and do not run `server/computer-use.js`, which is off.
 
-Use the app's own skill first. Teams, iMessage, Mail, OneNote, Calendar, Home, and Canvas have commands. These tools are for what a command cannot do: a Teams image, a OneNote change, or an existing Word, Excel, or PowerPoint file. A file for iMessage or Teams goes out as a yanylevin.com link. Attach it in the app only when they asked for the file to go through that app.
+Use the app's own skill first. Teams, iMessage, Mail, OneNote, Calendar, Home, and Canvas have commands. The driver is for what a command cannot do: a Teams image, a OneNote change, or an existing Word, Excel, or PowerPoint file. A file for iMessage or Teams goes out as a yanylevin.com link. Attach it in the app only when they asked for the file to go through that app.
 
 A website starts in Ardia (personal-browser skill).
 
-**Who.** Yan's chats and the AP video job. A Yan chat is a signed-in app or site chat as `you@example.com`, or his own `@agent` message. Guests, routers, and other nightly jobs do not get these tools.
+**Who.** All of Yan's own agents: his chats, T3 and terminal agents in any project, their subagents, and server jobs. A Yan chat is a signed-in app or site chat as `you@example.com`, or his own `@agent` message. Never drive an app for a guest, and a router does not do it either.
 
 - In a Yan chat, do the task. Do not stop to ask about sending, paying, installing, or a delete he can undo.
 - Stay in one app, and do not take over the display. Never `killall` a browser.
 - Never wipe macOS system files (`/System` and the like) or download or open a zip bomb.
 - A phone cannot see the Studio, so say what happened. In a group chat, do not paste what was on a private screen.
+
+## Commands
+
+Pick a short session name for your task that no other agent would use, and put it in every call. This edits a text file in TextEdit. `P`, `W`, and `SNAPSHOT:N` stand for values the earlier calls print:
+
+```bash
+pgrep -lx TextEdit   # a line here means the app is already open
+ardia computer launch_app '{"bundle_id":"com.apple.TextEdit","urls":["file:///full/path/note.txt"],"session":"fix-note"}'
+ardia computer list_windows '{"pid":P}'
+ardia computer get_window_state '{"pid":P,"window_id":W,"session":"fix-note","include_screenshot":false}'
+ardia computer click '{"pid":P,"window_id":W,"session":"fix-note","element_token":"SNAPSHOT:N"}'
+ardia computer type_text '{"pid":P,"window_id":W,"session":"fix-note","element_token":"SNAPSHOT:N","text":"Hello"}'
+ardia computer hotkey '{"pid":P,"window_id":W,"session":"fix-note","keys":["cmd","s"]}'
+ardia computer end_session '{"session":"fix-note"}'
+```
+
+- `launch_app` opens the app in the background and prints `P`. `list_windows` prints `W`.
+- If the app was already open, Yan or another agent may be using it. Work in your own window, close only that window with its close button, and never quit the app. If you opened the app, quit it when you are done: `ardia computer invoke_menu '{"pid":P,"window_id":W,"session":"fix-note","path":["TextEdit","Quit TextEdit"]}'`
+- A token is the `snapshot_id`, a colon, and the number in front of the element. Take a new snapshot before you act on a token, because each one you take makes your older tokens for that window stale. `"query":"Save"` prints only the matching rows.
+- To see the window, such as an image in a chat, put `"include_accessibility_tree":false,"screenshot_out_file":"/full/path/window.png"` in `get_window_state` and read that file. Your tokens stay valid.
+- **The session name is required for tokens.** Without it, a snapshot ends with its own call, and the next click fails with `stale_element_token`.
+- **The name also gives you your own cursor.** Yan sees it move, in a color that depends on the name, and the name shows under it at first. It stays for about 15 seconds after an action. Without a name, a cursor shows only during the call. The cursors are on by default. Do not turn them off, hide them, or restyle them.
+- `effect: unverifiable` is normal for a click. Take a new snapshot to see what happened before you click again.
+- When you know the next steps, send them in one call. A step can name its target, and `observe` prints what changed: `ardia computer run_steps '{"pid":P,"window_id":W,"session":"fix-note","steps":[{"type_text":{"role":"textarea","text":"Hello"}},{"hotkey":{"keys":["cmd","s"]}}],"observe":{}}'`
+- If the shell does not find `ardia`, run `~/.local/bin/ardia`. Use `ardia computer`, not plain `cua-driver`.
+- `ardia computer describe click` prints the arguments of a command. The cua-driver skill has the rest.
 
