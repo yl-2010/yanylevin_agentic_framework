@@ -59,11 +59,51 @@ Something changed:
 - `navigate` appears as before. Write chats also carry `origin`, `workspace`, `modelLock`, `writePage`, `writeBatch`, `notebookId` and `sectionId`.
 - The old `content` field is not sent. It repeated the last message.
 - Send and interrupt replies are never "unchanged". They add `queued`, and a send adds `attachmentCount`.
-- `status` is `running` until the main agent and every subagent under the chat are done, nested ones included. A router is also `running` while a thread it started is. The reply can already be there while it is still `running`. A message sent then is answered right away and does not stop the subagents. The stop request ends them too. This is the only thing a loading animation should follow.
+- `status` is `running` until the main agent and every subagent under the chat are done, nested ones included. A router is also `running` while a thread it started is. The reply can already be there while it is still `running`. A message sent then is answered right away and does not stop the subagents. The stop request ends them too. The sidebar and the border animation follow this. The working boxes follow `main` and `subagents`, below.
 - A message sent with `interrupt` while the main agent works goes to that agent, and its subagents go on unless it stops them. If it cannot read the message within about 10 seconds, it is interrupted, its subagents end, and it is told which ones. The apps have no Stop button. The person writes "stop", and the agent stops the work itself.
 - `/active` with no open chat is `{ ok, sessionId: null, status: null, messages: [] }`, with no `rev`.
 
 Keep the server's copy apart from bubbles the client drew itself. `keep` counts only server messages.
+
+### Subagents
+
+A thread starts subagents with `run_subagent`. Each one is a chat of its own that works beside the thread, and the thread can end its turn meanwhile. Every state reply and every `chat` event has who is at work:
+
+```json
+{
+  "status": "running",
+  "main": { "status": "idle", "workingLabel": null },
+  "subagents": [
+    { "sessionId": "subagent-…", "title": "Find hotels", "status": "running", "workingLabel": "Searching", "startedAt": "ISO", "lastUpdate": "Three left to check" }
+  ]
+}
+```
+
+- `main.status` is `running`, `idle` or `error`, for the main agent only. It is also `running` while a result is about to wake it, so nothing blinks off in between. For a router it is `running` while a thread it started works.
+- `subagents` has the thread's own subagents that are at work, in the order they were started. `lastUpdate` is the newest thing one wrote, up to 200 characters, or null. A line it writes between two steps counts, and is a message in its own chat. Those lines are in no other chat and not in its report. It is `[]` when none are.
+- A message sent while only subagents work starts a turn at once. It is never queued, and they go on.
+- Open one with `POST /agent/resume` and its `sessionId`, as any chat. Its state adds `parent: { sessionId, title }` and `subagent: { title, status }`, where status is `running`, `completed`, `failed` or `cancelled`. Its first message is the prompt from the main agent, with `mailFrom` set to the parent. Neither opening it nor writing in it changes `/active`.
+- `GET /agent/model-options` with its `sessionId` has the model it runs on in `current`. A pick is sent with a message as in any chat. It stays for all its later work, because a subagent has one model and not one per person.
+- `mailFrom` is on every message an agent wrote: the prompt, each later message from the main agent, and mail between two ordinary threads. The prompt that opens a scheduled chat has `"schedule"` there, which the server adds as it sends the chat, so older ones have it too. A message a person typed never has it.
+- It is in no chat list, not in `/agent/running`, and never unread. Its file is in `subagents/` inside `.chat-history`.
+- `POST /agent/stop` on one stops its work and what it started. The chat stays.
+
+When one ends, one revision takes it out of `subagents` and adds a row to the parent:
+
+```json
+{ "role": "user", "content": "Subagent finished: Find hotels", "mailFrom": "subagent-…",
+  "subagentResults": [{ "sessionId": "subagent-…", "title": "Find hotels", "status": "completed" }] }
+```
+
+- Every ending gets a row, also a stop and a result the parent had read already. `content` says finished, failed or stopped, and an older app shows it as a message. One that works again gets another row when it ends, so the newest row of a subagent is the one that counts. Nobody typed these rows. In the server, `isSubagentRow` in `server/message-sender.js` finds them, and nothing may take one for a message.
+- Then the parent works again. That turn has no user message in the chat. Results that wait for a turn to end come together, but only those for the same person in the same chat, because the turn has that person's rights.
+- A person can write to a subagent. One that is done works again, and its answer wakes the parent as the person who wrote. That turn owes no chat app a reply. While it is at work, the work stays for whoever it was for, and runs with only the rights that both people have.
+- `message_subagent` puts the thread's words in the subagent's live run. It reads them after the step it is on, and no step is cut off.
+- A wake runs on the model of the turn that started the work, and costs the person no second message of their limit.
+- A stop wakes nobody, with one exception. When a chat app still waits for the reply and the last work for it is stopped, the thread is woken once to answer with what it has.
+- A thread that moves out of a shared workspace takes its subagents' chats and records along.
+
+`server/subagents.js` has the records, in `~/Library/Application Support/yanylevin/subagent-tasks.json`. A record is saved before anything acts on it. After a restart the worker follows the models that still run, and wakes each parent for a result it did not get. A wake that fails three times is given up, and the thread's next turn is told what it missed.
 
 ### Sending
 
@@ -92,7 +132,7 @@ Changes:
 - `snapshot: true` means replace the whole list and all drafts. The server sends it when it cannot answer from that cursor: none, an unknown one, one from before an API restart, or one too old. It is not an error.
 - `snapshot: false` means put each row in `chats` in place of the row with the same `sessionId`, or add it. Then delete the ids in `removed`. Rows are whole, and have the same fields as before.
 - `drafts` is there only when a draft changed. It is always the full set.
-- `removed` covers a deleted chat, a hidden one, and one that fell off the end of the 500 newest. A personal scheduled chat is hidden, but it is a row during its run and for 10 minutes after, and then comes in `removed`.
+- `removed` covers a deleted chat, a hidden one, and one that fell off the end of the 500 newest. A personal scheduled chat is hidden, but it is a row during its run and for 10 minutes after, and then comes in `removed`. One that was scheduled as hidden, or that someone hid, is never a row. `GET /api/home/agent/running`, which the Live Activity shows, goes by the same rule.
 - Sort by `updated`, newest first, then by `sessionId`.
 - Store the new `cursor` after applying the reply.
 

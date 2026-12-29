@@ -711,6 +711,63 @@ describe("a chat with subagents", { skip: MEMBER ? false : "needs a second accou
     discardAgentSessionForTests(sid);
   });
 
+  it("puts a message that adds to the work in the live run, however long the step takes", async () => {
+    const agent = await createT3LocalAgent({ model: MODEL, cwd: "/tmp" });
+    let main;
+    t3.onSend = (run) => (main = run);
+    const first = await agent.send("go");
+    await until(() => main);
+    assert.equal(await first.stepAside(), false, "a person's message interrupts");
+    assert.equal(await first.stepAside({ always: true }), true);
+    const next = agent.send("With a pool");
+    await until(() => t3.sends.length === 2 || t3.sends.at(-1)?.mode === "steer");
+    // Longer than a person's message would wait.
+    t3.say(main, "Still in that step");
+    await wait(300);
+    assert.equal(t3.stops, 0);
+    const row = t3.items.findLast((item) => item.type === "user_message");
+    row.status = "completed";
+    t3.say(main, "With a pool: the Plaza");
+    main.status = "completed";
+    const run = await next;
+    const said = [];
+    for await (const event of run.stream()) if (event.type === "assistant") said.push(event.message.content[0].text);
+    assert.equal((await run.wait()).result, "With a pool: the Plaza");
+    assert.deepEqual(said, ["Still in that step", "With a pool: the Plaza"]);
+    assert.equal(t3.stops, 0);
+  });
+
+  it("sends such a message again when the run ends before it is read, and lets go when the turn is stopped", async () => {
+    for (const how of ["ends", "stopped"]) {
+      const agent = await createT3LocalAgent({ model: MODEL, cwd: "/tmp" });
+      let main;
+      let stopped = false;
+      t3.sends.length = 0;
+      t3.onSend = (run) => (main = run);
+      const first = await agent.send("go");
+      await until(() => main);
+      await first.stepAside({ always: true });
+      const next = agent.send("With a pool", { stopped: () => stopped });
+      await until(() => t3.sends.at(-1)?.mode === "steer");
+      await wait(20);
+      if (how === "ends") main.status = "completed";
+      else stopped = true;
+      t3.onSend = (run) => {
+        t3.say(run, "The Plaza");
+        run.status = "completed";
+      };
+      const run = await next;
+      if (how === "stopped") {
+        await run.cancel();
+        assert.equal(t3.sends.at(-1).mode, "steer");
+      } else {
+        assert.equal((await run.wait()).result, "The Plaza");
+        assert.equal(t3.sends.at(-1).message.includes("With a pool"), true);
+        assert.equal(t3.sends.at(-1).mode, "auto");
+      }
+    }
+  });
+
   it("does not start again when a stopped delegate reports", async () => {
     const sid = "steer-late";
     const session = openChat(sid);

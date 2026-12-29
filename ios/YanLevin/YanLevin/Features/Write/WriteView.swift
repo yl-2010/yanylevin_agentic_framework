@@ -737,7 +737,8 @@ private struct WriteSplit<Canvas: View, Panel: View>: View, Animatable {
             .offset(x: panelX)
             .opacity(panelReveal > 0.001 ? 1 : 0)
             .allowsHitTesting(panelReveal > 0.02)
-            .accessibilityHidden(!model.isPanelOpen)
+            // A plain `false` would show VoiceOver what the panel itself hides.
+            .accessibilityHidden(true, isEnabled: !model.isPanelOpen)
 
             if WriteShellDebug.outlines {
                 paper

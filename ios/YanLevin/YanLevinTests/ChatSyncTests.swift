@@ -233,6 +233,8 @@ final class FakeChatServer: @unchecked Sendable {
     private var known: Set<String> = []
     private var attempts: [String: Int] = [:]
     private var starts = 0
+    private var state: [String: [String: Any]] = [:]
+    private var bodies: [[String: Any]] = []
     private var ran: [Sent] = []
 
     /// Message text, and which attempt of its clientId this is.
@@ -246,6 +248,16 @@ final class FakeChatServer: @unchecked Sendable {
 
     var accepted: [Sent] { lock.withLock { ran } }
     var startCount: Int { lock.withLock { starts } }
+    /// Chats that are gone.
+    var missing: Set<String> = []
+    /// Bodies of `/agent/message`, in order.
+    var sends: [[String: Any]] { lock.withLock { bodies } }
+
+    /// Fields of the chat's replies, over the idle ones.
+    func set(_ json: String, of sid: String) {
+        let value = try! JSONSerialization.jsonObject(with: Data(json.utf8)) as! [String: Any]
+        lock.withLock { state[sid] = value; changes += 1 }
+    }
 
     func add(_ text: String, to sid: String, role: String = "user") {
         lock.withLock { append(text, to: sid, role: role) }
@@ -316,9 +328,12 @@ final class FakeChatServer: @unchecked Sendable {
             starts += 1
             rows["s\(starts)"] = []
             return (200, #"{"ok":true,"sessionId":"s\#(starts)","status":"idle"}"#)
+        case "state" where missing.contains(sid), "resume" where missing.contains(sid):
+            return (404, "{}")
         case "state", "resume":
             return (200, chat(sid))
         case "message":
+            bodies.append(body)
             let id = body["clientId"] as? String ?? ""
             let text = body["message"] as? String ?? ""
             let attempt = attempts[id, default: 0]
@@ -340,7 +355,7 @@ final class FakeChatServer: @unchecked Sendable {
             "ok": true, "sessionId": sid, "rev": "\(epoch).\(changes).0-h", "status": "idle",
             "keep": 0, "messages": rows[sid] ?? [],
         ]
-        return String(decoding: try! JSONSerialization.data(withJSONObject: value), as: UTF8.self)
+        return String(decoding: try! JSONSerialization.data(withJSONObject: value.merging(state[sid] ?? [:]) { $1 }), as: UTF8.self)
     }
 }
 

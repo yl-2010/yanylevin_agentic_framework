@@ -38,6 +38,25 @@ const LEDGER_TEXT = 400;
  *   account: the person behind that phone or account, see checkedAccount there
  */
 
+/**
+ * A row that says a subagent finished. It has the role of a user row, and
+ * nobody typed it, so it starts no turn and waits for no answer.
+ * @param {any} row
+ */
+export function isSubagentRow(row) {
+  return row?.role === "user" && (row.subagentResults?.length || 0) > 0;
+}
+
+/** A turn starts here: with a message, or when a subagent woke the thread. @param {any} row */
+export function opensTurn(row) {
+  return row?.role === "user" && !isSubagentRow(row);
+}
+
+/** A message, from a person or another agent. @param {any} row */
+export function isMessageRow(row) {
+  return opensTurn(row) && !row.wake;
+}
+
 const VIAS = new Set(["web", "ios", "teams", "imessage", "tiktok", "instagram", "voice", "mail", "schedule"]);
 
 /** @param {unknown} raw */
@@ -144,7 +163,7 @@ function quoted(text) {
  * @param {object} [chat]
  */
 export function hasSeveralSenders(rows, chat) {
-  return new Set(rows.filter((row) => row?.role === "user").map((row) => rowLabel(row, chat))).size > 1;
+  return new Set(rows.filter(isMessageRow).map((row) => rowLabel(row, chat))).size > 1;
 }
 
 /**
@@ -155,7 +174,7 @@ export function hasSeveralSenders(rows, chat) {
  * @param {{ chat?: object, max?: number }} [opts] max: characters. The oldest go first.
  */
 export function whoSaidWhat(rows, { chat, max = 12_000 } = {}) {
-  const users = (Array.isArray(rows) ? rows : []).filter((row) => row?.role === "user");
+  const users = (Array.isArray(rows) ? rows : []).filter(isMessageRow);
   const recent = users.slice(-LEDGER_ROWS);
   /** @type {string[]} */
   const lines = [];

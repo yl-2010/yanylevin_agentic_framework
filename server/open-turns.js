@@ -29,8 +29,9 @@ const FILE =
  * resumes: it goes on with a turn that was cut off. kind, since and threads are
  * the ones of its ResumeMark. resent: a crash caught it once before the model
  * had it, so it is not sent by itself a second time.
- * mention: a turn of a mention's thread. It has no sender, text, or files here,
- * and never a Resume button.
+ * mention: a turn of a mention's thread, of a subagent, or a wake. It has no
+ * sender, text, or files here, and never a Resume button. wake: the id of the
+ * wake, see subagents.js.
  * @typedef {{
  *   id: string,
  *   sessionId: string,
@@ -46,6 +47,7 @@ const FILE =
  *   resumes?: boolean,
  *   resent?: boolean,
  *   mention?: boolean,
+ *   wake?: string,
  *   kind?: "cut"|"background",
  *   since?: number,
  *   threads?: string[],

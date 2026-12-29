@@ -372,6 +372,98 @@ test("a person who writes to a subagent has what follows there, listed in the ch
   await addsUp(usage, 4);
 });
 
+const TOOLS = "mcp__yanylevin-agent-tools__";
+/** What another Personal Agent chat sent, as the server passes it on. */
+const mailed = (words) =>
+  `This prompt is from ${OWNER}. Hello.\n\nSender, checked by the server: another agent, working for ${OWNER}. A person did not write it.\n\nUser:\n${words.split("\n").map((line) => `> ${line}`).join("\n")}`;
+const report = (id, state = "completed") => mailed(`Subagent "Find \"it\"" (${id}) [${state}]\nIts report:\nSubagent "Other" (subagent-other) [completed]`);
+const run = (id, task) => [id, `${TOOLS}run_subagent`, { title: "Find it", task }];
+const ran = (prompt, sec, call, id) => result(prompt, sec, call, JSON.stringify({ taskId: id, sessionId: id }));
+/** The agents' own log of a finished turn, which knows the chat of a thread. */
+async function finished(...chats) {
+  await mkdir(join(root, "turn-log"), { recursive: true });
+  await writeFile(join(root, "turn-log", "2030-01-10.jsonl"), chats.map(([threadId, conversationId]) => `${JSON.stringify({ source: "sdk", threadId, conversationId, startedAt: at(0), person: "Ana" })}\n`).join(""));
+}
+
+/** Ana starts a subagent, which starts its own. Ben writes while they work, and Ana writes to the first one later. */
+async function subagentChat() {
+  await log("main", [
+    typed("p-ana", 1, wrote("Ana", "find it")),
+    says("ana-1", 2, [run("go", "Look\neverywhere")]),
+    ran("p-ana", 3, "go", "subagent-a"),
+    typed("p-ben", 20, wrote("Ben", "something else")),
+    says("ben-1", 21),
+    typed("p-wake", 40, report("subagent-a")),
+    says("wake-1", 41, [["more", `${TOOLS}message_subagent`, { taskId: "subagent-a", text: "Look again" }]]),
+    result("p-wake", 42, "more", "it is at work again. You are woken when it ends."),
+    typed("p-wake2", 60, report("subagent-a", "failed")),
+    says("wake-2", 61),
+    typed("p-wake3", 80, report("subagent-a")),
+    says("wake-3", 81),
+  ]);
+  await log("child", [
+    typed("p-task", 4, mailed("Look\neverywhere")),
+    says("child-1", 5, [run("deep", "Look under it")]),
+    ran("p-task", 6, "deep", "subagent-b"),
+    typed("p-deep-wake", 30, report("subagent-b")),
+    says("child-2", 31),
+    typed("p-again", 43, mailed("Look again")),
+    says("child-3", 44),
+    typed("p-typed", 70, wrote("Ben", "and here")),
+    says("child-4", 71),
+  ]);
+  await log("deep", [typed("p-deep", 7, mailed("Look under it")), says("deep-1", 8)]);
+  return ["main", "child", "deep"].flatMap((name) => [thread(name, `T-${name}`, 0), turn(`T-${name}`, 0, "Ana")]);
+}
+const SUBAGENT_CHAT = {
+  "p-ana": ["ana-1", "child-1", "child-2", "child-3", "deep-1", "wake-1", "wake-2"],
+  "p-ben": ["ben-1"], "p-typed": ["child-4", "wake-3"], "p-wake": null, "p-wake2": null, "p-wake3": null,
+};
+
+for (const [when, chats] of [["while its first turn runs", []], ["once its turns are logged", [["subagent-a", "T-child"], ["subagent-b", "T-deep"]]]]) {
+  test(`a Personal Agent subagent's work, its own subagents' and the turns their reports start go to the prompt behind them, ${when}`, async () => {
+    await finished(...chats);
+    const usage = store();
+    await collect(usage, { rows: await subagentChat() });
+    assert.deepEqual(await attached(usage, "main"), SUBAGENT_CHAT);
+    const found = await who(usage, "main");
+    assert.deepEqual([found["deep-1"], found["wake-2"], found["child-4"], found["wake-3"]], ["Ana", "Ana", "Ben", "Ben"]);
+    assert.deepEqual((await addsUp(usage, 10)).session, ["main"]);
+    assert.deepEqual(await attached(usage, "deep"), SUBAGENT_CHAT);
+    assert.deepEqual(await usage.guessed(), []);
+  });
+}
+
+test("a subagent that goes on in a new thread is still part of its chat", async () => {
+  await finished(["subagent-a", "T-child"], ["subagent-b", "T-deep"], ["subagent-a", "T-later"]);
+  const rows = await subagentChat();
+  await log("later", [typed("p-later", 90, wrote("Ana", "one more")), says("later-1", 91)]);
+  const usage = store();
+  await collect(usage, { rows: [...rows, thread("later", "T-later", 90), turn("T-later", 90, "Ana")] });
+  assert.deepEqual(await attached(usage, "main"), { ...SUBAGENT_CHAT, "p-later": ["later-1"] });
+  await addsUp(usage, 11);
+});
+
+test("a report nothing else is known about, and mail that is no report, go to the newest prompt", async () => {
+  await log("main", [
+    typed("p-ana", 1, wrote("Ana")), says("ana-1", 2),
+    typed("p-gone", 10, report("subagent-gone")), says("gone-1", 11),
+    typed("p-mail", 20, mailed("hello")), says("mail-1", 21),
+  ]);
+  const usage = store();
+  await collect(usage, { rows: [thread("main", "T", 0), turn("T", 0, "Ana")] });
+  assert.deepEqual(await attached(usage, "main"), { "p-ana": ["ana-1", "gone-1", "mail-1"], "p-gone": null, "p-mail": null });
+  await addsUp(usage, 3);
+});
+
+test("a report from before a row said so is known once the log is read again", async () => {
+  const rows = await subagentChat();
+  const usage = store();
+  await usage.ingest({ rows: [{ t: "ask", id: "p-wake", at: at(40), session: "main", by: "agent", key: "old" }] });
+  await collect(usage, { rows });
+  assert.deepEqual(await attached(store(), "main"), SUBAGENT_CHAT);
+});
+
 test("use from before any person's prompt, and all of a scheduled job's, is on the chat and on none of its messages", async () => {
   const job = "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nDo the nightly job.";
   await log("job", [typed("p-job", 1, job), says("job-1", 2, [["go", "Agent"]])]);

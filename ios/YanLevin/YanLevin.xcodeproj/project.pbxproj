@@ -39,6 +39,9 @@
 		C7A17E000000000000000002 /* ChatTitle.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A17E000000000000000001 /* ChatTitle.swift */; };
 		C7A17E000000000000000003 /* ChatTitle.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A17E000000000000000001 /* ChatTitle.swift */; };
 		1A9B6E82F6D2D31EC8BA1C4D /* ChatHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BBD84778BC1EBA0B291C926 /* ChatHistory.swift */; };
+		49512E0507E9B194B6BB069C /* ChatWorkingRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFDA7E07E45027C8DAF4583C /* ChatWorkingRow.swift */; };
+		C1D32A5EBF4BD28E11AD9599 /* SubagentThreadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5ECC301FB66B80FC403B28A0 /* SubagentThreadView.swift */; };
+		3B77B69D73D1BDC1F1528038 /* AgentThreadPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68CA73DEC46B837575029FF0 /* AgentThreadPane.swift */; };
 		1B7A56181DDF09EE216EDC33 /* CompleteTodoIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEC2230637E10DE30D253A23 /* CompleteTodoIntent.swift */; };
 		1BA9231BCC4B579878103580 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 51A6DDC91012A844AA890035 /* LaunchScreen.storyboard */; };
 		1D0BBCD7B923BB7B323938D2 /* YanLevinWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 057315720E940707A886B356 /* YanLevinWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -88,6 +91,7 @@
 		6530B1B04F6935154D6B0C6F /* MacSSEClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FABE02122636C2A1A016FBC /* MacSSEClient.swift */; };
 		A1D0C4E5B7F24C0E9A6D1504 /* ChatCopies.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D0C4E5B7F24C0E9A6D1503 /* ChatCopies.swift */; };
 		A1D0C4E5B7F24C0E9A6D1502 /* ChatSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D0C4E5B7F24C0E9A6D1501 /* ChatSync.swift */; };
+		2933C9A6A767FC4070F43AA2 /* Subagents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B07C4EC509E71898FA44C67 /* Subagents.swift */; };
 		A1D0C4E5B7F24C0E9A6D1102 /* HomeTreeCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D0C4E5B7F24C0E9A6D1101 /* HomeTreeCenter.swift */; };
 		66D958DD7099B691F375F046 /* WriteDrawerGesture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09CC2B5E27487D8D7C351671 /* WriteDrawerGesture.swift */; };
 		6979410754B0AFC1FEC0CE72 /* OpenChatIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82915689A31137AC9DA6206D /* OpenChatIntent.swift */; };
@@ -172,6 +176,8 @@
 		F09A0B5A99E3EF0FB76EBB23 /* WriteNavMemoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DE2C7BEFB6AD6F71B79D701 /* WriteNavMemoryTests.swift */; };
 		A1D0C4E5B7F24C0E9A6D1202 /* LiveUpdateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D0C4E5B7F24C0E9A6D1201 /* LiveUpdateTests.swift */; };
 		A1D0C4E5B7F24C0E9A6D1508 /* ChatSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D0C4E5B7F24C0E9A6D1507 /* ChatSyncTests.swift */; };
+		99EF1F66CFC4B611A2610BCB /* SubagentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94E5FC8A6BD410980318B252 /* SubagentTests.swift */; };
+		7B1D0C52E4A94F0D8C6E31A5 /* KeyboardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B1D0C52E4A94F0D8C6E31A6 /* KeyboardTests.swift */; };
 		A1D0C4E5B7F24C0E9A6D1408 /* ModelSelectorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D0C4E5B7F24C0E9A6D1407 /* ModelSelectorTests.swift */; };
 		A1D0C4E5B7F24C0E9A6D1302 /* RenderingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D0C4E5B7F24C0E9A6D1301 /* RenderingTests.swift */; };
 		3F8D2A1C6B4E4970D5C3A9F2 /* WriteInkPromptTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A1C4B92D6F4083A5E1B0C8 /* WriteInkPromptTests.swift */; };
@@ -274,6 +280,7 @@
 		0FABE02122636C2A1A016FBC /* MacSSEClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSSEClient.swift; sourceTree = "<group>"; };
 		A1D0C4E5B7F24C0E9A6D1503 /* ChatCopies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatCopies.swift; sourceTree = "<group>"; };
 		A1D0C4E5B7F24C0E9A6D1501 /* ChatSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatSync.swift; sourceTree = "<group>"; };
+		3B07C4EC509E71898FA44C67 /* Subagents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Subagents.swift; sourceTree = "<group>"; };
 		A1D0C4E5B7F24C0E9A6D1101 /* HomeTreeCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeTreeCenter.swift; sourceTree = "<group>"; };
 		13E6C6E576FBB4F67B006FB4 /* YLHostedFocus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YLHostedFocus.swift; sourceTree = "<group>"; };
 		14751A3F396368F556949BF2 /* WriteCanvasController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteCanvasController.swift; sourceTree = "<group>"; };
@@ -350,6 +357,8 @@
 		8DE2C7BEFB6AD6F71B79D701 /* WriteNavMemoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteNavMemoryTests.swift; sourceTree = "<group>"; };
 		A1D0C4E5B7F24C0E9A6D1201 /* LiveUpdateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveUpdateTests.swift; sourceTree = "<group>"; };
 		A1D0C4E5B7F24C0E9A6D1507 /* ChatSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatSyncTests.swift; sourceTree = "<group>"; };
+		94E5FC8A6BD410980318B252 /* SubagentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubagentTests.swift; sourceTree = "<group>"; };
+		7B1D0C52E4A94F0D8C6E31A6 /* KeyboardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardTests.swift; sourceTree = "<group>"; };
 		A1D0C4E5B7F24C0E9A6D1407 /* ModelSelectorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelSelectorTests.swift; sourceTree = "<group>"; };
 		A1D0C4E5B7F24C0E9A6D1301 /* RenderingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenderingTests.swift; sourceTree = "<group>"; };
 		E7A1C4B92D6F4083A5E1B0C8 /* WriteInkPromptTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteInkPromptTests.swift; sourceTree = "<group>"; };
@@ -365,6 +374,9 @@
 		9A5D93CC33CAE92B7A952C84 /* KaTeX_Caligraphic-Regular.woff2 */ = {isa = PBXFileReference; path = "KaTeX_Caligraphic-Regular.woff2"; sourceTree = "<group>"; };
 		C7A17E000000000000000001 /* ChatTitle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatTitle.swift; sourceTree = "<group>"; };
 		9BBD84778BC1EBA0B291C926 /* ChatHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatHistory.swift; sourceTree = "<group>"; };
+		BFDA7E07E45027C8DAF4583C /* ChatWorkingRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatWorkingRow.swift; sourceTree = "<group>"; };
+		5ECC301FB66B80FC403B28A0 /* SubagentThreadView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubagentThreadView.swift; sourceTree = "<group>"; };
+		68CA73DEC46B837575029FF0 /* AgentThreadPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentThreadPane.swift; sourceTree = "<group>"; };
 		9DCE79A1B78C63DDC6CCDE80 /* WriteToolArt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteToolArt.swift; sourceTree = "<group>"; };
 		9EC3D1C27A611BCEB5A03A7D /* KaTeX_Size3-Regular.woff2 */ = {isa = PBXFileReference; path = "KaTeX_Size3-Regular.woff2"; sourceTree = "<group>"; };
 		A056C44E530D5338DB54978D /* ChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
@@ -567,6 +579,7 @@
 				0FABE02122636C2A1A016FBC /* MacSSEClient.swift */,
 				A1D0C4E5B7F24C0E9A6D1503 /* ChatCopies.swift */,
 				A1D0C4E5B7F24C0E9A6D1501 /* ChatSync.swift */,
+				3B07C4EC509E71898FA44C67 /* Subagents.swift */,
 				A1D0C4E5B7F24C0E9A6D1101 /* HomeTreeCenter.swift */,
 				F8A1B2C3D4E5F60718293A01 /* AppBuildReporter.swift */,
 				F7742B1FA93A28AF4A3108EB /* PhoneLocationReporter.swift */,
@@ -599,6 +612,8 @@
 				8DE2C7BEFB6AD6F71B79D701 /* WriteNavMemoryTests.swift */,
 				A1D0C4E5B7F24C0E9A6D1201 /* LiveUpdateTests.swift */,
 				A1D0C4E5B7F24C0E9A6D1507 /* ChatSyncTests.swift */,
+				94E5FC8A6BD410980318B252 /* SubagentTests.swift */,
+				7B1D0C52E4A94F0D8C6E31A6 /* KeyboardTests.swift */,
 				A1D0C4E5B7F24C0E9A6D1407 /* ModelSelectorTests.swift */,
 				A1D0C4E5B7F24C0E9A6D1301 /* RenderingTests.swift */,
 				E7A1C4B92D6F4083A5E1B0C8 /* WriteInkPromptTests.swift */,
@@ -613,6 +628,9 @@
 				6847CB0CD429C8EBBF9F8475 /* ChatBubbleView.swift */,
 				1EC324EB50055D5C6F2B087B /* ChatComposerBar.swift */,
 				9BBD84778BC1EBA0B291C926 /* ChatHistory.swift */,
+				BFDA7E07E45027C8DAF4583C /* ChatWorkingRow.swift */,
+				5ECC301FB66B80FC403B28A0 /* SubagentThreadView.swift */,
+				68CA73DEC46B837575029FF0 /* AgentThreadPane.swift */,
 				CA73E841EE806831FD0F0861 /* ChatSendFlight.swift */,
 				A1D0C4E5B7F24C0E9A6D1403 /* ModelLensControl.swift */,
 				A1D0C4E5B7F24C0E9A6D1401 /* ModelSelector.swift */,
@@ -1082,6 +1100,9 @@
 				8214A22DEE1542B0EC9F7A0F /* ChatDraftStore.swift in Sources */,
 				A1D0C4E5B7F24C0E9A6D1406 /* AgentModelStore.swift in Sources */,
 				1A9B6E82F6D2D31EC8BA1C4D /* ChatHistory.swift in Sources */,
+				49512E0507E9B194B6BB069C /* ChatWorkingRow.swift in Sources */,
+				C1D32A5EBF4BD28E11AD9599 /* SubagentThreadView.swift in Sources */,
+				3B77B69D73D1BDC1F1528038 /* AgentThreadPane.swift in Sources */,
 				C7A17E000000000000000002 /* ChatTitle.swift in Sources */,
 				32B21003D97E555F1A6F5D88 /* ChatModels.swift in Sources */,
 				016EA89B8F227C0DDEED8851 /* ChatSendFlight.swift in Sources */,
@@ -1111,6 +1132,7 @@
 				6530B1B04F6935154D6B0C6F /* MacSSEClient.swift in Sources */,
 				A1D0C4E5B7F24C0E9A6D1504 /* ChatCopies.swift in Sources */,
 				A1D0C4E5B7F24C0E9A6D1502 /* ChatSync.swift in Sources */,
+				2933C9A6A767FC4070F43AA2 /* Subagents.swift in Sources */,
 				A1D0C4E5B7F24C0E9A6D1102 /* HomeTreeCenter.swift in Sources */,
 				7851F71BDF6DF7BFF0D7E8B2 /* NaturalWhen.swift in Sources */,
 				ACDFD5656CF7FE57DCD422BA /* OpenAgentChatIntent.swift in Sources */,
@@ -1184,6 +1206,8 @@
 				F09A0B5A99E3EF0FB76EBB23 /* WriteNavMemoryTests.swift in Sources */,
 				A1D0C4E5B7F24C0E9A6D1202 /* LiveUpdateTests.swift in Sources */,
 				A1D0C4E5B7F24C0E9A6D1508 /* ChatSyncTests.swift in Sources */,
+				99EF1F66CFC4B611A2610BCB /* SubagentTests.swift in Sources */,
+				7B1D0C52E4A94F0D8C6E31A5 /* KeyboardTests.swift in Sources */,
 				A1D0C4E5B7F24C0E9A6D1408 /* ModelSelectorTests.swift in Sources */,
 				A1D0C4E5B7F24C0E9A6D1302 /* RenderingTests.swift in Sources */,
 				3F8D2A1C6B4E4970D5C3A9F2 /* WriteInkPromptTests.swift in Sources */,

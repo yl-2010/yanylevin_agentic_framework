@@ -176,6 +176,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
         if (row?.source !== "sdk") return;
         people.addTurn(row.conversationId, row.startedAt, row.person);
         people.addJob(row.conversationId, row.startedAt, row.kind);
+        attribution.addChat(row.conversationId, row.threadId);
         const key = row.conversationId || !row.kind ? "" : promptKey(row.prompt);
         if (key) jobByPrompt.set(key, jobByPrompt.has(key) && jobByPrompt.get(key) !== row.kind ? null : row.kind);
       },

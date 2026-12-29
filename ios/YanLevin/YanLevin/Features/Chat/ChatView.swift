@@ -80,6 +80,10 @@ struct ChatView: View {
     /// The title slot in window space. The model button is drawn over it.
     @State private var titleSlot: CGRect = .zero
     @State private var historyMemo = ChatHistoryMemo()
+    /// Subagents pushed over the chat, the one on screen last.
+    @State private var subagentPath: [SubagentRef] = []
+    /// The model of each opened subagent.
+    @State private var subagentModels: [String: AgentModelStore] = [:]
 
     private static let historyHideExtra: CGFloat = 64
     /// Matches the history panel's leading inset.
@@ -172,7 +176,7 @@ struct ChatView: View {
 
     /// Drives the full-screen beam in `YanLevinApp`.
     private var chatBeamActive: Bool {
-        usesEducation && educationStore.agentBusy
+        usesEducation && educationStore.agentWorking
     }
 
     private var historySections: [ChatHistorySection] {
@@ -196,12 +200,17 @@ struct ChatView: View {
             messages: messages,
             isBusy: isBusy,
             usesEducation: usesEducation,
-            workingLabel: usesEducation ? educationStore.agentWorkingLabel : "Working"
+            workingLabel: usesEducation ? educationStore.agentWorkingLabel : "Working",
+            subagents: subagents
         )
     }
 
+    private var subagents: [SubagentRow] {
+        usesEducation ? educationStore.agentSubagents : []
+    }
+
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $subagentPath) {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 0) {
@@ -218,9 +227,10 @@ struct ChatView: View {
                                         flying: sendFlight?.messageID == msg.id
                                     )
                                     .id(msg.id)
-                                case .working(let label):
-                                    ChatOrbBubble(label: label, isWide: isWide)
-                                        .equatable()
+                                case .ended(_, let subagents):
+                                    subagentBoxes(nil, subagents)
+                                case .working(let label, let subagents):
+                                    subagentBoxes(label, subagents)
                                         .id("working-indicator")
                                 }
                             }
@@ -234,6 +244,7 @@ struct ChatView: View {
                         .animation(.spring(response: 0.38, dampingFraction: 0.86), value: isBusy)
                         .animation(.spring(response: 0.38, dampingFraction: 0.86), value: educationStore.agentWorkingLabel)
                         .animation(.spring(response: 0.38, dampingFraction: 0.86), value: queuedAnimationSignature)
+                        .animation(.spring(response: 0.38, dampingFraction: 0.86), value: subagents.map(\.sessionId))
                         .offset(x: historyContentShift)
                         .animation(historyDragging ? nil : YLEdgeDrawer.spring, value: historyContentShift)
 
@@ -276,7 +287,7 @@ struct ChatView: View {
                 .onChange(of: isBusy) { wasBusy, busy in
                     scrollChatToEnd(proxy: proxy)
                     guard usesEducation, wasBusy, !busy else { return }
-                    guard padLandscape || historyReveal < 0.5 else { return }
+                    guard padLandscape || historyReveal < 0.5, subagentPath.isEmpty else { return }
                     guard let sid = educationStore.agentSessionId,
                           let token = auth.session?.token else { return }
                     Task { await educationStore.markChatRead(sessionId: sid, token: token) }
@@ -284,12 +295,15 @@ struct ChatView: View {
                 .onChange(of: educationStore.queuedMessageCount) { _, _ in
                     scrollChatToEnd(proxy: proxy)
                 }
+                .onChange(of: subagents.isEmpty) { _, _ in
+                    scrollChatToEnd(proxy: proxy)
+                }
                 .onChange(of: nav.tabReselectGeneration) { _, _ in
                     handleChatTabReselect(proxy: proxy)
                 }
             }
             .ylPageBackground()
-            .ylBusyHaptics(isBusy)
+            .ylBusyHaptics(isBusy && subagentPath.isEmpty)
             .navigationTitle(chatNavigationTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -304,12 +318,7 @@ struct ChatView: View {
                     }
                 }
                 if usesEducation, showsModels {
-                    ToolbarItem(placement: .principal) {
-                        Color.clear
-                            .frame(width: 120, height: 36)
-                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { titleSlot = $0 }
-                            .accessibilityHidden(true)
-                    }
+                    ToolbarItem(placement: .principal) { modelSlot }
                 } else if usesEducation, let title = openChatTitle, title.label != nil {
                     ToolbarItem(placement: .principal) {
                         title
@@ -353,6 +362,7 @@ struct ChatView: View {
             }
             .onChange(of: usesEducation) { _, edu in
                 closeModelTray()
+                subagentPath = []
                 if !edu {
                     pendingAttachments = []
                     closeChatHistory(animated: false)
@@ -416,6 +426,42 @@ struct ChatView: View {
                 }
                 .allowsHitTesting(false)
             }
+            .navigationDestination(for: SubagentRef.self) { ref in
+                SubagentThreadView(
+                    ref: ref,
+                    base: educationStore.thread.base,
+                    isWide: isWide,
+                    columnWidth: chatColumnWidth,
+                    contentShift: historyContentShift,
+                    isOnScreen: subagentPath.last == ref,
+                    uiContext: agentUiContext,
+                    onOpenSubagent: openSubagent,
+                    onGone: { subagentPath.removeAll { $0 == ref } },
+                    onModelStore: { subagentModels[ref.sessionId] = $0 }
+                )
+                .toolbar {
+                    // Keeps the title out of the bar, where the model button goes.
+                    ToolbarItem(placement: .principal) { modelSlot }
+                }
+                // The covered chat does not report a rotation.
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.frame(in: .global).minY
+                } action: { y in
+                    if abs(y - historyChromeTop) > 0.5 { historyChromeTop = y }
+                }
+                .ylPageBackground()
+                .navigationTitle(ref.title)
+                .navigationBarTitleDisplayMode(.inline)
+                .ylSwipeBackHaptics()
+            }
+        }
+        .onChange(of: educationStore.agentSessionId) { _, _ in
+            subagentPath = []
+        }
+        .onChange(of: subagentPath.isEmpty) { _, back in
+            guard back else { return }
+            subagentModels = [:]
+            markVisibleChatReadIfIdle()
         }
         .task(id: liveTaskID) {
             guard scenePhase != .background, usesEducation, let token = auth.session?.token else { return }
@@ -468,7 +514,7 @@ struct ChatView: View {
         }
         // Outside NavigationStack so Liquid Glass finger-stretch on attach/send
         // isn’t clipped under the page / nav content slab.
-        .ylKeyboardAccessory {
+        .ylKeyboardAccessory(isActive: subagentPath.isEmpty) {
             YLHostedFocus(isFocused: $composerFocused) { focus in
                 composer(focus: focus)
             }
@@ -483,14 +529,17 @@ struct ChatView: View {
         .overlay(alignment: .topLeading) {
             if usesEducation, padLandscape {
                 landscapeHistoryColumn
+                    // Taller than the room above the keys, it would move down.
+                    .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
                     .ignoresSafeArea(edges: .bottom)
             }
         }
         // Above the landscape column, which the open tray can reach.
         .overlay {
-            if usesEducation {
-                ModelSelector(store: modelStore, palette: palette, anchor: titleSlot)
+            if usesEducation, let store = shownModelStore {
+                ModelSelector(store: store, palette: palette, anchor: titleSlot)
                     .equatable()
+                    .id(ObjectIdentifier(store))
             }
         }
         .overlay {
@@ -498,7 +547,7 @@ struct ChatView: View {
                 if let flight = sendFlight {
                     ChatSendFlightOverlay(flight: flight, colorScheme: colorScheme)
                 }
-                if usesEducation, !padLandscape {
+                if usesEducation, !padLandscape, subagentPath.isEmpty {
                     chatHistoryOverlay
                 }
             }
@@ -520,8 +569,11 @@ struct ChatView: View {
                         }
                     }
             }
+            // With the keys up, a tall iPad would count as landscape, and lose the focus.
+            .ignoresSafeArea(.keyboard, edges: .bottom)
             .allowsHitTesting(false)
         }
+        .ylIgnoresLeftoverKeyboard()
         .environment(\.ylPalette, palette)
     }
 
@@ -559,6 +611,22 @@ struct ChatView: View {
         }
         .opacity(flying ? 0 : 1)
         .animation(nil, value: flying)
+    }
+
+    private func subagentBoxes(_ mainLabel: String?, _ subagents: [SubagentBoxItem]) -> some View {
+        ChatWorkingRow(
+            mainLabel: mainLabel,
+            subagents: subagents,
+            pagePadding: chatPagePadding,
+            onOpen: openSubagent
+        )
+        .equatable()
+    }
+
+    private func openSubagent(_ ref: SubagentRef) {
+        closeModelTray()
+        composerFocused = false
+        subagentPath.append(ref)
     }
 
     private func resumeReply(_ id: String) async {
@@ -605,6 +673,23 @@ struct ChatView: View {
         }
     }
 
+    /// Holds the middle of the bar for the model button, which is drawn over it.
+    private var modelSlot: some View {
+        Color.clear
+            .frame(width: 120, height: 36)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                // One that is off screen reports its own origin.
+                if $0.minY > 1 { titleSlot = $0 }
+            }
+            .accessibilityHidden(true)
+    }
+
+    /// The one of the thread on screen.
+    private var shownModelStore: AgentModelStore? {
+        guard let open = subagentPath.last else { return modelStore }
+        return subagentModels[open.sessionId]
+    }
+
     private func closeModelTray() {
         if modelStore.trayOpen { modelStore.trayOpen = false }
     }
@@ -619,6 +704,10 @@ struct ChatView: View {
         guard nav.selectedTab == .chat else { return }
         if usesEducation && !padLandscape && (historyReveal > 0.5 || historyPanelMounted) {
             closeChatHistory()
+            return
+        }
+        if !subagentPath.isEmpty {
+            subagentPath = []
             return
         }
         scrollChatToEnd(proxy: proxy)
@@ -1024,6 +1113,7 @@ struct ChatView: View {
 
     private func selectHistoryChat(_ entry: ChatHistoryEntry) {
         closeModelTray()
+        subagentPath = []
         switch entry.target {
         case .chat(let sessionId):
             selectHistorySession(sessionId)
@@ -1308,6 +1398,9 @@ struct ChatView: View {
         .offset(x: historyContentShift)
         .animation(historyDragging ? nil : YLEdgeDrawer.spring, value: historyContentShift)
         .modifier(LandscapeHistoryDragModifier(enabled: padLandscape, gesture: historyOpenDragGesture))
+        // An opened subagent has a composer of its own. This one keeps its draft.
+        .opacity(subagentPath.isEmpty ? 1 : 0)
+        .animation(.easeOut(duration: 0.2), value: subagentPath.isEmpty)
     }
 
     private func submitComposer(interrupt: Bool = false) {
@@ -1505,6 +1598,7 @@ struct ChatView: View {
         let resumeSid = nav.chatHandoffSessionId
         let openExisting = nav.chatHandoffOpenExisting
         guard preferPersonal || startNew || openExisting || resumeSid != nil || !files.isEmpty else { return }
+        subagentPath = []
         if preferPersonal {
             didChooseBackend = true
             if backend != .educationAgent {

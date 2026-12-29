@@ -1041,11 +1041,13 @@
     if (!options?.models.length) return null;
     const picks = savedPicks();
     const id = chatIdFor(role);
+    // The thread that started a subagent chose its model, so the default says nothing about it.
+    const guess = id && parentOf(id) ? null : defaultChoice(options);
     return (
       (role === "thread" && !id && offeredChoice(startingChoice, options)) ||
       offeredChoice(id ? picks.chats[id] : picks.fresh, options) ||
       offeredChoice(sessionChoices.get(id), options) ||
-      defaultChoice(options)
+      guess
     );
   }
 
@@ -4199,6 +4201,10 @@
     const mailed = Boolean(agentMailId(msg));
     const turn = document.createElement("div");
     turn.className = `yan-chat-turn yan-chat-turn--${msg.role}${mailed ? " yan-chat-turn--mail" : ""}`;
+    if (mailed) {
+      turn.setAttribute("role", "group");
+      turn.setAttribute("aria-label", "From another agent");
+    }
     turn.dataset.reuseKey = messageReuseKey(msg);
     syncQueuedTurn(turn, msg);
     if (msg.role === "user") appendSentFileTiles(turn, msg);

@@ -88,6 +88,8 @@ struct VoiceOrbDrawing: View {
     var crown: OrbCrownSpin? = nil
     /// Turns the clock on while the crown is driving a held frame.
     var crownActive: Bool = false
+    /// The kit's drawing for tiny orbs: a few large dots, at half the frame rate.
+    var compact: Bool = false
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -100,7 +102,7 @@ struct VoiceOrbDrawing: View {
     /// Keeps the clock up while a fade lands on a still drawing.
     @State private var fadeClock = false
 
-    private static let tuned: OrbSize = .px64
+    private var tuned: OrbSize { compact ? .px20 : .px64 }
     /// ThinkingOrbsKit's reduced-motion instant (`OrbSpec.reducedMotionT`, internal).
     private static let reducedMotionT: Double = 0.6
 
@@ -113,7 +115,8 @@ struct VoiceOrbDrawing: View {
         calm: Bool = false,
         tint: Color,
         crown: OrbCrownSpin? = nil,
-        crownActive: Bool = false
+        crownActive: Bool = false,
+        compact: Bool = false
     ) {
         self.state = state
         self.companion = companion
@@ -124,6 +127,7 @@ struct VoiceOrbDrawing: View {
         self.tint = tint
         self.crown = crown
         self.crownActive = crownActive
+        self.compact = compact
         _mix = State(initialValue: OrbMix(look: Self.look(
             state: state,
             companion: companion,
@@ -181,7 +185,7 @@ struct VoiceOrbDrawing: View {
         let current = look
         Group {
             if showsTimeline {
-                TimelineView(.animation) { timeline in
+                TimelineView(.animation(minimumInterval: compact ? 1.0 / 30 : nil)) { timeline in
                     let now = timeline.date.timeIntervalSinceReferenceDate
                     let spin = yawNow(wall: now, paintedNow: now)
                     let parts = mix.parts(toward: current, at: now, spin: spin)
@@ -264,7 +268,7 @@ struct VoiceOrbDrawing: View {
     ) -> some View {
         Canvas(rendersAsynchronously: false) { context, _ in
             var context = context
-            let base = Double(Self.tuned.rawValue)
+            let base = Double(tuned.rawValue)
             let zoom = Double(size) / base
             if zoom != 1 { context.scaleBy(x: zoom, y: zoom) }
             if let rearrange {
@@ -278,7 +282,7 @@ struct VoiceOrbDrawing: View {
                     paint(cloud, into: &context, tint: tint, dark: dark, gain: part.gain, color: part.color)
                     continue
                 }
-                let preset = resolvePreset(part.state, Self.tuned)
+                let preset = resolvePreset(part.state, tuned)
                 let sample = part.moving ? now : Self.reducedMotionT
                 let frame = orbFrame(preset, size: base, t: sample * preset.speed)
                 paint(frame, into: &context, tint: tint, dark: dark, gain: part.gain, color: part.color)

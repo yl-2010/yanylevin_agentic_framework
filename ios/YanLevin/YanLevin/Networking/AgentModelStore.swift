@@ -111,8 +111,13 @@ final class AgentModelStore: ObservableObject {
     private var failed = false
     private var generation = 0
 
-    init(defaults: UserDefaults = .standard, start: AgentModelChoice? = nil) {
+    /// False for a subagent. The agent that started it chose its model, so the
+    /// default says nothing about it.
+    private let guesses: Bool
+
+    init(defaults: UserDefaults = .standard, start: AgentModelChoice? = nil, guesses: Bool = true) {
         self.defaults = defaults
+        self.guesses = guesses
         self.start = start
     }
 
@@ -250,7 +255,7 @@ final class AgentModelStore: ObservableObject {
     func apply(_ options: AgentModelOptions) {
         failed = false
         if !sessionId.isEmpty {
-            current[sessionId] = options.current ?? options.default
+            current[sessionId] = options.current ?? (guesses ? options.default : nil)
             offered[sessionId] = options.models
         }
         if let usual = saved.options?.models, !sessionId.isEmpty {

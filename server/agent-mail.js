@@ -12,7 +12,7 @@ export const MAIL_WAITS =
 
 /** In the prompt of every thread that does its own work: web, the app, and one a router started. */
 export const THREAD_DOES_ITS_WORK =
-  "Do the work in this thread. Do not follow the t3-coordinator rule or start a T3 delegate. A subagent from the Agent tool is part of this thread and is allowed. Never start a cloud agent.";
+  "Do the work in this thread. Do not follow the t3-coordinator rule or start a T3 delegate. A subagent is part of this thread and is allowed. Never start a cloud agent.";
 
 /** The whole job of a router. The turn adds the threads, the messages, and the mention. */
 export const ROUTER_RULE = [

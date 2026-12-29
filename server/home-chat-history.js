@@ -4,7 +4,7 @@
  * expire with the in-memory session; these markdown files do not.
  */
 
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, open, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { isCloudStoragePath, isTransientCloudError } from "./cloud-storage-io.js";
 import { SWEEP_THREAD_MIN, sweepStats } from "./dir-stat-sweep.js";
 import { canonicalizeEmail } from "./identity.js";
-import { sanitizeSender } from "./message-sender.js";
+import { isMessageRow, sanitizeSender } from "./message-sender.js";
 import { formatWidgetsAsFences, parseAgentReply } from "./chat-widgets.js";
 import { stripAgentSentFooter } from "./imessage-mention.js";
 import {
@@ -100,6 +100,18 @@ export function sanitizeSessionId(sessionId) {
   return s;
 }
 
+/** Subagents have a folder of their own, so nothing that lists a person's chats finds one. */
+const SUBAGENT_DIRNAME = "subagents";
+
+/** The id says it, so a file on disk needs no record to be known as one. @param {unknown} sessionId */
+export function isSubagentId(sessionId) {
+  return /^subagent-[0-9a-f]{8}-[0-9a-f-]{27}(?:\.md)?$/.test(String(sessionId || ""));
+}
+
+export function newSubagentId() {
+  return `subagent-${randomUUID()}`;
+}
+
 /** Whose a chat's use counts as, see usagePerson. The starter is for titles, and a thread can have its router's. */
 const sanitizePerson = (raw) => String(raw || "").replace(/\s+/g, " ").trim().slice(0, 80);
 
@@ -111,7 +123,7 @@ const sanitizePerson = (raw) => String(raw || "").replace(/\s+/g, " ").trim().sl
 export function chatHistoryFileRel(email, sessionId, workspace) {
   const sid = sanitizeSessionId(sessionId);
   if (!sid) return "";
-  return `${chatHistoryDirRel(email, workspace)}/${sid}.md`;
+  return `${chatHistoryDirRel(email, workspace)}/${isSubagentId(sid) ? `${SUBAGENT_DIRNAME}/` : ""}${sid}.md`;
 }
 
 /**
@@ -1053,6 +1065,32 @@ function sanitizeThreadIds(raw) {
 }
 
 /**
+ * A subagent that finished, on the row its parent chat shows for it.
+ * @typedef {{ sessionId: string, title: string, status: "completed"|"failed"|"cancelled" }} SubagentResult
+ */
+
+/** @param {unknown} raw @returns {SubagentResult[]} */
+export function sanitizeSubagentResults(raw) {
+  return (Array.isArray(raw) ? raw : []).flatMap((row) => {
+    const sessionId = sanitizeSessionId(row?.sessionId);
+    if (!sessionId || !["completed", "failed", "cancelled"].includes(row.status)) return [];
+    return [{ sessionId, title: String(row.title || "").replace(/\s+/g, " ").trim().slice(0, 120), status: row.status }];
+  });
+}
+
+/** It comes right after the sender, and above mail-from. @param {string} body */
+function takeSubagentResults(body) {
+  const m = body.match(/^subagent-results: (\[[^\n]*\])[ \t]*(?:\r?\n|$)/);
+  if (!m) return { results: [], body };
+  try {
+    const results = sanitizeSubagentResults(JSON.parse(m[1]));
+    return results.length ? { results, body: body.slice(m[0].length) } : { results: [], body };
+  } catch {
+    return { results: [], body };
+  }
+}
+
+/**
  * mail-from sits on the line under a User heading. Only a real session id counts.
  * @param {unknown} raw
  * @returns {{ mailFrom: string, body: string }}
@@ -1271,14 +1309,14 @@ function scheduledChatNeverRan(meta) {
 /**
  * When a personal scheduled chat leaves the Chat tab, in ms. It starts hidden,
  * and is there during its run and for 10 minutes after. 0 means it is not
- * there for a run. A chat someone hid stays out, and so does a JYPE one, which
- * is hidden only when someone asked for that.
+ * there for a run. With keepHidden it stays out: someone hid the chat, or it was
+ * scheduled as hidden. So does a JYPE one, which is hidden only for those reasons.
  * @param {object} row
  * @param {Date} now
  * @param {Set<string>|undefined} scheduledIds chats whose scheduled run is under way
  */
 function scheduledShownUntil(row, now, scheduledIds) {
-  if (row.hiddenByPerson || row.workspace === "jype") return 0;
+  if (row.keepHidden || row.workspace === "jype") return 0;
   if (scheduledIds?.has(row.sessionId)) return Infinity;
   const until = Date.parse(row.scheduledEndedAt || "") + SCHEDULED_SHOW_MS;
   return until > now.getTime() ? until : 0;
@@ -1288,15 +1326,15 @@ function scheduledShownUntil(row, now, scheduledIds) {
  * The one rule for whether a person sees a thread. The chat lists use it, and
  * so does everything else that names running chats, such as the Live Activity.
  * A new kind of hidden thread belongs here. A scheduled chat that never ran is
- * hidden even when its visibility says showing. Only the Chat tab also has the
- * hidden ones of scheduledShownUntil.
+ * hidden even when its visibility says showing. The hidden ones that
+ * scheduledShownUntil lets in are never in the Write list.
  * @param {object|null|undefined} row a chat list row
  * @param {{ list?: "main"|"write"|"any", now?: Date, workingIds?: Iterable<string>|Set<string>, scheduledIds?: Set<string> }} [opts]
  *   list any: seen in the Chat tab or in Write
  */
 export function chatIsListed(row, { list = "main", now = new Date(), workingIds, scheduledIds } = {}) {
-  if (!row || row.neverRan || historyHidesRouterThread(row)) return false;
-  if (list === "main" && scheduledShownUntil(row, now, scheduledIds)) return true;
+  if (!row || row.neverRan || isSubagentId(row.sessionId) || historyHidesRouterThread(row)) return false;
+  if (list !== "write" && scheduledShownUntil(row, now, scheduledIds)) return true;
   const shown =
     (list !== "write" && chatShownInMain(row)) || (list !== "main" && chatShownInWrite(row));
   return shown && !chatHistoryIsEphemeralHidden(row, now, workingIds);
@@ -1371,7 +1409,7 @@ export function formatChatHistoryMarkdown(opts) {
     if (status) lines.push(`scheduledStatus: ${status}`);
     if (opts.scheduledRan) lines.push("scheduledRan: true");
     if (opts.scheduledEndedAt) lines.push(`scheduledEndedAt: ${opts.scheduledEndedAt}`);
-    if (opts.hiddenByPerson) lines.push("hiddenByPerson: true");
+    if (opts.keepHidden) lines.push("keepHidden: true");
   }
   const role = sanitizeChatRole(opts?.role);
   const appSpoke = opts?.appSpoke === true;
@@ -1392,6 +1430,8 @@ export function formatChatHistoryMarkdown(opts) {
   const modelChoices = sanitizeModelChoices(opts?.modelChoices);
   if (Object.keys(modelChoices).length) lines.push(`modelChoices: ${JSON.stringify(modelChoices)}`);
   if (routerKey) lines.push(`routerKey: ${routerKey}`);
+  const subagentOf = sanitizeSessionId(opts?.subagentOf);
+  if (subagentOf) lines.push(`subagentOf: ${subagentOf}`);
   const relayOrigin = sanitizeRelayOrigin(opts?.relayOrigin);
   if (relayOrigin) lines.push(`relay: ${JSON.stringify(relayOrigin)}`);
   const channelOrigin = sanitizeChannelOrigin(opts?.channelOrigin);
@@ -1406,7 +1446,9 @@ export function formatChatHistoryMarkdown(opts) {
     const from = who === "User" ? sanitizeSender(m.from) : null;
     const mailFrom = who === "User" ? sanitizeSessionId(m.mailFrom) : "";
     if (from) lines.push(`from: ${JSON.stringify(from)}`, "");
-    if (who === "User" && !mailFrom && /^\s*(?:from: \{|mail-from:)/.test(String(m.content || ""))) lines.push("");
+    const results = who === "User" ? sanitizeSubagentResults(m.subagentResults) : [];
+    if (results.length) lines.push(`subagent-results: ${JSON.stringify(results)}`);
+    if (who === "User" && !mailFrom && /^\s*(?:from: \{|mail-from:|subagent-results: \[)/.test(String(m.content || ""))) lines.push("");
     if (mailFrom) {
       lines.push(`mail-from: ${mailFrom}`);
       lines.push("");
@@ -1452,7 +1494,7 @@ export function formatChatHistoryMarkdown(opts) {
  *   scheduledStatus: string,
  *   scheduledRan: boolean,
  *   scheduledEndedAt: string,
- *   hiddenByPerson: boolean,
+ *   keepHidden: boolean,
  *   role: ''|'router'|'thread',
  *   cursorAgent: string,
  *   routerSession: string,
@@ -1495,7 +1537,7 @@ export function parseChatHistoryMeta(markdown) {
     const body = after.split("\n").slice(1).join("\n");
     const nextHeading = body.search(/^## /m);
     const chunk = (nextHeading >= 0 ? body.slice(0, nextHeading) : body).trim();
-    const mailed = takeMailFrom(takeSender(chunk).body);
+    const mailed = takeMailFrom(takeSubagentResults(takeSender(chunk).body).body);
     const shown = splitChatMessageFiles(mailed.body.trim());
     preview = stripVoiceRecordingNote(shown.content || shown.files[0]?.name || "")
       .replace(/\s+/g, " ")
@@ -1519,7 +1561,7 @@ export function parseChatHistoryMeta(markdown) {
     scheduledStatus: field("scheduledStatus"),
     scheduledRan: field("scheduledRan") === "true",
     scheduledEndedAt: field("scheduledEndedAt"),
-    hiddenByPerson: field("hiddenByPerson") === "true",
+    keepHidden: field("keepHidden") === "true",
     role,
     voice,
     appSpoke: field("appSpoke") === "true",
@@ -1536,6 +1578,7 @@ export function parseChatHistoryMeta(markdown) {
     relayOrigin: sanitizeRelayOrigin(rest("relay")),
     channelOrigin: sanitizeChannelOrigin(rest("channelOrigin")),
     threads: sanitizeThreadIds(head("threads", "children")),
+    subagentOf: sanitizeSessionId(head("subagentOf")),
     preview,
   };
 }
@@ -1560,7 +1603,8 @@ export function parseChatHistoryMessages(markdown) {
     const rawBody = text.slice(start, end).replace(/^\r?\n/, "");
     const role = who === "Assistant" ? "assistant" : "user";
     const sent = role === "user" ? takeSender(rawBody) : { from: null, body: rawBody };
-    const mailed = role === "user" ? takeMailFrom(sent.body) : { mailFrom: "", body: rawBody };
+    const done = role === "user" ? takeSubagentResults(sent.body) : { results: [], body: rawBody };
+    const mailed = role === "user" ? takeMailFrom(done.body) : { mailFrom: "", body: rawBody };
     const failed = role === "assistant" ? takeResume(mailed.body) : { resume: null, body: mailed.body };
     const body = unescapeBody(failed.body.trim());
     if (role === "assistant") {
@@ -1580,7 +1624,7 @@ export function parseChatHistoryMessages(markdown) {
       messages.push(row);
     } else {
       const shown = splitChatMessageFiles(body);
-      /** @type {{ role: 'user'|'assistant', content: string, at: string, files?: { name: string, mimeType: string }[], mailFrom?: string, from?: import("./message-sender.js").MessageSender }} */
+      /** @type {{ role: 'user'|'assistant', content: string, at: string, files?: { name: string, mimeType: string }[], mailFrom?: string, from?: import("./message-sender.js").MessageSender, subagentResults?: SubagentResult[] }} */
       const row = {
         role,
         content:
@@ -1590,6 +1634,7 @@ export function parseChatHistoryMessages(markdown) {
       };
       if (sent.from) row.from = sent.from;
       if (mailed.mailFrom) row.mailFrom = mailed.mailFrom;
+      if (done.results.length) row.subagentResults = done.results;
       if (shown.files.length) row.files = shown.files;
       messages.push(row);
     }
@@ -1719,7 +1764,7 @@ function absChatFile(email, rel, workspace, root) {
   const custom = customRoot(root);
   if (custom) return join(custom, rel);
   const name = String(rel || "").split("/").pop() || "";
-  return join(absChatDir(email, workspace, root), name);
+  return join(absChatDir(email, workspace, root), isSubagentId(name) ? SUBAGENT_DIRNAME : "", name);
 }
 
 /**
@@ -1958,7 +2003,7 @@ async function persistChatHistoryNow(opts) {
   let scheduledStatus = String(opts?.scheduledStatus || "").trim();
   let scheduledRan = false;
   let scheduledEndedAt = "";
-  let hiddenByPerson = false;
+  let keepHidden = opts?.keepHidden === true;
   let keepEphemeralAt = "";
   const stampEphemeralClock = opts?.stampEphemeralClock === true;
   const provided = (key) =>
@@ -1981,6 +2026,7 @@ async function persistChatHistoryNow(opts) {
     ? sanitizeRouterKey(opts.routerKey)
     : null;
   let threads = provided("threads") ? sanitizeThreadIds(opts.threads) : null;
+  let subagentOf = sanitizeSessionId(opts?.subagentOf);
   let relayOrigin = provided("relayOrigin") ? sanitizeRelayOrigin(opts.relayOrigin) : null;
   let channelOrigin = provided("channelOrigin")
     ? sanitizeChannelOrigin(opts.channelOrigin)
@@ -2007,7 +2053,7 @@ async function persistChatHistoryNow(opts) {
     if (!scheduledStatus) scheduledStatus = meta.scheduledStatus;
     scheduledRan = meta.scheduledRan;
     scheduledEndedAt = meta.scheduledEndedAt;
-    hiddenByPerson = meta.hiddenByPerson;
+    keepHidden ||= meta.keepHidden;
     if (role == null) role = meta.role;
     if (voice == null) voice = meta.voice;
     if (appSpoke == null) appSpoke = meta.appSpoke === true;
@@ -2022,6 +2068,7 @@ async function persistChatHistoryNow(opts) {
     if (writeBatch == null) writeBatch = meta.writeBatch;
     if (routerKey == null) routerKey = meta.routerKey;
     if (threads == null) threads = meta.threads;
+    if (!subagentOf) subagentOf = meta.subagentOf;
     if (!provided("relayOrigin")) relayOrigin = meta.relayOrigin;
     if (!provided("channelOrigin")) channelOrigin = meta.channelOrigin;
   } catch {
@@ -2047,14 +2094,15 @@ async function persistChatHistoryNow(opts) {
   if (routerKey == null) routerKey = "";
   if (threads == null) threads = [];
   const firstUser =
-    messages.find((m) => m.role === "user")?.content || "";
+    messages.find(isMessageRow)?.content || "";
   starter = resolveChatStarter({
     email,
     workspace: opts?.workspace,
     starter,
     firstUserMessage: firstUser,
   });
-  if (title) {
+  // A subagent has its title from the thread, and no list to tell people apart in.
+  if (title && !subagentOf) {
     title = applyChatTitleStarter(title, {
       email,
       workspace: opts?.workspace,
@@ -2076,8 +2124,12 @@ async function persistChatHistoryNow(opts) {
     if (Number.isFinite(prev) && updatedAtRaw.getTime() <= prev) {
       updatedAt = new Date(prev + 1).toISOString();
     }
+    // The chat keeps its place in the list, and nothing turns unread.
+    if (opts?.keepUpdated && Number.isFinite(prev)) updatedAt = new Date(prev).toISOString();
   }
-  if (opts?.markRead) {
+  if (isSubagentId(sessionId)) {
+    // No list shows it, so it is never unread.
+  } else if (opts?.markRead) {
     await markChatHistoryRead({
       email,
       sessionId,
@@ -2123,7 +2175,7 @@ async function persistChatHistoryNow(opts) {
     scheduledStatus,
     scheduledRan,
     scheduledEndedAt,
-    hiddenByPerson,
+    keepHidden,
     role,
     voice,
     appSpoke,
@@ -2139,6 +2191,7 @@ async function persistChatHistoryNow(opts) {
     relayOrigin,
     channelOrigin,
     threads,
+    subagentOf,
   });
   await replaceFile(abs, markdown);
   return rel;
@@ -2225,7 +2278,7 @@ export async function reapplyChatTitleStarters(rows, root) {
     });
     if (!loaded) continue;
     const firstUser =
-      loaded.messages.find((m) => m.role === "user")?.content ||
+      loaded.messages.find(isMessageRow)?.content ||
       loaded.preview ||
       "";
     const starter = resolveChatStarter({
@@ -2284,10 +2337,10 @@ function upsertHeaderLine(text, key, value) {
  *   sessionId: string,
  *   visibility: string,
  *   list?: 'main'|'write',
- *   byPerson?: boolean,
+ *   keepHidden?: boolean,
  *   root?: string,
  * }} opts
- *   byPerson: someone asked for it, so a scheduled chat is not listed for its run either
+ *   keepHidden: true keeps a scheduled chat out of the list during its run too, and false ends that
  * @returns {Promise<'showing'|'hidden'|null>}
  */
 export function patchChatHistoryVisibility(opts) {
@@ -2328,8 +2381,8 @@ async function patchChatHistoryVisibilityNow(opts) {
       next = upsertHeaderLine(next, "writeVisibility", "showing");
     }
     next = upsertHeaderLine(next, "visibility", visibility);
-    if (opts?.byPerson && meta.scheduled && visibility === "hidden") {
-      next = upsertHeaderLine(next, "hiddenByPerson", "true");
+    if (typeof opts?.keepHidden === "boolean" && meta.scheduled && meta.keepHidden !== opts.keepHidden) {
+      next = upsertHeaderLine(next, "keepHidden", String(opts.keepHidden));
     }
   }
   if (next === text) return visibility;
@@ -2513,6 +2566,7 @@ export async function loadChatHistory(opts) {
     relayOrigin: meta.relayOrigin,
     channelOrigin: meta.channelOrigin,
     threads: meta.threads,
+    subagentOf: meta.subagentOf,
     messages: parseChatHistoryMessages(text),
   };
 }
@@ -2856,7 +2910,7 @@ async function scanChatFolder(dir, workspace, state) {
         routerSession: meta.routerSession || "",
         neverRan: scheduledChatNeverRan(meta),
         scheduledEndedAt: meta.scheduledEndedAt,
-        hiddenByPerson: meta.hiddenByPerson,
+        keepHidden: meta.keepHidden,
         mtimeMs: file.mtimeMs,
       };
       // The fields are slices of the 20 KB head. A copy lets that text go.

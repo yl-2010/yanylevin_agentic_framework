@@ -38,11 +38,13 @@ const revisions = new WeakMap();
  * @param {any} session
  * @param {string} [status] what the client is shown. It can be "running" for
  *   a chat that is only waiting on its subagents.
+ * @param {string} [extra] what it shows of its subagents, as text
  */
-function sessionInputs(session, status = session.status) {
+function sessionInputs(session, status = session.status, extra = "") {
   /** @type {unknown[]} */
   const out = [
     status,
+    extra,
     session.workingLabel,
     session.navigate,
     session.origin,
@@ -54,7 +56,7 @@ function sessionInputs(session, status = session.status) {
     session.writeSection,
   ];
   for (const m of session.messages || []) {
-    out.push(m?.role, m?.content, m?.at, m?.widgets, m?.files, m?.mailFrom, m?.scratch, m?.queued, m?.queueId, m?.resume);
+    out.push(m?.role, m?.content, m?.at, m?.widgets, m?.files, m?.mailFrom, m?.subagentResults, m?.scratch, m?.queued, m?.queueId, m?.resume);
   }
   out.push("queue");
   for (const turn of session.turnQueue || []) {
@@ -79,12 +81,12 @@ function link(before, row) {
  * The chat's current revision. Raises it when something visible changed since
  * the last look.
  * @param {any} session
- * @param {{ messages: (session: any) => object[], meta: (session: any) => Record<string, unknown>, status?: (session: any) => string }} read
+ * @param {{ messages: (session: any) => object[], meta: (session: any) => Record<string, unknown>, status?: (session: any) => string, extra?: (session: any) => string }} read
  * @returns {ChatRevision}
  */
 export function chatRevision(session, read) {
   let state = revisions.get(session);
-  const inputs = () => sessionInputs(session, read.status?.(session));
+  const inputs = () => sessionInputs(session, read.status?.(session), read.extra?.(session));
   if (state && sameInputs(state.inputs, inputs())) return state;
   const rows = read.messages(session);
   const json = rows.map((row) => JSON.stringify(row));

@@ -262,7 +262,31 @@ describe("a scheduled chat and the chat list", () => {
       assert.equal((await rows(chat.sid)).length, 0);
     });
 
-    it("stays out of another person's list, the Write list, and the Live Activity", async () => {
+    const inLiveActivity = async (sid) => (await getRunningAgents(YAN, { root: ROOT })).agents.some((row) => row.sessionId === sid);
+
+    it("is in the Live Activity while it runs, as any thread is", async () => {
+      const chat = await scheduled("personal");
+      assert.equal(await inLiveActivity(chat.sid), false);
+      await run(chat);
+      assert.equal(await inLiveActivity(chat.sid), true);
+      await end(chat, 0);
+      assert.equal(await inLiveActivity(chat.sid), false);
+    });
+
+    it("one scheduled as hidden is in no list and no Live Activity, during its run or after", async () => {
+      const chat = await scheduled("personal", { history: "hidden", repeatMinutes: 5 });
+      const seen = async () => [(await rows(chat.sid)).length, await inLiveActivity(chat.sid)];
+      await run(chat);
+      assert.deepEqual(await seen(), [0, false]);
+      await persistSessionHistoryForTests(chat.sid);
+      assert.deepEqual(await seen(), [0, false]);
+      await end(chat, 1);
+      assert.deepEqual(await seen(), [0, false]);
+      // The transcript is there to be searched.
+      assert.ok(await loadChatHistory({ email: YAN, sessionId: chat.sid, root: ROOT }));
+    });
+
+    it("stays out of another person's list and the Write list", async () => {
       const chat = await scheduled("personal");
       await run(chat);
       const away = async () => {
@@ -270,8 +294,6 @@ describe("a scheduled chat and the chat list", () => {
         assert.equal((await rows(chat.sid, YAN, "jype")).length, 0);
         const write = await listAgentChats(YAN, { origin: "write", root: ROOT });
         assert.equal(write.chats.some((row) => row.sessionId === chat.sid), false);
-        const { agents } = await getRunningAgents(YAN, { root: ROOT });
-        assert.equal(agents.some((row) => row.sessionId === chat.sid), false);
       };
       await away();
       await end(chat, 1);
@@ -291,7 +313,10 @@ describe("a scheduled chat and the chat list", () => {
     });
 
     it("leaves out a server job, such as a nightly one, while it runs and after", async () => {
-      const ids = async () => (await listAgentChats(YAN, { root: ROOT })).chats.map((row) => row.sessionId);
+      const ids = async () => [
+        ...(await listAgentChats(YAN, { root: ROOT })).chats,
+        ...(await getRunningAgents(YAN, { root: ROOT })).agents,
+      ].map((row) => row.sessionId);
       const before = await ids();
       let during;
       const { result } = await promptWithAuthRetry({

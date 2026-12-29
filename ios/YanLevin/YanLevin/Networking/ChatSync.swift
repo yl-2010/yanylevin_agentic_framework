@@ -65,6 +65,12 @@ struct ChatSyncReply: Decodable, Sendable {
     let reply: String?
     let message: String?
     let content: String?
+    /// Nil from an older server. `status` is then all there is.
+    @Lossy var main: MainAgentState?
+    /// Direct children still at work, in the order they started.
+    @Lossy var subagents: LossyRows<SubagentRow>?
+    /// Set when this chat is a subagent.
+    @Lossy var parent: SubagentParent?
 
     var text: String? { reply ?? message ?? content }
 
@@ -90,6 +96,8 @@ struct ChatCopy: Codable, Sendable {
     var rev = ""
     var status: String?
     var workingLabel: String?
+    @Lossy var main: MainAgentState? = nil
+    @Lossy var subagents: LossyRows<SubagentRow>? = nil
     var rows: [AgentChatWireMessage] = []
 
     var point: SyncPoint? { SyncPoint(rev) }
@@ -102,6 +110,8 @@ struct ChatCopy: Codable, Sendable {
                 sessionId: reply.sessionId ?? sessionId,
                 status: reply.status,
                 workingLabel: reply.workingLabel,
+                main: reply.main,
+                subagents: reply.subagents,
                 rows: reply.messages ?? []
             )
         }
@@ -118,6 +128,8 @@ struct ChatCopy: Codable, Sendable {
             rev: rev,
             status: reply.status,
             workingLabel: reply.workingLabel,
+            main: reply.main,
+            subagents: reply.subagents,
             rows: rows.prefix(keep) + added
         )
     }
@@ -227,7 +239,8 @@ extension AgentChatWireMessage {
             widgets: widgets ?? [],
             files: files ?? [],
             mailFrom: mailFrom,
-            resume: resume
+            resume: resume,
+            subagentResults: subagentResults?.rows ?? []
         )
     }
 }

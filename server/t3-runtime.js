@@ -1136,10 +1136,12 @@ export function endedSubagentsNote(names) {
  * @param {T3Client} t3
  * @param {string} message
  * @param {string[]} names the subagents at work
+ * @param {(() => boolean)|null} [stopped] set for a message that only adds to
+ *   the work. It waits for the step to end, unless this says to stop waiting
  * @returns {Promise<{ unread: string, before: string[] }>} unread: the text still
  *   to send, "" when it was read. before: rows from before the agent read it.
  */
-async function steerOrInterrupt(threadId, t3, message, names) {
+async function steerOrInterrupt(threadId, t3, message, names, stopped = null) {
   try {
     const sent = await t3.call("t3_thread_send", {
       threadId,
@@ -1148,8 +1150,9 @@ async function steerOrInterrupt(threadId, t3, message, names) {
       clientRequestId: randomUUID(),
     });
     const messageId = String(sent?.messageId || "");
-    const until = Date.now() + steerReadMs;
+    const until = stopped ? Infinity : Date.now() + steerReadMs;
     let waited = false;
+    let over = 0;
     while (messageId) {
       const read = await threadRead(t3, { threadId, view: "activity", limit: 200, runLimit: 2 });
       const items = read?.items || [];
@@ -1160,8 +1163,11 @@ async function steerOrInterrupt(threadId, t3, message, names) {
       // T3 writes the row as completed, then pending, then completed once it is
       // read. So completed counts only after pending, or with a step behind it.
       if (status === "completed" && (waited || at < items.length - 1 || !runIsLive(read))) {
-        return { unread: "", before: items.slice(0, at).map(activityItemId) };
+        return { unread: "", before: stopped ? [] : items.slice(0, at).map(activityItemId) };
       }
+      if (stopped?.()) return { unread: "", before: [] };
+      // The run ended and nobody read it.
+      if (!runIsLive(read) && (over += 1) > 3) break;
       if (Date.now() >= until) break;
       await new Promise((resolve) => setTimeout(resolve, Math.min(300, steerReadMs)));
     }
@@ -1170,7 +1176,7 @@ async function steerOrInterrupt(threadId, t3, message, names) {
   }
   // T3 drops a message that is still waiting, so it is not read twice.
   await interruptAndWait(threadId, t3);
-  return { unread: `${endedSubagentsNote(names)}\n\n${message}`, before: [] };
+  return { unread: names.length ? `${endedSubagentsNote(names)}\n\n${message}` : message, before: [] };
 }
 
 /**
@@ -1467,7 +1473,7 @@ function createHandle(opts) {
   /** Custom tool tickets of turns that ended with subagents still at work. */
   const heldTickets = new Set();
   /** A turn that stepped aside for a new message. Its run is still going. */
-  const aside = { on: false };
+  const aside = { on: false, always: false };
   const handle = {
     agentId: threadId,
     runtime: "t3",
@@ -1485,8 +1491,10 @@ function createHandle(opts) {
      *   job?: string,
      *   releaseWhen?: () => boolean,
      *   keepWaiting?: boolean,
+     *   stopped?: () => boolean,
      *   replyStyle?: boolean,
      * }} [sendOpts] replyStyle: false for a job whose text nobody reads.
+     *   stopped: asked while a message waits to be read, see steerOrInterrupt.
      *   releaseWhen: see createRun. keepWaiting: T3 going away for
      *   a while does not end the turn. It is over when T3 says so. strictModel: a person picked this model. A turn that cannot
      *   be put on it fails and is not tried again. person: whose turn it is, and
@@ -1513,9 +1521,11 @@ function createHandle(opts) {
       // interrupt would also stop the subagents that are left, so this message
       // goes in behind it.
       const wake = runIsLive(read) && liveRunIsWake(read);
-      const names = aside.on && runIsLive(read) && !wake ? subagentsAtWork(threadId) : [];
-      aside.on = false;
-      const steer = names.length > 0;
+      const goesOn = aside.on && runIsLive(read) && !wake;
+      const names = goesOn ? subagentsAtWork(threadId) : [];
+      const patient = goesOn && aside.always;
+      aside.on = aside.always = false;
+      const steer = names.length > 0 || patient;
       if (runIsLive(read) && !wake && !steer) await interruptAndWait(threadId, t3);
       await unarchive(threadId, t3);
       if (sendOpts.model?.id) {
@@ -1562,7 +1572,7 @@ function createHandle(opts) {
       const sentAt = Date.now();
       await noteTurn({ thread: threadId, person: sendOpts.person, job: sendOpts.job, at: sentAt });
       const { unread, before } = steer
-        ? await steerOrInterrupt(threadId, t3, text, names)
+        ? await steerOrInterrupt(threadId, t3, text, names, patient ? sendOpts.stopped || (() => false) : null)
         : { unread: text, before: [] };
       if (unread) {
         if (steer) await unarchive(threadId, t3);
@@ -1675,7 +1685,7 @@ const FOLLOW_RUNS = 3;
  *   strictModel?: boolean,
  *   releaseWhen?: () => boolean,
  *   heldTickets?: Set<string>,
- *   aside?: { on: boolean },
+ *   aside?: { on: boolean, always?: boolean },
  * }} opts releaseWhen: asked while held. True when a message is waiting.
  */
 function createRun(opts) {
@@ -2010,12 +2020,14 @@ function createRun(opts) {
      * End this turn for a new message, without stopping subagents. The next
      * send puts that message in the live run. False when there are none at
      * work: a cancel then loses nothing, and the agent reads it sooner.
+     * @param {{ always?: boolean }} [how] always: the message only adds to the
+     *   work, so nothing is cut off, however long the step takes
      */
-    async stepAside() {
+    async stepAside({ always = false } = {}) {
       if (closed || role === "router" || !opts.aside) return false;
       const read = await readActivity().catch(() => null);
-      if (closed || !runIsLive(read) || !subagentsAtWork(threadId).length) return false;
-      opts.aside.on = true;
+      if (closed || !runIsLive(read) || !(always || subagentsAtWork(threadId).length)) return false;
+      Object.assign(opts.aside, { on: true, always });
       closed = true;
       if (ticket) heldTickets.add(ticket);
       wake();

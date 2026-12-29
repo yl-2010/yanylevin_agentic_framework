@@ -411,10 +411,13 @@ extension View {
     /// Pins `accessory` to the keyboard via UIKit `keyboardLayoutGuide`.
     /// Position is owned by Auto Layout (tracks interactive dismiss). The
     /// accessory must own `@FocusState` inside its tree (`YLHostedFocus`).
+    /// With `isActive` false it takes no touches and VoiceOver skips it. Hiding the
+    /// SwiftUI content alone leaves its text field in the way of what is below.
     func ylKeyboardAccessory<Accessory: View>(
+        isActive: Bool = true,
         @ViewBuilder accessory: @escaping () -> Accessory
     ) -> some View {
-        modifier(YLKeyboardAccessoryModifier(accessory: accessory, above: { EmptyView() }))
+        modifier(YLKeyboardAccessoryModifier(isActive: isActive, accessory: accessory, above: { EmptyView() }))
     }
 
     /// Same, plus `above`: a view riding directly on the accessory's top edge.
@@ -430,9 +433,74 @@ extension View {
     }
 }
 
+// MARK: - Leftover keyboard inset
+
+/// When an iPad turns to portrait with the keys up, iPadOS takes the keyboard away.
+/// The end frame it gives is the bottom of the landscape screen, which is well above
+/// the bottom in portrait. SwiftUI keeps the rest free until the keyboard shows again.
+/// This says when to ignore that.
+@MainActor @Observable
+final class YLLeftoverKeyboard {
+    static let shared = YLLeftoverKeyboard()
+    private(set) var isLeft = false
+
+    private init() {
+        let center = NotificationCenter.default
+        for name in [UIResponder.keyboardWillHideNotification, UIResponder.keyboardDidHideNotification] {
+            center.addObserver(self, selector: #selector(hide), name: name, object: nil)
+        }
+        center.addObserver(self, selector: #selector(show), name: UIResponder.keyboardWillShowNotification, object: nil)
+    }
+
+    @objc private func hide(_ note: Notification) {
+        guard let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+        set(end.minY < (note.object as? UIScreen ?? .main).bounds.maxY - 1, note)
+    }
+
+    @objc private func show(_ note: Notification) { set(false, note) }
+
+    private func set(_ next: Bool, _ note: Notification) {
+        guard next != isLeft else { return }
+        let duration = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0
+        withAnimation(duration > 0.01 ? .easeOut(duration: duration) : nil) { isLeft = next }
+        guard next else { return }
+        // Once the turn is over.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            for scene in UIApplication.shared.connectedScenes {
+                (scene as? UIWindowScene)?.windows.forEach(Self.pullBack)
+            }
+        }
+    }
+
+    /// The room under a list shrank with the keyboard. A list that was at its end is
+    /// now past it, and UIKit leaves it there until the next touch.
+    private static func pullBack(in view: UIView) {
+        if let list = view as? UIScrollView, !list.isTracking, !list.isDecelerating {
+            let inset = list.adjustedContentInset
+            let end = max(-inset.top, list.contentSize.height + inset.bottom - list.bounds.height)
+            if list.contentOffset.y > end + 1 {
+                list.setContentOffset(CGPoint(x: list.contentOffset.x, y: end), animated: true)
+            }
+        }
+        view.subviews.forEach(pullBack)
+    }
+}
+
+private struct YLLeftoverKeyboardModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        content.ignoresSafeArea(YLLeftoverKeyboard.shared.isLeft ? .keyboard : [], edges: .bottom)
+    }
+}
+
+extension View {
+    /// For the root of each hosting view that a keyboard can shrink. `ylKeyboardAccessory` has it.
+    func ylIgnoresLeftoverKeyboard() -> some View { modifier(YLLeftoverKeyboardModifier()) }
+}
+
 // MARK: - Modifier
 
 private struct YLKeyboardAccessoryModifier: ViewModifier {
+    private let isActive: Bool
     private let accessoryBuilder: () -> AnyView
     /// nil when `Above == EmptyView` (Chat's single-argument call) — the
     /// representable and chrome then skip every above-host code path, so that
@@ -442,9 +510,11 @@ private struct YLKeyboardAccessoryModifier: ViewModifier {
     @State private var keyboardLift: CGFloat = 0
 
     init<Accessory: View, Above: View>(
+        isActive: Bool = true,
         @ViewBuilder accessory: @escaping () -> Accessory,
         @ViewBuilder above: @escaping () -> Above
     ) {
+        self.isActive = isActive
         accessoryBuilder = { AnyView(accessory()) }
         aboveBuilder = Above.self == EmptyView.self ? nil : { AnyView(above()) }
     }
@@ -455,10 +525,14 @@ private struct YLKeyboardAccessoryModifier: ViewModifier {
         ZStack(alignment: .bottom) {
             content
                 .safeAreaPadding(.bottom, reservedBottom)
+                // The padding can be more than the room above landscape keys, and would
+                // push the whole page out of place.
+                .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
                 .ignoresSafeArea(.keyboard, edges: .bottom)
                 .zIndex(0)
 
             YLKeyboardAccessoryRepresentable(
+                isActive: isActive,
                 accessory: accessoryBuilder,
                 above: aboveBuilder,
                 onReservedBottomChange: { next, lift in
@@ -474,6 +548,7 @@ private struct YLKeyboardAccessoryModifier: ViewModifier {
             // scroll/page slab so stretch isn't clipped under a solid block.
             .zIndex(1_000)
         }
+        .ylIgnoresLeftoverKeyboard()
         .environment(\.ylKeyboardReservedBottom, reservedBottom)
         .environment(\.ylKeyboardLift, keyboardLift)
     }
@@ -510,6 +585,7 @@ struct SizeReportingAccessory: View {
 // MARK: - Representable
 
 private struct YLKeyboardAccessoryRepresentable: UIViewRepresentable {
+    var isActive: Bool
     var accessory: () -> AnyView
     var above: (() -> AnyView)?
     var onReservedBottomChange: (CGFloat, CGFloat) -> Void
@@ -536,6 +612,7 @@ private struct YLKeyboardAccessoryRepresentable: UIViewRepresentable {
         host.sizingOptions = .intrinsicContentSize
         context.coordinator.host = host
         chrome.install(host: host)
+        chrome.isActive = isActive
 
         if let above {
             // Own hosting controller pinned above the bar — its SwiftUI layout
@@ -563,6 +640,7 @@ private struct YLKeyboardAccessoryRepresentable: UIViewRepresentable {
         uiView.onReservedBottomChange = { [weak coordinator = context.coordinator] reserved, lift in
             coordinator?.onReservedBottomChange(reserved, lift)
         }
+        uiView.isActive = isActive
         context.coordinator.host?.rootView = sizedRoot(chrome: uiView)
         // UIHostingController can re-enable clipping when the root view updates.
         if let bar = context.coordinator.host?.view {
@@ -620,6 +698,14 @@ private struct YLKeyboardAccessoryRepresentable: UIViewRepresentable {
 /// makes interactive dismiss track the finger. SwiftUI never owns vertical motion.
 final class YLKeyboardAccessoryChrome: UIView {
     var onReservedBottomChange: ((CGFloat, CGFloat) -> Void)?
+    var isActive = true {
+        didSet {
+            isUserInteractionEnabled = isActive
+            accessibilityElementsHidden = !isActive
+            // The one that covered this one took its place there.
+            if isActive, !oldValue, window != nil { YLKeyboardScrub.register(self) }
+        }
+    }
 
     private var host: UIHostingController<SizeReportingAccessory>?
     private var aboveHost: UIHostingController<AnyView>?
@@ -805,12 +891,12 @@ final class YLKeyboardAccessoryChrome: UIView {
     /// Bar often sits above this view’s bottom (over the keyboard). Accept hits
     /// anywhere on the bar, not only inside the chrome’s layout bounds.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        guard let bar = host?.view else { return false }
+        guard isActive, let bar = host?.view else { return false }
         return bar.point(inside: convert(point, to: bar), with: event)
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard let bar = host?.view else { return nil }
+        guard isActive, let bar = host?.view else { return nil }
         return bar.hitTest(convert(point, to: bar), with: event)
     }
 
@@ -924,8 +1010,7 @@ final class YLKeyboardAccessoryChrome: UIView {
     /// coordinate space. Portrait `notificationCoverage` is left alone.
     private func landscapeKeyboardCoverage() -> CGFloat {
         guard let window else { return 0 }
-        let guideRect = convert(keyboardLayoutGuide.layoutFrame, to: window)
-        let guideCoverage = max(0, window.bounds.maxY - guideRect.minY)
+        let guideCoverage = guideCoverage(in: window)
         var notified: CGFloat = 0
         if lastKeyboardScreenFrame.height > 1 {
             let frame: CGRect
@@ -950,8 +1035,10 @@ final class YLKeyboardAccessoryChrome: UIView {
         keyboardLayoutGuide.followsUndockedKeyboard = landscape
         if !landscape {
             landscapeKeyboardFloor?.isActive = false
+            keyboardPin?.isActive = true
             return
         }
+        if let window { keyboardPin?.isActive = !guideIsStale(in: window) }
         let overlap = landscapeKeyboardOverlap()
         let nextConstant = -overlap
         if let floor = landscapeKeyboardFloor, floor.isActive,
@@ -1236,10 +1323,24 @@ final class YLKeyboardAccessoryChrome: UIView {
         }
     }
 
+    /// How much of the window the system's guide says the keyboard covers.
+    private func guideCoverage(in window: UIWindow) -> CGFloat {
+        guard !guideIsStale(in: window) else { return 0 }
+        let guideRect = convert(keyboardLayoutGuide.layoutFrame, to: window)
+        return max(0, window.bounds.maxY - guideRect.minY)
+    }
+
+    /// After two rotations the guide can keep the frame of the portrait keyboard, though
+    /// that one left. Then nothing has the focus, and the last notice said it is gone.
+    private func guideIsStale(in window: UIWindow) -> Bool {
+        guard isLandscapeInterface, notificationCoverage < 0.5 else { return false }
+        let top = convert(keyboardLayoutGuide.layoutFrame, to: window).minY
+        return window.bounds.maxY - top > 40 && ylFindFirstResponder(in: window) == nil
+    }
+
     private func keyboardLift() -> CGFloat {
         guard let window else { return 0 }
-        let guideRect = convert(keyboardLayoutGuide.layoutFrame, to: window)
-        let guideCoverage = max(0, window.bounds.maxY - guideRect.minY)
+        let guideCoverage = guideCoverage(in: window)
         let coverage = max(guideCoverage, notificationCoverage)
         if coverage < 0.5 { return 0 }
         if notificationCoverage < 0.5, guideCoverage <= restingGap + 1.5 { return 0 }
@@ -1250,8 +1351,7 @@ final class YLKeyboardAccessoryChrome: UIView {
     func keyboardScrubMetrics() -> (lift: CGFloat, coverage: CGFloat, frame: CGRect)? {
         guard let window else { return nil }
         let lift = keyboardLift()
-        let guideRect = convert(keyboardLayoutGuide.layoutFrame, to: window)
-        let guideCoverage = max(0, window.bounds.maxY - guideRect.minY)
+        let guideCoverage = guideCoverage(in: window)
         let coverage = max(guideCoverage, notificationCoverage)
         // Lift subtracts the rest/home-indicator baseline. Coverage alone is
         // already ~34pt with the keys down, which used to start a history

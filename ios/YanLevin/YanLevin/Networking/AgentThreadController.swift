@@ -47,7 +47,12 @@ final class AgentThreadController: ObservableObject {
             reloadModelOptions()
         }
     }
+    /// The main agent is in a turn, so a message has to wait. Its subagents do not count.
     @Published private(set) var busy = false
+    /// The main agent or any subagent under it is at work.
+    @Published private(set) var working = false
+    /// Direct subagents still at work, in the order they started.
+    @Published private(set) var subagents: [SubagentRow] = []
     @Published private(set) var workingLabel = "Working"
     @Published private(set) var pendingSends: [AgentPendingSend] = []
     @Published private(set) var chatHistory: [AgentChatListItem] = []
@@ -56,7 +61,8 @@ final class AgentThreadController: ObservableObject {
     @Published private(set) var errorText: String?
 
     /// Models and the open chat's choice. Not republished here: the bar watches it.
-    let modelStore = AgentModelStore()
+    let modelStore: AgentModelStore
+    private static let subagentPicks = UserDefaults(suiteName: "subagent-models") ?? .standard
     private var modelLoad: Task<Void, Never>?
     private let sse = MacSSEClient()
     private var liveToken: String?
@@ -112,6 +118,12 @@ final class AgentThreadController: ObservableObject {
     private var resuming: Set<String> = []
     private var lastIngestedNavigateKey = ""
 
+    /// This thread is a subagent. It is in no list, and is not the chat to
+    /// come back to.
+    let isSubagent: Bool
+    /// The server does not have this subagent, or it is not this person's.
+    @Published private(set) var isGone = false
+
     var isStartingNewChat: Bool { startingNewChat }
 
     /// The `agentViewGen` in which another chat was picked and is not on screen yet.
@@ -131,9 +143,13 @@ final class AgentThreadController: ObservableObject {
         base: String = "api/home",
         workspace: String = "",
         origin: String? = nil,
-        sessionId: String? = nil
+        sessionId: String? = nil,
+        isSubagent: Bool = false
     ) {
         self.base = base
+        self.isSubagent = isSubagent
+        // Each store writes all its picks at once, so a subagent's go in a file of their own.
+        modelStore = AgentModelStore(defaults: isSubagent ? Self.subagentPicks : .standard, guesses: !isSubagent)
         self.workspace = workspace
         let trimmedOrigin = origin?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.origin = (trimmedOrigin?.isEmpty == false) ? trimmedOrigin : nil
@@ -163,7 +179,7 @@ final class AgentThreadController: ObservableObject {
         if choosesModel { modelStore.setAccount(email: trimmed, workspace: workspace) }
     }
 
-    /// Only the Chat tab and JYPE have a selector.
+    /// The Chat tab, JYPE and every subagent have a selector. The Write chat has none.
     private var choosesModel: Bool {
         let ws = workspace.trimmingCharacters(in: .whitespacesAndNewlines)
         return origin != "write" && ws != "write"
@@ -230,8 +246,7 @@ final class AgentThreadController: ObservableObject {
         lostSend = nil
         pendingQueueInterruptID = nil
         persistEmail = nil
-        busy = false
-        workingLabel = "Working"
+        clearRunState()
         if !messages.isEmpty { messages = [] }
         if !chatHistory.isEmpty { chatHistory = [] }
         if !pendingSends.isEmpty { pendingSends = [] }
@@ -274,14 +289,14 @@ final class AgentThreadController: ObservableObject {
 
     /// Write resumes move the Write focus, not the Chat tab's.
     private func resumeBody(sessionId: String) -> any Encodable {
-        guard origin == "write" else { return AgentResumeBody(sessionId: sessionId) }
+        guard origin == "write", !isSubagent else { return AgentResumeBody(sessionId: sessionId) }
         return ThreadResumeBody(sessionId: sessionId, workspace: "write")
     }
 
     /// Remember the open thread. The transcript stays on the Mac.
     /// It used to be copied here on every bubble, unencrypted, and nothing read it.
     private func persistAgentChatNow() {
-        guard let email = persistEmail, !email.isEmpty else { return }
+        guard !isSubagent, let email = persistEmail, !email.isEmpty else { return }
         // A nil sessionId (fresh thread, or /agent/start failed) must omit the key.
         // `nil as Any` becomes NSNull and UserDefaults throws, which crashed
         // every lock-screen and toggle new-chat entry.
@@ -381,7 +396,12 @@ final class AgentThreadController: ObservableObject {
             persistAgentChatNow()
         }
         applyWireMessages(next.rows)
-        applyAgentRunState(status: next.status, workingLabel: next.workingLabel)
+        applyAgentRunState(
+            status: next.status,
+            workingLabel: next.workingLabel,
+            main: next.main,
+            subagents: next.main == nil ? [] : next.subagents?.rows ?? []
+        )
         ChatCopies.shared.save(next, base: base)
         settleLostSend(next)
     }
@@ -490,13 +510,29 @@ final class AgentThreadController: ObservableObject {
         return s.isEmpty ? "Working" : s
     }
 
-    private func applyAgentRunState(status: String?, workingLabel rawLabel: String?) {
+    private func clearRunState() {
+        busy = false
+        working = false
+        subagents = []
+        workingLabel = "Working"
+    }
+
+    /// Without `main`, `status` stands for the main agent too. Nil `subagents` leaves
+    /// the ones on screen, for an answer that says only that a turn runs.
+    private func applyAgentRunState(
+        status: String?,
+        workingLabel rawLabel: String?,
+        main: MainAgentState? = nil,
+        subagents rows: [SubagentRow]? = nil
+    ) {
         let running = status == "running"
-        var changed = busy != running
-        if changed {
-            busy = running
-        }
-        let next = running ? Self.displayWorkingLabel(rawLabel) : "Working"
+        let mainRunning = main.map { $0.status == "running" } ?? running
+        let shown = running ? rows ?? subagents : []
+        var changed = busy != mainRunning || working != running
+        if busy != mainRunning { busy = mainRunning }
+        if working != running { working = running }
+        if subagents != shown { subagents = shown }
+        let next = mainRunning ? Self.displayWorkingLabel(main?.workingLabel ?? rawLabel) : "Working"
         if workingLabel != next {
             workingLabel = next
             changed = true
@@ -521,7 +557,7 @@ final class AgentThreadController: ObservableObject {
                 }
             }
         }
-        if changed || running { LiveActivityCoordinator.shared.scheduleSync() }
+        if !isSubagent, changed || running { LiveActivityCoordinator.shared.scheduleSync() }
     }
 
     /// SSE for this thread until the task is cancelled. Does not load the education tree.
@@ -544,7 +580,7 @@ final class AgentThreadController: ObservableObject {
             guard let self else { return }
             switch event {
             // A stroke must not reload the chat.
-            case .write(let data): WriteLiveEvents.ingest(data)
+            case .write(let data): if !self.isSubagent { WriteLiveEvents.ingest(data) }
             case .ready: self.catchUp()
             case .resync: self.resync()
             case .chat(let event): self.handle(event)
@@ -620,7 +656,8 @@ final class AgentThreadController: ObservableObject {
 
     /// One chat changed. Only a sync stream sends this.
     func handle(_ event: ChatSyncReply) {
-        LiveActivityCoordinator.shared.chatMoved(event)
+        // The Lock Screen shows a subagent's work under its chat.
+        if event.parent == nil { LiveActivityCoordinator.shared.chatMoved(event) }
         guard let sid = sessionId, event.sessionId == sid else { return }
         let mine = held(sid)
         switch (mine ?? ChatCopy(sessionId: sid)).step(for: event) {
@@ -629,7 +666,7 @@ final class AgentThreadController: ObservableObject {
         case .apply:
             if let next = ChatCopy.after(event, on: mine, sessionId: sid) {
                 take(next)
-                if busy, let liveToken { startAgentPolling(token: liveToken) }
+                if working, let liveToken { startAgentPolling(token: liveToken) }
             } else {
                 reloadStateSoon()
             }
@@ -760,9 +797,8 @@ final class AgentThreadController: ObservableObject {
         forgetOpenChat()
         sessionId = nil
         messages = []
-        busy = false
-        workingLabel = "Working"
-        clearPersistedAgentChat()
+        clearRunState()
+        if !isSubagent { clearPersistedAgentChat() }
     }
 
     /// One request at a time per thread, so an older answer cannot land on a newer
@@ -807,7 +843,7 @@ final class AgentThreadController: ObservableObject {
             } else if let asked {
                 take(asked)
             }
-            if busy {
+            if working {
                 startAgentPolling(token: token)
             } else {
                 stopAgentPolling()
@@ -838,6 +874,7 @@ final class AgentThreadController: ObservableObject {
     /// 404: expired, stopped, or deleted on the Mac. 403: not this person's chat.
     private func forget(_ sid: String, after error: Error) {
         guard case let APIError.http(code, _) = error, code == 404 || code == 403 else { return }
+        if isSubagent { isGone = true }
         ChatCopies.shared.drop(sid, base: base)
         if code == 404 {
             clearLocalAgentChat()
@@ -874,7 +911,7 @@ final class AgentThreadController: ObservableObject {
                 guard let self, !Task.isCancelled else { return }
                 // Nobody is looking. The screen refreshes when the app returns,
                 // and the Live Activity follows the run by itself.
-                guard self.busy || self.followsEvents,
+                guard self.working || self.followsEvents,
                       UIApplication.shared.applicationState != .background
                 else {
                     self.agentPollTask = nil
@@ -896,9 +933,9 @@ final class AgentThreadController: ObservableObject {
     /// Seconds between safety reads of the open chat. Nil for none.
     private var stateGap: TimeInterval? {
         // A lost finish must not leave Working up. Every event puts this off.
-        if eventsCarryChats { return busy ? 10 : 50 }
+        if eventsCarryChats { return working ? 10 : 50 }
         let live = MacSSEClient.isLive(path: api("events"))
-        if busy { return live ? 8 : 2 }
+        if working { return live ? 8 : 2 }
         // An older server sends the whole chat every time. Leave it alone while idle.
         return copy?.rev.isEmpty == false ? 50 : nil
     }
@@ -926,6 +963,8 @@ final class AgentThreadController: ObservableObject {
     ) -> AgentSendTicket? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty, !isOpeningChat else { return nil }
+        // Without its session a send would start a new chat.
+        if isSubagent, sessionId == nil { return nil }
         if !interrupt {
             guard !isQueueFull else { return nil }
         }
@@ -1111,7 +1150,7 @@ final class AgentThreadController: ObservableObject {
                 } else if !accept(res, asked: asked, sessionId: sid) {
                     reloadStateSoon()
                 }
-                if busy { startAgentPolling(token: token) }
+                if working { startAgentPolling(token: token) }
             }
             await loadChatList(token: token)
         } catch {
@@ -1326,8 +1365,7 @@ final class AgentThreadController: ObservableObject {
         startingNewChat = false
         stopAgentPolling()
         forgetOpenChat()
-        busy = false
-        workingLabel = "Working"
+        clearRunState()
         messages = []
         sessionId = nil
         persistAgentChatNow()
@@ -1340,8 +1378,7 @@ final class AgentThreadController: ObservableObject {
         startingNewChat = true
         stopAgentPolling()
         forgetOpenChat()
-        busy = false
-        workingLabel = "Working"
+        clearRunState()
         messages = []
         sessionId = nil
         persistAgentChatNow()
@@ -1389,7 +1426,7 @@ final class AgentThreadController: ObservableObject {
     /// One request at a time. A caller that arrives during one gets another after
     /// it, because its change may be newer than that answer.
     func loadChatList(token: String) async {
-        guard noteLiveToken(token) else { return }
+        guard !isSubagent, noteLiveToken(token) else { return }
         if let running = listFetch {
             listFetchAgain = true
             await running.value
@@ -1510,7 +1547,7 @@ final class AgentThreadController: ObservableObject {
         stopAgentPolling()
         // Loading a past transcript is not an agent run. Keep Working hidden
         // unless the resumed session is actually running.
-        busy = false
+        clearRunState()
         let saved = await ChatCopies.shared.chat(sid, base: base)
         guard gen == agentViewGen else { return }
         if let saved {
@@ -1536,7 +1573,7 @@ final class AgentThreadController: ObservableObject {
             persistAgentChatNow()
         } catch {
             guard gen == agentViewGen else { return }
-            if saved != nil {
+            if saved != nil || isSubagent {
                 forget(sid, after: error)
             } else {
                 applyAgentRunState(status: "idle", workingLabel: nil)

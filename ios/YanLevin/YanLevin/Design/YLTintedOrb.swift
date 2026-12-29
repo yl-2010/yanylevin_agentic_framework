@@ -13,6 +13,10 @@ struct YLTintedOrb: View {
     var moving: Bool = true
     /// Idle only. Chat never sets this.
     var calm: Bool = false
+    /// Fewer, larger dots for a small box.
+    var compact: Bool = false
+    /// Nil is the chat color.
+    var tint: Color? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.ylPalette) private var palette
@@ -24,7 +28,9 @@ struct YLTintedOrb: View {
         size: CGFloat,
         tinted: Bool = true,
         moving: Bool = true,
-        calm: Bool = false
+        calm: Bool = false,
+        compact: Bool = false,
+        tint: Color? = nil
     ) {
         self.state = state
         self.companion = companion
@@ -32,6 +38,8 @@ struct YLTintedOrb: View {
         self.tinted = tinted
         self.moving = moving
         self.calm = calm
+        self.compact = compact
+        self.tint = tint
         _capture = ObservedObject(wrappedValue: VoiceCapture.shared)
     }
 
@@ -51,7 +59,8 @@ struct YLTintedOrb: View {
             tinted: shown.tinted,
             moving: shown.moving,
             calm: shown.calm,
-            tint: YLTheme.chatSend(colorScheme, palette: palette)
+            tint: tint ?? YLTheme.chatSend(colorScheme, palette: palette),
+            compact: compact
         )
     }
 }

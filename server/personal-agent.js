@@ -13,6 +13,8 @@ import { isHomeUser, resolveNowScheduleContext } from "./home-data.js";
 import { notifyHomeClients, onHomeNotify } from "./home-events.js";
 import {
   personKey,
+  samePerson,
+  sharedSender,
   promptSender,
   senderFromRecord,
   SUBAGENT_RULE,
@@ -21,7 +23,10 @@ import {
 } from "./subagent-rules.js";
 import {
   hasSeveralSenders,
+  isMessageRow,
+  isSubagentRow,
   LEDGER_HEAD,
+  opensTurn,
   OWNER_FIRST_RULE,
   quoteLines,
   senderLabel,
@@ -31,6 +36,25 @@ import {
   whoSaidWhat,
   withSenderLines,
 } from "./message-sender.js";
+import {
+  addSubagentTask,
+  changeSubagentTasks,
+  latestTask,
+  MAX_WAKE_TRIES,
+  nextWake,
+  replayedResult,
+  resultRowText,
+  runningSubagents,
+  SUBAGENT_SELF_RULE,
+  subagentTaskNote,
+  subagentTasks,
+  subagentToolSpecs,
+  unsettledSubagents,
+  untoldNote,
+  waitingResults,
+  wakeNote,
+  wakeText,
+} from "./subagents.js";
 import { chatRevision, compareRevision, createChatPublisher, revisionToken } from "./chat-sync.js";
 import { canonicalizeEmail, isJypeAccessEmail, isFullAccessEmail, OWNER_EMAIL as YAN_EMAIL } from "./identity.js";
 import { usageCreditTools } from "./usage-credit-tools.js";
@@ -103,6 +127,8 @@ import { formatCanvasLiveLine } from "./canvas-sync.js";
 import {
   applyChatWorkingStatus,
   fallbackChatTitle,
+  isSubagentId,
+  newSubagentId,
   listChatHistory,
   listChatHistoryFiles,
   loadChatHistory,
@@ -119,6 +145,7 @@ import {
   sanitizeSessionId,
   sanitizeWriteId,
   normalizeChatFiles,
+  scheduledTaskFromUserMessage,
   splitChatMessageFiles,
   safeChatFileName,
   channelOriginIsGroup,
@@ -152,7 +179,6 @@ import {
   cleanModelLock,
   cleanRepeatMinutes,
   formatScheduledSystemBlock,
-  inheritListHidden,
   isQuietScheduledReply,
   deliverScheduledInstagram,
   deliverScheduledTikTok,
@@ -226,6 +252,7 @@ import {
 import { deliverGuestRateLimit } from "./guest-agent.js";
 import {
   choiceFromLock,
+  choiceFromSpec,
   choiceToLock,
   lostAppTurns as lostChargedTurns,
   modelOptions,
@@ -234,6 +261,7 @@ import {
   rejectedReply,
   requireModelLeft,
   resolveChoice,
+  scheduleChoice,
   SCHEDULE_EFFORTS,
   SCHEDULE_MODELS,
   senderKey,
@@ -285,7 +313,9 @@ const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const PA_ERROR_REPLY =
   "The personal agent hit an error. Try again in a minute.";
 
-/** @typedef {{ role: 'user'|'assistant', content: string, queued?: boolean, queueId?: string, widgets?: object[], files?: { name: string, mimeType: string }[], at?: string, endOfTurn?: boolean, scratch?: boolean, mailFrom?: string, from?: import("./message-sender.js").MessageSender, resume?: ResumeMark, kept?: boolean }} ChatMessage
+/** @typedef {{ role: 'user'|'assistant', content: string, queued?: boolean, queueId?: string, widgets?: object[], files?: { name: string, mimeType: string }[], at?: string, endOfTurn?: boolean, scratch?: boolean, mailFrom?: string, from?: import("./message-sender.js").MessageSender, resume?: ResumeMark, kept?: boolean, wake?: boolean, subagentResults?: import("./home-chat-history.js").SubagentResult[] }} ChatMessage
+ * wake: where a turn that a subagent's result started begins. No client gets it.
+ * subagentResults: the row says that a subagent finished, see isSubagentRow.
  * from: who the server says sent it, see message-sender.js
  * kept: said before a cut. What comes after the cut does not replace it. */
 /** @typedef {import("./home-chat-history.js").ResumeMark} ResumeMark */
@@ -328,7 +358,25 @@ export const PA_ERROR_REPLY =
  *   choice?: import("./chat-models.js").ModelChoice|null,
  *   follow?: { thread: string, sentAt: number },
  *   resume?: ResumedTurn,
+ *   work?: ServerWork,
+ *   untold?: import("./subagents.js").SubagentTask[],
  * }} TurnOpts
+ *
+ * work: the server started this turn, not a message of a person. A task for a
+ *   subagent, or a wake with the results of some.
+ * untold: subagents that ended without a wake. This turn says so.
+ * @typedef {{
+ *   ownerWork: boolean,
+ *   wake?: string,
+ *   kind?: string,
+ *   owed?: boolean,
+ *   serverSends?: boolean,
+ *   owedTo?: import("./subagent-rules.js").PromptSender,
+ *   since?: number,
+ *   model?: ModelSelection|null,
+ * }} ServerWork
+ *   ownerWork: it is part of Yan's own request. wake: the id of a wake.
+ *   kind, owed, serverSends, owedTo, since, model: as in SubagentTask.
  *
  * sender: verified email of the person whose message this turn answers. Empty
  * when the server did not see one, such as mail, a wake or a restart.
@@ -377,7 +425,7 @@ export const PA_ERROR_REPLY =
  *   activeRun?: any,
  *   interrupting?: boolean,
  *   steered?: boolean, the live turn stepped aside and its subagents go on
- *   steering?: boolean, interrupting for a new message, so subagents may go on
+ *   steering?: boolean|"always", interrupting for a new message, so subagents may go on. always: so does the step it is on
  *   pendingNavigate?: Omit<HomeNavigate, 'id'>|null,
  *   navigate?: HomeNavigate|null,
  *   imessageOrigin?: object|null,
@@ -389,6 +437,7 @@ export const PA_ERROR_REPLY =
  *   guestCaller?: object|null,
  *   ephemeralPinned?: boolean,
  *   scheduledKickoff?: boolean, its scheduled run is under way
+ *   scheduledWaits?: boolean, that run goes on in its subagents
  *   appSpoke?: boolean,
  *   agentDeferHide?: boolean,
  *   channelReplyOwed?: ''|'imessage'|'teams',
@@ -439,6 +488,15 @@ export const PA_ERROR_REPLY =
  *   routerRelay?: boolean,
  *   routerMailBody?: string,
  *   routerPosted?: boolean,
+ *   sid?: string, its id, set by the sessions map
+ *   parentSessionId?: string, the thread that started this subagent
+ *   parentTitle?: string,
+ *   place?: string, a subagent's: the app its parent answers in
+ *   claim?: string, the server turn being prepared. A message that interrupts takes it away
+ *   starting?: Promise<unknown>, a subagent's task on its way to the model
+ *   stops?: number, how often its work was stopped. A message on its way in then does not start
+ *   wakeAt?: number, not before then, after a wake that failed
+ *   wakeCharges?: { key: string, charges: MentionCharge[] }[], mentions whose answer waits for subagents
  * }} Session
  */
 
@@ -470,8 +528,15 @@ const scheduledLeaveTimers = new Map();
 
 /** @typedef {{ name: string, mimeType: string, relPath: string, absPath: string, bytes: number, isImage: boolean }} StagedFile */
 
-/** @type {Map<string, Session>} */
-const sessions = new Map();
+/** @extends {Map<string, Session>} */
+class SessionMap extends Map {
+  /** @param {string} id @param {Session} session */
+  set(id, session) {
+    session.sid = id;
+    return super.set(id, session);
+  }
+}
+const sessions = new SessionMap();
 registerVoiceSessions(sessions);
 // Known from the start, so a chat that a guest opened still has it on Yan's turn.
 rememberToolSchemas(usageCreditTools({ sender: YAN_EMAIL }));
@@ -536,6 +601,8 @@ function senderName(session, { app, fromApp, email }) {
 
 /** Channel and person come from the poller that started the turn, not from the prompt text. */
 export function usageKind(session, opts) {
+  if (isSubagentId(session?.sid)) return latestTask(session.sid)?.kind || "personal-chat";
+  if (opts?.work?.kind) return opts.work.kind;
   if (opts?.scheduledKickoff) return "future-agent";
   if (sessionWorkspace(session) === "jype") return "jype-agent";
   if (session?.teamsOrigin) return "teams-agent";
@@ -606,27 +673,99 @@ function threadsWorking(session, seen = new Set()) {
     seen.add(id);
     const thread = sessions.get(id);
     if (!thread) continue;
-    if (thread.status === "running" || queuedTurnCount(thread) > 0) return true;
+    if (ownWork(thread)) return true;
     if (threadsWorking(thread, seen)) return true;
   }
   return false;
 }
 
 /**
+ * The main agent of a chat is at work. A result that is about to wake it counts,
+ * so nothing blinks off between the subagent's end and that turn.
+ * @param {Session} session
+ */
+function mainWorks(session) {
+  return session.status === "running" || waitingResults(session.sid).length > 0;
+}
+
+/** Its main agent, a message in its queue, or a subagent of it. @param {Session} session */
+function ownWork(session) {
+  return mainWorks(session) || queuedTurnCount(session) > 0 || runningSubagents(session.sid).length > 0;
+}
+
+/**
  * The status every client is shown. A chat is running until its main agent and
- * every subagent under it are done. session.status stays "running" while T3 has
- * subagents on the chat's own thread. For a router this adds the threads it started.
+ * every subagent under it are done. session.status is only the main agent, and
+ * it stays "running" while T3 has helpers of the Agent tool on the chat's own
+ * thread. For a router this adds the threads it started.
  * @param {Session} session
  */
 function shownStatus(session) {
-  const status = session.status || "idle";
-  return status !== "running" && threadsWorking(session) ? "running" : status;
+  if (mainWorks(session) || runningSubagents(session.sid).length || threadsWorking(session)) return "running";
+  return session.status || "idle";
 }
 
 /** @param {Session} session */
 function shownWorkingLabel(session) {
   if (session.status === "running") return session.workingLabel || null;
-  return threadsWorking(session) ? WORKING_LABEL_DEFAULT : null;
+  return shownStatus(session) === "running" ? WORKING_LABEL_DEFAULT : null;
+}
+
+const oneLine = (text, max) => String(text || "").replace(/\s+/g, " ").trim().slice(0, max);
+
+/**
+ * The same without the lines between its steps. They are for whoever opens it,
+ * and no part of its report.
+ * @param {Session} child
+ * @param {string} since
+ */
+function sentSince(child, since) {
+  const text = (row) => visibleAssistantReply(row.text).content.trim();
+  const lines = loadT3ChatSendEvents(child.cursorAgentId);
+  const sent = new Set(lines.filter((row) => row.chosen).map(text));
+  const steps = new Set(lines.filter((row) => !row.chosen).map(text));
+  return saidSince(child, since).filter((said) => sent.has(said) || !steps.has(said));
+}
+
+/** What a subagent said since it got its work, oldest first. @param {Session} child @param {string} since */
+function saidSince(child, since) {
+  const from = Date.parse(since);
+  return (child.messages || [])
+    .filter((m) => m.role === "assistant" && !(Date.parse(m.at || "") < from))
+    .map((m) => String(m.content || "").trim())
+    .filter(Boolean);
+}
+
+/**
+ * The parts of a chat's state about its main agent and its subagents, for every
+ * reply and event. docs/AGENT_SYNC.md has the contract.
+ * @param {Session} session
+ */
+function subagentState(session) {
+  const busy = mainWorks(session) || threadsWorking(session);
+  /** @type {Record<string, unknown>} */
+  const out = {
+    main: {
+      status: busy ? "running" : session.status || "idle",
+      workingLabel: busy ? shownWorkingLabel(session) : null,
+    },
+    subagents: runningSubagents(session.sid).map((task) => {
+      const child = sessions.get(task.childId);
+      return {
+        sessionId: task.childId,
+        title: task.title,
+        status: "running",
+        workingLabel: (child && shownWorkingLabel(child)) || WORKING_LABEL_DEFAULT,
+        startedAt: task.startedAt,
+        lastUpdate: oneLine(child && saidSince(child, task.startedAt).pop(), 200) || null,
+      };
+    }),
+  };
+  if (isSubagentId(session.sid)) {
+    out.parent = { sessionId: session.parentSessionId || "", title: session.parentTitle || "Chat" };
+    out.subagent = { title: session.listTitle || "Subagent", status: latestTask(session.sid)?.status || "completed" };
+  }
+  return out;
 }
 
 /** The parts of a chat's state that are not messages. */
@@ -636,6 +775,7 @@ function syncMeta(session) {
     status: shownStatus(session),
     workingLabel: shownWorkingLabel(session),
     queueLength: queuedTurnCount(session),
+    ...subagentState(session),
   };
   const navigate = sessionNavigatePayload(session);
   if (navigate) meta.navigate = navigate;
@@ -653,7 +793,7 @@ function syncMeta(session) {
 
 /** @param {Session} session */
 function sessionRevision(session) {
-  return chatRevision(session, { messages: snapshotMessages, meta: syncMeta, status: shownStatus });
+  return chatRevision(session, { messages: snapshotMessages, meta: syncMeta, status: shownStatus, extra: (row) => JSON.stringify(subagentState(row)) });
 }
 
 /** Sends `chat` to streams that asked for it. See docs/AGENT_SYNC.md. */
@@ -677,7 +817,10 @@ const chatEvents = createChatPublisher({
  */
 function touchChat(sid) {
   chatEvents.touch(sid);
-  touchRouterChat(sessions.get(sid));
+  const session = sessions.get(sid);
+  touchRouterChat(session);
+  // A subagent's label and last update are part of its parent's state.
+  if (isSubagentId(sid) && session?.parentSessionId) touchChat(session.parentSessionId);
 }
 
 /**
@@ -947,6 +1090,7 @@ function wireMessage(m, extra) {
     const mailFrom = sanitizeSessionId(m.mailFrom);
     if (mailFrom) row.mailFrom = mailFrom;
   }
+  if (isUser && m?.subagentResults?.length) row.subagentResults = m.subagentResults;
   if (isUser && m?.from && extra?.marks) row.from = m.from;
   if (!isUser && m?.resume) {
     if (extra?.marks) row.resume = m.resume;
@@ -965,7 +1109,7 @@ function wireMessage(m, extra) {
  */
 function turnAssistantStart(messages) {
   for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i]?.role === "user") return i + 1;
+    if (opensTurn(messages[i])) return i + 1;
   }
   return 0;
 }
@@ -984,7 +1128,7 @@ function turnSpanAt(messages, at) {
   const sent = Date.parse(at || "");
   let end = messages.length;
   for (let i = messages.length - 1; i >= 0; i -= 1) {
-    if (messages[i]?.role !== "user") continue;
+    if (!opensTurn(messages[i])) continue;
     if (!(Date.parse(messages[i].at || "") > sent)) return { user: i, start: i + 1, end };
     end = i;
   }
@@ -1053,7 +1197,7 @@ export function applySendEventTimes(messages, events) {
   let user = -1;
   for (let i = 0; i < messages.length; i += 1) {
     const message = messages[i];
-    if (message?.role === "user") user = i;
+    if (opensTurn(message)) user = i;
     if (message?.role !== "assistant") continue;
     const queue = queues.get(String(message.content || "").trim()) || [];
     let next = queue.findIndex((row) => row.user === user);
@@ -1071,6 +1215,10 @@ export function snapshotMessages(session, { marks = false } = {}) {
   const out = (session.messages || [])
     .filter((m) => !m?.scratch)
     .map((m) => wireMessage(m, { marks }));
+  // An agent wrote the task that opens a scheduled chat. The chat file does not get this mark.
+  if (!marks && session.scheduled && out[0]?.role === "user" && scheduledTaskFromUserMessage(out[0].content)) {
+    out[0].mailFrom = "schedule";
+  }
   for (const turn of session.turnQueue || []) {
     // A resumed message is in the chat already.
     if (turn?.scratch || turn?.resume) continue;
@@ -1244,16 +1392,25 @@ export function formatVisibleTranscript(session, currentBubble, upTo) {
   const msgs = Array.isArray(session?.messages) ? session.messages : [];
   let end = msgs.length;
   const bubble = String(currentBubble || "");
+  // A subagent can finish right after the message came in.
+  const newest = msgs.findLastIndex((m) => !isSubagentRow(m));
+  let current = -1;
   if (upTo && msgs.includes(upTo)) end = msgs.indexOf(upTo);
-  else if (end > 0 && msgs[end - 1]?.role === "user") {
-    const last = String(msgs[end - 1]?.content || "");
-    if ((bubble && last === bubble) || (!bubble && !last.trim())) end -= 1;
+  else if (msgs[newest]?.role === "user") {
+    const last = String(msgs[newest]?.content || "");
+    if ((bubble && last === bubble) || (!bubble && !last.trim())) current = newest;
+    if (current === end - 1) end -= 1;
   }
   const start = Math.max(0, end - TRANSCRIPT_REPLAY_MAX);
   /** @type {string[]} */
   const lines = [];
   for (let i = start; i < end; i++) {
     const m = msgs[i];
+    if (i === current || m?.wake) continue;
+    if (isSubagentRow(m)) {
+      for (const row of m.subagentResults) lines.push(replayedResult(row.sessionId, m.at || "", row.title), "");
+      continue;
+    }
     if (m?.resume) {
       // Not a reply. Without a word here, the model answers the old message.
       lines.push(transcriptNote(m.resume), "");
@@ -1715,7 +1872,7 @@ function noteStreamedAssistant(session, sid, text, at) {
  * @param {'user'|'assistant'} role
  * @param {string} content
  * @param {object[]} [widgets]
- * @param {{ endOfTurn?: boolean, files?: { name: string, mimeType: string }[], scratch?: boolean, mailFrom?: string, from?: import("./message-sender.js").MessageSender, at?: string, resume?: ResumeMark }} [extra]
+ * @param {{ endOfTurn?: boolean, files?: { name: string, mimeType: string }[], scratch?: boolean, wake?: boolean, mailFrom?: string, from?: import("./message-sender.js").MessageSender, at?: string, resume?: ResumeMark }} [extra]
  */
 export function stampMessage(role, content, widgets, extra) {
   const text =
@@ -1732,6 +1889,7 @@ export function stampMessage(role, content, widgets, extra) {
   if (files.length) row.files = files;
   if (extra?.endOfTurn) row.endOfTurn = true;
   if (extra?.scratch) row.scratch = true;
+  if (extra?.wake) row.wake = true;
   if (role === "user" && extra?.mailFrom) {
     const mailFrom = String(extra.mailFrom).trim();
     if (mailFrom) row.mailFrom = mailFrom;
@@ -1741,9 +1899,9 @@ export function stampMessage(role, content, widgets, extra) {
   return row;
 }
 
-/** Voice calls stay off the website's focused chat. */
+/** Voice calls and subagents stay off the website's focused chat. */
 export function claimsChatFocus(session) {
-  if (session?.voiceMode) return false;
+  if (isSubagentId(session?.sid) || session?.voiceMode) return false;
   const voice = String(session?.voiceHistory || "");
   if (voice === "router" || voice === "transcript" || voice === "thread") return false;
   return true;
@@ -2181,7 +2339,7 @@ export async function setChatListVisibility(session, sid, targetId, list, visibi
     root: session.historyRoot,
     list: which,
     visibility: state,
-    byPerson: true,
+    keepHidden: state === "hidden",
   });
   if (!patched) return "thread not found";
   notifyHomeClients(session.email, "change", {
@@ -2556,6 +2714,7 @@ function futureAgentTools(sid, session) {
         [
           "Run an agent later in this chat: a reminder, a message after something finishes, or anything that has to wait. A hint is enough. Do what can be done now yourself, and schedule only the rest.",
           "It answers in the Teams, iMessage, TikTok, or Instagram chat that mentioned you, a private DM included. The JYPE group gets it only when the mention was in that group. Do not run future-agents.js, and do not schedule a second copy into another chat.",
+          "For one that runs really often, such as every 5 minutes, also pass history hidden, or it fills the chat list and the phone's Live Activity.",
           "For a repeat, pass repeatMinutes. The server schedules the next run after each good one, and a run calls cancel_future_agent when the updates should stop.",
           "When it should message only if something changed, say so in the prompt, and tell it to reply with exactly (no update) when nothing did. The server does not post a reply that ends with that line.",
         ].join(" "),
@@ -2587,7 +2746,7 @@ function futureAgentTools(sid, session) {
             type: "string",
             enum: ["shown", "hidden"],
             description:
-              "Whether that thread is on the web and app chat list once its first run has started. No thread is listed before that. Leave it out. A personal one is then listed during its run and for 10 minutes after, and a JYPE one stays listed. Pass shown only when the user asked to keep it on the list, and hidden only when they asked to keep a JYPE one off. Do not mention the list unless they asked.",
+              "Whether its thread is in the web and app chat list. No thread is there before its first run starts. Leave this out for most agents: a personal thread is then listed during its run and for 10 minutes after, and a JYPE thread stays listed. hidden keeps the thread out of the list and the Live Activity for good, also while it runs, and its messages still go out. You decide that. Pass it for an agent that runs really often, such as one that repeats every 5 minutes, or when they asked for it. Every run of a repeat keeps it. shown keeps a personal thread listed after the 10 minutes, only when they asked for that. Do not mention the list unless they asked.",
           },
           forYan: {
             type: "boolean",
@@ -2626,6 +2785,7 @@ function futureAgentTools(sid, session) {
                   : jypeEmailForSlug(askedBy?.slug) || session.promptSender.email || session.email,
             person: usagePerson(session),
             origin,
+            history,
             listHidden,
             repeatMinutes,
             askedBy,
@@ -2652,7 +2812,7 @@ function futureAgentTools(sid, session) {
     },
     update_future_agent: {
       description:
-        "Change the model, the effort, or the repeat of a scheduled agent that has not finished. Pass the sessionId and only what changes. The rest stays. Called by a repeating run on its own session, it changes the runs after this one. For a new time or prompt, cancel it and schedule it again.",
+        "Change the model, the effort, the repeat, or the chat list setting of a scheduled agent that has not finished. Pass the sessionId and only what changes. The rest stays. Called by a repeating run on its own session, it changes the runs after this one. For a new time or prompt, cancel it and schedule it again.",
       inputSchema: {
         type: "object",
         properties: {
@@ -2662,15 +2822,20 @@ function futureAgentTools(sid, session) {
             type: "number",
             description: "Minutes between runs, from 5 to 10080. 0 ends the repeat after the next run.",
           },
+          history: {
+            type: "string",
+            enum: ["default", "shown", "hidden"],
+            description: "As in schedule_future_agent. default is what leaving it out there does.",
+          },
         },
         required: ["sessionId"],
       },
-      async execute({ sessionId, model, effort, repeatMinutes }) {
+      async execute({ sessionId, model, effort, repeatMinutes, history }) {
         if (!sessions.has(sid) || sessions.get(sid) !== session) {
           return "session gone";
         }
         try {
-          const result = await updateFutureAgentLive(sessionId, { model, effort, repeatMinutes }, session);
+          const result = await updateFutureAgentLive(sessionId, { model, effort, repeatMinutes, history }, session);
           return JSON.stringify(result);
         } catch (err) {
           return err instanceof Error ? err.message : String(err);
@@ -2828,7 +2993,7 @@ async function collectMailRows(session) {
     });
   }
   for (const [id, live] of sessions) {
-    if (sessionWorkspace(live) !== workspace) continue;
+    if (isSubagentId(id) || sessionWorkspace(live) !== workspace) continue;
     if (!canAccessSession(live, email)) continue;
     const prev = byId.get(id);
     byId.set(id, {
@@ -2896,6 +3061,7 @@ export async function deliverAgentMail(fromSid, targetSid, text) {
     if (!body) return { ok: false, error: "text required" };
     const targetId = sanitizeSessionId(targetSid);
     if (!targetId) return { ok: false, error: "invalid session id" };
+    if (isSubagentId(targetId)) return { ok: false, error: "that is a subagent. Write to one of yours with message_subagent" };
     const workspace = sessionWorkspace(sender);
     const target = await hydrateAgentSession(targetId, sender.email, { workspace });
     if (!target) return { ok: false, error: "target session not found" };
@@ -3083,7 +3249,7 @@ export function channelTurnNeedsResume(meta, messages, nowMs, maxAgeMs = UNANSWE
   const age = nowMs - updated;
   if (age < -120_000 || age > maxAgeMs) return false;
   if (!Array.isArray(messages) || !messages.length) return false;
-  const last = messages[messages.length - 1];
+  const last = messages.findLast((m) => !isSubagentRow(m));
   if (!last || last.role !== "user") return false;
   return Boolean(String(last.content || "").trim());
 }
@@ -3283,7 +3449,9 @@ export async function settleLostMentions(charges, deps = {}) {
     charges.splice(0).map(async (charge) => {
       while (!(await mentionWasAnswered(charge))) {
         const working = await Promise.all(charge.threads.map((id) => isWorking(id)));
-        if (!working.includes(true)) break;
+        // Its subagents can still be at work, and the answer comes after them.
+        const waits = unsettledSubagents(charge.sessionId).some((task) => task.owed);
+        if (!working.includes(true) && !waits) break;
         await new Promise((resolve) => setTimeout(resolve, deps.pollMs || LOST_THREAD_POLL_MS));
       }
       await settleMentions([charge]);
@@ -3313,7 +3481,7 @@ export async function resumeUnansweredChannelThreads(opts = {}) {
  * @param {Session} session
  */
 function mentionNeedsResend(session) {
-  const last = session.messages[session.messages.length - 1];
+  const last = session.messages.findLast((m) => !isSubagentRow(m));
   if (last?.role !== "user") return false;
   const since = Date.parse(last.at || "");
   return !(
@@ -3333,7 +3501,7 @@ async function resumeUnansweredNow(opts, lost) {
       });
       if (!session || session.role !== "thread") continue;
       if (session.status === "running") continue;
-      const last = session.messages[session.messages.length - 1];
+      const last = session.messages.findLast((m) => !isSubagentRow(m));
       if (!last || last.role !== "user") continue;
       const text = String(last.content || "").trim();
       if (!text || !mentionNeedsResend(session)) continue;
@@ -3403,6 +3571,7 @@ export async function recoverOpenTurns() {
       }
     })
   );
+  await recoverSubagents();
 }
 
 /** @param {import("./open-turns.js").OpenTurn} row */
@@ -3429,7 +3598,7 @@ async function recoverChat(sid, rows) {
     session.messages.findLastIndex(
       (m, i) =>
         i >= from &&
-        m.role === "user" &&
+        isMessageRow(m) &&
         String(m.content || "").trim() === (row.text || (row.files?.length ? "" : "(attachment)")) &&
         normalizeChatFiles(m.files).map((f) => f.name).join() === normalizeChatFiles(row.files).map((f) => f.name).join()
     );
@@ -3462,11 +3631,24 @@ async function recoverChat(sid, rows) {
   }
   for (const row of rows) if (!row.queued && row !== running) await drop(row);
 
-  if (running?.mention) {
-    const sent = session?.messages.findLast((m) => m.role === "user");
+  if (running?.wake) {
+    const [task] = subagentTasks((row) => row.wakeId === running.wake && row.delivery === "delivered");
+    if (!session || !running.thread || !task) {
+      if (session) dropWake(session, running.wake);
+      await drop(running);
+    } else {
+      const sent = stampMessage("user", "", null, { scratch: true, wake: true, from: taskSender(task), at: new Date(running.sentAt).toISOString() });
+      session.messages.push(sent);
+      moveLastToSendTime(session.messages, sent.at);
+      await followOpenTurn(sid, session, running, sent, task);
+    }
+  } else if (running?.mention) {
+    const sent = session?.messages.findLast(isMessageRow);
     // One that is sent again is resumeUnansweredChannelThreads's.
-    if (!sent || !running.thread || mentionNeedsResend(session)) await drop(running);
-    else await followOpenTurn(sid, session, running, sent);
+    // A subagent can work for a long time before its first word, so T3 is asked.
+    const task = isSubagentId(sid) ? latestTask(sid) : undefined;
+    if (!sent || !running.thread || (!task && mentionNeedsResend(session))) await drop(running);
+    else await followOpenTurn(sid, session, running, sent, task);
   } else if (running) {
     const at = session ? findSent(running) : -1;
     const sent = session?.messages[at];
@@ -3493,15 +3675,21 @@ async function recoverChat(sid, rows) {
  * @param {Session} session
  * @param {import("./open-turns.js").OpenTurn} row
  * @param {ChatMessage} sent
+ * @param {import("./subagents.js").SubagentTask} [task] what it is for, when no person sent it
  */
-async function followOpenTurn(sid, session, row, sent) {
+async function followOpenTurn(sid, session, row, sent, task) {
   const app = await pendingAppTurn(row.chargeId);
-  const model = modelSelection(app?.spec || guestTurnModelSpec(session, false));
+  const work = row.wake && task ? wakeWork(session, subagentTasks((one) => one.wakeId === row.wake), row.wake) : null;
+  const model = modelSelection(app?.spec || work?.model || guestTurnModelSpec(session, false));
   keepReplySoFar(session, sent);
   session.cursorAgentId = row.thread;
   session.workingLabel = WORKING_LABEL_DEFAULT;
-  restoreSender(session, sent);
-  kickoffTurn(sid, session, {
+  if (task) Object.assign(session, { promptSender: task.sender, ownerWork: task.ownerWork, byMail: true });
+  else restoreSender(session, sent);
+  /** @type {TurnOpts} */
+  const turn = {
+    ...(work ? { work } : {}),
+    ...(work?.since ? { channelWatchSince: work.since } : {}),
     prompt: "",
     images: [],
     model,
@@ -3520,7 +3708,12 @@ async function followOpenTurn(sid, session, row, sent) {
     follow: { thread: row.thread, sentAt: row.sentAt },
     resume: { kind: row.kind, since: row.since, threads: row.threads, sent },
     ...(app ? { app } : {}),
-  });
+  };
+  if (work?.owed) {
+    armThreadDelivery(session);
+    claimChannelDelivery(session, turn);
+  }
+  kickoffTurn(sid, session, turn);
   notifyTurnFinished(session, sid, { status: "running" });
   console.log(`[personal-agent] following session=${sid} thread=${row.thread}`);
 }
@@ -3652,7 +3845,7 @@ const REDIRECT_AFTER_MS = 10 * 60 * 1000;
  */
 function runStarter(session) {
   if (session.startedBy !== undefined) return session.startedBy;
-  const rows = (session.messages || []).filter((m) => m?.role === "user");
+  const rows = (session.messages || []).filter(isMessageRow);
   const people = rows.map((m) => (m.from?.via === "mail" ? null : senderFromRecord(m.from, session.guestCaller)));
   const [first] = people;
   return first && people.every((from) => personKey(from) === personKey(first)) ? first : null;
@@ -3764,8 +3957,42 @@ async function moveThreadToChat(sid, thread, router, from) {
     thread.workspace = sessionWorkspace(router);
     await moveChatHistory({ ...old, sessionId: sid }, { email: thread.email, workspace: thread.workspace }).catch(failed);
     notifyHomeClients(old.email, "change", { source: "agent", sessionId: sid, status: "stopped", workspace: old.workspace });
+    await moveSubagents(sid, thread, old).catch(failed);
+  }
+  // The work this person has going answers there now. Nobody else's does.
+  for (const task of unsettledSubagents(sid)) {
+    const asked = personKey(task.owedTo || task.sender);
+    const theirs = asked !== "" && asked === personKey(from);
+    changeSubagentTasks([task], theirs ? { chat: replyChat(thread) } : { owed: false });
   }
   await persistSessionHistory(sid, thread);
+}
+
+/**
+ * What a subagent did is as private as its thread, so it moves along, with
+ * everything under it.
+ * @param {string} sid
+ * @param {Session} thread already in its new place
+ * @param {{ email: string, workspace: string, root?: string }} old
+ */
+async function moveSubagents(sid, thread, old) {
+  const rows = (thread.messages || []).flatMap((m) => m.subagentResults || []).map((row) => row.sessionId);
+  const ids = new Set([...rows, ...subagentTasks((task) => task.parentId === sid).map((task) => task.childId)]);
+  const to = { email: thread.email, workspace: sessionWorkspace(thread) };
+  for (const id of ids) {
+    try {
+      const child = await hydrateAgentSession(id, old.email, { workspace: old.workspace, root: old.root });
+      changeSubagentTasks(subagentTasks((task) => task.childId === id), { email: to.email, workspace: chatFileWorkspace(thread.workspace) });
+      if (!child) continue;
+      child.email = to.email;
+      child.workspace = to.workspace;
+      await moveChatHistory({ ...old, sessionId: id }, to);
+      notifyHomeClients(old.email, "change", { source: "agent", sessionId: id, status: "stopped", workspace: old.workspace });
+      await moveSubagents(id, child, old);
+    } catch (err) {
+      console.error("[personal-agent] move subagent", id, err instanceof Error ? err.message : err);
+    }
+  }
 }
 
 /**
@@ -3924,6 +4151,7 @@ async function deliverMentionForward(fromSid, targetSid, bubble, from, person, s
     if (!body) return { ok: false, error: "text required" };
     const targetId = sanitizeSessionId(targetSid);
     if (!targetId) return { ok: false, error: "invalid session id" };
+    if (isSubagentId(targetId)) return { ok: false, error: "that is a subagent. Write to one of yours with message_subagent" };
     const workspace = sessionWorkspace(sender);
     const target = await hydrateAgentSession(targetId, sender.email, { workspace });
     if (!target) return { ok: false, error: "target session not found" };
@@ -4264,7 +4492,7 @@ function agentMailTools(sid, session) {
  */
 function sessionCustomTools(sid, session, turn) {
   const mail = agentMailTools(sid, session);
-  // Only a router has a mention to hand over. Everyone else uses the Agent tool.
+  // Only a router has a mention to hand over. Everyone else uses run_subagent.
   if (session.role !== "router") {
     delete mail.start_thread;
   }
@@ -4298,8 +4526,16 @@ function sessionCustomTools(sid, session, turn) {
     }
     return mail;
   }
+  if (isSubagentId(sid)) {
+    return {
+      ...subagentUpdateTool(sid, session, turn),
+      ...subagentTools(sid, session, turn),
+      ...(sessionMayUseBrowser(turnActor(session)) ? browserCustomTools(turnActor(session)) : {}),
+    };
+  }
   return {
     ...sendChatMessageTool(sid, session, turn),
+    ...subagentTools(sid, session, turn),
     ...mail,
     ...futureAgentTools(sid, session),
     ...usageCreditTools({ sender: turn?.sender, turn }),
@@ -4316,6 +4552,661 @@ function sessionCustomTools(sid, session, turn) {
 }
 
 /**
+ * A subagent has its own chat and no other. The description stays the same,
+ * because the tools server has one for each name, see rememberToolSchemas.
+ * @param {string} sid
+ * @param {Session} session
+ * @param {TurnOpts} [turn]
+ */
+function subagentUpdateTool(sid, session, turn) {
+  const { send_chat_message: post } = sendChatMessageTool(sid, session, turn);
+  return { send_chat_message: { ...post, execute: (input = {}) => post.execute({ ...input, to: "chat" }) } };
+}
+
+/**
+ * How a thread starts its subagents and looks after them.
+ * @param {string} sid
+ * @param {Session} session
+ * @param {TurnOpts} [turn]
+ */
+function subagentTools(sid, session, turn) {
+  const specs = subagentToolSpecs(SCHEDULE_MODELS, SCHEDULE_EFFORTS);
+  /** @param {(task: import("./subagents.js").SubagentTask, input: any) => any} run */
+  const onTask = (run) => async (input = {}) => {
+    const task = latestTask(String(input.taskId || "").trim());
+    if (task?.parentId !== sid) return "no subagent of yours has that taskId. subagent_status without one lists them.";
+    return run(task, input);
+  };
+  const tools = {
+    run_subagent: async ({ task, title, model, effort } = {}) => {
+      if (sessions.get(sid) !== session) return "session gone";
+      const text = String(task || "").trim();
+      if (!text) return "not started. task is empty.";
+      const own = choiceFromSpec(turn?.model) || choiceFromSpec(guestTurnModelSpec(session, false));
+      const choice = scheduleChoice({ model, effort }, own || undefined) || own;
+      const id = await startSubagent(sid, session, turn, { text, title: oneLine(title, 80), choice });
+      return JSON.stringify({ taskId: id, sessionId: id });
+    },
+    subagent_status: async (input = {}) => {
+      if (input.taskId) return onTask((task) => subagentReport(task, session, turn))(input);
+      const ids = new Set(subagentTasks((task) => task.parentId === sid).map((task) => task.childId));
+      const rows = [...ids].slice(-20).map(latestTask);
+      return JSON.stringify({ subagents: rows.map((task) => ({ taskId: task.childId, title: task.title, status: task.status })) });
+    },
+    message_subagent: onTask(async (task, { text }) => {
+      const said = String(text || "").trim();
+      if (!said) return "ignored empty";
+      return messageSubagent(sid, session, turn, task, said);
+    }),
+    stop_subagent: onTask(async (task) => ((await cancelSubagent(task.childId, { told: true, wake: !turnOwes(session, turn, task) })) ? "stopped" : `it had already ended: ${task.status}`)),
+  };
+  return Object.fromEntries(Object.entries(specs).map(([name, spec]) => [name, { ...spec, execute: tools[name] }]));
+}
+
+/**
+ * The whole report of a finished one counts as read, so it causes no wake. When
+ * a chat waits for the reply, only a turn that sends that reply can read it so.
+ * @param {import("./subagents.js").SubagentTask} task
+ * @param {Session} session
+ * @param {TurnOpts} [turn]
+ */
+async function subagentReport(task, session, turn) {
+  const child = sessions.get(task.childId);
+  if (task.status === "running") {
+    return JSON.stringify({
+      taskId: task.childId,
+      title: task.title,
+      status: "running",
+      startedAt: task.startedAt,
+      doing: (child && shownWorkingLabel(child)) || WORKING_LABEL_DEFAULT,
+      updates: child ? saidSince(child, task.startedAt).slice(-10) : [],
+    });
+  }
+  const wakes = task.owed && task.chat === replyChat(session) && !turnOwes(session, turn, task);
+  if (task.delivery === "pending" && !wakes) changeSubagentTasks([task], { delivery: "acknowledged" });
+  return JSON.stringify({ taskId: task.childId, title: task.title, status: task.status, report: await wholeReport(task) });
+}
+
+/** An older record has only the start. All of it is in the subagent's chat. @param {import("./subagents.js").SubagentTask} task */
+async function wholeReport(task) {
+  const short = task.result || "";
+  if (!task.cut) return short;
+  const child = await hydrateAgentSession(task.childId, task.email, { workspace: task.workspace, root: task.root }).catch(() => null);
+  const start = short.slice(0, 500);
+  const rows = child?.messages || [];
+  return rows.findLast((m) => m.role === "assistant" && String(m.content || "").trim().startsWith(start))?.content || `${short}\n[cut. The rest is in its chat]`;
+}
+
+/**
+ * Who a piece of work is for: whoever the turn that hands it out is for, with
+ * the same rights and no more.
+ * @param {string} sid
+ * @param {Session} session
+ * @param {TurnOpts} [turn]
+ */
+function workFor(sid, session, turn) {
+  const kind = channelProgressKind(turn);
+  const sender = session.promptSender || promptSender({ email: session.email, guestCaller: session.guestCaller, channel: sessionHasChannel(session) });
+  return {
+    parentId: sid,
+    email: session.email,
+    workspace: chatFileWorkspace(session.workspace),
+    sender,
+    owedTo: turn?.work?.owedTo || sender,
+    guest: session.promptSender?.guest || session.guestCaller || null,
+    ownerWork: session.ownerWork === true,
+    person: usagePerson(session),
+    kind: usageKind(session, turn),
+    place: originKind(session) || session.place || "",
+    chat: originKind(session) ? replyChat(session) : "",
+    owed: Boolean(kind),
+    since: (kind && turn?.channelWatchSince) || 0,
+    model: turn?.model ? modelSelection(turn.model) : null,
+    ...((kind === "tiktok" || kind === "instagram") && (turn?.scheduledKickoff || turn?.work?.serverSends) ? { serverSends: true } : {}),
+    ...(session.historyRoot ? { root: session.historyRoot } : {}),
+  };
+}
+
+/**
+ * A subagent is a chat of its own that no list shows. Its turn goes on beside
+ * the parent's.
+ * @param {string} sid
+ * @param {Session} session
+ * @param {TurnOpts|undefined} turn
+ * @param {{ text: string, title: string, choice: import("./chat-models.js").ModelChoice|null }} what
+ */
+async function startSubagent(sid, session, turn, { text, title, choice }) {
+  const id = newSubagentId();
+  const work = workFor(sid, session, turn);
+  const now = Date.now();
+  /** @type {Session} */
+  const child = {
+    agent: null,
+    email: session.email,
+    workspace: work.workspace,
+    person: work.person,
+    starter: session.starter || "",
+    createdAt: now,
+    lastUsedAt: now,
+    uploads: [],
+    uploadDirRel: chatUploadDir(session.email, work.workspace, id),
+    messages: [],
+    status: "idle",
+    workingLabel: null,
+    runPromise: null,
+    turnQueue: [],
+    guestCaller: work.guest,
+    mailScope: session.mailScope || "",
+    modelLock: choice ? choiceToLock(choice) : session.modelLock || "",
+    parentSessionId: sid,
+    parentTitle: session.listTitle || "",
+    place: work.place,
+    listTitle: title || fallbackChatTitle(text),
+    forceListTitle: true,
+    ...(session.historyRoot ? { historyRoot: session.historyRoot } : {}),
+  };
+  sessions.set(id, child);
+  giveWork(id, child, session, addSubagentTask({ ...work, childId: id, title: child.listTitle }), text);
+  child.parentTitle = await mailSenderTitle(session, sid);
+  return id;
+}
+
+/** @param {import("./subagents.js").SubagentTask} task */
+function taskSender(task) {
+  const from = senderRecord(task.sender, { via: "mail", agent: true });
+  return task.ownerWork && !from.owner ? { ...from, duringOwnerWork: true } : from;
+}
+
+/**
+ * Put the task in the subagent's chat and start its turn.
+ * @param {string} id
+ * @param {Session} child
+ * @param {Session} parent
+ * @param {import("./subagents.js").SubagentTask} task
+ * @param {string} text
+ */
+function giveWork(id, child, parent, task, text) {
+  child.guestCaller = task.guest || child.guestCaller || null;
+  child.messages.push(stampMessage("user", text, null, { mailFrom: task.parentId, from: taskSender(task) }));
+  runTask(id, child, task, text, taskNote(task, parent));
+}
+
+/** @param {import("./subagents.js").SubagentTask} task @param {Session} parent */
+function taskNote(task, parent) {
+  return subagentTaskNote({ sender: task.sender, ownerWork: task.ownerWork, rows: parent.messages || [], chat: senderChat(parent) });
+}
+
+/** @param {string} id @param {Session} child @param {import("./subagents.js").SubagentTask} task @param {string} text @param {string} note */
+function runTask(id, child, task, text, note) {
+  const claim = randomUUID();
+  Object.assign(child, { status: "running", workingLabel: WORKING_LABEL_DEFAULT, claim });
+  persistSessionHistory(id, child);
+  notifyAgentClients(child, child.email, { source: "agent", sessionId: id, status: "running", workingLabel: WORKING_LABEL_DEFAULT });
+  child.starting = acceptMessage(id, child.email, text, [], { client: "agent", workspace: child.workspace }, false, {
+    claim,
+    note,
+    reuseLastUser: true,
+    mail: { fromSessionId: task.parentId },
+    from: task.sender,
+    person: task.person,
+    work: { ownerWork: task.ownerWork },
+  }).catch((err) => {
+    if (child.claim !== claim) return;
+    console.error("[personal-agent] subagent", id, err);
+    child.lastResult = { content: `It could not start: ${err instanceof Error ? err.message : err}` };
+    // A message that waits behind it needs the task too.
+    child.replayUiTranscript = true;
+    afterTurn(id, child, "error");
+  });
+}
+
+/**
+ * More words from the parent. One that is done starts again, with all it knows.
+ * @param {string} sid
+ * @param {Session} session
+ * @param {TurnOpts|undefined} turn
+ * @param {import("./subagents.js").SubagentTask} task
+ * @param {string} text
+ */
+async function messageSubagent(sid, session, turn, task, text) {
+  const id = task.childId;
+  const child = await hydrateAgentSession(id, task.email, { workspace: task.workspace, root: task.root });
+  if (!child) return "that subagent's chat is gone. Start a new one.";
+  const work = workFor(sid, session, turn);
+  if (latestTask(id)?.status !== "running" && child.status !== "running") {
+    giveWork(id, child, session, addSubagentTask({ ...work, childId: id, title: task.title }), text);
+    return "it is at work again. You are woken when it ends.";
+  }
+  shareWork(task, work.sender);
+  // Until its task is with the model there is no step to read this after.
+  await child.starting;
+  await acceptMessage(id, child.email, text, [], { client: "agent", workspace: child.workspace }, true, {
+    adds: true,
+    note: "This is from the thread that started you, about the task you are on. Go on with that task with this in mind. It takes away nothing you were told before, unless it says so.",
+    mail: { fromSessionId: sid },
+    from: work.sender,
+    person: work.person,
+    work: { ownerWork: work.ownerWork },
+  });
+  return "sent. It reads this after the step it is on.";
+}
+
+/**
+ * Someone else wrote in the middle of this work. The wake has no more rights
+ * than the two of them share. The reply still goes to whoever asked first.
+ * @param {import("./subagents.js").SubagentTask} task
+ * @param {import("./subagent-rules.js").PromptSender} sender
+ */
+function shareWork(task, sender) {
+  const shared = sharedSender(task.sender, sender);
+  if (shared !== task.sender) changeSubagentTasks([task], { sender: shared });
+}
+
+/**
+ * A person wrote to a subagent. One that is done is at work again, and its
+ * answer wakes the parent as that person, who may do no more there than here.
+ * No chat waits for a reply to it.
+ * @param {string} id
+ * @param {Session} child
+ * @param {{ sentBy: import("./subagent-rules.js").PromptSender, from: import("./message-sender.js").MessageSender, text: string, person: string, model?: ModelSelection }} message
+ *   model: what this person picked for it
+ */
+function noteTypedToSubagent(id, child, { sentBy, from, text, person, model }) {
+  const task = latestTask(id);
+  const typed = { from, text };
+  if (task?.status === "running") {
+    shareWork(task, sentBy);
+    changeSubagentTasks([task], { typed: [...(task.typed || []), typed] });
+    return;
+  }
+  const parentId = child.parentSessionId || task?.parentId || "";
+  if (!parentId) return;
+  addSubagentTask({
+    childId: id,
+    parentId,
+    email: child.email,
+    workspace: chatFileWorkspace(child.workspace),
+    title: child.listTitle || task?.title || "Subagent",
+    sender: sentBy,
+    owedTo: sentBy,
+    // The thread goes on as before for the same person. Someone else gets what they picked.
+    model: (task && samePerson(task.owedTo || task.sender, sentBy) && task.model) || (model ? modelSelection(model) : null),
+    guest: sentBy.guest || child.guestCaller || null,
+    ownerWork: startsOwnerWork(from),
+    person,
+    kind: task?.kind || "personal-chat",
+    place: child.place || "",
+    chat: "",
+    owed: false,
+    typed: [typed],
+    ...(child.historyRoot ? { root: child.historyRoot } : {}),
+  });
+  const parent = sessions.get(parentId);
+  if (parent) notifyAgentClients(parent, parent.email, { source: "agent", sessionId: parentId, status: "running" });
+}
+
+/**
+ * The subagent is idle. Its work is over once nothing under it is going either.
+ * @param {string} id
+ * @param {Session} child
+ */
+function settleSubagent(id, child) {
+  if (!isSubagentId(id)) return;
+  const task = latestTask(id);
+  if (task?.status !== "running" || ownWork(child)) return;
+  const said = sentSince(child, task.startedAt);
+  if (child.status === "error") {
+    const { content, error } = child.lastResult || {};
+    endSubagent(task, "failed", [...(said.length ? said : [content]), error && `What went wrong: ${error}`].filter(Boolean).join("\n\n"));
+  } else endSubagent(task, "completed", child.lastResult?.content || said.pop() || "");
+}
+
+/**
+ * On disk first. Then the row in the parent chat and its wake, in one step, so
+ * no client sees the box go away and the chat go idle in between.
+ * @param {import("./subagents.js").SubagentTask} task
+ * @param {"completed"|"failed"|"cancelled"} status
+ * @param {string} result
+ * @param {{ told?: boolean, wakes?: boolean }} [how] told: the parent stopped it, so its model knows.
+ *   wakes: it was stopped, and the parent is woken all the same
+ */
+function endSubagent(task, status, result, { told = false, wakes = false } = {}) {
+  const cancelled = status === "cancelled" && !wakes;
+  changeSubagentTasks([task], {
+    status,
+    result,
+    endedAt: new Date().toISOString(),
+    delivery: cancelled ? "none" : "pending",
+    ...(cancelled ? { told } : {}),
+  });
+  const parent = sessions.get(task.parentId);
+  if (parent) return showResult(task, parent);
+  void withParent(task, (opened) => showResult(task, opened));
+}
+
+const PARENT_RETRY_MS = 15_000;
+const PARENT_RETRY_MAX_MS = 10 * 60_000;
+
+/**
+ * Do this with the parent, however long its file takes to load.
+ * @param {import("./subagents.js").SubagentTask} task
+ * @param {(parent: Session) => any} run
+ * @param {number} [tries]
+ */
+async function withParent(task, run, tries = 1) {
+  const parent = await openParent(task);
+  if (parent) return run(parent);
+  if (parent === null) return;
+  setTimeout(() => void withParent(task, run, tries + 1), Math.min(parentRetryMs * tries, PARENT_RETRY_MAX_MS)).unref?.();
+}
+
+let parentRetryMs = PARENT_RETRY_MS;
+/** @param {number|null} ms */
+export function setParentRetryForTests(ms) {
+  parentRetryMs = ms ?? PARENT_RETRY_MS;
+}
+
+/** @param {import("./subagents.js").SubagentTask} task @returns {Promise<Session|null|undefined>} null when it is gone, undefined when it would not load now */
+async function openParent(task) {
+  try {
+    const parent = await hydrateAgentSession(task.parentId, task.email, { workspace: task.workspace, root: task.root });
+    if (parent) {
+      if (task.root) parent.historyRoot = task.root;
+      // The router that started that thread waits for it too.
+      if (parent.routerSessionId) await hydrateAgentSession(parent.routerSessionId, parent.email, { workspace: sessionWorkspace(parent), root: task.root });
+      return parent;
+    }
+    // Nobody is left to tell.
+    changeSubagentTasks([task], { delivery: "none", told: true, saved: true });
+    return null;
+  } catch (err) {
+    console.error("[personal-agent] subagent's parent", task.parentId, err instanceof Error ? err.message : err);
+  }
+}
+
+/** @param {import("./subagents.js").SubagentTask} task @param {Session} parent */
+function showResult(task, parent) {
+  const pid = task.parentId;
+  if (!Array.isArray(parent.messages)) parent.messages = [];
+  const row = stampMessage("user", resultRowText(task), null, { mailFrom: task.childId, at: task.endedAt });
+  row.subagentResults = [{ sessionId: task.childId, title: task.title, status: /** @type {any} */ (task.status) }];
+  parent.messages.push(row);
+  moveLastToSendTime(parent.messages, row.at);
+  void persistSessionHistory(pid, parent, { quiet: parent.status !== "running" }).then(() => changeSubagentTasks([task], { saved: true }));
+  if (parent.status === "running") {
+    if (nextWake(pid).length) releaseHeldTurn(parent);
+    notifyAgentClients(parent, parent.email, { source: "agent", sessionId: pid, status: "running" });
+  } else {
+    wakeOrRest(pid, parent);
+  }
+}
+
+/** An idle chat goes on with what its subagents found, or stays idle. @param {string} sid @param {Session} session */
+function wakeOrRest(sid, session) {
+  if (startWake(sid, session)) return;
+  void settleWakeCharges(sid, session);
+  if (session.scheduledWaits && !scheduledWorkLeft(sid)) void endScheduledRun(sid, session);
+  notifyTurnFinished(session, sid, { status: session.status });
+  settleSubagent(sid, session);
+}
+
+/** How long to leave a wake that could not start. Grows with each try. */
+const WAKE_RETRY_MS = 15_000;
+
+/**
+ * Wake an idle chat for its oldest results. A chat that is at work does this
+ * when its turn ends, and the messages in its queue go first.
+ * @param {string} sid
+ * @param {Session} session
+ */
+function startWake(sid, session) {
+  if (session.status === "running" || session.interrupting || queuedTurnCount(session)) return false;
+  const tasks = nextWake(sid);
+  if (!tasks.length) return false;
+  const wait = (session.wakeAt || 0) - Date.now();
+  if (wait > 0) {
+    setTimeout(() => sessions.get(sid) === session && startWake(sid, session), wait).unref?.();
+    return true;
+  }
+  const id = randomUUID();
+  for (const task of tasks) task.tries = (task.tries || 0) + 1;
+  changeSubagentTasks(tasks, { delivery: "claimed", wakeId: id });
+  Object.assign(session, { status: "running", workingLabel: WORKING_LABEL_DEFAULT, claim: id, lastUsedAt: Date.now() });
+  notifyTurnFinished(session, sid, { status: "running" });
+  void sendWake(sid, session, tasks, id);
+  return true;
+}
+
+/**
+ * A wake goes on with the turn that started the work: on its model, and for
+ * the reply that chat still waits for.
+ * @param {Session} session
+ * @param {import("./subagents.js").SubagentTask[]} tasks oldest first
+ * @param {string} id
+ * @returns {ServerWork}
+ */
+function wakeWork(session, tasks, id) {
+  const [first] = tasks;
+  const { model, since } = tasks[tasks.length - 1];
+  // The thread can have been moved to another chat since.
+  const owed = first.owed && originKind(session) !== "" && replyChat(session) === first.chat;
+  return {
+    wake: id,
+    ownerWork: first.ownerWork,
+    kind: first.kind,
+    owed,
+    serverSends: owed && first.serverSends === true,
+    owedTo: first.owedTo || first.sender,
+    since: owed ? since : 0,
+    model,
+  };
+}
+
+/** @param {string} sid @param {Session} session @param {import("./subagents.js").SubagentTask[]} tasks @param {string} id */
+async function sendWake(sid, session, tasks, id) {
+  const [first] = tasks;
+  const key = owedKey(first);
+  const charges = [];
+  if (first.owed) {
+    for (const row of session.wakeCharges || []) if (row.key === key) charges.push(...row.charges.splice(0));
+  }
+  try {
+    await acceptMessage(sid, session.email, wakeText(tasks), [], { client: "agent", workspace: session.workspace }, false, {
+      claim: id,
+      note: wakeNote(tasks, runningSubagents(sid)),
+      from: first.sender,
+      person: first.person,
+      charges,
+      work: wakeWork(session, tasks, id),
+    });
+  } catch (err) {
+    if (charges.length) (session.wakeCharges ||= []).push({ key, charges });
+    const lost = session.claim !== id || sessions.get(sid) !== session;
+    if (!lost) console.error("[personal-agent] wake", sid, err);
+    dropWake(session, id, { failed: !lost });
+    if (lost) return;
+    session.workingLabel = null;
+    afterTurn(sid, session, "idle");
+  }
+}
+
+/**
+ * The model did not get these results. They wake the chat again, unless that
+ * failed too often.
+ * @param {Session} session
+ * @param {string} id
+ * @param {{ failed?: boolean }} [why] failed: false when a message took its place, or a worker died
+ * @returns {boolean} true when it is tried again
+ */
+function dropWake(session, id, { failed = false } = {}) {
+  const tasks = subagentTasks((task) => task.wakeId === id && (task.delivery === "claimed" || task.delivery === "delivered"));
+  const [gone, again] = [true, false].map((over) => tasks.filter((task) => (failed && (task.tries || 0) >= MAX_WAKE_TRIES) === over));
+  changeSubagentTasks(gone, { delivery: "dropped", told: false, wakeId: "" });
+  if (!failed) for (const task of again) task.tries = Math.max(0, (task.tries || 1) - 1);
+  changeSubagentTasks(again, { delivery: "pending", wakeId: "" });
+  if (failed && again.length) session.wakeAt = Date.now() + WAKE_RETRY_MS * (again[0].tries || 1);
+  return again.length > 0;
+}
+
+/** After a turn that never started. What waited behind it goes on. @param {string} sid @param {Session} session */
+function goOnSoon(sid, session) {
+  setImmediate(() => {
+    if (sessions.get(sid) === session && session.status !== "running") afterTurn(sid, session, session.status);
+  });
+}
+
+/** @param {import("./subagent-rules.js").PromptSender|undefined} sender @param {string} chat */
+function chargeKey(sender, chat) {
+  return JSON.stringify([personKey(sender) || sender?.name || "", chat]);
+}
+
+/** Who waits for the reply this work is for, and where. @param {import("./subagents.js").SubagentTask} task */
+function owedKey(task) {
+  return chargeKey(task.owedTo || task.sender, task.chat);
+}
+
+/** The same for the reply of a turn. @param {Session} session @param {TurnOpts} [opts] */
+function turnKey(session, opts) {
+  return chargeKey(opts?.work?.owedTo || opts?.promptSender || session.promptSender, replyChat(session));
+}
+
+/** True when this turn sends the reply that this work is for. @param {Session} session @param {TurnOpts|undefined} turn @param {import("./subagents.js").SubagentTask} task */
+function turnOwes(session, turn, task) {
+  return Boolean(channelProgressKind(turn)) && owedKey(task) === turnKey(session, turn);
+}
+
+/** The work under this turn that its reply in the chat app waits for. @param {Session} session @param {TurnOpts} opts */
+function owedWork(session, opts) {
+  return unsettledSubagents(session.sid).filter((task) => task.owed && !(opts.work?.wake && task.wakeId === opts.work.wake) && turnOwes(session, opts, task));
+}
+
+/** Mentions whose subagents all ended without a wake. @param {string} sid @param {Session} session */
+async function settleWakeCharges(sid, session) {
+  const open = new Set(unsettledSubagents(sid).filter((task) => task.owed).map(owedKey));
+  for (const row of session.wakeCharges || []) if (!open.has(row.key)) await settleMentions(row.charges);
+  if (session.wakeCharges) session.wakeCharges = session.wakeCharges.filter((row) => row.charges.length);
+}
+
+/**
+ * Stop a subagent and what it started. Its chat stays, and it can be given
+ * work again.
+ * @param {string} id
+ * @param {{ told?: boolean, wake?: boolean }} [how] told: its parent asked for this.
+ *   wake: false when nobody is left to answer, or the turn that stops it will
+ */
+async function cancelSubagent(id, { told = false, wake = true } = {}) {
+  const task = latestTask(id);
+  if (task?.status !== "running") return false;
+  const child = sessions.get(id);
+  changeSubagentTasks(waitingResults(id), { delivery: "none", told: true });
+  const under = runningSubagents(id).map((row) => cancelSubagent(row.childId, { told: true, wake: false }));
+  // A chat that waits for the reply gets it from the last wake. Without this
+  // one there would be none.
+  const last = wake && task.owed && !unsettledSubagents(task.parentId).some((row) => row !== task && row.owed && owedKey(row) === owedKey(task));
+  endSubagent(task, "cancelled", child ? sentSince(child, task.startedAt).join("\n\n") : "", { told, wakes: last });
+  if (child) await endWork(id, child);
+  await Promise.all(under);
+  return true;
+}
+
+/** End a chat's turn and its queue, and keep the chat. @param {string} sid @param {Session} session */
+async function endWork(sid, session) {
+  const queue = (session.turnQueue || []).splice(0);
+  const stopped = session.runPromise;
+  session.stops = (session.stops || 0) + 1;
+  session.claim = "";
+  session.interrupting = true;
+  try {
+    await cancelActiveRun(session);
+  } finally {
+    session.interrupting = false;
+  }
+  for (const turn of queue) {
+    closeOpenTurn(turn.openId);
+    await settleAppTurn(turn.app, { answered: false });
+    await settleMentions(turn.charges);
+  }
+  // Someone wrote since, and that is new work.
+  if (session.runPromise && session.runPromise !== stopped) return;
+  releaseTurnRun(session);
+  forgetDelegateWatch(sid);
+  if (session.turnQueue?.length) return afterTurn(sid, session, "idle");
+  session.status = "idle";
+  notifyTurnFinished(session, sid, { status: "idle" });
+}
+
+/**
+ * After a restart. T3 kept the models going, and recoverChat follows the turns
+ * it had. This looks after what no turn has: work that never started, work that
+ * ended as the worker died, and results that woke nobody.
+ */
+async function recoverSubagents() {
+  const parents = new Map();
+  let done = false;
+  for (const task of subagentTasks()) {
+    if (task.saved && ["delivered", "acknowledged", "none", "dropped"].includes(task.delivery)) continue;
+    await withParent(task, async (parent) => {
+      const late = done;
+      parents.set(task.parentId, parent);
+      try {
+        await recoverResult(task, parent);
+      } catch (err) {
+        console.error("[personal-agent] recover subagent", task.childId, err);
+      }
+      if (late && parent.status !== "running") wakeOrRest(task.parentId, parent);
+    });
+  }
+  done = true;
+  for (const [sid, session] of parents) if (session.status !== "running") wakeOrRest(sid, session);
+}
+
+/** @param {import("./subagents.js").SubagentTask} task @param {Session} parent */
+async function recoverResult(task, parent) {
+  if (scheduledWorkLeft(task.parentId)) Object.assign(parent, { scheduledKickoff: true, scheduledWaits: true });
+  if (task.status === "running") return recoverTask(task, parent);
+  if (task.delivery === "claimed") dropWake(parent, task.wakeId || "");
+  if (task.saved) return;
+  const shown = parent.messages.some((m) => isSubagentRow(m) && m.mailFrom === task.childId && m.at === task.endedAt);
+  if (shown) changeSubagentTasks([task], { saved: true });
+  else showResult(task, parent);
+}
+
+/** @param {import("./subagents.js").SubagentTask} task @param {Session} parent @param {{ again?: boolean }} [how] again: its turn is over, and no model had it */
+async function recoverTask(task, parent, { again = false } = {}) {
+  const id = task.childId;
+  const child = await hydrateAgentSession(id, task.email, { workspace: task.workspace, root: task.root });
+  if (!child) return endSubagent(task, "failed", "Its chat was lost.");
+  if (!again && ownWork(child)) return;
+  const last = child.messages.findLast((m) => !isSubagentRow(m));
+  // No model got it.
+  if (last?.role === "user") return runTask(id, child, task, String(last.content || ""), taskNote(task, parent));
+  if (last?.role === "assistant" && [PA_ERROR_REPLY, CUT_REPLY].includes(last.content)) child.status = "error";
+  settleSubagent(id, child);
+}
+
+/**
+ * The turn is over, and the chat goes on with the next message, then with what
+ * its subagents found.
+ * @param {string} sid
+ * @param {Session} session
+ * @param {"idle"|"error"} status
+ */
+function afterTurn(sid, session, status) {
+  if (!Array.isArray(session.turnQueue)) session.turnQueue = [];
+  if (session.turnQueue.length > 0) {
+    const next = session.turnQueue.shift();
+    appendPromotedUserMessage(session, next);
+    persistSessionHistory(sid, session);
+    session.status = "running";
+    notifyTurnFinished(session, sid, { status: "running" });
+    kickoffTurn(sid, session, next);
+    return;
+  }
+  session.status = status;
+  wakeOrRest(sid, session);
+}
+
+/**
  * Who the limits in code are for: the Chrome tools, bank pages, the Mac app
  * tools and which threads can get mail. It is the person whose message this
  * turn answers. When someone writes while Yan's request is unfinished, it stays
@@ -4325,7 +5216,15 @@ function sessionCustomTools(sid, session, turn) {
  * @returns {{ email: string, workspace?: string, guestCaller: object|null, operator: boolean }}
  */
 export function turnActor(session) {
-  const { promptSender: sender, workspace } = session;
+  // Work that several people wrote to has the rights of the one with the fewest.
+  const others = (session.promptSender?.alongside || []).map((one) => actorFor(session, one));
+  const rank = (actor) => (sessionMayUseBrowser(actor) ? 0 : 2) + (actor.guestCaller ? 1 : 0);
+  return others.reduce((least, actor) => (!least.operator && rank(actor) > rank(least) ? actor : least), actorFor(session, session.promptSender));
+}
+
+/** @param {Session} session @param {import("./subagent-rules.js").PromptSender|undefined} sender */
+function actorFor(session, sender) {
+  const { workspace } = session;
   // Mail from a thread of Yan's gives a guest's thread nothing new.
   const own = sender?.operator && !session.byMail;
   if (session.ownerWork || own) return { email: YAN_EMAIL, workspace, guestCaller: null, operator: true };
@@ -4356,7 +5255,7 @@ function startsOwnerWork(from) {
  * @param {Session} session
  * @param {ChatMessage} [row] the message it works on. The newest one, if left out.
  */
-function restoreSender(session, row = session.messages?.findLast((m) => m?.role === "user")) {
+function restoreSender(session, row = session.messages?.findLast(isMessageRow)) {
   if (session.promptSender || !row?.from) return;
   session.promptSender = senderFromRecord(row.from, session.guestCaller) || undefined;
   session.byMail = row.from.via === "mail";
@@ -4386,7 +5285,7 @@ function senderSection(session, opts) {
   if (!opts.from) return "";
   const rows = [...(session.messages || [])];
   let last = rows.length - 1;
-  while (last >= 0 && rows[last]?.role !== "user") last -= 1;
+  while (last >= 0 && !opensTurn(rows[last])) last -= 1;
   const earlier = rows.slice(0, Math.max(0, last));
   const chat = senderChat(session);
   const line = senderLine(opts.from, { ownerWork: session.ownerWork === true && !opts.from.owner });
@@ -4525,10 +5424,11 @@ async function cancelActiveRun(session) {
  * message goes to the running agent, because a cancel ends every one of them
  * before the agent has read what the person wants stopped.
  * @param {Session} session
+ * @param {{ adds?: boolean }} [how] adds: it only adds to the work, so no step is cut off
  * @returns {Promise<boolean>} true when the subagents go on
  */
-async function endTurnForMessage(session) {
-  session.steering = true;
+async function endTurnForMessage(session, { adds = false } = {}) {
+  session.steering = adds ? "always" : true;
   session.steered = false;
   try {
     await letGoOfRun(session, session.activeRun);
@@ -4544,7 +5444,7 @@ async function endTurnForMessage(session) {
  * @param {any} run
  */
 async function letGoOfRun(session, run) {
-  if (session.steering && (await run?.stepAside?.().catch(() => false))) {
+  if (session.steering && (await run?.stepAside?.({ always: session.steering === "always" }).catch(() => false))) {
     session.steered = true;
     return;
   }
@@ -4578,11 +5478,16 @@ function voiceListTitle(session, snap) {
   session.forceListTitle = true;
 }
 
-function persistSessionHistory(sid, session) {
+/**
+ * @param {string} sid
+ * @param {Session} session
+ * @param {{ quiet?: boolean }} [how] quiet: the chat keeps its time, so it stays in place in the list and read
+ */
+function persistSessionHistory(sid, session, { quiet = false } = {}) {
   chatEvents.touch(sid);
   const snap = snapshotMessages(session, { marks: true });
   voiceListTitle(session, snap);
-  const userTurns = snap.filter((m) => m.role === "user").length;
+  const userTurns = snap.filter(isMessageRow).length;
   const hasAssistant = snap.some((m) => m.role === "assistant");
   const ephemeral = shouldPersistChatEphemeral(session);
   /** @type {{
@@ -4628,6 +5533,8 @@ function persistSessionHistory(sid, session) {
   opts.routerKey = session.routerKey || "";
   opts.threads = Array.isArray(session.threadSessionIds) ? session.threadSessionIds : [];
   if (session.voiceHistory) opts.voice = session.voiceHistory;
+  if (session.parentSessionId) opts.subagentOf = session.parentSessionId;
+  if (quiet) opts.keepUpdated = true;
   const channelOrigin = channelOriginRecord(session);
   if (channelOrigin) opts.channelOrigin = channelOrigin;
   if (session.forceListTitle) {
@@ -4639,7 +5546,7 @@ function persistSessionHistory(sid, session) {
       // Wait for the first assistant bubble so the title agent is not
       // racing the live turn (Teams @agent was getting the truncated
       // first message as the title).
-      if (userTurns === 1 && hasAssistant) {
+      if (userTurns === 1 && hasAssistant && !isSubagentId(sid)) {
         enqueueChatTitle({
           email: session.email,
           sessionId: sid,
@@ -5003,7 +5910,7 @@ async function continueAgentSend(session, sid, text, model, opts) {
       model,
       role: session.role || "",
       styleKnown: true,
-      releaseWhen: () => queuedTurnCount(session) > 0,
+      releaseWhen: () => turnWaits(session),
       local: {
         customTools: sessionCustomTools(sid, session),
         allowCua: browserActorIsYan(turnActor(session)),
@@ -5323,7 +6230,10 @@ async function remindChannelSend(session, sid, content, opts, model, channel) {
 async function settleOutboundSend(session, sid, content, opts, model) {
   const channel = channelProgressKind(opts);
   if (!channel || session?.role === "router") return content;
-  if (channel === "teams" || channel === "imessage" || ((channel === "tiktok" || channel === "instagram") && opts?.scheduledKickoff !== true)) {
+  // The wake that has the last result sends the reply.
+  if (owedWork(session, opts).length) return content;
+  const serverSends = opts?.scheduledKickoff === true || opts?.work?.serverSends === true;
+  if (channel === "teams" || channel === "imessage" || ((channel === "tiktok" || channel === "instagram") && !serverSends)) {
     return remindChannelSend(session, sid, content, opts, model, channel);
   }
   let guidDropped = false;
@@ -5383,8 +6293,7 @@ async function settleOutboundSend(session, sid, content, opts, model) {
  */
 export function sessionHasBackgroundWork(session) {
   if (!session) return false;
-  if (session.status === "running") return true;
-  return queuedTurnCount(session) > 0 || threadsWorking(session);
+  return ownWork(session) || threadsWorking(session);
 }
 
 /**
@@ -5393,6 +6302,11 @@ export function sessionHasBackgroundWork(session) {
  */
 function onlySubagentsLeft(session) {
   return session.status === "running" && session.activeRun?.held?.() === true;
+}
+
+/** A message is waiting, or a result that wakes the chat. @param {Session} session */
+function turnWaits(session) {
+  return queuedTurnCount(session) > 0 || nextWake(session.sid).length > 0;
 }
 
 /**
@@ -5424,7 +6338,7 @@ export function shouldKeepChatHistoryRead(session, messages) {
   ) {
     return false;
   }
-  const userTurns = (messages || []).filter((m) => m.role === "user").length;
+  const userTurns = (messages || []).filter(isMessageRow).length;
   return userTurns <= 1;
 }
 
@@ -5595,6 +6509,7 @@ async function disposeSession(id, beforeClose) {
     await settleMentions(turn?.charges);
   }
   await settleMentions(s?.owedCharges);
+  for (const row of s?.wakeCharges?.splice(0) || []) await settleMentions(row.charges);
   if (s?.email && activeByEmail.get(focusKey(s.email, s.workspace)) === id) {
     activeByEmail.delete(focusKey(s.email, s.workspace));
   }
@@ -5755,6 +6670,7 @@ function messageFromHistory(m) {
   if (files.length) row.files = files;
   if (row.role === "user" && m.mailFrom) row.mailFrom = String(m.mailFrom);
   if (row.role === "user" && m.from) row.from = m.from;
+  if (row.role === "user" && m.subagentResults) row.subagentResults = m.subagentResults;
   if (row.role === "assistant" && m.resume) row.resume = m.resume;
   return row;
 }
@@ -5905,11 +6821,12 @@ const HOME_VIEWS = new Set([
  * What is true in every turn of a thread. Detail that only some turns need is
  * in a skill, and T3 already shows the agent every skill's description.
  * @param {string} email
- * @param {{ workspace?: string, origin?: string, earlierUpdates?: boolean, channel?: string, callerRules?: boolean }} [opts]
+ * @param {{ workspace?: string, origin?: string, earlierUpdates?: boolean, channel?: string, callerRules?: boolean, subagent?: boolean }} [opts]
  *   earlierUpdates: the thread is older than UPDATES_CHOSEN_SINCE
  *   channel: the thread was started by a mention in teams, imessage, tiktok or
  *   instagram
  *   callerRules: this turn also carries guestCallerLines
+ *   subagent: it does one task for another thread
  */
 export function systemPrompt(email, opts = {}) {
   const account = canonicalizeEmail(email);
@@ -5941,10 +6858,9 @@ export function systemPrompt(email, opts = {}) {
     "",
     // How it works.
     THREAD_DOES_ITS_WORK,
-    SUBAGENT_RULE,
-    FUTURE_AGENT_HINT,
-    MODEL_HINT,
-    AGENT_MAIL_RULE,
+    ...(opts.subagent
+      ? [SUBAGENT_SELF_RULE, MODEL_HINT]
+      : [SUBAGENT_RULE, FUTURE_AGENT_HINT, MODEL_HINT, AGENT_MAIL_RULE]),
     `Skills: you already see their descriptions. Read the one this turn needs, and no others.${skillFilesLine(isOwner, isJype, channel)}`,
     PAGE_RULE,
     BLENDER_HINT,
@@ -5962,8 +6878,8 @@ export function systemPrompt(email, opts = {}) {
     REPLY_STYLE_BLOCK,
     `Read ${PERSONAL_SKILL_PATHS.soul} when the turn is about taste, judgment, or a voice. Read the unslop skill (${UNSLOP_SKILL_PATH}) before you write something longer than a chat reply: an essay, a page, a study guide, a drafted message. Words a person will say out loud keep that person's voice.`,
     MATH_RULE,
-    opts.earlierUpdates ? EARLIER_UPDATE_RULE : UPDATE_RULE,
-    ...(isJype || channel
+    opts.subagent ? "" : opts.earlierUpdates ? EARLIER_UPDATE_RULE : UPDATE_RULE,
+    ...(isJype || channel || opts.subagent
       ? []
       : [
           "open_home_page opens one home page for them. Call it when they ask about one class, project, todo, date, or capsule, say show me or take me there, or you just made one. It opens when the turn ends.",
@@ -6046,9 +6962,8 @@ function personalLines(email, isOwner, channel) {
 
 /** The app a mention came from, by name. @param {Session} session */
 function guestPlace(session) {
-  if (session.teamsOrigin) return "Teams";
-  if (session.tiktokOrigin) return "TikTok";
-  return session.instagramOrigin ? "Instagram" : "iMessage";
+  const place = originKind(session) || session.place;
+  return place ? channelName(place) : "iMessage";
 }
 
 /**
@@ -6061,6 +6976,26 @@ function guestPlace(session) {
  */
 export function senderLimitLines(session, sender, email) {
   if (sender.operator) return [];
+  const own = oneSenderLimitLines(session, sender, email);
+  return [...own, ...alongsideLines(session, sender, own)];
+}
+
+/**
+ * The limits of the others who wrote to this work.
+ * @param {Session} session
+ * @param {import("./subagent-rules.js").PromptSender} sender
+ * @param {string[]} [have] lines that are there already
+ */
+function alongsideLines(session, sender, have = []) {
+  const known = new Set(have);
+  return (sender.alongside || []).flatMap((one) => [
+    `${one.name}, who is not Yan, wrote to this work too. Do only what the limits of ${sender.name} and of ${one.name} both allow. Those of ${one.name}:`,
+    ...oneSenderLimitLines(session, one, one.email || session.email).filter((line) => !known.has(line)),
+  ]);
+}
+
+/** @param {Session} session @param {import("./subagent-rules.js").PromptSender} sender @param {string} email */
+function oneSenderLimitLines(session, sender, email) {
   const { guest } = sender;
   const workspace = sessionWorkspace(session);
   const account = (workspace === "jype" && jypeEmailForSlug(guest?.slug)) || email;
@@ -6073,7 +7008,7 @@ export function senderLimitLines(session, sender, email) {
     ...guestCallerLines(guest, guestPlace(session)),
     ...own,
     CURRENT_RANK_LINE,
-    ...(session.teamsOrigin ? [TEAMS_EXTRA_RULES] : []),
+    ...(session.teamsOrigin || session.place === "teams" ? [TEAMS_EXTRA_RULES] : []),
     ...(sessionMayUseBrowser({ ...session, guestCaller: guest }) ? [] : ["This person does not get a browser. Do not open one."]),
   ];
 }
@@ -7107,6 +8042,7 @@ export async function startAgent(email, opts = {}) {
     status: "idle",
     messages: [],
     workspace,
+    ...subagentState(sessions.get(id)),
   };
   if (write) {
     started.origin = "write";
@@ -7534,6 +8470,11 @@ export async function startAgentFromTeamsMention(message) {
   return routeChannelMention("teams", message);
 }
 
+/** This person's chats whose scheduled run is under way. @param {string} email */
+function scheduledRunIds(email) {
+  return new Set([...sessions].filter(([, row]) => row.scheduledKickoff && row.email === email).map(([sid]) => sid));
+}
+
 /**
  * List this user's persisted threads. Enqueues untitled files for titles.
  * @param {string} email
@@ -7548,9 +8489,7 @@ export async function listAgentChats(email, opts = {}) {
     throw err;
   }
   const workingIds = new Set();
-  const scheduledIds = new Set();
   for (const [sid, session] of sessions) {
-    if (session.scheduledKickoff && session.email === normalized) scheduledIds.add(sid);
     if (!sessionHasBackgroundWork(session)) continue;
     if (workspace === "jype") {
       if (sessionWorkspace(session) === "jype") workingIds.add(sid);
@@ -7563,7 +8502,7 @@ export async function listAgentChats(email, opts = {}) {
   const chats = await listChatHistory({
     email: normalized,
     workingIds,
-    scheduledIds,
+    scheduledIds: scheduledRunIds(normalized),
     onLeaves: (sid, at) => armScheduledLeave(normalized, sid, at),
     workspace,
     origin,
@@ -7628,6 +8567,22 @@ export async function markAgentChatRead(sessionId, email, opts = {}) {
 }
 
 /**
+ * Someone looks at a subagent. The chat they came from stays the active one.
+ * @param {string} sid
+ * @param {string} email
+ * @param {string} workspace
+ * @param {{ sync?: any, root?: string }} opts
+ */
+async function openSubagent(sid, email, workspace, opts) {
+  const session = await hydrateAgentSession(sid, email, { workspace, root: opts.root });
+  if (!session) throw Object.assign(new Error("session not found"), { status: 404 });
+  if (!canAccessSession(session, email)) throw Object.assign(new Error("forbidden"), { status: 403 });
+  session.lastUsedAt = Date.now();
+  await nameParent(session);
+  return getAgentState(sid, email, { workspace, ...(opts.sync ? { sync: opts.sync } : {}) });
+}
+
+/**
  * Hydrate a persisted thread as the live session so the user can continue it.
  * @param {string} sessionId
  * @param {string} email
@@ -7649,6 +8604,7 @@ export async function resumeAgent(sessionId, email, opts = {}) {
     throw err;
   }
 
+  if (isSubagentId(sid)) return openSubagent(sid, normalized, fileWorkspace, opts);
   const live = sessions.get(sid);
   if (live) {
     if (!canAccessSession(live, normalized)) {
@@ -7689,6 +8645,7 @@ export async function resumeAgent(sessionId, email, opts = {}) {
       status: shownStatus(live),
       messages: snapshotMessages(live),
       queueLength: queuedTurnCount(live),
+      ...subagentState(live),
       ...(isWriteSession(live)
         ? {
             origin: "write",
@@ -7848,6 +8805,7 @@ export async function resumeAgent(sessionId, email, opts = {}) {
     status: shownStatus(opened),
     messages: snapshotMessages(opened),
     queueLength: queuedTurnCount(opened),
+    ...subagentState(opened),
     ...(loadedIsWrite
       ? {
           origin: "write",
@@ -7972,10 +8930,14 @@ async function closeTurnCharges(sid, session, opts) {
   const goesOn =
     sessions.get(sid) === session &&
     (session.interrupting ||
-      (session.activeRun?.released?.() && queuedTurnCount(session) > 0) ||
+      (session.activeRun?.released?.() && turnWaits(session)) ||
       session.turnQueue?.[0]?.channelNudge);
   if (goesOn) (session.owedCharges ||= []).push(...charges);
-  else await settleMentions(charges);
+  // The reply comes after the subagents this turn started. A message from
+  // someone else in between must not take these.
+  else if (sessions.get(sid) === session && owedWork(session, opts).length) {
+    (session.wakeCharges ||= []).push({ key: turnKey(session, opts), charges });
+  } else await settleMentions(charges);
 }
 
 /**
@@ -7985,11 +8947,11 @@ async function closeTurnCharges(sid, session, opts) {
  */
 function shownReply(session, sent) {
   const rows = session.messages || [];
-  const from = sent ? rows.indexOf(sent) : rows.findLastIndex((m) => m.role === "user");
+  const from = sent ? rows.indexOf(sent) : rows.findLastIndex(opensTurn);
   if (from < 0) return "";
   const { rows: reply } = replyBlock(rows, from);
   return reply
-    .filter((m) => !m.resume)
+    .filter((m) => !m.resume && !isSubagentRow(m))
     .map((m) => String(m.content || "").trim())
     .filter(Boolean)
     .join("\n\n")
@@ -7998,7 +8960,7 @@ function shownReply(session, sent) {
 
 /** The rows after a message, up to the next one. @param {ChatMessage[]} rows @param {number} from */
 function replyBlock(rows, from) {
-  const next = rows.findIndex((m, i) => i > from && m.role === "user");
+  const next = rows.findIndex((m, i) => i > from && opensTurn(m));
   const end = next < 0 ? rows.length : next;
   return { end, rows: rows.slice(from + 1, end) };
 }
@@ -8032,10 +8994,10 @@ async function executeAgentTurn(sid, session, opts) {
   // A turn with no sender goes on with the work of the one before it.
   if (opts.promptSender) {
     session.promptSender = opts.promptSender;
-    session.ownerWork = session.ownerWork === true || startsOwnerWork(opts.from);
+    session.ownerWork = opts.work ? opts.work.ownerWork : session.ownerWork === true || startsOwnerWork(opts.from);
     session.byMail = opts.from?.via === "mail";
     // A message in the middle of someone's work, subagents included, does not make it theirs.
-    if (!opts.interrupted && !session.subagentsLeft) session.startedBy = session.byMail ? null : opts.promptSender;
+    if (!opts.interrupted && !session.subagentsLeft) session.startedBy = session.byMail && !opts.work?.wake ? null : opts.promptSender;
     if (opts.mention) session.guestCaller = opts.promptSender.guest;
   }
   session.subagentsLeft = false;
@@ -8064,7 +9026,8 @@ async function executeAgentTurn(sid, session, opts) {
   const pickedOnly = keepsPickedModel(session, opts);
   // What the chat shows of the stream. A line on the way to the reply stays
   // out, unless the thread is from before updates were chosen.
-  const shownEvent = updatesAreChosen(session) ? "reply" : "assistant";
+  // A subagent has no reply before its report, so its lines are its progress.
+  const shownEvent = updatesAreChosen(session) && !isSubagentId(sid) ? "reply" : "assistant";
   const canResume = offersResume(session, opts);
   // Any attempt that said or did something. Another one could do it twice.
   let started = false;
@@ -8077,7 +9040,11 @@ async function executeAgentTurn(sid, session, opts) {
   if (opts.openId) noteOpenTurn({ id: opts.openId, queued: false });
   // A mention's thread is listed only while it runs and for 10 minutes after,
   // so a restart has to find a run that T3 goes on with. It gets no Resume button.
-  const mention = !opts.openId && !opts.delegateWatch && session.role === "thread" && !session.voiceHistory;
+  // The same goes for a subagent and for a wake, wherever they are.
+  const mention =
+    !opts.openId &&
+    !opts.delegateWatch &&
+    (isSubagentId(sid) || Boolean(opts.work?.wake) || (session.role === "thread" && !session.voiceHistory));
   if (mention) opts.openId = randomUUID();
   const noteSent = () => {
     const thread = String(session.agent?.agentId || "");
@@ -8085,6 +9052,7 @@ async function executeAgentTurn(sid, session, opts) {
     if (thread) threads.add(thread);
     since ||= sentAt;
     reached = true;
+    if (opts.untold?.length) changeSubagentTasks(opts.untold, { told: true });
     if (!opts.openId) return;
     noteOpenTurn({
       id: opts.openId,
@@ -8095,6 +9063,7 @@ async function executeAgentTurn(sid, session, opts) {
       ...(mention
         ? {
             mention,
+            ...(opts.work?.wake ? { wake: opts.work.wake } : {}),
             sessionId: sid,
             email: session.email,
             workspace: sessionWorkspace(session),
@@ -8105,6 +9074,8 @@ async function executeAgentTurn(sid, session, opts) {
           }
         : {}),
     });
+    // After the row above. A worker that dies here finds it and asks T3.
+    if (opts.work?.wake) changeSubagentTasks(subagentTasks((task) => task.wakeId === opts.work.wake), { delivery: "delivered" });
   };
   let modelRefused = false;
   /** @param {"cut"|"background"|undefined} kind @returns {ResumeMark} */
@@ -8221,7 +9192,7 @@ async function executeAgentTurn(sid, session, opts) {
             since: opts.follow.sentAt,
             model: nextModel,
             cwd: REPO_ROOT,
-            releaseWhen: () => queuedTurnCount(session) > 0,
+            releaseWhen: () => turnWaits(session),
             stopped,
           });
           if (stopped()) throw new Error("interrupted");
@@ -8254,7 +9225,8 @@ async function executeAgentTurn(sid, session, opts) {
           job: usageKind(session, opts),
           subagentLimits,
           ownerTurn: turnMayUseVault(session),
-          releaseWhen: () => queuedTurnCount(session) > 0,
+          releaseWhen: () => turnWaits(session),
+          stopped: () => Boolean(session.interrupting) || sessions.get(sid) !== session,
           local: {
             customTools: sessionCustomTools(sid, session, opts),
             allowCua: browserActorIsYan(turnActor(session)),
@@ -8272,7 +9244,7 @@ async function executeAgentTurn(sid, session, opts) {
           // gets both in the prompt.
           const fresh = session.replayUiTranscript;
           const cut = opts.resume?.kind ? opts.resume : canResume && started ? { kind: "cut" } : null;
-          const sent = opts.resume?.sent || (cut ? session.messages.findLast((m) => m.role === "user") : undefined);
+          const sent = opts.resume?.sent || (cut ? session.messages.findLast(opensTurn) : undefined);
           const history = fresh ? formatVisibleTranscript(session, opts.bubble, sent) : "";
           const owner = opts.promptSender?.operator !== false;
           let turnPrompt = prompt;
@@ -8315,7 +9287,7 @@ async function executeAgentTurn(sid, session, opts) {
         chunks.length = 0;
         let run;
         if (opts.delegateWatch && typeof session.agent?.watch === "function") {
-          run = await session.agent.watch({ releaseWhen: () => queuedTurnCount(session) > 0 });
+          run = await session.agent.watch({ releaseWhen: () => turnWaits(session) });
         } else try {
           run = await sendLocalAgentTurn({
             agent: session.agent,
@@ -8393,7 +9365,9 @@ async function executeAgentTurn(sid, session, opts) {
     const shownPrompt =
       opts.scheduledKickoff && session.futureAgentRecord?.prompt
         ? session.futureAgentRecord.prompt
-        : opts.bubble || prompt;
+        : opts.work?.wake
+          ? subagentTasks((task) => task.wakeId === opts.work.wake).map(resultRowText).join(", ")
+          : opts.bubble || prompt;
     // Not awaited here. The reply goes on disk before the usage file, which
     // can be slow. Both are done before the turn counts as finished.
     const usageLogged = logSdkResult({
@@ -8413,6 +9387,10 @@ async function executeAgentTurn(sid, session, opts) {
       if (shownEvent === "assistant" && !isProviderErrorLine(last)) noteStreamedAssistant(session, sid, last);
       syncProjectedTail(session);
       throw Object.assign(new Error(result?.error || "the reply was cut off"), { t3Status: result?.t3Status });
+    }
+    if (opts.work?.wake && !started && result?.status === "error") {
+      await usageLogged;
+      throw Object.assign(new Error(result.error || "the wake failed"), { t3Status: result.t3Status });
     }
     if (outcome.usedFallback) {
       console.warn(
@@ -8465,18 +9443,7 @@ async function executeAgentTurn(sid, session, opts) {
         nowContext: null,
       };
       endOwnerWork(session);
-      if (!Array.isArray(session.turnQueue)) session.turnQueue = [];
-      if (session.turnQueue.length > 0) {
-        const next = session.turnQueue.shift();
-        appendPromotedUserMessage(session, next);
-        persistSessionHistory(sid, session);
-        session.status = "running";
-        notifyTurnFinished(session, sid, { status: "running" });
-        kickoffTurn(sid, session, next);
-      } else {
-        session.status = "idle";
-        notifyTurnFinished(session, sid, { status: "idle" });
-      }
+      afterTurn(sid, session, "idle");
       return;
     }
     if (!content) {
@@ -8563,6 +9530,7 @@ async function executeAgentTurn(sid, session, opts) {
       content,
       widgets: parsed.widgets,
       status: result?.status || "finished",
+      ...(result?.status === "error" && result.error ? { error: oneLine(result.error, 500) } : {}),
       model: outcome.model?.id || model.id,
       attachmentCount,
       sessionAttachmentCount,
@@ -8595,21 +9563,9 @@ async function executeAgentTurn(sid, session, opts) {
     }
 
     if (session.interrupting) return;
-    if (!Array.isArray(session.turnQueue)) session.turnQueue = [];
-    if (session.interrupting) return;
     endOwnerWork(session);
     const voiceCard = claimVoiceThreadReply(session);
-    if (session.turnQueue.length > 0) {
-      const next = session.turnQueue.shift();
-      appendPromotedUserMessage(session, next);
-      persistSessionHistory(sid, session);
-      session.status = "running";
-      notifyTurnFinished(session, sid, { status: "running" });
-      kickoffTurn(sid, session, next);
-    } else {
-      session.status = finishedStatus;
-      notifyTurnFinished(session, sid, { status: session.status });
-    }
+    afterTurn(sid, session, finishedStatus);
     if (voiceCard) void publishClaimedVoiceReply(session, voiceCard);
   } catch (err) {
     if (
@@ -8625,7 +9581,17 @@ async function executeAgentTurn(sid, session, opts) {
     console.error("[personal-agent] run", err);
     if (session.role !== "router") await settleAppTurn(opts.app, { answered: false });
     if (!sessions.has(sid) || sessions.get(sid) !== session) return;
+    const lost = opts.follow && !reached && !opts.app && isSubagentId(sid) ? latestTask(sid) : null;
+    if (lost?.status === "running") {
+      // The worker died just before T3 had the task.
+      releaseTurnRun(session);
+      await withParent(lost, (parent) => recoverTask(lost, parent, { again: true }));
+      return;
+    }
     await ensureMentionRouted(sid, session);
+    // Before the charges. A mention that is answered after the next try is not over.
+    const wakesAgain =
+      opts.work?.wake && !started && dropWake(session, opts.work.wake, { failed: !opts.follow });
     await closeTurnCharges(sid, session, opts);
     session.lastSentContext = null;
     if (opts.scheduledKickoff) {
@@ -8658,7 +9624,7 @@ async function executeAgentTurn(sid, session, opts) {
         : turnErrorReply(opts, err?.t3Status, err?.message, canResume));
     if (session.voiceRouteReply) {
       applyVoiceRouterHistoryReply(session);
-    } else {
+    } else if (!wakesAgain) {
       session.messages.push(
         stampMessage("assistant", fallback, undefined, {
           endOfTurn: true,
@@ -8679,6 +9645,7 @@ async function executeAgentTurn(sid, session, opts) {
     session.lastResult = {
       content: fallback,
       status: "error",
+      error: oneLine(err instanceof Error ? err.message : err, 500),
       model: model.id,
       attachmentCount,
       sessionAttachmentCount,
@@ -8686,24 +9653,14 @@ async function executeAgentTurn(sid, session, opts) {
     };
 
     if (session.interrupting) return;
-    if (!Array.isArray(session.turnQueue)) session.turnQueue = [];
-    if (session.interrupting) return;
     endOwnerWork(session);
     const voiceCard = claimVoiceThreadReply(session);
-    if (session.turnQueue.length > 0) {
-      const next = session.turnQueue.shift();
-      appendPromotedUserMessage(session, next);
-      persistSessionHistory(sid, session);
-      session.status = "running";
-      notifyTurnFinished(session, sid, { status: "running" });
-      kickoffTurn(sid, session, next);
-    } else {
-      session.status = "error";
-      notifyTurnFinished(session, sid, { status: "error" });
-    }
+    afterTurn(sid, session, "error");
     if (voiceCard) void publishClaimedVoiceReply(session, voiceCard);
   } finally {
     closeOpenTurn(opts.openId);
+    // A message took its place before the model had the results.
+    if (opts.work?.wake && !reached && sessions.get(sid) === session) dropWake(session, opts.work.wake);
     if (session.role === "router") {
       for (const paid of [opts.app, ...(opts.charges || [])]) {
         if (!paid) continue;
@@ -8847,6 +9804,17 @@ function chatOwnSpec(session) {
 }
 
 /**
+ * What the selector starts on for this person here. For a subagent that is what
+ * it runs on. In any other chat it is what they last sent with.
+ * @param {string} sid
+ * @param {Session} session
+ * @param {string} email
+ */
+function savedChoice(sid, session, email) {
+  return isSubagentId(sid) ? choiceFromSpec(chatOwnSpec(session)) : session.modelChoices?.[email];
+}
+
+/**
  * GET /agent/model-options, for the signed-in person.
  * @param {string} email
  * @param {{ workspace?: string, sessionId?: unknown }} [opts]
@@ -8867,7 +9835,7 @@ export async function getModelOptions(email, opts = {}) {
   }
   return modelOptions({
     email: normalized,
-    saved: session.modelChoices?.[normalized],
+    saved: savedChoice(sid, session, normalized),
     ownSpec: chatOwnSpec(session),
     pinned: isWriteSession(session),
   });
@@ -8892,7 +9860,7 @@ async function openSessionAppTurn(sid, email, uiContextRaw, interruptRaw, asked)
   return openAppTurn({
     email: normalized,
     sessionId: sid,
-    saved: session.modelChoices?.[normalized],
+    saved: savedChoice(sid, session, normalized),
     ownSpec: chatOwnSpec(session),
     asked,
   });
@@ -9013,7 +9981,7 @@ function findCutTurn(session, id) {
   const rows = session.messages || [];
   const failed = rows.findIndex((m) => m?.resume?.id === id);
   if (failed < 0) return null;
-  const sent = rows.slice(0, failed).findLastIndex((m) => m?.role === "user");
+  const sent = rows.slice(0, failed).findLastIndex(opensTurn);
   return sent < 0 ? null : { failed: rows[failed], sent: rows[sent] };
 }
 
@@ -9106,25 +10074,31 @@ async function acceptMessage(
   const appTurn = opts?.appTurn || null;
   const charges = opts?.charges || [];
   const sender = opts?.app ? normalized : String(opts?.sender || "");
-  const speaker = mail ? null : opts?.speaker || accountSpeaker(appTurn?.email || sender);
+  const speaker = mail || opts?.work ? null : opts?.speaker || accountSpeaker(appTurn?.email || sender);
   const asker = opts?.app ? normalized : String(opts?.asker || "");
+  /** @type {ServerWork|null} */
+  const work = opts?.work || null;
+  // The caller took the idle slot already. A message that interrupts takes it back.
+  const claim = String(opts?.claim || "");
   // Only a real pick is kept. A chat nobody picked for stays on its own model.
   if (appTurn?.spec && !again?.keepChoice) {
-    session.modelChoices = { ...session.modelChoices, [appTurn.email]: appTurn.choice };
+    // A subagent has one model, whoever picks it, so its next work runs on it too.
+    if (isSubagentId(sid)) session.modelLock = choiceToLock(appTurn.choice);
+    else session.modelChoices = { ...session.modelChoices, [appTurn.email]: appTurn.choice };
   }
+  const newest = session.messages?.findLast((m) => !isSubagentRow(m));
   const reuseLastUser =
     opts?.reuseLastUser === true &&
-    Array.isArray(session.messages) &&
-    session.messages.length > 0 &&
-    session.messages[session.messages.length - 1]?.role === "user" &&
-    String(session.messages[session.messages.length - 1].content || "").trim() === text;
-  const mailEffects = incomingMailEffects(mail);
+    newest?.role === "user" &&
+    String(newest.content || "").trim() === text;
+  const mailEffects = incomingMailEffects(mail || work);
   const mailFrom = mail?.fromSessionId ? String(mail.fromSessionId) : "";
   // Who sent it, from what the server checked. A caller that knows passes it.
   // Mail is for whoever the thread that wrote it is working for.
   const mailThread = sessions.get(mailFrom);
   if (mailThread) restoreSender(mailThread);
   const sentBy =
+    (work && opts.from) ||
     mailThread?.promptSender ||
     opts?.from ||
     promptSender({
@@ -9134,7 +10108,9 @@ async function acceptMessage(
       appEmail: appTurn?.email,
       channel: sessionHasChannel(session),
     });
-  const from = senderRecord(sentBy, mailFrom ? { via: "mail", agent: true } : { via: String(uiContext?.client || "") });
+  const from = work
+    ? taskSender({ sender: sentBy, ownerWork: work.ownerWork })
+    : senderRecord(sentBy, mailFrom ? { via: "mail", agent: true } : { via: String(uiContext?.client || "") });
   const person = opts?.person || senderName(session, { app: appTurn, fromApp: isUiChatClient(uiContext), email: normalized });
   session.person ||= person;
   if (session.role === "router" && mail) {
@@ -9180,11 +10156,9 @@ async function acceptMessage(
   let steered = false;
   // With only subagents left there is no reply to interrupt, and a cancel
   // would stop them. The message goes in the queue and that turn is let go.
-  const mode = resolveIncomingTurnMode(
-    session.status,
-    wantInterrupt && !onlySubagentsLeft(session),
-    queuedTurnCount(session)
-  );
+  const mode = claim
+    ? { willQueue: false, interrupt: false }
+    : resolveIncomingTurnMode(session.status, wantInterrupt && !onlySubagentsLeft(session), queuedTurnCount(session));
   willQueue = mode.willQueue;
   interrupting = mode.interrupt;
   if (!willQueue && !interrupting) {
@@ -9195,10 +10169,17 @@ async function acceptMessage(
   // Cancel before the prompt is built. Otherwise the live @agent can deliver
   // while this clarification is still being assembled, or the prompt is
   // written as a later app turn and the chat never gets a reply.
+  /** Nothing started. The slot goes back, unless a message took it. */
+  const giveBack = () => {
+    if (claim ? session.claim !== claim : !claimedIdleSlot && !interrupting) return;
+    session.status = "idle";
+    if (!claim) goOnSoon(sid, session);
+  };
   if (interrupting) {
+    session.claim = "";
     session.interrupting = true;
     try {
-      steered = await endTurnForMessage(session);
+      steered = await endTurnForMessage(session, { adds: opts?.adds === true });
     } finally {
       session.interrupting = false;
     }
@@ -9212,7 +10193,7 @@ async function acceptMessage(
     await hydrateUploads(session);
     newFiles = known ? known.files : await stageAttachments(session, sid, attachments);
   } catch (err) {
-    if (claimedIdleSlot || interrupting) session.status = "idle";
+    giveBack();
     throw err;
   }
   const sessionFiles = session.uploads;
@@ -9223,9 +10204,9 @@ async function acceptMessage(
   // the person who wrote, or for Yan while Yan's request is unfinished.
   const ownerBusy = interrupting && session.ownerWork === true && !sentBy.operator;
   const account =
-    router || sessionWorkspace(session) !== "jype" || mailFrom
+    router || sessionWorkspace(session) !== "jype" || (mailFrom && !work)
       ? normalized
-      : sentBy.operator || ownerBusy
+      : sentBy.operator || ownerBusy || work?.ownerWork
         ? YAN_EMAIL
         : sentBy.email || jypeEmailForSlug(sentBy.guest?.slug) || normalized;
   const isOwner = account === YAN_EMAIL;
@@ -9241,9 +10222,9 @@ async function acceptMessage(
 
   let model;
   try {
-    model = modelSelection(appTurn?.spec || guestTurnModelSpec(session, hasSessionFiles));
+    model = modelSelection(appTurn?.spec || work?.model || guestTurnModelSpec(session, hasSessionFiles));
   } catch (err) {
-    if (claimedIdleSlot || interrupting) session.status = "idle";
+    giveBack();
     throw err;
   }
   if (isWriteSession(session)) {
@@ -9256,8 +10237,9 @@ async function acceptMessage(
         workspace: sessionWorkspace(session),
         origin: isWriteSession(session) ? "write" : "",
         earlierUpdates: !updatesAreChosen(session),
-        channel: originKind(session),
+        channel: originKind(session) || session.place,
         callerRules: guestCallerLines(sentBy.guest, guestPlace(session)).length > 0,
+        subagent: isSubagentId(sid),
       });
   const live = liveContextSections(
     nowContext,
@@ -9333,6 +10315,7 @@ async function acceptMessage(
     }
     promptParts.push("");
   }
+  if (work?.owed) armThreadDelivery(session);
   const imessageBlock = router
     ? ""
     : formatIMessageOriginBlock(session.imessageOrigin, {
@@ -9356,6 +10339,7 @@ async function acceptMessage(
     : formatTikTokOriginBlock(session.tiktokOrigin, {
         deliverFinal: Boolean(session.tiktokDeliverFinal),
         guestCaller: sentBy.guest,
+        serverSends: work?.serverSends === true,
       });
   if (tiktokBlock) {
     channelParts.push(tiktokBlock);
@@ -9366,6 +10350,7 @@ async function acceptMessage(
     instagramBlock = formatInstagramOriginBlock(session.instagramOrigin, {
       deliverFinal: Boolean(session.instagramDeliverFinal),
       guestCaller: sentBy.guest,
+      serverSends: work?.serverSends === true,
     }) || "";
   }
   if (instagramBlock) {
@@ -9382,11 +10367,13 @@ async function acceptMessage(
       formatScheduledSystemBlock(session.futureAgentRecord, { kickoff: false })
     );
   }
-  if (!router && interrupting && !mentionForward && !ownerBusy) {
+  if (!router && interrupting && !mentionForward && !ownerBusy && !opts?.adds) {
     promptParts.push(interruptClarificationNote(session.channelReplyOwed, steered), "");
   }
   if (opts?.note) promptParts.push(opts.note, "");
-  if (mail && !router) {
+  const untold = router ? [] : subagentTasks((task) => task.parentId === sid && task.told === false);
+  if (untold.length) promptParts.push(untoldNote(untold), "");
+  if (mail && !router && !work) {
     promptParts.push(mailTurnNote(mail.fromSessionId), "");
   }
   if (session.voiceMode) {
@@ -9436,7 +10423,7 @@ async function acceptMessage(
   }
 
   // The server's own lines go above what someone else wrote.
-  const theirs = !router && (!sentBy.operator || Boolean(mailFrom));
+  const theirs = !router && (!sentBy.operator || Boolean(mailFrom) || Boolean(work));
   const said = text || "(no text — see attachments)";
   const userLines = ["User:", theirs ? quoteLines(said) : said];
   const bareTurn = promptParts.join("\n");
@@ -9450,7 +10437,7 @@ async function acceptMessage(
     turn: promptParts.join("\n"),
     // A thread that was moved needs the lines of its new chat.
     verbatim: mentionForward && !opts?.note,
-    rules: router ? "" : guestCallerLines(sentBy.guest, guestPlace(session)).join("\n"),
+    rules: router ? "" : [...guestCallerLines(sentBy.guest, guestPlace(session)), ...alongsideLines(session, sentBy)].join("\n"),
   };
   const prompt = composeTurnPrompt(promptPlan, null, null).text;
 
@@ -9476,14 +10463,15 @@ async function acceptMessage(
   }
 
   const files = chatFilesForBubble(newFiles);
-  const bubble = String(text || "").trim();
+  // The rows of the results are what the chat shows of a wake.
+  const bubble = work?.wake ? "" : String(text || "").trim();
   /** @type {TurnOpts} */
   const turnOpts = {
     prompt,
     promptPlan,
     promptSender: sentBy,
     from,
-    ...(sessionHasChannel(session) && !isUiChatClient(uiContext) && !mailFrom && !appTurn ? { mention: true } : {}),
+    ...(sessionHasChannel(session) && !isUiChatClient(uiContext) && !mailFrom && !work && !appTurn ? { mention: true } : {}),
     subagentLimits: senderLimitLines(session, sentBy, normalized),
     images,
     model,
@@ -9498,6 +10486,9 @@ async function acceptMessage(
       ? String(uiContext.voiceUtteranceId)
       : "",
     ...(mailFrom ? { mailFrom } : {}),
+    ...(work ? { work } : {}),
+    ...(work?.since ? { channelWatchSince: work.since } : {}),
+    ...(untold.length ? { untold } : {}),
     ...(appTurn ? { app: appTurn } : {}),
     ...(charges.length ? { charges: [...charges] } : {}),
     ...(sender ? { sender } : {}),
@@ -9517,7 +10508,9 @@ async function acceptMessage(
   };
   // Before the transcript is saved. A restart matches the two by chat.
   if (charges.length) await noteMentionCharges(charges, { sessionId: sid });
-  if (mailEffects.channel && session.role !== "router") {
+  // No awaits from here to the start of the turn.
+  if (claim && (session.claim !== claim || sessions.get(sid) !== session)) throw new Error("another message took its place");
+  if ((mailEffects.channel || work?.owed) && session.role !== "router") {
     claimChannelDelivery(session, turnOpts);
   }
 
@@ -9538,6 +10531,9 @@ async function acceptMessage(
     // It opens the session that did the work, not a new one.
     if (again.kind && session.cursorAgentId) session.freshAgent = false;
   } else if (asker && !opts?.resend) closeOldErrors(session, asker);
+  if (isSubagentId(sid) && !work && !(opts?.resend && latestTask(sid)?.status === "running")) {
+    noteTypedToSubagent(sid, session, { sentBy, from, person, model: appTurn?.spec, text: text || files.map((f) => f.name).join(", ") });
+  }
   if (offersResume(session, turnOpts)) {
     // On disk before the message is in the chat, so no crash can hide it.
     turnOpts.openId = opts?.openId || randomUUID();
@@ -9578,33 +10574,47 @@ async function acceptMessage(
     });
     releaseHeldTurn(session);
   } else {
-    /** @type {{ files: { name: string, mimeType: string }[], scratch?: boolean, mailFrom?: string, from?: import("./message-sender.js").MessageSender }} */
-    const stamped = { files, from: midWorkRecord(session, from) };
+    /** @type {{ files: { name: string, mimeType: string }[], scratch?: boolean, wake?: boolean, mailFrom?: string, from?: import("./message-sender.js").MessageSender }} */
+    const stamped = { files, from: midWorkRecord(session, from), ...(work?.wake ? { scratch: true, wake: true } : {}) };
     if (mailFrom) stamped.mailFrom = mailFrom;
+    /** @type {ChatMessage|undefined} */
+    let wakeRow;
     if (again) moveResumedToEnd(session, again.sent);
     else if (!reuseLastUser) {
       const userRow = stampMessage(
         "user",
-        bubble || (files.length ? "" : "(attachment)"),
+        bubble || (files.length || work?.wake ? "" : "(attachment)"),
         null,
         stamped
       );
       session.messages.push(userRow);
+      if (work?.wake) wakeRow = userRow;
       if (turnOpts.voiceUtteranceId) {
         bindVoiceUtterance(turnOpts.voiceUtteranceId, { turnOpts, userMessage: userRow });
       }
     }
     // Awaited so a brand-new chat's .md exists before the 202 and the SSE
     // change; a /chats refresh right after send must already list it.
+    const { stops } = session;
     await persistSessionHistory(sid, session);
-    session.workingLabel = WORKING_LABEL_DEFAULT;
-    notifyHomeClients(normalized, "change", {
-      source: "agent",
-      sessionId: sid,
-      status: "running",
-      workingLabel: session.workingLabel,
-    });
-    kickoffTurn(sid, session, turnOpts);
+    if (claim && session.claim !== claim) {
+      if (work?.wake) session.messages = session.messages.filter((m) => m !== wakeRow);
+      throw new Error("another message took its place");
+    }
+    if (session.stops !== stops) {
+      closeOpenTurn(turnOpts.openId);
+      await settleAppTurn(appTurn, { answered: false });
+      await settleMentions(turnOpts.charges);
+    } else {
+      session.workingLabel = WORKING_LABEL_DEFAULT;
+      notifyHomeClients(normalized, "change", {
+        source: "agent",
+        sessionId: sid,
+        status: "running",
+        workingLabel: session.workingLabel,
+      });
+      kickoffTurn(sid, session, turnOpts);
+    }
   }
 
   if (opts?.sync) {
@@ -9617,9 +10627,10 @@ async function acceptMessage(
   return {
     ok: true,
     sessionId: sid,
-    status: "running",
+    status: session.status,
     queued: willQueue,
     queueLength: queuedTurnCount(session),
+    ...subagentState(session),
     messages: snapshotMessages(session),
     workingLabel: session.workingLabel || null,
     // Keep content null while running — clients poll /agent/state.
@@ -9686,6 +10697,7 @@ export async function promoteQueuedTurn(sessionId, email, queueIdRaw, opts = {})
       status: "running",
       queued: true,
       queueLength: queuedTurnCount(session),
+      ...subagentState(session),
       messages: snapshotMessages(session),
       workingLabel: session.workingLabel || null,
       content: null,
@@ -9743,6 +10755,7 @@ export async function promoteQueuedTurn(sessionId, email, queueIdRaw, opts = {})
     status: "running",
     queued: false,
     queueLength: queuedTurnCount(session),
+    ...subagentState(session),
     messages: snapshotMessages(session),
     workingLabel: session.workingLabel || null,
     content: null,
@@ -9793,7 +10806,7 @@ async function hydrateAgentSession(sid, email, opts = {}) {
   const role = loaded.role || "";
   let lastMailFromSessionId = "";
   for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i]?.role === "user" && messages[i].mailFrom) {
+    if (isMessageRow(messages[i]) && messages[i].mailFrom) {
       lastMailFromSessionId = String(messages[i].mailFrom);
       break;
     }
@@ -9853,6 +10866,14 @@ async function hydrateAgentSession(sid, email, opts = {}) {
     voiceKeep: loaded.voice === "thread" ? loaded.ephemeral === false : false,
   };
   applyStoredThreadChannel(session, loaded.channelOrigin);
+  if (isSubagentId(sid)) {
+    const task = latestTask(sid);
+    session.parentSessionId = loaded.subagentOf || task?.parentId || "";
+    session.place = task?.place || "";
+    session.guestCaller = task?.guest || task?.sender?.guest || null;
+    if (opts.root) session.historyRoot = opts.root;
+    await nameParent(session);
+  }
   if (loaded.scheduled) {
     session.scheduled = true;
     session.scheduledRunAt = loaded.scheduledRunAt || "";
@@ -9886,11 +10907,25 @@ async function hydrateAgentSession(sid, email, opts = {}) {
   return session;
 }
 
+/** Its parent's name, for the way back. The title job can have changed it. @param {Session} child */
+async function nameParent(child) {
+  const id = child.parentSessionId || "";
+  const parent = await loadChatHistory({
+    email: child.email,
+    sessionId: id,
+    workspace: chatFileWorkspace(child.workspace),
+    root: child.historyRoot,
+  }).catch(() => null);
+  child.parentTitle = parent?.title || sessions.get(id)?.listTitle || child.parentTitle || "";
+  // A record from before December 29, 2026 does not say whose thread it is.
+  child.guestCaller ||= sessions.get(id)?.guestCaller || parent?.channelOrigin?.guest || null;
+}
+
 /** Running or queued turns across every chat. Worker /health reports it. */
 export function busySessionCount() {
   let n = 0;
   for (const s of sessions.values()) {
-    if (s.status === "running" || (s.turnQueue || []).length > 0) n += 1;
+    if (mainWorks(s) || (s.turnQueue || []).length > 0) n += 1;
   }
   return n;
 }
@@ -9939,6 +10974,7 @@ export async function getAgentState(sessionId, email, opts = {}) {
     workingLabel: shownWorkingLabel(session),
     messages: snapshotMessages(session),
     queueLength: queuedTurnCount(session),
+    ...subagentState(session),
   };
   if (out.status !== "running" && session.lastResult?.content) {
     out.content = session.lastResult.content;
@@ -9992,6 +11028,7 @@ export function getActiveAgent(email, opts = {}) {
     workingLabel: shownWorkingLabel(session),
     messages: snapshotMessages(session),
     queueLength: queuedTurnCount(session),
+    ...subagentState(session),
     content:
       shownStatus(session) !== "running" && session.lastResult?.content
         ? session.lastResult.content
@@ -10005,8 +11042,8 @@ export function getActiveAgent(email, opts = {}) {
 /**
  * Threads that still have work (running or queued) and that the chat UI lists.
  * The iOS Live Activity shows exactly these. A thread no list shows, such as a
- * mention's router, is left out however long it runs. So is a hidden scheduled
- * chat, which the Chat tab lists only for its run. See chatIsListed.
+ * mention's router or a future agent scheduled as hidden, is left out however
+ * long it runs. See chatIsListed.
  * @param {string} email
  */
 export async function getRunningAgents(email, opts = {}) {
@@ -10043,6 +11080,7 @@ export async function getRunningAgents(email, opts = {}) {
     ? await listChatHistory({
         email: normalized,
         workingIds,
+        scheduledIds: scheduledRunIds(normalized),
         workspace,
         anyList: true,
         root: opts.root,
@@ -10075,6 +11113,7 @@ export async function stopAgent(sessionId, email, opts = {}) {
   const normalized = canonicalizeEmail(email);
   const sid = String(sessionId || "").trim();
   const session = sessions.get(sid);
+  if (isSubagentId(sid)) return stopSubagent(sid, normalized, workspace);
   const key = focusKey(normalized, workspace || sessionWorkspace(session));
   if (!session) {
     if (activeByEmail.get(key) === sid) {
@@ -10097,6 +11136,14 @@ export async function stopAgent(sessionId, email, opts = {}) {
   return { ok: true, stopped: true };
 }
 
+/** Its chat stays open, and its parent goes on without it. @param {string} sid @param {string} email @param {string} workspace */
+async function stopSubagent(sid, email, workspace) {
+  const session = await hydrateAgentSession(sid, email, { workspace });
+  if (!session) return { ok: true, stopped: false };
+  if (!canAccessSession(session, email)) throw Object.assign(new Error("forbidden"), { status: 403 });
+  return { ok: true, stopped: await cancelSubagent(sid) };
+}
+
 /**
  * Stop a chat and its subagents, and for a router the threads it started.
  * @param {string} sid
@@ -10105,6 +11152,9 @@ export async function stopAgent(sessionId, email, opts = {}) {
  */
 async function stopSession(sid, session, email) {
   const run = session.activeRun;
+  // Before the chat goes, so its file says that they were stopped.
+  changeSubagentTasks(waitingResults(sid), { delivery: "dropped", told: false, wakeId: "" });
+  const helpers = runningSubagents(sid).map((task) => cancelSubagent(task.childId, { wake: false }));
   const threads = (session.threadSessionIds || [])
     .map((id) => /** @type {const} */ ([id, sessions.get(id)]))
     .filter(([id, thread]) => id !== sid && thread && sessionHasBackgroundWork(thread));
@@ -10124,8 +11174,10 @@ async function stopSession(sid, session, email) {
   touchRouterChat(session);
   await Promise.all([
     gone,
+    ...helpers,
     ...threads.map(([id, thread]) => stopSession(id, /** @type {Session} */ (thread), thread.email || email)),
   ]);
+  if (session.scheduledWaits) await endScheduledRun(sid, session);
 }
 
 const futureAgents = createFutureAgentScheduler({
@@ -10162,7 +11214,8 @@ async function continueRepeatedFutureAgent(record) {
     email: record.email,
     person: record.person,
     origin: record.origin,
-    listHidden: inheritListHidden(record, disk),
+    listHidden: (disk || record).listHidden,
+    keepHidden: (disk || record).keepHidden,
     repeatMinutes,
     askedBy: record.askedBy || disk?.askedBy || null,
   };
@@ -10188,7 +11241,7 @@ export async function scheduleFutureAgentLive({ thread, ...input }) {
 
 /**
  * @param {string} sessionId
- * @param {{ model?: string, effort?: string, repeatMinutes?: number }} changes
+ * @param {{ model?: string, effort?: string, repeatMinutes?: number, history?: string }} changes
  * @param {Session|null} [session] the chat that asks. The local socket has none.
  */
 export async function updateFutureAgentLive(sessionId, changes, session = null) {
@@ -10197,7 +11250,12 @@ export async function updateFutureAgentLive(sessionId, changes, session = null) 
   if (session && record && !canManageFutureAgent(record, session)) {
     throw Object.assign(new Error("forbidden"), { status: 403 });
   }
-  return updateFutureAgent(sid, changes);
+  const result = await updateFutureAgent(sid, changes);
+  if (record && changes?.history) {
+    const live = sessions.get(sid);
+    notifyScheduledThread(record.email, record.workspace, sid, live ? shownStatus(live) : "idle");
+  }
+  return result;
 }
 
 /**
@@ -10329,6 +11387,22 @@ function scheduledModelLock(record) {
   }
 }
 
+/** A subagent of a scheduled run is at work, or its result has not been read. @param {string} sid */
+function scheduledWorkLeft(sid) {
+  return unsettledSubagents(sid).some((task) => task.kind === "future-agent");
+}
+
+/** @param {string} sid @param {Session} session */
+async function endScheduledRun(sid, session) {
+  const workspace = sessionWorkspace(session);
+  session.scheduledWaits = false;
+  await patchChatHistoryScheduledEnd({ email: session.email, sessionId: sid, workspace, root: session.historyRoot }).catch((err) => {
+    console.error("[future-agents] end time", err instanceof Error ? err.message : err);
+  });
+  session.scheduledKickoff = false;
+  notifyScheduledThread(session.email, workspace, sid, session.status || "idle");
+}
+
 /**
  * Start the scheduled run on the existing thread. Does not take UI focus.
  * Only the scheduler calls this. It decides whether the record may run.
@@ -10413,11 +11487,8 @@ async function startScheduledTurn(record, claim) {
   kickoffTurn(sid, session, turnOpts);
   // Here for every way a run ends: a reply, an error, a stop, an interrupt.
   const done = Promise.resolve(session.runPromise).finally(async () => {
-    await patchChatHistoryScheduledEnd({ email, sessionId: sid, workspace }).catch((err) => {
-      console.error("[future-agents] end time", err instanceof Error ? err.message : err);
-    });
-    session.scheduledKickoff = false;
-    notifyScheduledThread(email, workspace, sid, session.status || "idle");
+    session.scheduledWaits = scheduledWorkLeft(sid);
+    if (!session.scheduledWaits) await endScheduledRun(sid, session);
   });
   return { done };
 }
@@ -10579,7 +11650,7 @@ export async function commitVoiceSummary(sid, email, bubbles) {
     throw err;
   }
   const kept = (session.messages || []).filter(
-    (row) => row && (row.role === "user" || row.role === "assistant")
+    (row) => row && !row.wake && (row.role === "user" || row.role === "assistant")
   );
   for (const row of kept) delete row.scratch;
   session.messages = kept.length ? kept : rows;
@@ -10678,7 +11749,7 @@ export function voiceAgentsBusy(email) {
     grew = false;
     for (const [sid, session] of sessions) {
       if (!session || voice.has(sid) || canonicalizeEmail(session.email) !== normalized) continue;
-      const router = String(session.routerSessionId || "");
+      const router = String(session.routerSessionId || session.parentSessionId || "");
       if (router && voice.has(router)) {
         voice.add(sid);
         grew = true;

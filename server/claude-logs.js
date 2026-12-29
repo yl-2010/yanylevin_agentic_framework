@@ -180,7 +180,7 @@ function midRunRows(row, mark, { session, agent }) {
 }
 
 /** Tools that start or prompt another agent, and the one only a router has. */
-const SENDS = /^(?:Agent|Task|Workflow)$|__(?:delegate_task|t3_thread_launch|create_threads|t3_thread_send)$/;
+const SENDS = /^(?:Agent|Task|Workflow)$|__(?:delegate_task|t3_thread_launch|create_threads|t3_thread_send|run_subagent|message_subagent)$/;
 const ROUTES = /__start_thread$/;
 
 /** What an assistant line sent to other agents. */
@@ -193,7 +193,7 @@ function sentRows(row, mark, { session, agent }) {
       rows.push({ t: "router", id: session });
     }
     if (!SENDS.test(part.name)) continue;
-    const key = agent || !part.name.includes("__") ? "" : messageKey(part.input?.task || part.input?.message || part.input?.prompt);
+    const key = agent || !part.name.includes("__") ? "" : messageKey(part.input?.task || part.input?.message || part.input?.prompt || part.input?.text);
     const ask = mark.ask || mark.prompt;
     rows.push({ t: "sent", id: part.id, at: row.timestamp, session, ...(agent ? { agent: agent.id } : {}), ...(ask ? { ask } : {}), ...(key ? { key } : {}) });
   }

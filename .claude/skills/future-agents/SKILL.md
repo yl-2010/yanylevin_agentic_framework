@@ -20,13 +20,19 @@ Call `schedule_future_agent`:
 - `context`: what the later agent cannot work out alone, such as the live URL, who asked, which chat, and what you finished. It is not shown.
 - `repeatMinutes`: only for a repeat. 30 is every half hour. The later run calls `cancel_future_agent` when the updates should stop.
 - `model` and `effort`: leave them out for Sonnet at medium. Any Claude model works, `haiku`, `sonnet`, `opus`, or `fable`, at `low`, `medium`, `high`, `xhigh`, or `max`. Use what they ask for. Otherwise pick a cheaper one for a simple check that repeats often, and a stronger one only when the task needs it. Each run of a repeat keeps the choice.
-- `history`: leave it out. No thread is in the chat list before its first run starts. After that a personal thread is listed during its run and for 10 minutes after, and a JYPE thread stays listed. Pass `shown` only when they asked to keep the thread in the list, and `hidden` only when they asked to keep a JYPE one out.
+- `history`: whether its thread is in the chat list. You decide, and most of the time you leave it out. A personal thread is then listed during its run and for 10 minutes after, and a JYPE thread stays listed. Pass `hidden` for one that runs really often, such as one that repeats every 5 minutes, or when they asked for it. Pass `shown` only when they asked to keep a personal thread in the list for good.
 
 The tool copies this session's Teams or iMessage chat, so do not pass a chat id. Do not run the CLI from a live turn, and do not schedule a second copy into another chat.
 
-To change the model, the effort, or the repeat of one that has not finished, call `update_future_agent` with its `sessionId` and only what changes. Do not cancel it and schedule a copy for that. A new time or prompt does need a cancel and a new one. A repeat gets a new `sessionId` for each run, so take the current one from `pending`, or your own session if you are the run.
+To change the model, the effort, the repeat, or `history` of one that has not finished, call `update_future_agent` with its `sessionId` and only what changes. For `history`, `default` is what leaving it out does. Do not cancel it and schedule a copy for that. A new time or prompt does need a cancel and a new one. A repeat gets a new `sessionId` for each run, so take the current one from `pending`, or your own session if you are the run.
 
-It returns `runAtLocal`, `replyChat` (where the later run answers), and `pending`. If `pending` has another job for the same task, cancel that one. Tell them the clock time, not "at the end of the period". No thread is in the chat list before its first run starts, whatever `history` says, and one canceled before that stays out. A personal thread is in it during its run and for 10 minutes after, and stays for good once the person writes in it from the web or iOS. A JYPE thread is listed from the start of its run. Until then it opens from its card on the dashboard. Each run of a repeat has its own thread, so the next one is hidden until it starts. Do not mention the list unless they ask.
+It returns `runAtLocal`, `replyChat` (where the later run answers), and `pending`. If `pending` has another job for the same task, cancel that one. Tell them the clock time, not "at the end of the period". No thread is in the chat list before its first run starts, whatever `history` says, and one canceled before that stays out. A personal thread is in it during its run and for 10 minutes after, unless it is hidden, and stays for good once the person writes in it from the web or iOS. A JYPE thread is listed from the start of its run. Until then it opens from its card on the dashboard. Each run of a repeat has its own thread, so the next one is hidden until it starts. Do not mention the list unless they ask.
+
+### Hidden
+
+A hidden agent is never in the chat list or the phone's Live Activity, not even while it runs. Only that changes. It sends its messages as usual, its card is on the dashboard, and a search of the past chats finds its thread.
+
+Each run of a `repeatMinutes` repeat stays hidden by itself. An agent can also go on by scheduling the next one itself, and then it has to pass `history` `hidden` again. The server puts that in the prompt of every hidden agent, so do not write it in `context`. If you are a hidden agent, do it for the next agent of the same task. For another task, choose again.
 
 ## In T3 Code
 
@@ -39,7 +45,7 @@ node server/future-agents.js update --session <id> --model haiku --effort low --
 node server/future-agents.js cancel --session <id>
 ```
 
-`--workspace` is `jype` or `personal`, and `--email` is the signed-in user. Pass `--teams-chat` or `--imessage-to` only for the chat that asked. That id is an example, not a real chat. `--history shown`, `--model`, `--effort`, and `--repeat` work as above, and `list` shows the model and repeat of each. If it says the local socket is down, say so. Nothing was scheduled.
+`--workspace` is `jype` or `personal`, and `--email` is the signed-in user. Pass `--teams-chat` or `--imessage-to` only for the chat that asked. That id is an example, not a real chat. `--history hidden`, `--model`, `--effort`, and `--repeat` work as above, and `list` shows the model and repeat of each and whether it is `hidden`. `update` takes `--history` too. If it says the local socket is down, say so. Nothing was scheduled.
 
 ## What time
 

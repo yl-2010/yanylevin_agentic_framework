@@ -15,7 +15,6 @@ import {
   cleanRepeatMinutes,
   formatScheduledSystemBlock,
   formatScheduledUserBubble,
-  inheritListHidden,
   isQuietScheduledReply,
   futureAgentWait,
   listFutureAgentRecords,
@@ -26,6 +25,7 @@ import {
   readFutureAgent,
   resolveScheduleHistory,
   scheduleFutureAgent,
+  scheduleKeepHidden,
   scheduleListHidden,
   selectDueFutureAgents,
   updateFutureAgent,
@@ -308,7 +308,9 @@ describe("future agent schedule", () => {
         false
       );
       const block = formatScheduledSystemBlock(hiddenStored, { kickoff: true });
-      assert.match(block, /started off the web and app chat list/);
+      assert.match(block, /chat list only during its run and for 10 minutes after/);
+      assert.doesNotMatch(block, /history hidden/);
+      assert.equal(hiddenMeta.keepHidden, false);
       assert.doesNotMatch(
         formatScheduledSystemBlock(shownStored, { kickoff: true }),
         /chat list/
@@ -338,9 +340,12 @@ describe("future agent schedule", () => {
       assert.equal(resolveScheduleHistory("", true), "hidden");
       assert.equal(resolveScheduleHistory("shown", true), "shown");
       assert.equal(resolveScheduleHistory("hidden", false), "hidden");
-      assert.equal(inheritListHidden({ listHidden: false }, { listHidden: true }), true);
-      assert.equal(inheritListHidden({ listHidden: true }, null), true);
-      assert.equal(inheritListHidden({}, {}), false);
+      assert.equal(scheduleKeepHidden({}), false);
+      assert.equal(scheduleKeepHidden({ listHidden: true }), false);
+      assert.equal(scheduleKeepHidden({ listHidden: true, workspace: "jype" }), true);
+      assert.equal(scheduleKeepHidden({ history: "hidden" }), true);
+      assert.equal(scheduleKeepHidden({ history: "shown", keepHidden: true }), false);
+      assert.equal(scheduleKeepHidden({ keepHidden: true }), true);
       assert.equal(scheduleListHidden({ history: "shown", listHidden: true }), false);
       assert.equal(scheduleListHidden({ listHidden: true }), true);
       assert.equal(scheduleListHidden({}), true);
@@ -649,4 +654,59 @@ describe("listFutureAgentRecords", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+});
+
+describe("a hidden future agent", () => {
+  const NEXT = /If you schedule another future agent that carries on this task, hide it too: pass history hidden/;
+  /** @param {(root: string, make: (more?: object) => Promise<any>) => Promise<void>} fn */
+  const inRoot = async (fn) => {
+    const root = await mkdtemp(join(tmpdir(), "future-hidden-"));
+    try {
+      await fn(root, (more = {}) =>
+        scheduleFutureAgent({
+          root, runAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(), prompt: "Check the score.", workspace: "personal", email: YAN, ...more,
+        })
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  };
+
+  it("is told to hide the next one it schedules, and any other is not", () =>
+    inRoot(async (root, make) => {
+      const text = async (more, opts = { kickoff: true }) =>
+        formatScheduledSystemBlock(await readFutureAgent((await make(more)).sessionId, { root }), opts);
+      assert.match(await text({ history: "hidden" }), NEXT);
+      assert.match(await text({ history: "hidden" }, {}), NEXT);
+      assert.match(await text({ history: "hidden", workspace: "jype" }), NEXT);
+      assert.doesNotMatch(await text({ history: "hidden" }), /this repeat stay hidden/);
+      assert.match(await text({ history: "hidden", repeatMinutes: 5 }), /this repeat stay hidden by themselves/);
+      // How often it runs decides nothing here. The agent that schedules it does.
+      for (const more of [{}, { repeatMinutes: 5 }, { history: "shown" }, { workspace: "jype" }]) {
+        assert.doesNotMatch(await text(more), NEXT);
+      }
+    }));
+
+  it("can be set, seen and taken back on one that waits", () =>
+    inRoot(async (root, make) => {
+      const { sessionId, hidden } = await make({ repeatMinutes: 5 });
+      assert.equal(hidden, false);
+      const file = join(root, "home", YAN, ".chat-history", `${sessionId}.md`);
+      const state = async () => {
+        const record = await readFutureAgent(sessionId, { root });
+        const meta = parseChatHistoryMeta(await readFile(file, "utf8"));
+        assert.equal(meta.keepHidden, record.keepHidden);
+        assert.equal(publicFutureAgentEntry(record).hidden, record.keepHidden);
+        return [record.keepHidden, record.listHidden, meta.visibility, record.repeatMinutes];
+      };
+      assert.equal((await updateFutureAgent(sessionId, { history: "hidden" }, { root })).hidden, true);
+      assert.deepEqual(await state(), [true, true, "hidden", 5]);
+      await updateFutureAgent(sessionId, { model: "haiku" }, { root });
+      assert.deepEqual(await state(), [true, true, "hidden", 5]);
+      await updateFutureAgent(sessionId, { history: "shown" }, { root });
+      assert.deepEqual(await state(), [false, false, "showing", 5]);
+      await updateFutureAgent(sessionId, { history: "default" }, { root });
+      assert.deepEqual(await state(), [false, true, "hidden", 5]);
+      await assert.rejects(updateFutureAgent(sessionId, { history: "never" }, { root }), /history must be/);
+    }));
 });

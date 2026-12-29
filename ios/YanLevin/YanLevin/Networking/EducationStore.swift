@@ -558,6 +558,8 @@ struct AgentChatWireMessage: Codable {
     let files: [ChatMessageFile]?
     let mailFrom: String?
     var resume: ChatResume? = nil
+    /// Set on the row that says that subagents ended.
+    @Lossy var subagentResults: LossyRows<SubagentResult>? = nil
     /// When it was sent. A queued row has none until its turn starts.
     var at: String? = nil
 }
@@ -787,6 +789,8 @@ final class EducationStore: ObservableObject {
     var agentMessages: [ChatMessage] { thread.messages }
     var agentSessionId: String? { thread.sessionId }
     var agentBusy: Bool { thread.busy }
+    var agentWorking: Bool { thread.working }
+    var agentSubagents: [SubagentRow] { thread.subagents }
     var agentWorkingLabel: String { thread.workingLabel }
     var chatHistory: [AgentChatListItem] { thread.chatHistory }
     var chatHistoryLoading: Bool { thread.chatHistoryLoading }

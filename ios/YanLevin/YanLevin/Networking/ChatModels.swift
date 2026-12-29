@@ -110,12 +110,14 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     var mailFrom: String? = nil
     /// Set on the error under a reply that was cut off.
     var resume: ChatResume? = nil
+    /// Subagents that ended here. Their gray boxes stand in for the text.
+    var subagentResults: [SubagentResult] = []
     /// Local send the server has not accepted yet. Never persisted.
     var pending: Bool = false
     /// Why the server refused the last send. Local, and stays until the next one.
     var notice: Bool = false
 
-    /// Another agent's mail. The person's own messages are the right-side bubbles.
+    /// Another agent's mail. It sits on the right like a typed message, without the tint.
     var isAgentMail: Bool {
         role == "user" && !(mailFrom ?? "").isEmpty
     }
@@ -179,6 +181,7 @@ struct ChatMessage: Identifiable, Equatable, Codable {
         files: [ChatMessageFile] = [],
         mailFrom: String? = nil,
         resume: ChatResume? = nil,
+        subagentResults: [SubagentResult] = [],
         pending: Bool = false
     ) {
         self.role = role
@@ -190,6 +193,7 @@ struct ChatMessage: Identifiable, Equatable, Codable {
         let trimmedMail = mailFrom?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.mailFrom = (trimmedMail?.isEmpty == false) ? trimmedMail : nil
         self.resume = resume
+        self.subagentResults = subagentResults
         self.pending = pending
     }
 

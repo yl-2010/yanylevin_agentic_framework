@@ -90,7 +90,7 @@ describe("opening a cold chat", () => {
     const sid = await savedChat();
     const old = await resumeAgent(sid, OWNER, { root });
     assert.equal(agents.made, 0);
-    assert.deepEqual(Object.keys(old), ["ok", "sessionId", "status", "messages", "queueLength"]);
+    assert.deepEqual(Object.keys(old), ["ok", "sessionId", "status", "messages", "queueLength", "main", "subagents"]);
     assert.deepEqual(old.messages.map((m) => m.content), ["first question", "first answer"]);
     await stopAgent(sid, OWNER);
   });
@@ -248,7 +248,7 @@ describe("chat state by revision", () => {
   it("keeps the older reply for a client that sends no revision", async () => {
     const sid = await savedChat();
     const old = await getAgentState(sid, OWNER, { root });
-    assert.deepEqual(Object.keys(old), ["ok", "sessionId", "status", "workingLabel", "messages", "queueLength"]);
+    assert.deepEqual(Object.keys(old), ["ok", "sessionId", "status", "workingLabel", "messages", "queueLength", "main", "subagents"]);
     assert.equal(old.messages.length, 2);
     const next = await getAgentState(sid, OWNER, { sync: { rev: "" } });
     assert.deepEqual(next.messages, old.messages);

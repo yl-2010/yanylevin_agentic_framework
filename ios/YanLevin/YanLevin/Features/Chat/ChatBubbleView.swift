@@ -55,16 +55,17 @@ struct ChatBubbleView: View, Equatable {
     }
 
     var body: some View {
-        let fromMe = msg.role == "user" && !msg.isAgentMail
+        // Mail from another agent sits where a person's message does, on the plain
+        // glass of a reply. The tint is for what a person typed.
+        let onRight = msg.role == "user"
+        let typed = onRight && !msg.isAgentMail
         let wash = (colorScheme == .dark ? 0.26 : 0.16)
-        let bubbleTint: Color? = fromMe
-            ? YLTheme.chatSend(colorScheme, palette: palette).opacity(wash)
-            : (msg.isAgentMail ? YLTheme.accent(colorScheme, palette: palette).opacity(wash) : nil)
+        let bubbleTint: Color? = typed ? YLTheme.chatSend(colorScheme, palette: palette).opacity(wash) : nil
         let bubbleText = msg.bubbleText
         let copyable = !bubbleText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let sentFiles = msg.role == "user" ? msg.displayFiles : []
-        let showWidgets = usesEducation && msg.role != "user" && !msg.widgets.isEmpty
-        return VStack(alignment: fromMe ? .trailing : .leading, spacing: sentFiles.isEmpty ? 0 : 8) {
+        let sentFiles = onRight ? msg.displayFiles : []
+        let showWidgets = usesEducation && !onRight && !msg.widgets.isEmpty
+        return VStack(alignment: onRight ? .trailing : .leading, spacing: sentFiles.isEmpty ? 0 : 8) {
             if !sentFiles.isEmpty {
                 TrailingFileWrap(spacing: 8) {
                     ForEach(Array(sentFiles.enumerated()), id: \.offset) { _, file in
@@ -77,10 +78,10 @@ struct ChatBubbleView: View, Equatable {
             }
             if copyable {
             HStack {
-                if fromMe { Spacer(minLength: isWide ? 120 : 40) }
+                if onRight { Spacer(minLength: isWide ? 120 : 40) }
                 if copyable {
                     Group {
-                        if usesEducation && !fromMe {
+                        if usesEducation && !typed {
                             YLMarkdownText(source: bubbleText, scheme: colorScheme, palette: palette)
                                 .equatable()
                         } else {
@@ -126,8 +127,9 @@ struct ChatBubbleView: View, Equatable {
                         UIPasteboard.general.string = bubbleText
                         YLHaptics.tap()
                     }
+                    .modifier(AgentMailAccessibility(enabled: msg.isAgentMail))
                 }
-                if !fromMe { Spacer(minLength: isWide ? 120 : 40) }
+                if !onRight { Spacer(minLength: isWide ? 120 : 40) }
             }
             }
 
@@ -146,7 +148,7 @@ struct ChatBubbleView: View, Equatable {
                 .zIndex(1)
             }
         }
-        .frame(maxWidth: .infinity, alignment: fromMe ? .trailing : .leading)
+        .frame(maxWidth: .infinity, alignment: onRight ? .trailing : .leading)
     }
 }
 
@@ -195,6 +197,21 @@ struct ChatResumeButton: View {
     }
 }
 
+/// VoiceOver says who wrote it as it enters the bubble, then reads the text.
+private struct AgentMailAccessibility: ViewModifier {
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("From another agent")
+        } else {
+            content
+        }
+    }
+}
+
 /// System long-press menu with Copy. A queued bubble gets an empty menu, so
 /// none shows: the one second hold there interrupts with that message.
 private struct BubbleCopyMenu: ViewModifier {
@@ -214,45 +231,19 @@ private struct BubbleCopyMenu: ViewModifier {
     }
 }
 
-/// Working indicator: the tinted working orb in a clear glass square. The
-/// label is spoken only.
-struct ChatOrbBubble: View, Equatable {
-    let label: String
-    let isWide: Bool
-
-    private static let side: CGFloat = 60
-    private static let cornerRadius: CGFloat = 18
-
-    var body: some View {
-        HStack {
-            YLTintedOrb(size: 48)
-                .frame(width: Self.side, height: Self.side)
-                .contentShape(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
-                .ylGlassRounded(cornerRadius: Self.cornerRadius, interactive: true, clear: true)
-                .chatHistorySwipeBlock()
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(label)
-
-            Spacer(minLength: isWide ? 120 : 40)
-        }
-        .transition(
-            .asymmetric(
-                insertion: .opacity.combined(with: .move(edge: .bottom)),
-                removal: .opacity
-            )
-        )
-    }
-}
-
-/// Rows for education chat: messages plus an optional Working indicator.
-/// Hidden while a send is still faded. Otherwise it sits before queued bubbles.
+/// Rows for education chat: messages, subagent boxes, and an optional Working
+/// indicator, which sits before queued bubbles.
 enum ChatRow: Identifiable, Equatable {
     case message(ChatMessage)
-    case working(String)
+    /// Subagents that ended at this point of the chat, with more of it below.
+    case ended(id: String, [SubagentBoxItem])
+    /// The bottom of the chat. The label is nil while the main agent waits.
+    case working(String?, [SubagentBoxItem])
 
     var id: String {
         switch self {
         case .message(let msg): return msg.id.uuidString
+        case .ended(let id, _): return id
         case .working: return "working-indicator"
         }
     }
@@ -263,18 +254,23 @@ final class ChatRowsMemo {
     private var isBusy = false
     private var usesEducation = false
     private var workingLabel = "Working"
+    private var subagents: [SubagentRow] = []
     private var cached: [ChatRow] = []
+    /// Subagents seen at work, in launch order. A box keeps its place when it turns gray.
+    private var launched: [String: Int] = [:]
 
     func rows(
         messages: [ChatMessage],
         isBusy: Bool,
         usesEducation: Bool,
-        workingLabel: String
+        workingLabel: String,
+        subagents: [SubagentRow] = []
     ) -> [ChatRow] {
         if messages == self.messages,
            isBusy == self.isBusy,
            usesEducation == self.usesEducation,
-           workingLabel == self.workingLabel
+           workingLabel == self.workingLabel,
+           subagents == self.subagents
         {
             return cached
         }
@@ -282,23 +278,53 @@ final class ChatRowsMemo {
         self.isBusy = isBusy
         self.usesEducation = usesEducation
         self.workingLabel = workingLabel
-        var rows: [ChatRow] = []
-        var insertedWorking = false
-        // Pending means the POST has not landed. The bubble is still faded.
-        // The orb waits until that send finishes, then goes under the message.
-        let hideWorking = messages.contains { $0.pending }
+        self.subagents = subagents
+        for row in subagents where launched[row.sessionId] == nil {
+            launched[row.sessionId] = launched.count
+        }
+        cached = build()
+        return cached
+    }
+
+    private func build() -> [ChatRow] {
+        // One box for each subagent: at work, or where it ended last.
+        let atWork = Set(subagents.map(\.sessionId))
+        var lastEnd: [String: UUID] = [:]
         for msg in messages {
-            if usesEducation, isBusy, !hideWorking, !insertedWorking, msg.queued {
-                rows.append(.working(workingLabel))
-                insertedWorking = true
+            for result in msg.subagentResults { lastEnd[result.sessionId] = msg.id }
+        }
+        func boxes(_ msg: ChatMessage) -> [SubagentBoxItem] {
+            var seen = atWork
+            return msg.subagentResults.reversed().filter {
+                lastEnd[$0.sessionId] == msg.id && seen.insert($0.sessionId).inserted
+            }.reversed().map(SubagentBoxItem.init)
+        }
+
+        // Pending means the POST has not landed. The bubble is still faded.
+        // The big box waits until that send finishes, then goes under the message.
+        let showMain = isBusy && !messages.contains { $0.pending }
+        var rows: [ChatRow] = []
+        var queued: [ChatRow] = []
+        var ended: [SubagentBoxItem] = []
+        var endedID = ""
+        for msg in messages {
+            if !msg.subagentResults.isEmpty {
+                if ended.isEmpty { endedID = "ended-\(msg.id.uuidString)" }
+                ended += boxes(msg)
+            } else if usesEducation, msg.queued || !queued.isEmpty {
+                queued.append(.message(msg))
+            } else {
+                if !ended.isEmpty { rows.append(.ended(id: endedID, ended)) }
+                ended = []
+                rows.append(.message(msg))
             }
-            rows.append(.message(msg))
         }
-        if isBusy, !hideWorking, !insertedWorking {
-            rows.append(.working(workingLabel))
-        }
-        cached = rows
-        return rows
+        // The last ones share a row with those still at work.
+        let last = (ended + subagents.map(SubagentBoxItem.init)).enumerated().sorted { a, b in
+            (launched[a.element.id] ?? -1, a.offset) < (launched[b.element.id] ?? -1, b.offset)
+        }.map(\.element)
+        if showMain || !last.isEmpty { rows.append(.working(showMain ? workingLabel : nil, last)) }
+        return rows + queued
     }
 }
 

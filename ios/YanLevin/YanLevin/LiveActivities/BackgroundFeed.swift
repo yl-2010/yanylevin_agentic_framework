@@ -73,7 +73,8 @@ final class BackgroundFeed {
             agentsSoon(0.25)
             treeSoon()
         case .chat(let event):
-            if let sid = event.sessionId {
+            // A subagent's work shows under its chat.
+            if let sid = event.sessionId, event.parent == nil {
                 chatMoved(sid, status: event.status ?? "", label: event.workingLabel ?? "")
             }
             if event.ended == true { treeSoon() }
