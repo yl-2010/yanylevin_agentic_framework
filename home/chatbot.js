@@ -2609,38 +2609,40 @@
   const TITLE_MODIFIERS = ["Scheduled", "Voice router", "Router", "Thread", "iMessage", "Teams", "Voice"];
 
   /**
-   * Split "Teams: Alex: Group Chat Rules" into its modifiers and the plain title.
+   * Split a saved "Teams: Alex: Group Chat Rules" into its label "Alex Teams" and
+   * the plain title. The name goes first, and either one can be missing.
    * A name counts only when it is who started the chat, so "Physics: unit 3" stays whole.
    * @param {string} title
    * @param {string} [starter]
-   * @returns {{ modifiers: string[], rest: string }}
+   * @returns {{ label: string, rest: string }}
    */
   function splitChatTitle(title, starter) {
-    const modifiers = [];
     let rest = title;
     const take = (name) => {
       const after = rest.slice(name.length + 2).trim();
-      if (!after) return;
-      modifiers.push(rest.slice(0, name.length));
+      if (!after) return "";
+      const taken = rest.slice(0, name.length);
       rest = after;
+      return taken;
     };
-    const role = TITLE_MODIFIERS.find((name) => rest.startsWith(`${name}: `));
-    if (role) take(role);
-    if (starter && rest.toLowerCase().startsWith(`${starter.toLowerCase()}: `)) take(starter);
-    return { modifiers, rest };
+    const kind = TITLE_MODIFIERS.find((name) => rest.startsWith(`${name}: `));
+    const platform = kind ? take(kind) : "";
+    const named = starter && rest.toLowerCase().startsWith(`${starter.toLowerCase()}: `);
+    const name = named ? take(starter) : "";
+    return { label: [name, platform].filter(Boolean).join(" "), rest };
   }
 
   /** @param {Element} el @param {HistoryEntry} entry */
   function paintHistoryTitle(el, entry) {
-    const { modifiers, rest } = splitChatTitle(entry.title || "Chat", entry.starter);
-    const nodes = [];
-    for (const name of modifiers) {
-      const mark = document.createElement("span");
-      mark.className = "yan-chat-history-modifier";
-      mark.textContent = name;
-      nodes.push(mark, " ");
+    const { label, rest } = splitChatTitle(entry.title || "Chat", entry.starter);
+    if (!label) {
+      el.replaceChildren(rest);
+      return;
     }
-    el.replaceChildren(...nodes, rest);
+    const mark = document.createElement("span");
+    mark.className = "yan-chat-history-modifier";
+    mark.textContent = label;
+    el.replaceChildren(mark, " ", rest);
   }
 
   function syncHistoryFrost() {
@@ -2839,6 +2841,7 @@
       entry.sessionId,
       entry.draftId,
       entry.title,
+      entry.starter || "",
     ].join("\0");
     if (row._ylRowSig === sig) return;
     row._ylRowSig = sig;
@@ -2860,7 +2863,7 @@
     }
     if (entry.pending) row.dataset.pending = "1";
     else delete row.dataset.pending;
-    const title = entry.title || "Chat";
+    const { label, rest } = splitChatTitle(entry.title || "Chat", entry.starter);
     const suffix = working
       ? ", working"
       : unread
@@ -2870,7 +2873,7 @@
           : draft
             ? ", draft"
             : "";
-    row.setAttribute("aria-label", `${title}${suffix}`);
+    row.setAttribute("aria-label", `${label ? `${label}, ` : ""}${rest}${suffix}`);
   }
 
   /** @param {HistoryEntry} entry */

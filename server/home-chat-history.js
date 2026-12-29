@@ -61,6 +61,14 @@ const TITLE_ROLE_PREFIXES = [
   VOICE_TITLE_PREFIX,
   ...Object.keys(OLD_TITLE_PREFIXES),
 ];
+
+/** A router is not one person's chat, so its title never gets a starter's name. */
+const ROUTER_TITLE_PREFIXES = [
+  ROUTER_TITLE_PREFIX,
+  VOICE_ROUTER_TITLE_PREFIX,
+  "Voice orchestrator: ",
+  "Orchestrator: ",
+];
 const PREVIEW_MAX = 80;
 const RECENT_LIMIT = 12;
 const LIST_MAX = 500;
@@ -335,7 +343,7 @@ export function withScheduledTitlePrefix(title) {
  * Drop one leading Scheduled, Router, Thread, iMessage, Teams, or Voice prefix.
  * @param {string} title
  */
-function stripLeadingRoleTitlePrefix(title) {
+export function stripLeadingRoleTitlePrefix(title) {
   const s = String(title || "").trim();
   for (const prefix of TITLE_ROLE_PREFIXES) {
     const lead = prefix.trimEnd();
@@ -605,6 +613,7 @@ export function prefixChatTitle(title, starter) {
 /**
  * Final list title: JYPE always `Name: …`. Personal Agent never `Yan:`.
  * Guest @agent in Yan's personal history keeps `Name:`.
+ * A prefix stays first, as in `Teams: Name: …`. The apps swap the two on screen.
  * @param {unknown} title
  * @param {{
  *   workspace?: string,
@@ -617,7 +626,12 @@ export function prefixChatTitle(title, starter) {
 export function applyChatTitleStarter(title, opts = {}) {
   const resolved = resolveChatStarter(opts);
   let t = sanitizeChatTitle(title);
-  if (TITLE_ROLE_PREFIXES.some((prefix) => t.startsWith(prefix))) return t;
+  const prefix = TITLE_ROLE_PREFIXES.find((lead) => t.startsWith(lead));
+  if (prefix) {
+    if (!resolved || ROUTER_TITLE_PREFIXES.includes(prefix)) return t;
+    const bare = stripChatTitlePrefix(t.slice(prefix.length), resolved);
+    return sanitizeChatTitle(`${prefix}${resolved}: ${bare}`);
+  }
   if (resolved) {
     return prefixChatTitle(stripChatTitlePrefix(t, resolved), resolved);
   }

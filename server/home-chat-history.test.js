@@ -1449,20 +1449,17 @@ describe("titles", () => {
     assert.equal(sanitizeChatVisibility("nope"), "showing");
   });
 
-  it("keeps Scheduled: outside the 40 character cap and skips the name prefix", () => {
+  it("keeps Scheduled: outside the 40 character cap and puts the name after it", () => {
     const long = "spanish mastery assessment link for the group chat";
     const titled = sanitizeChatTitle(`Scheduled: ${long} extra words that should fall off the end`);
     assert.ok(titled.startsWith("Scheduled: "));
     assert.ok(titled.length > 40);
     assert.ok(titled.slice("Scheduled: ".length).length <= 40);
-    assert.equal(
-      applyChatTitleStarter(titled, {
-        email: EMAIL,
-        workspace: "jype",
-        starter: "Alex",
-      }),
-      titled
-    );
+    const opts = { email: EMAIL, workspace: "jype", starter: "Alex" };
+    const named = applyChatTitleStarter(titled, opts);
+    assert.ok(named.startsWith("Scheduled: Alex: spanish mastery"));
+    assert.ok(named.slice("Scheduled: ".length).length <= 40);
+    assert.equal(applyChatTitleStarter(named, opts), named);
   });
 
   it("keeps Router: and Thread: outside the 40 character cap", () => {
@@ -1498,7 +1495,7 @@ describe("titles", () => {
         workspace: "jype",
         starter: "Alex",
       }),
-      "Thread: Spanish link"
+      "Thread: Alex: Spanish link"
     );
   });
 
@@ -1548,7 +1545,7 @@ describe("titles", () => {
         workspace: "jype",
         starter: "Alex",
       }),
-      "Voice: Cafe hunt"
+      "Voice: Alex: Cafe hunt"
     );
     assert.equal(
       applyChatTitleStarter("Voice router: Cafe hunt", {
@@ -1575,7 +1572,7 @@ describe("titles", () => {
         workspace: "jype",
         starter: "Alex",
       }),
-      "iMessage: Cafe hunt"
+      "iMessage: Alex: Cafe hunt"
     );
     assert.equal(
       applyChatTitleStarter("Teams: Spanish link", {
@@ -1583,6 +1580,11 @@ describe("titles", () => {
         workspace: "jype",
         starter: "Alex",
       }),
+      "Teams: Alex: Spanish link"
+    );
+    // Yan's own chats in the personal list have no name.
+    assert.equal(
+      applyChatTitleStarter("Teams: Spanish link", { email: EMAIL, starter: "Yan" }),
       "Teams: Spanish link"
     );
   });

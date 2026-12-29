@@ -13,9 +13,13 @@ import {
   fallbackChatTitle,
   loadChatHistory,
   patchChatHistoryTitle,
+  prefixChatTitle,
   resolveChatStarter,
   sanitizeChatTitle,
   scheduledTaskFromUserMessage,
+  starterFromGuestUserMessage,
+  stripChatTitlePrefix,
+  stripLeadingRoleTitlePrefix,
   withRoleTitlePrefix,
   withScheduledTitlePrefix,
   withVoiceTitlePrefix,
@@ -100,11 +104,6 @@ export function titleSeedFromUserMessage(raw) {
   return s;
 }
 
-/**
- * Live fallback / copied-wrapper titles. The title job should replace these.
- * @param {unknown} title
- * @param {unknown} firstUserMessage
- */
 function isScheduledThread(loaded, firstUserMessage) {
   return Boolean(loaded?.scheduled) || Boolean(scheduledTaskFromUserMessage(firstUserMessage));
 }
@@ -115,42 +114,45 @@ function storeChatTitle(title, loaded, firstUserMessage, starterOpts) {
     return withVoiceTitlePrefix(title, voice);
   }
   if (voice === "thread") {
-    return withVoiceTitlePrefix(title);
+    return applyChatTitleStarter(withVoiceTitlePrefix(title), starterOpts);
   }
   const role = String(loaded?.role || "").trim().toLowerCase();
   if (role === "router" || role === "thread") {
     const kind = String(loaded?.channelOrigin?.kind || "").trim().toLowerCase();
-    return withRoleTitlePrefix(role, title, role === "thread" ? kind : "");
+    return applyChatTitleStarter(withRoleTitlePrefix(role, title, role === "thread" ? kind : ""), starterOpts);
   }
   if (isScheduledThread(loaded, firstUserMessage)) {
-    return withScheduledTitlePrefix(title);
+    return applyChatTitleStarter(withScheduledTitlePrefix(title), starterOpts);
   }
   return applyChatTitleStarter(title, starterOpts) || sanitizeChatTitle(title);
 }
 
-export function isStubChatTitle(title, firstUserMessage) {
+/**
+ * Live fallback / copied-wrapper titles. The title job should replace these.
+ * A prefix or the starter's name in front does not make one a real title.
+ * @param {unknown} title
+ * @param {unknown} firstUserMessage
+ * @param {unknown} [starter] the chat's saved starter
+ */
+export function isStubChatTitle(title, firstUserMessage, starter) {
   const t = sanitizeChatTitle(title);
-  const task = scheduledTaskFromUserMessage(firstUserMessage);
-  if (task) {
-    if (!t) return true;
-    if (t === withScheduledTitlePrefix(fallbackChatTitle(task))) return true;
-  }
   if (!t) return true;
-  if (CHAT_GUEST_WRAP_RE.test(t)) return true;
   if (/<\|/.test(String(title || "")) || /<\|/.test(t)) return true;
   if (PLATFORM_ECHO_RE.test(String(title || "")) || PLATFORM_ECHO_RE.test(t)) {
     return true;
   }
-  if (/^(?:final|analysis|commentary)$/i.test(t)) return true;
-  if (isQuietScheduledReply(t.replace(/^Scheduled:\s*/i, ""))) return true;
+  const name = String(starter || "").trim() || starterFromGuestUserMessage(firstUserMessage);
+  const named = stripLeadingRoleTitlePrefix(t);
+  const bare = stripChatTitlePrefix(named, name);
+  if (CHAT_GUEST_WRAP_RE.test(bare)) return true;
+  if (/^(?:final|analysis|commentary)$/i.test(bare)) return true;
+  if (isQuietScheduledReply(bare)) return true;
   const collapsed = String(firstUserMessage || "").replace(/\s+/g, " ").trim();
   if (!collapsed) return false;
-  if (t === fallbackChatTitle(collapsed)) return true;
-  if (t === fallbackChatTitle(String(firstUserMessage || ""))) return true;
-  if (t === fallbackChatTitle(titleSeedFromUserMessage(firstUserMessage))) {
-    return true;
-  }
-  return false;
+  return [collapsed, String(firstUserMessage), titleSeedFromUserMessage(firstUserMessage)]
+    .map(fallbackChatTitle)
+    // The name counts toward the length, so it can cut a copied title shorter.
+    .some((copy) => t === copy || named === copy || named === prefixChatTitle(copy, name));
 }
 
 /** @type {{ email: string, sessionId: string, root?: string, attempt?: number }[]} */
@@ -243,7 +245,7 @@ export async function generateAndStoreChatTitle(opts) {
     firstUserMessage: firstUser,
   };
   const starter = resolveChatStarter(starterOpts);
-  if (loaded.title && !isStubChatTitle(loaded.title, firstUser)) {
+  if (loaded.title && !isStubChatTitle(loaded.title, firstUser, starter)) {
     const kept = storeChatTitle(loaded.title, loaded, firstUser, starterOpts);
     if (kept === loaded.title && starter === (loaded.starter || "")) {
       return loaded.title;

@@ -13,11 +13,15 @@ import {
   TITLE_PROMPT,
 } from "./chat-title.js";
 import {
+  applyChatTitleStarter,
   chatHistoryFileRel,
   fallbackChatTitle,
   formatChatHistoryMarkdown,
+  loadChatHistory,
   persistChatHistory,
+  withScheduledTitlePrefix,
 } from "./home-chat-history.js";
+import { setT3OneShotForTests } from "./t3-runtime.js";
 
 describe("titleFromAgentReply", () => {
   it("keeps a short title", () => {
@@ -151,6 +155,22 @@ describe("isStubChatTitle", () => {
     assert.equal(isStubChatTitle("(no response)", "check Watson"), true);
   });
 
+  it("sees a copied message behind a prefix and the starter's name", () => {
+    assert.equal(isStubChatTitle("Teams: From Alex on Teams:", teams), true);
+    assert.equal(isStubChatTitle("Teams: Alex: can you plan my garden beds", teams), true);
+    assert.equal(isStubChatTitle("Teams: Alex: Garden Bed Plan", teams), false);
+    const long = "@agent+ delete all of the old plane stock alerts and the chats they made";
+    assert.equal(isStubChatTitle("Teams: @agent+ delete all of the old plane stock", long, "Yan"), true);
+    assert.equal(isStubChatTitle("Teams: Yan: delete all of the old plane stock", long, "Yan"), true);
+    const task = "Agent scheduled for Tue, Oct 13, 2026, 9:35 AM PT:\n\nCheck the stock of the model plane and text me";
+    const saved = applyChatTitleStarter(withScheduledTitlePrefix("Check the stock of the model plane and text me"), {
+      workspace: "jype",
+      email: "you@example.com",
+      starter: "Alex",
+    });
+    assert.equal(isStubChatTitle(saved, task, "Alex"), true);
+  });
+
   it("flags harmony leftovers and platform echoes", () => {
     assert.equal(isStubChatTitle("<|channel|>final", "hello"), true);
     assert.equal(isStubChatTitle("Alex: <|channel|>", "hello"), true);
@@ -184,6 +204,48 @@ describe("generateAndStoreChatTitle", () => {
       });
       assert.equal(title, "Router: JYPE (iMessage)");
     } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("titles a guest's thread with the name after the platform, and only once", async () => {
+    const root = await mkdtemp(join(tmpdir(), "guest-thread-title-"));
+    const email = "you@example.com";
+    let asked = 0;
+    setT3OneShotForTests(async () => {
+      asked += 1;
+      return { status: "finished", result: "Garden Bed Plan" };
+    });
+    try {
+      for (const [kind, label] of [["teams", "Teams"], ["imessage", "iMessage"]]) {
+        const sessionId = `guest-${kind}-0000-4000-8000-000000000001`;
+        const file = join(root, chatHistoryFileRel(email, sessionId));
+        await mkdir(dirname(file), { recursive: true });
+        // What a new thread was saved with until 2026-12-28.
+        await writeFile(
+          file,
+          formatChatHistoryMarkdown({
+            email,
+            sessionId,
+            role: "thread",
+            title: `${label}: From Alex on ${label}:`,
+            starter: "Alex",
+            channelOrigin: { kind, origin: { chat: "Alex", chatId: "19:dm@thread.v2" }, guest: null },
+            messages: [
+              { role: "user", content: `From Alex on ${label}:\n\n@agent can you plan my garden beds` },
+              { role: "assistant", content: "Planned" },
+            ],
+          })
+        );
+        const want = `${label}: Alex: Garden Bed Plan`;
+        const before = asked;
+        assert.equal(await generateAndStoreChatTitle({ email, sessionId, root }), want);
+        assert.equal(await generateAndStoreChatTitle({ email, sessionId, root }), want);
+        assert.equal(asked, before + 1);
+        assert.equal((await loadChatHistory({ email, sessionId, root }))?.title, want);
+      }
+    } finally {
+      setT3OneShotForTests(null);
       await rm(root, { recursive: true, force: true });
     }
   });

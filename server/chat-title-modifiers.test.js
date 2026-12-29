@@ -12,8 +12,8 @@ const { TITLE_MODIFIERS, splitChatTitle } = new Function(
 )();
 
 const split = (title, starter) => {
-  const { modifiers, rest } = splitChatTitle(title, starter);
-  return [...modifiers, rest];
+  const { label, rest } = splitChatTitle(title, starter);
+  return label ? [label, rest] : [rest];
 };
 
 describe("chat list title modifiers", () => {
@@ -24,11 +24,12 @@ describe("chat list title modifiers", () => {
     assert.deepEqual(TITLE_MODIFIERS.map((name) => `${name}: `).sort(), server.sort());
   });
 
-  it("takes a prefix, the starter's name, or both", () => {
+  it("takes a prefix, the starter's name, or both, with the name first", () => {
     assert.deepEqual(split("iMessage: Cafe hunt"), ["iMessage", "Cafe hunt"]);
     assert.deepEqual(split("Voice router: Cafe hunt"), ["Voice router", "Cafe hunt"]);
     assert.deepEqual(split("Alex: Cafe hunt", "Alex"), ["Alex", "Cafe hunt"]);
-    assert.deepEqual(split("Teams: Alex: Cafe: part 2", "Alex"), ["Teams", "Alex", "Cafe: part 2"]);
+    assert.deepEqual(split("Teams: Alex: Cafe: part 2", "Alex"), ["Alex Teams", "Cafe: part 2"]);
+    assert.deepEqual(split("Scheduled: Alex: Cafe hunt", "Alex"), ["Alex Scheduled", "Cafe hunt"]);
   });
 
   it("leaves an ordinary title whole", () => {
@@ -37,5 +38,6 @@ describe("chat list title modifiers", () => {
     assert.deepEqual(split("Alex: Cafe hunt"), ["Alex: Cafe hunt"]);
     assert.deepEqual(split("Fix iMessage: no replies"), ["Fix iMessage: no replies"]);
     assert.deepEqual(split("Teams: "), ["Teams: "]);
+    assert.deepEqual(split("Fictional Poem: Truths About Comfort", "Alex"), ["Fictional Poem: Truths About Comfort"]);
   });
 });

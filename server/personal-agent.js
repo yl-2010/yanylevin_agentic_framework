@@ -130,7 +130,7 @@ import {
   withVoiceRecordingNote,
   EPHEMERAL_HIDE_MS,
 } from "./home-chat-history.js";
-import { enqueueChatTitle, isStubChatTitle } from "./chat-title.js";
+import { enqueueChatTitle, isStubChatTitle, titleSeedFromUserMessage } from "./chat-title.js";
 import { execFile } from "node:child_process";
 import {
   VOICE_TURN_NOTE,
@@ -3816,6 +3816,8 @@ async function createThreadSession(routerSid, router, text, from) {
     router.voiceMode === true ||
     router.voiceHistory === "router" ||
     router.voiceHistory === "transcript";
+  // The title job writes the real one after the first reply.
+  const firstTitle = fallbackChatTitle(titleSeedFromUserMessage(text));
   sessions.set(id, {
     agent,
     email,
@@ -3844,8 +3846,8 @@ async function createThreadSession(routerSid, router, text, from) {
     voiceKeep: false,
     voiceMode: false,
     listTitle: fromVoiceRouter
-      ? withVoiceTitlePrefix(fallbackChatTitle(text))
-      : withRoleTitlePrefix("thread", fallbackChatTitle(text), threadTitleChannel(router)),
+      ? withVoiceTitlePrefix(firstTitle)
+      : withRoleTitlePrefix("thread", firstTitle, threadTitleChannel(router)),
     forceListTitle: true,
   });
   if (voiceSpec) {
@@ -7494,7 +7496,7 @@ export async function listAgentChats(email, opts = {}) {
   for (const row of chats) {
     if (
       row?.sessionId &&
-      (!row.title || isStubChatTitle(row.title, row.preview))
+      (!row.title || isStubChatTitle(row.title, row.preview, row.starter))
     ) {
       enqueueChatTitle({
         email: normalized,
@@ -7743,7 +7745,7 @@ export async function resumeAgent(sessionId, email, opts = {}) {
     loaded.messages?.find((m) => m.role === "user")?.content ||
     loaded.preview ||
     "";
-  if (!loaded.title || isStubChatTitle(loaded.title, firstUser)) {
+  if (!loaded.title || isStubChatTitle(loaded.title, firstUser, loaded.starter)) {
     enqueueChatTitle({
       email: normalized,
       sessionId: sid,
