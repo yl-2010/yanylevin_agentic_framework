@@ -151,4 +151,40 @@ final class WritePanelsUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Series"].waitForExistence(timeout: 5), "Calc BC's sections show")
         waitForShell(shell(navigator: 1))
     }
+
+    func testThePortraitKeyboardLeavesTheComposerFree() throws {
+        XCUIDevice.shared.orientation = .portrait
+        launch(args: ["-YLWritePanel", "YES"])
+        waitForShell(shell(panel: 1))
+        try openKeyboard()
+        checkComposerRestsOnTheKeys()
+    }
+
+    func testTurningTwiceWithTheKeysUpKeepsTheComposerOnThem() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        launch(args: ["-YLWritePanel", "YES"])
+        waitForShell(shell(panel: 1))
+        for turn in [UIDeviceOrientation.portrait, .landscapeLeft, .portrait] {
+            try openKeyboard()
+            checkComposerRestsOnTheKeys()
+            XCUIDevice.shared.orientation = turn
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        }
+    }
+
+    private func openKeyboard() throws {
+        let attach = app.buttons["Attach file"]
+        XCTAssertTrue(attach.waitForExistence(timeout: 5))
+        // The drawing tools can lie over the left part of the field.
+        attach.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: 240, dy: 0)).tap()
+        let keys = app.keyboards.firstMatch
+        try XCTSkipUnless(keys.waitForExistence(timeout: 5) && keys.frame.height > 200, "The simulator uses a hardware keyboard")
+    }
+
+    private func checkComposerRestsOnTheKeys(line: UInt = #line) {
+        let keys = app.keyboards.firstMatch.frame, attach = app.buttons["Attach file"]
+        XCTAssertLessThanOrEqual(attach.frame.maxY, keys.minY, line: line)
+        XCTAssertGreaterThan(attach.frame.maxY, keys.minY - 100, line: line)
+        XCTAssertTrue(attach.isHittable, line: line)
+    }
 }

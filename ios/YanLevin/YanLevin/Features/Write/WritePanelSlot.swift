@@ -45,7 +45,7 @@ struct WritePanelSlot: View {
                 onOpenSubagent: openSubagent,
                 onTurnEnded: turnEnded
             )
-            .ignoresSafeArea()
+            .writePaneSafeArea(context)
             .opacity(subagentPath.isEmpty ? 1 : 0)
             .allowsHitTesting(subagentPath.isEmpty)
             .accessibilityHidden(!subagentPath.isEmpty)
@@ -127,7 +127,7 @@ struct WritePanelSlot: View {
             onOpenSubagent: openSubagent,
             onGone: closeSubagent
         )
-        .ignoresSafeArea()
+        .writePaneSafeArea(context)
         .overlay(alignment: .topLeading) {
             Button {
                 YLHaptics.medium()
@@ -211,5 +211,15 @@ struct WritePanelSlot: View {
         Task { await thread.markChatRead(sessionId: sessionId, token: token) }
         guard sessionId != thread.sessionId else { return }
         Task { await thread.resumePersistedChat(sessionId: sessionId, token: token) }
+    }
+}
+
+private extension View {
+    /// The shell lays the panel out over the whole window, and SwiftUI gives no safe area
+    /// to a view that reaches past it. Ending at its edge brings the keyboard inset back,
+    /// which lifts the composer in portrait. It stays down for a floating keyboard.
+    func writePaneSafeArea(_ context: WriteSlotContext) -> some View {
+        ignoresSafeArea(YLLeftoverKeyboard.shared.isFloating ? .all : .container)
+            .padding(.bottom, context.safeArea.bottom)
     }
 }

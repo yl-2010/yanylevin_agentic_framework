@@ -443,6 +443,9 @@ extension View {
 final class YLLeftoverKeyboard {
     static let shared = YLLeftoverKeyboard()
     private(set) var isLeft = false
+    /// The small keyboard that hovers over the page. SwiftUI keeps room for it at the
+    /// bottom as for a docked one.
+    private(set) var isFloating = false
 
     private init() {
         let center = NotificationCenter.default
@@ -450,6 +453,13 @@ final class YLLeftoverKeyboard {
             center.addObserver(self, selector: #selector(hide), name: name, object: nil)
         }
         center.addObserver(self, selector: #selector(show), name: UIResponder.keyboardWillShowNotification, object: nil)
+        center.addObserver(self, selector: #selector(move), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+    }
+
+    @objc private func move(_ note: Notification) {
+        guard let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, end.width > 1 else { return }
+        let next = end.width < (note.object as? UIScreen ?? .main).bounds.width - 1
+        if next != isFloating { isFloating = next }
     }
 
     @objc private func hide(_ note: Notification) {
@@ -1033,12 +1043,11 @@ final class YLKeyboardAccessoryChrome: UIView {
         let landscape = isLandscapeInterface
         keyboardLayoutGuide.usesBottomSafeArea = !landscape
         keyboardLayoutGuide.followsUndockedKeyboard = landscape
+        keyboardPin?.isActive = window.map { !guideIsStale(in: $0) } ?? true
         if !landscape {
             landscapeKeyboardFloor?.isActive = false
-            keyboardPin?.isActive = true
             return
         }
-        if let window { keyboardPin?.isActive = !guideIsStale(in: window) }
         let overlap = landscapeKeyboardOverlap()
         let nextConstant = -overlap
         if let floor = landscapeKeyboardFloor, floor.isActive,
@@ -1332,10 +1341,14 @@ final class YLKeyboardAccessoryChrome: UIView {
 
     /// After two rotations the guide can keep the frame of the portrait keyboard, though
     /// that one left. Then nothing has the focus, and the last notice said it is gone.
+    /// In portrait, a composer made after the turn starts with the leftover keyboard.
+    /// With the keys up in landscape, the guide can sit well above them when the page
+    /// itself got shorter. It would lift the composer a second time.
     private func guideIsStale(in window: UIWindow) -> Bool {
-        guard isLandscapeInterface, notificationCoverage < 0.5 else { return false }
-        let top = convert(keyboardLayoutGuide.layoutFrame, to: window).minY
-        return window.bounds.maxY - top > 40 && ylFindFirstResponder(in: window) == nil
+        guard isLandscapeInterface || YLLeftoverKeyboard.shared.isLeft else { return false }
+        let coverage = window.bounds.maxY - convert(keyboardLayoutGuide.layoutFrame, to: window).minY
+        if notificationCoverage > 0.5 { return isLandscapeInterface && coverage > notificationCoverage + 40 }
+        return coverage > 40 && ylFindFirstResponder(in: window) == nil
     }
 
     private func keyboardLift() -> CGFloat {
