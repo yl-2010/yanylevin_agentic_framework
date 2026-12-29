@@ -10,6 +10,7 @@ import { isFitnessUser } from "./fitness-data.js";
 import { canonicalizeEmail } from "./identity.js";
 import { logSdkResult, personFromEmail } from "./usage-log.js";
 import { FITNESS_DIR } from "./onedrive-projects.js";
+import { YAN_EMAIL } from "./agent-browser.js";
 import {
   INTERACTIVE_FALLBACK_DELAYS_MS,
   INTERACTIVE_MODEL_DELAYS_MS,
@@ -252,7 +253,7 @@ export async function messageFitnessAgent(sessionId, email, message, ctx = {}) {
         });
       }
       chunks.length = 0;
-      const run = await session.agent.send(prompt, { model: nextModel, person: personFromEmail(normalized), job: "fitness-agent", replyStyle: false });
+      const run = await session.agent.send(prompt, { model: nextModel, person: personFromEmail(normalized), job: "fitness-agent", replyStyle: false, local: { allowCua: normalized === YAN_EMAIL } });
       try {
         if (typeof run.stream === "function") {
           for await (const event of run.stream()) {

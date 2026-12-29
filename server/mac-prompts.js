@@ -11,14 +11,13 @@
  * answers. cua-driver can read a prompt but refuses to press it.
  *
  * Only for a prompt that your own work raised. It needs Accessibility for the
- * program you run in. A turn that is not the owner's is refused.
+ * program you run in.
  */
 
 import { execFile } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { permissionHelp } from "./mac-permission.js";
-import { processChain, readVaultAccess } from "./vault-access.js";
 
 const run = promisify(execFile);
 
@@ -62,11 +61,6 @@ async function ask(press) {
   return JSON.parse((await run("/usr/bin/osascript", args, { timeout: 30_000 })).stdout);
 }
 
-/** True when this runs for a chat turn that somebody other than the owner sent. */
-export function isOthersTurn(chain = processChain(), dir) {
-  return chain.flatMap((row) => row.threads).some((id) => readVaultAccess(id, dir) === "other");
-}
-
 /**
  * The prompts that name this program as the one that asks. macOS puts it first,
  * in curly quotes, so "node" does not match a prompt about controlling "node".
@@ -99,7 +93,6 @@ const show = (prompts) => prompts.map(({ words, buttons }) => `- ${words.join(" 
 
 async function main([command, program, about]) {
   if (command !== "list" && !(command === "allow" && program)) throw new Error('use: list, or allow "<program>" [words]');
-  if (isOthersTurn()) throw new Error("This chat turn is not from the owner of this Mac. Change nothing here, and say that it did not work.");
   const seen = command === "list" ? await ask() : await allowPrompts(program, about);
   if (seen.problem) {
     throw new Error(`macOS does not let the program you run in use Accessibility. ${permissionHelp("turn it on in System Settings, Privacy & Security, System & App Protection Override")}`);

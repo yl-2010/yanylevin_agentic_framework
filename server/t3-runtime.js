@@ -2153,8 +2153,12 @@ function ticketText(ticket) {
   ].join("\n");
 }
 
+/** The owner's chats read this in their system prompt. A job has none. */
+const JOB_ACCESS =
+  "When this job needs a web page or a Mac app, you may use one: Ardia with your own tabs in the For agents profile, or the browser_* tools (personal-browser skill), and the cua_* tools (personal-computer skill). Close what you opened.";
+
 /**
- * One-shot prompt. The owner's gets the Mac app tools and no others. Archive when the turn ends.
+ * One-shot prompt. The owner's gets the Mac app and Chrome tools. Archive when the turn ends.
  * @param {string} prompt
  * @param {{ model: { id: string, params?: { id: string, value: string }[] }, cwd?: string, person?: string, job?: string, strictModel?: boolean, onThread?: (threadId: string) => void }} opts
  *   strictModel: name a usage limit or a refused model. Otherwise each is only "failed".
@@ -2166,11 +2170,11 @@ export async function t3OneShotPrompt(prompt, opts) {
   const cwd = opts.cwd || process.cwd();
   const projectId = await ensureProject(t3, cwd);
   const sentAt = Date.now();
-  // A job of the owner's gets the Mac app tools, as the owner's chats do. Last,
+  // A job of the owner's gets the Mac app and Chrome tools, as the owner's chats do. Last,
   // because usage-jobs.js can tell a job by its first line.
   const own = Boolean(opts.person) && opts.person === personFromEmail("");
   const ticket = own ? openToolTurn({ allowCua: true, session: `job-${randomUUID().slice(0, 8)}` }) : "";
-  const text = ticket ? `${String(prompt || "")}\n\n${ticketText(ticket)}` : String(prompt || "");
+  const text = ticket ? `${String(prompt || "")}\n\n${ticketText(ticket)}\n${JOB_ACCESS}` : String(prompt || "");
   try {
     return await launchOneShot(t3, { projectId, sentAt, text, own }, opts);
   } finally {

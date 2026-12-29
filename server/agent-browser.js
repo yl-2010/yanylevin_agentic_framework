@@ -26,8 +26,12 @@ const LOGIN_HOST_RE =
 
 /** @type {import("playwright-core").BrowserContext|null} */
 let context = null;
-/** @type {import("playwright-core").Page|null} */
-let page = null;
+/**
+ * One tab for the chats, under "", and one for each scheduled job, under its
+ * ticket. So a chat never sees or moves the page of a job.
+ * @type {Map<string, import("playwright-core").Page>}
+ */
+const pages = new Map();
 let headed = false;
 /** @type {ReturnType<typeof setTimeout>|null} */
 let idleTimer = null;
@@ -179,7 +183,7 @@ export function parseArgs(argv) {
 function bumpIdle() {
   if (idleTimer) clearTimeout(idleTimer);
   idleTimer = setTimeout(() => {
-    closeAgentBrowser().catch(() => {});
+    withLock(quitChrome).catch(() => {});
   }, IDLE_MS);
   if (typeof idleTimer.unref === "function") idleTimer.unref();
 }
@@ -190,7 +194,16 @@ function withLock(fn) {
   return run;
 }
 
+/** @type {((opts: object) => Promise<any>)|null} */
+let launchForTests = null;
+
+/** @param {typeof launchForTests} fn stands in for Chrome */
+export function setChromeForTests(fn) {
+  launchForTests = fn;
+}
+
 async function launchChrome(opts = {}) {
+  if (launchForTests) return launchForTests(opts);
   let chromium;
   try {
     ({ chromium } = await import("playwright-core"));
@@ -210,16 +223,19 @@ async function launchChrome(opts = {}) {
 
 async function ensureBrowser(opts = {}) {
   const wantHeaded = Boolean(opts.headed);
-  if (context && page && !page.isClosed() && headed === wantHeaded) {
-    bumpIdle();
-    return page;
+  if (context && headed !== wantHeaded) await quitChrome();
+  const tab = opts.tab || "";
+  let page = pages.get(tab);
+  if (!page || page.isClosed()) {
+    page = context ? await context.newPage().catch(() => null) : null;
+    if (!page) {
+      await quitChrome();
+      context = await launchChrome(opts);
+      headed = wantHeaded;
+      page = context.pages()[0] || (await context.newPage());
+    }
+    pages.set(tab, page);
   }
-  if (context && headed !== wantHeaded) {
-    await closeAgentBrowser();
-  }
-  context = await launchChrome(opts);
-  headed = wantHeaded;
-  page = context.pages()[0] || (await context.newPage());
   bumpIdle();
   return page;
 }
@@ -411,7 +427,7 @@ export async function loginHeaded(url, opts = {}) {
     if (blocked) return blocked;
   }
   return withLock(async () => {
-    await closeAgentBrowserUnlocked();
+    await quitChrome();
     const active = await ensureBrowser({ ...opts, headed: true });
     if (target) {
       await active.goto(target, {
@@ -430,26 +446,35 @@ export async function loginHeaded(url, opts = {}) {
   });
 }
 
-async function closeAgentBrowserUnlocked() {
+async function quitChrome() {
   if (idleTimer) {
     clearTimeout(idleTimer);
     idleTimer = null;
   }
   const ctx = context;
   context = null;
-  page = null;
+  pages.clear();
   headed = false;
   if (ctx) await ctx.close().catch(() => {});
 }
 
-export async function closeAgentBrowser() {
-  return withLock(() => closeAgentBrowserUnlocked());
+/**
+ * Close one tab, the chats' own by default. Chrome quits with the last one.
+ * @param {string} [tab]
+ */
+export async function closeAgentBrowser(tab = "") {
+  return withLock(async () => {
+    const page = pages.get(tab);
+    pages.delete(tab);
+    if (!pages.size) await quitChrome();
+    else await page?.close().catch(() => {});
+  });
 }
 
 export function browserStatus() {
   return {
     ok: true,
-    open: Boolean(context && page && !page.isClosed()),
+    open: Boolean(context && [...pages.values()].some((page) => !page.isClosed())),
     headed,
     profile: profileDir(),
   };
@@ -470,10 +495,11 @@ function toolResult(payload) {
 
 /**
  * @param {object} session
+ * @param {string} [tab] a scheduled job's ticket. Chats share the tab "".
  */
-export function browserCustomTools(session) {
+export function browserCustomTools(session, tab = "") {
   const allowSensitive = browserActorIsYan(session);
-  const opts = { allowSensitive };
+  const opts = { allowSensitive, tab };
   return {
     browser_navigate: {
       description:
@@ -564,7 +590,7 @@ export function browserCustomTools(session) {
         "Quit this Chrome now. Cookies stay in ~/.yanylevin/agent-browser/. The turn also quits Chrome when it finishes.",
       inputSchema: { type: "object", properties: {} },
       execute: async () => {
-        await closeAgentBrowser();
+        await closeAgentBrowser(tab);
         return JSON.stringify({ ok: true, open: false });
       },
     },

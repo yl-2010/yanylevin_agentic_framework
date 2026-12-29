@@ -1,12 +1,16 @@
 import "./fake-senders.js";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { createServer } from "node:net";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { writeFileSync } from "node:fs";
-import { closeToolTurn, dispatchAgentTool, openToolTurn, setCuaCommandForTests } from "./t3-agent-tools.js";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { browserCustomTools, YAN_EMAIL } from "./agent-browser.js";
+import { closeToolTurn, CUA_TOOL_NAMES, dispatchAgentTool, openToolTurn, setCuaCommandForTests, toolNamesForTicket } from "./t3-agent-tools.js";
 
 const run = promisify(execFile);
 const here = new URL(".", import.meta.url);
@@ -136,5 +140,44 @@ describe("the Mac app tools", () => {
     const { error } = await dispatchAgentTool("cua_snapshot", { ticket });
     closeToolTurn(ticket);
     assert.match(error, /not on this turn/);
+  });
+});
+
+describe("a job of the owner's", () => {
+  const names = (ticket) => toolNamesForTicket(ticket).sort();
+
+  it("gets the Mac app tools and the Chrome tools of the owner's chats", () => {
+    const ticket = openToolTurn({ allowCua: true });
+    const chat = Object.keys(browserCustomTools({ email: YAN_EMAIL }));
+    assert.deepEqual(names(ticket), [...CUA_TOOL_NAMES, ...chat].sort());
+    closeToolTurn(ticket);
+    assert.deepEqual(names(ticket), []);
+  });
+
+  it("is served by the process that has the tools port, until the job ends", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tickets-"));
+    const script = `
+      const { closeToolTurn, openToolTurn } = await import(${JSON.stringify(new URL("t3-agent-tools.js", here).href)});
+      const ticket = openToolTurn({ allowCua: true });
+      console.log(ticket);
+      process.stdin.once("data", () => { closeToolTurn(ticket); process.exit(0); });`;
+    const env = { ...process.env, AGENT_TOOLS_TICKET_DIR: dir };
+    const job = spawn(process.execPath, ["--no-warnings", "--input-type=module", "-e", script], { env, stdio: ["pipe", "pipe", "inherit"] });
+    try {
+      const ticket = String((await once(job.stdout, "data"))[0]).trim();
+      const ask = (name, args = {}) => run(process.execPath, ["--no-warnings", "--input-type=module", "-e", `
+        const { dispatchAgentTool } = await import(${JSON.stringify(new URL("t3-agent-tools.js", here).href)});
+        console.log(JSON.stringify(await dispatchAgentTool(${JSON.stringify(name)}, ${JSON.stringify({ ...args, ticket })})));`], { env })
+        .then(({ stdout }) => JSON.parse(stdout));
+      // Not a web address, so no Chrome starts.
+      assert.match((await ask("browser_navigate", { url: "file:///x" })).result, /must be http/);
+      assert.match((await ask("message_agent")).error, /not on this turn/);
+      job.stdin.write("end");
+      await once(job, "exit");
+      assert.match((await ask("browser_navigate", { url: "file:///x" })).error, /wrong ticket/);
+    } finally {
+      job.kill();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

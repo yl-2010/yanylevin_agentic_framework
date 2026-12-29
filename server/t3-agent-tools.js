@@ -13,6 +13,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { browserCustomTools, closeAgentBrowser, YAN_EMAIL } from "./agent-browser.js";
 
 export const CUA_TOOL_NAMES = [
   "cua_snapshot",
@@ -103,6 +104,9 @@ const turns = new Map();
 /** @type {Map<string, { description: string, inputSchema: object }>} */
 const schemas = new Map();
 
+/** The Chrome tools of the owner's chats, for a job of the owner's, in a tab of its own. */
+const ownerBrowserTools = (ticket) => browserCustomTools({ email: YAN_EMAIL }, ticket);
+
 let authToken = "";
 /** @type {import("node:http").Server|null} */
 let server = null;
@@ -132,7 +136,7 @@ function withTicket(schema, extraRequired = []) {
  * @param {Record<string, { description?: string, inputSchema?: object }>|undefined} tools
  */
 export function rememberToolSchemas(tools) {
-  for (const [name, tool] of Object.entries(tools || {})) {
+  for (const [name, tool] of Object.entries({ ...ownerBrowserTools(""), ...tools })) {
     schemas.set(name, {
       description: String(tool?.description || name),
       inputSchema: withTicket(tool?.inputSchema),
@@ -152,9 +156,9 @@ export function rememberToolSchemas(tools) {
 
 /**
  * The AP video runs inside the API, but the agent worker already holds the
- * tools port 4784. Tickets for cua-only turns are also written here, so the
- * process that owns the port can serve a cua call for a turn another process
- * opened. Custom tools carry execute functions and never leave their process.
+ * tools port 4784. Tickets of the owner's jobs are also written here, so the
+ * process that owns the port can serve the Mac app and Chrome tools for a turn
+ * another process opened. A chat's custom tools never leave their process.
  */
 const SHARED_TICKET_DIR =
   process.env.AGENT_TOOLS_TICKET_DIR ||
@@ -165,12 +169,12 @@ function sharedTicketPath(ticket) {
   return join(SHARED_TICKET_DIR, ticket + ".json");
 }
 
-function writeSharedCuaTicket(ticket, session) {
+function writeSharedTicket(ticket, session) {
   try {
     mkdirSync(SHARED_TICKET_DIR, { recursive: true, mode: 0o700 });
     writeFileSync(
       sharedTicketPath(ticket),
-      JSON.stringify({ allow: CUA_TOOL_NAMES, allowCua: true, session, pid: process.pid, at: Date.now() }),
+      JSON.stringify({ allowCua: true, session, pid: process.pid, at: Date.now() }),
       { mode: 0o600 }
     );
   } catch (err) {
@@ -196,7 +200,13 @@ function pidAlive(pid) {
   }
 }
 
-function readSharedCuaTicket(ticket) {
+/** What a job of the owner's may call. */
+function ownerJobTurn(ticket, session) {
+  const tools = ownerBrowserTools(ticket);
+  return { allow: new Set([...CUA_TOOL_NAMES, ...Object.keys(tools)]), tools, allowCua: true, session };
+}
+
+function readSharedTicket(ticket) {
   if (!/^[0-9a-f-]{36}$/i.test(ticket)) return null;
   const path = sharedTicketPath(ticket);
   try {
@@ -204,7 +214,7 @@ function readSharedCuaTicket(ticket) {
     const row = JSON.parse(readFileSync(path, "utf8"));
     if (age > SHARED_TICKET_MAX_AGE_MS || !pidAlive(Number(row?.pid))) return null;
     if (row?.allowCua !== true) return null;
-    return { allow: new Set(CUA_TOOL_NAMES), tools: {}, allowCua: true, session: String(row.session || ticket) };
+    return ownerJobTurn(ticket, String(row.session || ticket));
   } catch {
     return null;
   }
@@ -215,7 +225,8 @@ function readSharedCuaTicket(ticket) {
  *   tools?: Record<string, { description?: string, inputSchema?: object, execute?: Function }>,
  *   allowCua?: boolean,
  *   session?: string,
- * }} opts session is the cua-driver session. One per chat keeps its element
+ * }} opts allowCua with no tools is a job of the owner's, and it gets the
+ *   Chrome tools too. A chat brings its own. session is the cua-driver session. One per chat keeps its element
  *   tokens apart from another agent's and gives it a cursor of its own.
  * @returns {string} ticket
  */
@@ -228,15 +239,22 @@ export function openToolTurn(opts = {}) {
   }
   const ticket = randomUUID();
   const session = opts.session || ticket;
-  turns.set(ticket, { allow, tools, allowCua: opts.allowCua === true, session });
-  if (opts.allowCua === true && Object.keys(tools).length === 0) writeSharedCuaTicket(ticket, session);
+  if (opts.allowCua === true && Object.keys(tools).length === 0) {
+    turns.set(ticket, ownerJobTurn(ticket, session));
+    writeSharedTicket(ticket, session);
+  } else {
+    turns.set(ticket, { allow, tools, allowCua: opts.allowCua === true, session });
+  }
   return ticket;
 }
 
 /** @param {string} ticket */
 export function closeToolTurn(ticket) {
-  turns.delete(String(ticket || ""));
-  removeSharedTicket(String(ticket || ""));
+  const id = String(ticket || "");
+  turns.delete(id);
+  removeSharedTicket(id);
+  // The tab of a job that ran here. In another process it closes when idle.
+  if (id) closeAgentBrowser(id).catch(() => {});
 }
 
 /**
@@ -245,7 +263,7 @@ export function closeToolTurn(ticket) {
  */
 export function toolNamesForTicket(ticket) {
   const key = String(ticket || "");
-  const turn = turns.get(key) || readSharedCuaTicket(key);
+  const turn = turns.get(key) || readSharedTicket(key);
   return turn ? [...turn.allow] : [];
 }
 
@@ -256,7 +274,7 @@ export function toolNamesForTicket(ticket) {
 export async function dispatchAgentTool(asked, args) {
   const name = Object.hasOwn(OLD_TOOL_NAMES, asked) ? OLD_TOOL_NAMES[asked] : asked;
   const ticket = String(args?.ticket || "").trim();
-  const turn = turns.get(ticket) || readSharedCuaTicket(ticket);
+  const turn = turns.get(ticket) || readSharedTicket(ticket);
   if (!turn) return { ok: false, error: "rejected: missing or wrong ticket" };
   if (!turn.allow.has(name)) return { ok: false, error: "rejected: tool not on this turn" };
   if (CUA_TOOL_NAMES.includes(name)) {
