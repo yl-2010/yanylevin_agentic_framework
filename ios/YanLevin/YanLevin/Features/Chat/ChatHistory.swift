@@ -38,7 +38,9 @@ struct ChatHistoryEntry: Identifiable, Equatable {
 
     let id: String
     let target: Target
+    /// The whole title, for VoiceOver.
     let title: String
+    let chatTitle: ChatTitle
     let updated: String
     let state: ChatHistoryRowState
 }
@@ -130,6 +132,7 @@ enum ChatHistoryGrouping {
                     id: "chat-\(chat.sessionId)",
                     target: .chat(sessionId: chat.sessionId),
                     title: chat.displayTitle,
+                    chatTitle: chat.chatTitle,
                     updated: chat.updated,
                     state: state
                 )
@@ -147,6 +150,7 @@ enum ChatHistoryGrouping {
                     id: "draft-\(draft.id)",
                     target: .draft(id: draft.id),
                     title: draft.displayTitle,
+                    chatTitle: ChatTitle(plain: draft.displayTitle),
                     updated: draft.updated,
                     state: send == nil ? .draft : .pending
                 )
@@ -159,6 +163,7 @@ enum ChatHistoryGrouping {
                     id: "pending-\(send.id.uuidString)",
                     target: .pending(sessionId: send.sessionId),
                     title: send.title,
+                    chatTitle: ChatTitle(plain: send.title),
                     updated: send.started,
                     state: .pending
                 )
@@ -424,6 +429,7 @@ private final class HistoryScrollClipLockView: UIView {
 
 private struct ChatHistoryRowLabel: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.ylPalette) private var palette
     let entry: ChatHistoryEntry
     let showAge: Bool
 
@@ -433,7 +439,11 @@ private struct ChatHistoryRowLabel: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(entry.title)
+            entry.chatTitle
+                .styled(
+                    modifierFont: .subheadline.weight(.semibold),
+                    color: YLTheme.chatSend(colorScheme, palette: palette)
+                )
                 .font(.body)
                 .foregroundStyle(YLTheme.fg(colorScheme))
                 .opacity(faded ? 0.5 : 1)

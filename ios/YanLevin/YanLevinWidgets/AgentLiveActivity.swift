@@ -121,10 +121,12 @@ private struct AgentLiveActivityLine: View {
                     .fill(labelColor)
                     .frame(width: 5, height: 5)
             }
-            Text(row.title)
+            ChatTitle(saved: row.title, starter: row.starter)
+                .styled(modifierFont: .caption2.weight(.bold), color: LiveActivityPalette.orange)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(titleColor)
                 .lineLimit(1)
+                .accessibilityLabel(row.title)
             Spacer(minLength: 6)
             LiveActivityWorkingLabel(
                 label: row.workingLabel,

@@ -46,6 +46,35 @@ final class RenderingTests: XCTestCase {
         }
     }
 
+    func testOnlyKnownModifiersLeaveTheTitle() {
+        func split(_ title: String, _ starter: String? = nil) -> [String] {
+            let t = ChatTitle(saved: title, starter: starter)
+            return t.modifiers + [t.text]
+        }
+        XCTAssertEqual(split("iMessage: Cafe hunt"), ["iMessage", "Cafe hunt"])
+        XCTAssertEqual(split("Voice router: Cafe hunt"), ["Voice router", "Cafe hunt"])
+        XCTAssertEqual(split("Teams: Alex: Rules: part 2", "Alex"), ["Teams", "Alex", "Rules: part 2"])
+        XCTAssertEqual(split("Alex: Rules", "alex"), ["Alex", "Rules"])
+        XCTAssertEqual(split("Teams: Alex: Rules"), ["Teams", "Alex: Rules"])
+        XCTAssertEqual(split("Teams: Voice: Rules"), ["Teams", "Voice: Rules"])
+        for whole in ["Physics: unit 3 review", "Teams meeting: notes", "imessage: lower", "iMessage:", "Alexander: x", ""] {
+            XCTAssertEqual(split(whole, "Alex"), [whole])
+        }
+        XCTAssertEqual(split("Teams: Alex: ", "Alex"), ["Teams", "Alex:"])
+        XCTAssertEqual(ChatTitle(plain: "iMessage: draft words").modifiers, [])
+    }
+
+    func testChatRowsReadTheStarter() throws {
+        func row(_ json: String) throws -> AgentChatListItem {
+            try JSONDecoder().decode(AgentChatListItem.self, from: Data(json.utf8))
+        }
+        let named = try row(#"{"sessionId":"a","updated":"","title":"Teams: Alex: Rules","starter":"Alex"}"#)
+        XCTAssertEqual(named.chatTitle.modifiers, ["Teams", "Alex"])
+        XCTAssertEqual(named.displayTitle, "Teams: Alex: Rules")
+        let untitled = try row(#"{"sessionId":"a","updated":"","preview":"Teams: my words"}"#)
+        XCTAssertEqual(untitled.chatTitle, ChatTitle(plain: "Teams: my words"))
+    }
+
     func testFileTagsStillSplit() {
         let fence = "Look\n```chat-files\n[{\"name\":\"a.png\",\"mimeType\":\"image/png\"}]\n```"
         XCTAssertEqual(ChatFileTag.split(fence).text, "Look")

@@ -125,6 +125,14 @@ struct ChatView: View {
         return title.isEmpty ? nil : title
     }
 
+    /// Set when the title shown in the bar has a modifier to draw.
+    private var openChatTitle: ChatTitle? {
+        guard usesEducation, openChatListTitle != nil, let title = openChatRow?.chatTitle,
+              !title.modifiers.isEmpty
+        else { return nil }
+        return title
+    }
+
     private var openChatRow: AgentChatListItem? {
         guard let sid = educationStore.agentSessionId, !sid.isEmpty else { return nil }
         return educationStore.chatHistory.first { $0.sessionId == sid }
@@ -309,6 +317,18 @@ struct ChatView: View {
                             .frame(width: 120, height: 36)
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { titleSlot = $0 }
                             .accessibilityHidden(true)
+                    }
+                } else if let title = openChatTitle {
+                    ToolbarItem(placement: .principal) {
+                        title
+                            .styled(
+                                modifierFont: .subheadline.weight(.bold),
+                                color: YLTheme.chatSend(colorScheme, palette: palette)
+                            )
+                            .font(.headline)
+                            .lineLimit(1)
+                            .accessibilityLabel(chatNavigationTitle)
+                            .accessibilityAddTraits(.isHeader)
                     }
                 }
                 if auth.hasFullAccess {

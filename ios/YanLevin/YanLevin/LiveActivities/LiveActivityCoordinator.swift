@@ -259,7 +259,8 @@ final class LiveActivityCoordinator {
                         let t = (row.workingLabel ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                         return t.isEmpty ? "Working" : t
                     }(),
-                    startedAt: previousStarts[row.sessionId] ?? Date()
+                    startedAt: previousStarts[row.sessionId] ?? Date(),
+                    starter: row.starter
                 )
             }
             let state = AgentActivityAttributes.ContentState(
@@ -306,4 +307,5 @@ private struct RunningAgentRow: Decodable {
     let title: String?
     let workingLabel: String?
     let status: String?
+    let starter: String?
 }

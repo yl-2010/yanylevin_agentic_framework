@@ -172,6 +172,7 @@ targets:
       - path: YanLevin/Networking/AppGroupStore.swift
       - path: YanLevin/Networking/EducationModels.swift
       - path: YanLevin/Networking/EducationSchedule.swift
+      - path: YanLevin/Design/ChatTitle.swift
       - path: YanLevin/Design/NaturalWhen.swift
       - path: YanLevin/Design/Theme.swift
       - path: YanLevin/Design/BrandPalette.generated.swift

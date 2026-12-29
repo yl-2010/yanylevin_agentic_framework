@@ -6,12 +6,15 @@ struct AgentActivityRow: Codable, Hashable {
     var title: String
     var workingLabel: String
     var startedAt: Date
+    /// Who started the chat, when that name is in the title.
+    var starter: String?
 
-    init(sessionId: String, title: String, workingLabel: String, startedAt: Date) {
+    init(sessionId: String, title: String, workingLabel: String, startedAt: Date, starter: String? = nil) {
         self.sessionId = sessionId
         self.title = title
         self.workingLabel = workingLabel
         self.startedAt = startedAt
+        self.starter = starter
     }
 
     init(from decoder: Decoder) throws {
@@ -20,6 +23,7 @@ struct AgentActivityRow: Codable, Hashable {
         title = try c.decode(String.self, forKey: .title)
         workingLabel = try c.decode(String.self, forKey: .workingLabel)
         startedAt = try c.decodeIfPresent(Date.self, forKey: .startedAt) ?? Date()
+        starter = try c.decodeIfPresent(String.self, forKey: .starter)
     }
 }
 

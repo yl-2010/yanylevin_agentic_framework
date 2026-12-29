@@ -615,6 +615,8 @@ struct AgentChatListItem: Codable, Identifiable, Equatable {
     var unread: Bool
     /// Set on a Write chat. The Chat tab uses it for the Open in Write chip.
     let writePage: String?
+    /// Who started the chat, when the server puts that name in the title.
+    let starter: String?
 
     var id: String { sessionId }
 
@@ -628,8 +630,14 @@ struct AgentChatListItem: Codable, Identifiable, Equatable {
         return p.isEmpty ? "Chat" : p
     }
 
+    /// `displayTitle` for drawing. Its preview is somebody's words, so it is left whole.
+    var chatTitle: ChatTitle {
+        let t = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? ChatTitle(plain: displayTitle) : ChatTitle(saved: t, starter: starter)
+    }
+
     enum CodingKeys: String, CodingKey {
-        case sessionId, title, updated, preview, started, working, unread, writePage
+        case sessionId, title, updated, preview, started, working, unread, writePage, starter
     }
 
     init(from decoder: Decoder) throws {
@@ -644,6 +652,7 @@ struct AgentChatListItem: Codable, Identifiable, Equatable {
         let page = try c.decodeIfPresent(String.self, forKey: .writePage)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         writePage = (page?.isEmpty == false) ? page : nil
+        starter = try c.decodeIfPresent(String.self, forKey: .starter)
     }
 }
 
