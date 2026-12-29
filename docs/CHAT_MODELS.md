@@ -52,6 +52,22 @@ The selector has no Max column, on the web or in the app. Yan, 2026-12-28. The s
 
 `error` is ready to show. `/agent/start` spends nothing. It refuses a used-up model only when the request names it.
 
+## Voice
+
+The Voice tab in the app has the same choices. It reads them from `GET /api/home/agent/model-options` without a `sessionId`. It sends the pick with each recording, in the multipart form of `POST /api/home/agent/voice/recording`, as one more field next to `audio`:
+
+```
+Content-Disposition: form-data; name="modelChoice"
+
+{"model":"opus","effort":"high"}
+```
+
+- Each model has its own hidden voice router. It lasts, and it has its own history and threads. A recording goes to the router of its model, so a follow-up finds only threads that model's router started. The session ids are under `routers` in the person's `desk.json` (`server/voice-agent.js`). The reasoning level is not part of the key.
+- The router and the thread it hands the recording to both run on the pick, level included. A follow-up with another level moves its thread to that level. The thread keeps the pick as its `modelChoices`, so the selector shows it when the thread is opened in Chat.
+- The reply cards are one list for all models.
+- Without the field, as from the Watch and older apps, the recording goes to the Sonnet router. That router runs on Sonnet, medium, and starts a thread for hard work on Opus, high. The one router from before 2026-12-29 is now the Sonnet one.
+- A model or level that is not theirs gets the 403 above, and a field that is not JSON gets a 400. The recording is not taken.
+
 ## Speed
 
 Every run is at standard speed. Claude's fast mode is billed to paid credits, so no choice, setting or tool here can ask for it, also when the account has credits. Yan, 2026-12-28.

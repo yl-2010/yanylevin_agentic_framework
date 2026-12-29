@@ -1096,6 +1096,7 @@ function sendVoiceError(res, err, label) {
   res.status(status).json({
     ok: false,
     error: status === 409 ? "busy" : err.message || "voice failed",
+    ...publicErrorFields(err),
   });
 }
 
@@ -1126,7 +1127,8 @@ app.post(
         req.user.email,
         payload.bytes.toString("base64"),
         payload.mime,
-        req.headers["x-sample-rate"]
+        req.headers["x-sample-rate"],
+        payload.modelChoice
       );
       res.setHeader("Cache-Control", "no-store");
       res.status(202).json(result);

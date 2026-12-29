@@ -69,7 +69,23 @@ function multipartField(body, contentType, field) {
 }
 
 /**
- * Audio bytes from a raw body or a multipart form. A `device` field is ignored.
+ * The Voice tab's pick, the same `modelChoice` the chat sends, as JSON in a form
+ * field. undefined when the form has none, as from an older app or the watch.
+ * @param {{ body: Buffer }|null} part
+ */
+function choiceField(part) {
+  const text = part ? part.body.toString("utf8").trim() : "";
+  if (!text) return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw httpError(400, "modelChoice is not JSON");
+  }
+}
+
+/**
+ * Audio bytes from a raw body or a multipart form, and the form's
+ * `modelChoice`. A `device` field is ignored.
  * @param {Buffer} body
  * @param {string} contentType
  */
@@ -83,7 +99,11 @@ export function recordingPayload(body, contentType) {
       err.status = 400;
       throw err;
     }
-    return { bytes: file.body, mime: voiceRecordingType(file.mime) || "application/octet-stream" };
+    return {
+      bytes: file.body,
+      mime: voiceRecordingType(file.mime) || "application/octet-stream",
+      modelChoice: choiceField(multipartField(buf, type, "modelChoice")),
+    };
   }
   const mime = voiceRecordingType(type);
   if (!mime) {
@@ -348,7 +368,12 @@ export async function transcribeWav(wav) {
   return String(data.text || "").trim();
 }
 
+/** The router of a recording with no pick, and of a desk from before 2026-12-29. */
+const UNPICKED_MODEL = "sonnet";
+
 /**
+ * One desk per person. It has one router for each model, and the reply cards
+ * of all of them.
  * @param {object} deps
  */
 export function createVoiceDesk(deps) {
@@ -386,13 +411,16 @@ export function createVoiceDesk(deps) {
     const dir = userDir(email);
     try {
       const raw = JSON.parse(await readFile(join(dir, "desk.json"), "utf8"));
+      // Before 2026-12-29 a desk had one router, and it ran on Sonnet.
+      // It was orchestratorId before 2026-12-22.
+      const only = String(raw.routerId || raw.orchestratorId || "");
       return {
-        // orchestratorId in a desk saved before 2026-12-22.
-        routerId: String(raw.routerId || raw.orchestratorId || ""),
+        /** @type {Record<string, string>} session id by model key */
+        routers: { ...(only ? { [UNPICKED_MODEL]: only } : {}), ...raw.routers },
         replies: Array.isArray(raw.replies) ? raw.replies : [],
       };
     } catch {
-      return { routerId: "", replies: [] };
+      return { routers: {}, replies: [] };
     }
   }
 
@@ -525,19 +553,20 @@ export function createVoiceDesk(deps) {
 
   /**
    * @param {string} email
+   * @param {string} model
    * @param {string} routerId
    */
-  function rememberRouter(email, routerId) {
+  function rememberRouter(email, model, routerId) {
     const id = String(routerId || "").trim();
     if (!id) return Promise.resolve();
     return withDesk(email, async () => {
       const current = await loadDesk(email);
-      current.routerId = id;
+      current.routers[model] = id;
       await saveDesk(email, current);
     });
   }
 
-  async function handle(email, id, bytes, mime, sampleRate) {
+  async function handle(email, id, bytes, mime, sampleRate, choice) {
     const dir = userDir(email);
     await mkdir(dir, { recursive: true });
     await purge(email);
@@ -575,19 +604,21 @@ export function createVoiceDesk(deps) {
     }
     if (!transcript) return;
     const desk = await loadDesk(email);
+    const model = choice?.model || UNPICKED_MODEL;
     let routed;
     try {
       routed = await deps.route({
         email,
         transcript,
         audioPath,
-        routerId: desk.routerId,
+        routerId: desk.routers[model] || "",
+        choice,
       });
     } catch (err) {
       console.error("[voice] route", err);
       return;
     }
-    await rememberRouter(email, routed?.routerId);
+    await rememberRouter(email, model, routed?.routerId);
     const spoken = speakableText(routed?.spoken || "");
     const summary = voiceSummaryLine(routed?.summary || spoken);
     const published = new Set(
@@ -599,17 +630,19 @@ export function createVoiceDesk(deps) {
   }
 
   return {
-    async recording({ email, bytes, mime, sampleRate }) {
+    async recording({ email, bytes, mime, sampleRate, modelChoice }) {
       const who = String(email || "").trim();
       if (!who) throw httpError(400, "email required");
       if (!Buffer.isBuffer(bytes) || bytes.length < 2) throw httpError(400, "audio required");
       if (bytes.length > VOICE_AUDIO_MAX_BYTES) throw httpError(413, "audio too large");
+      // A pick this person may not make is refused here, before anything starts.
+      const choice = modelChoice == null ? null : await deps.choose(who, modelChoice);
       const id = randomUUID();
       busy.set(who, (busy.get(who) || 0) + 1);
       deps.warm?.();
       const run = async () => {
         try {
-          await handle(who, id, bytes, mime, sampleRate);
+          await handle(who, id, bytes, mime, sampleRate, choice);
         } catch (err) {
           console.error("[voice] recording", err);
         } finally {
@@ -692,6 +725,10 @@ let live = null;
 function productionDeps() {
   return {
     now: () => Date.now(),
+    choose: async (email, asked) => {
+      const { resolveChoice } = await import("./chat-models.js");
+      return resolveChoice({ email, asked })?.picked || null;
+    },
     transcribe: (wav) => transcribeWav(wav),
     warm: () => void import("./voice-speech-client.js").then((m) => m.warmNarrator()),
     speak: async (text) => {
@@ -715,14 +752,16 @@ function desk() {
  * @param {string} audioBase64
  * @param {string} [mime]
  * @param {unknown} [sampleRate]
+ * @param {unknown} [modelChoice]
  */
-export async function postVoiceRecording(email, audioBase64, mime, sampleRate) {
+export async function postVoiceRecording(email, audioBase64, mime, sampleRate, modelChoice) {
   const bytes = Buffer.from(String(audioBase64 || ""), "base64");
   return desk().recording({
     email,
     bytes,
     mime,
     sampleRate: Number(sampleRate) || 0,
+    modelChoice,
   });
 }
 

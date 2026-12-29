@@ -401,6 +401,7 @@ export const PA_ERROR_REPLY =
  *   modelLock?: ''|'composer'|'grok'|'grok-fast',
  *   modelChoices?: Record<string, import("./chat-models.js").ModelChoice>,
  *   pendingApp?: import("./chat-models.js").AppTurn|null,
+ *   pendingVoiceChoice?: import("./chat-models.js").ModelChoice|null,
  *   pendingSender?: string, who sent pendingMention, as TurnOpts.sender
  *   pendingSpeaker?: import("./brain-extraction.js").Speaker|null, the same, as TurnOpts.speaker
  *   pendingPerson?: string, the same, by the name their use counts under
@@ -3798,9 +3799,13 @@ async function createThreadSession(routerSid, router, text, from) {
     router.voiceMode === true ||
     router.voiceHistory === "router" ||
     router.voiceHistory === "transcript";
-  const voiceSpec = pickingVoice
-    ? copyModelSpec(router.voiceNextModel || VOICE_LIVE_MODEL_SPEC)
-    : null;
+  // The model picked in the Voice tab. With none, the router chose by how hard it is.
+  const voiceChoice = pickingVoice ? router.pendingVoiceChoice || null : null;
+  const voiceSpec = voiceChoice
+    ? specForChoice(voiceChoice)
+    : pickingVoice
+      ? copyModelSpec(router.voiceNextModel || VOICE_LIVE_MODEL_SPEC)
+      : null;
   if (pickingVoice) router.voiceNextModel = null;
   const pickedSpec = router.pendingApp?.spec || voiceSpec;
   const agent = await createPersonalAgent(
@@ -3929,7 +3934,14 @@ async function deliverMentionForward(fromSid, targetSid, bubble, from, person, s
       target.imessageDeliverFinal = false;
       target.tiktokDeliverFinal = false;
       target.instagramDeliverFinal = false;
-      if (!target.voiceModelSpec) target.voiceModelSpec = copyModelSpec(VOICE_LIVE_MODEL_SPEC);
+      const choice = sender.pendingVoiceChoice || null;
+      if (choice) {
+        target.voiceModelSpec = specForChoice(choice);
+        // Saved with the chat, and what the selector shows when it is opened there.
+        target.modelChoices = { ...target.modelChoices, [target.email]: choice };
+      } else if (!target.voiceModelSpec) {
+        target.voiceModelSpec = copyModelSpec(VOICE_LIVE_MODEL_SPEC);
+      }
     }
     const interrupt = elsewhere
       ? target.status === "running"
@@ -3997,7 +4009,11 @@ export const VOICE_ROUTER_ROUTE_REPLY = "Sent the message to a thread";
  * still running. A different topic starts another thread now.
  */
 export const VOICE_ROUTER_ROUTE_NOTE =
-  "This is a spoken recording. Do not answer it. Route it now, the same way as a mention, even when another thread is still running. For start_thread, pass hard true for harder work and hard false for a simple question.";
+  "This is a spoken recording. Do not answer it. Route it now, the same way as a mention, even when another thread is still running.";
+
+/** Only when no model was picked in the Voice tab. */
+const VOICE_ROUTER_HARD_NOTE =
+  "For start_thread, pass hard true for harder work and hard false for a simple question.";
 
 /**
  * Teams and iMessage routers say they sent the mention on.
@@ -4223,7 +4239,9 @@ function sessionCustomTools(sid, session, turn) {
   if (session.role === "router") {
     if (session.voiceHistory === "router" || session.voiceHistory === "transcript") {
       const start = mail.start_thread;
-      if (start) {
+      if (start && session.pendingVoiceChoice) {
+        mail.start_thread = { ...start, inputSchema: { type: "object", properties: {} } };
+      } else if (start) {
         mail.start_thread = {
           ...start,
           inputSchema: {
@@ -6843,6 +6861,9 @@ export function guestTurnModelSpec(session, hasSessionFiles) {
     return remapStoredModelSpec(copyModelSpec(session.voiceModelSpec));
   }
   if (session.voiceMode) return copyModelSpec(VOICE_LIVE_MODEL_SPEC);
+  // After a restart a voice thread has only its saved pick.
+  const kept = session.voiceHistory === "thread" ? session.modelChoices?.[session.email] : null;
+  if (kept) return specForChoice(kept);
   const locked = specForModelLock(session.modelLock);
   if (locked) return locked;
   if (session.forceGrok) return copyModelSpec(OPUS_56_HIGH_SPEC);
@@ -6973,7 +6994,7 @@ export async function startAgent(email, opts = {}) {
   if (write) {
     createOpts.model = copyModelSpec(WRITE_MODEL_SPEC);
   } else if (opts.voice || opts.voiceDesk) {
-    createOpts.model = copyModelSpec(VOICE_LIVE_MODEL_SPEC);
+    createOpts.model = (opts.voiceDesk && opts.model) || copyModelSpec(VOICE_LIVE_MODEL_SPEC);
   } else if (workspace === "jype") {
     createOpts.model = opts.model || copyModelSpec(DEFAULT_MODEL_SPEC);
   }
@@ -9091,6 +9112,7 @@ async function acceptMessage(
     }
     session.pendingMention = text;
     session.pendingApp = appTurn;
+    session.pendingVoiceChoice = opts?.voiceChoice || null;
     session.pendingCharge = charges[0] || null;
     session.pendingSender = sender;
     session.pendingSpeaker = speaker;
@@ -9347,7 +9369,12 @@ async function acceptMessage(
     (session.voiceHistory === "router" || session.voiceHistory === "transcript") &&
     !mail
   ) {
-    promptParts.push(VOICE_ROUTER_ROUTE_NOTE, "");
+    promptParts.push(
+      session.pendingVoiceChoice
+        ? VOICE_ROUTER_ROUTE_NOTE
+        : `${VOICE_ROUTER_ROUTE_NOTE} ${VOICE_ROUTER_HARD_NOTE}`,
+      ""
+    );
   }
   if (!router) {
     promptParts.push(subagentTurnLine(sentBy, model), "");
@@ -10678,7 +10705,14 @@ async function publishClaimedVoiceReply(session, pending) {
  * The next recording can message that thread, or start another one, while
  * the first thread is still going. Same handoff as Teams and iMessage.
  * @param {string} email
- * @param {{ transcript?: string, audioPath?: string, routerId?: string }} info
+ * @param {{
+ *   transcript?: string,
+ *   audioPath?: string,
+ *   routerId?: string,
+ *   choice?: import("./chat-models.js").ModelChoice|null,
+ *   root?: string,
+ * }} info routerId: the router of the picked model, or empty to start one.
+ *   choice: the pick in the Voice tab. root: chat files of a test.
  */
 export async function speakVoiceTranscript(email, info = {}) {
   const normalized = canonicalizeEmail(email);
@@ -10688,10 +10722,16 @@ export async function speakVoiceTranscript(email, info = {}) {
   let sid = String(info.routerId || "").trim();
   let session = sid ? sessions.get(sid) : null;
   if (!session && sid) {
-    session = await hydrateAgentSession(sid, normalized, { workspace: "" });
+    session = await hydrateAgentSession(sid, normalized, { workspace: "", root: info.root });
   }
+  const choice = info.choice || null;
+  const spec = choice ? specForChoice(choice) : copyModelSpec(VOICE_LIVE_MODEL_SPEC);
   if (!session || session.email !== normalized) {
-    const started = await startAgent(normalized, { skipFocus: true, voiceDesk: true });
+    const started = await startAgent(normalized, {
+      skipFocus: true,
+      voiceDesk: true,
+      model: spec,
+    });
     sid = started.sessionId;
     session = sessions.get(sid);
   }
@@ -10703,7 +10743,8 @@ export async function speakVoiceTranscript(email, info = {}) {
   session.role = "router";
   session.voiceHistory = "router";
   session.voiceMode = false;
-  session.voiceModelSpec = copyModelSpec(VOICE_LIVE_MODEL_SPEC);
+  session.voiceModelSpec = spec;
+  if (info.root) session.historyRoot = info.root;
   session.ephemeralPinned = false;
   session.teamsDeliverFinal = false;
   session.imessageDeliverFinal = false;
@@ -10719,7 +10760,7 @@ export async function speakVoiceTranscript(email, info = {}) {
     [],
     { client: "voice", view: "voice" },
     session.status === "running",
-    { mentionForwardText: forward, sender: normalized }
+    { mentionForwardText: forward, sender: normalized, voiceChoice: choice }
   );
   if (session.runPromise) await session.runPromise.catch(() => {});
   let thread = null;

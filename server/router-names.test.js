@@ -139,7 +139,7 @@ describe("a voice desk saved with the old name", () => {
         speak: async () => ({ pcm: Buffer.alloc(320), sampleRate: 24000 }),
       });
       await desk.recording({ email: EMAIL, bytes: wavFromPcm(Buffer.alloc(3200, 1), 16000), mime: "audio/wav" });
-      const saved = async () => JSON.parse(await readFile(join(folder, "desk.json"), "utf8")).routerId;
+      const saved = async () => JSON.parse(await readFile(join(folder, "desk.json"), "utf8")).routers?.sonnet;
       for (let i = 0; i < 100 && (await saved().catch(() => "")) !== VOICE; i++) await new Promise((r) => setTimeout(r, 10));
       assert.deepEqual(asked, [VOICE]);
       assert.equal(await saved(), VOICE);
