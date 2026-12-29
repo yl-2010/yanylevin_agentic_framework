@@ -806,8 +806,8 @@
    * Picks live under their own key, so clearing a transcript cannot lose one.
    */
 
-  /** @typedef {{ model: string, effort: string, fast: boolean }} ModelChoice */
-  /** @typedef {{ key: string, name: string, version: string, efforts: string[], fast: boolean, limited: boolean, resetAt: string }} ModelOption */
+  /** @typedef {{ model: string, effort: string }} ModelChoice */
+  /** @typedef {{ key: string, name: string, version: string, efforts: string[], limited: boolean, resetAt: string }} ModelOption */
 
   /** Column order and names. A level the server adds later goes at the end. */
   const EFFORTS = [
@@ -817,10 +817,6 @@
     { id: "xhigh", name: "Extra high", short: "X-high" },
     { id: "max", name: "Max", short: "Max" },
   ];
-  const MODEL_BOLT =
-    '<svg class="yan-model-bolt" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.4 3.2 5.8 13.3h5.1l-.8 7.5 8.1-10.6h-5.4z" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
-  const MODEL_NO_BOLT =
-    '<svg class="yan-model-bolt" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.4 3.2 5.8 13.3h5.1l-.8 7.5 8.1-10.6h-5.4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M4 4l16 16" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
   const MODEL_CHEVRON =
     '<svg class="yan-model-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9.5 12 15l5.5-5.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const MAX_SAVED_PICKS = 40;
@@ -850,9 +846,6 @@
   /** Choice for the visible thread while its first send has no session yet. */
   /** @type {ModelChoice|null} */
   let startingChoice = null;
-  /** Fast stays set per chat and model while someone moves between rows. */
-  /** @type {Map<string, boolean>} */
-  const fastMemory = new Map();
   /** @type {Map<string, Promise<boolean>>} */
   const modelFetches = new Map();
   /** @type {Map<string, number>} */
@@ -860,16 +853,14 @@
   let modelResetTimer = 0;
 
   function sameChoice(a, b) {
-    return Boolean(
-      a && b && a.model === b.model && a.effort === b.effort && a.fast === b.fast
-    );
+    return Boolean(a && b && a.model === b.model && a.effort === b.effort);
   }
 
   /** @returns {ModelChoice|null} */
   function cleanChoice(raw) {
     const model = String(raw?.model || "").trim();
     const effort = String(raw?.effort || "").trim();
-    return model && effort ? { model, effort, fast: raw.fast === true } : null;
+    return model && effort ? { model, effort } : null;
   }
 
   function pickStoreKey() {
@@ -933,14 +924,14 @@
     const choice = cleanChoice(raw);
     const model = choice && findModel(options, choice.model);
     if (!model || !model.efforts.includes(choice.effort)) return null;
-    return { ...choice, fast: choice.fast && model.fast };
+    return choice;
   }
 
   function defaultChoice(options) {
     const first = options?.models[0];
     return (
       offeredChoice(options?.fallback, options) ||
-      (first ? { model: first.key, effort: first.efforts[0], fast: false } : null)
+      (first ? { model: first.key, effort: first.efforts[0] } : null)
     );
   }
 
@@ -1051,7 +1042,6 @@
         name: String(row.name || key),
         version: String(row.version || ""),
         efforts,
-        fast: row.fast === true,
         limited: row.limited === true,
         resetAt: Number.isFinite(Date.parse(row.resetAt)) ? String(row.resetAt) : "",
       });
@@ -1225,20 +1215,7 @@
       const now = choiceFor(role);
       const { model, effort } = cell.dataset;
       if (now && now.model === model && now.effort === effort) return;
-      const chat = chatIdFor(role);
-      if (now) fastMemory.set(`${chat}:${now.model}`, now.fast);
-      setChoice(role, { model, effort, fast: fastMemory.get(`${chat}:${model}`) === true });
-    }
-
-    function toggleFast(key) {
-      const now = choiceFor(role);
-      const model = findModel(optionsFor(role), key);
-      if (!now || !model) return;
-      const same = now.model === key;
-      const effort = model.efforts.includes(now.effort)
-        ? now.effort
-        : model.efforts[model.efforts.length - 1];
-      setChoice(role, { model: key, effort, fast: !(same && now.fast) });
+      setChoice(role, { model, effort });
     }
 
     function placeLens() {
@@ -1268,13 +1245,10 @@
         .filter((e) => !EFFORTS.some((k) => k.id === e))
         .map((e) => ({ id: e, name: e, short: e }));
       const efforts = [...known, ...extra];
-      // Nobody here can use Fast when no model has it, so there is no column.
-      const anyFast = models.some((m) => m.fast);
       const focused = grid.contains(document.activeElement) ? document.activeElement : null;
       const focusKey = focused?.dataset.pick || "";
       columns = efforts.length;
       board.style.setProperty("--model-cols", String(columns));
-      board.classList.toggle("has-fast", anyFast);
       const esc = escapeHtml;
       const head = efforts
         .map((e) => `<span class="yan-model-col" data-effort="${esc(e.id)}">${esc(e.short)}</span>`)
@@ -1289,17 +1263,12 @@
             return `<button type="button" class="yan-model-cell" role="radio" aria-checked="false" tabindex="-1" data-pick="${esc(m.key)}:${esc(e.id)}" data-model="${esc(m.key)}" data-effort="${esc(e.id)}" style="--i:${i}" aria-label="${esc(`${full}, ${e.name}${why}`)}"${off ? ' aria-disabled="true"' : ""}></button>`;
           })
           .join("");
-        const fast = !anyFast
-          ? ""
-          : m.fast
-            ? `<button type="button" class="yan-model-fast" data-pick="${esc(m.key)}:fast" data-fast="${esc(m.key)}" aria-pressed="false" aria-label="${esc(`${full} Fast`)}"${m.limited ? " disabled" : ""}>${MODEL_BOLT}</button>`
-            : `<button type="button" class="yan-model-fast is-none" aria-label="${esc(`${full} has no Fast`)}" disabled>${MODEL_NO_BOLT}</button>`;
         const note = m.limited
           ? `<span class="yan-model-note">Limit reached.${back ? ` Back ${esc(back)}.` : ""}</span>`
           : "";
-        return `<span class="yan-model-row${m.limited ? " is-limited" : ""}" data-model="${esc(m.key)}"><span>${esc(m.name)}</span> <span class="yan-model-ver">${esc(m.version)}</span></span>${dots}${fast}${note}`;
+        return `<span class="yan-model-row${m.limited ? " is-limited" : ""}" data-model="${esc(m.key)}"><span>${esc(m.name)}</span> <span class="yan-model-ver">${esc(m.version)}</span></span>${dots}${note}`;
       });
-      grid.innerHTML = `<span class="yan-model-lens" aria-hidden="true"></span><span></span>${head}${anyFast ? '<span class="yan-model-col">Fast</span>' : ""}${rows.join("")}`;
+      grid.innerHTML = `<span class="yan-model-lens" aria-hidden="true"></span><span></span>${head}${rows.join("")}`;
       cells = [...grid.querySelectorAll(".yan-model-cell")];
       lensPlaced = false;
       if (focusKey) {
@@ -1338,11 +1307,11 @@
         const tail = model.limited
           ? `<span class="yan-model-level">${back ? `back ${escapeHtml(back)}` : "limit reached"}</span>`
           : `<span class="yan-model-level"><span class="yan-model-long">${escapeHtml(effort.name)}</span><span class="yan-model-short">${escapeHtml(effort.short)}</span></span>`;
-        pill.innerHTML = `${choice.fast ? MODEL_BOLT : ""}<span class="yan-model-name">${escapeHtml(model.name)} <span class="yan-model-ver">${escapeHtml(model.version)}</span></span>${tail}${MODEL_CHEVRON}`;
+        pill.innerHTML = `<span class="yan-model-name">${escapeHtml(model.name)} <span class="yan-model-ver">${escapeHtml(model.version)}</span></span>${tail}${MODEL_CHEVRON}`;
         pill.classList.toggle("is-limited", model.limited);
         pill.setAttribute(
           "aria-label",
-          `${role === "history" ? "Your next new chat uses" : "This chat uses"} ${model.name} ${model.version}, ${effort.name}${choice.fast ? ", Fast on" : ""}${model.limited ? `. Limit reached${back ? `, back ${back}` : ""}` : ""}. Change`
+          `${role === "history" ? "Your next new chat uses" : "This chat uses"} ${model.name} ${model.version}, ${effort.name}${model.limited ? `. Limit reached${back ? `, back ${back}` : ""}` : ""}. Change`
         );
       }
       for (const cell of cells) {
@@ -1355,12 +1324,6 @@
       }
       for (const el of grid.querySelectorAll(".yan-model-row")) {
         el.classList.toggle("is-on", el.dataset.model === choice.model);
-      }
-      for (const el of grid.querySelectorAll("[data-fast]")) {
-        el.setAttribute(
-          "aria-pressed",
-          String(choice.fast && el.dataset.fast === choice.model)
-        );
       }
       if (isOpen()) placeLens();
       // The lens map is cut to the pill's size, and a new label changes that.
@@ -1416,10 +1379,8 @@
     }
     grid.addEventListener("click", (event) => {
       const cell = event.target.closest(".yan-model-cell");
-      const fast = event.target.closest("[data-fast]");
       // A pointer already picked on the way down. This is Space or a screen reader.
       if (cell && event.detail === 0) pickCell(cell);
-      if (fast) toggleFast(fast.dataset.fast);
     });
     grid.addEventListener("keydown", (event) => {
       const at = cells.indexOf(document.activeElement);

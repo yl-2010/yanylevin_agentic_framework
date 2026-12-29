@@ -139,9 +139,7 @@ export function describeModel(model) {
     : [];
   let name = id;
   const reasoning = params.find((p) => /reason|thinking/i.test(p.id));
-  const fast = params.find((p) => p.id === "fast");
   if (reasoning?.value) name = `${name}-${reasoning.value}`;
-  if (fast && /^(true|on|1)$/i.test(fast.value)) name = `${name}-fast`;
   return {
     model: name,
     modelConfig: id ? { id, params } : null,

@@ -16,7 +16,7 @@ auth.readSession = () => ({ email: "someone@example.com", name: "Someone", acces
 
 const PROXIES = { home: require("./home-api") };
 if (existsSync(join(__dirname, "jype-api.js"))) PROXIES.jype = require("./jype-api");
-const modelChoice = { model: "opus", effort: "low", fast: false };
+const modelChoice = { model: "opus", effort: "low" };
 
 const realFetch = global.fetch;
 let calls = [];

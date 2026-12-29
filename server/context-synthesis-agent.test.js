@@ -59,7 +59,7 @@ const META = {
 };
 
 describe("context synthesis model", () => {
-  it("uses Claude Opus 5.6 high with no Fast setting", () => {
+  it("uses Claude Opus 5.6 high", () => {
     assert.equal(CONTEXT_SYNTHESIS_MODEL_SPEC.id, "claude-opus-5-6");
     assert.equal(contextSynthesisModelSpec().params.find((p) => p.id === "effort")?.value, "high");
     assert.equal(contextSynthesisModelSpec().params.find((p) => p.id === "fast"), undefined);

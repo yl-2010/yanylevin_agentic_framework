@@ -68,7 +68,7 @@ describe("briefing model specs", () => {
     assert.equal(BRIEFING_NEWS_MODEL_SPEC.params.find((p) => p.id === "fast"), undefined);
   });
 
-  it("agent recap uses claude-sonnet-5-6 with Fast off", () => {
+  it("agent recap uses claude-sonnet-5-6", () => {
     assert.equal(AGENT_RECAP_MODEL_SPEC.id, "claude-sonnet-5-6");
     assert.deepEqual(AGENT_RECAP_MODEL_SPEC.params, [
       { id: "context", value: "300k" },
@@ -76,7 +76,7 @@ describe("briefing model specs", () => {
     ]);
   });
 
-  it("unslop uses claude-haiku-5-5 with Fast off", () => {
+  it("unslop uses claude-haiku-5-5", () => {
     assert.equal(BRIEFING_UNSLOP_MODEL_SPEC.id, "claude-haiku-5-5");
     assert.deepEqual(BRIEFING_UNSLOP_MODEL_SPEC.params, [
       { id: "context", value: "300k" },

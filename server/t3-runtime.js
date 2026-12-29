@@ -40,11 +40,10 @@ export const T3_PROVIDER_ID = "claudeAgent";
 const OPTION_TO_T3 = {
   reasoning_effort: "effort",
   effort: "effort",
-  fast: "fastMode",
 };
 
-/** Stored params the Claude provider does not accept. */
-const DROPPED_PARAMS = new Set(["cyber", "context", "contextWindow"]);
+/** Stored params the Claude provider does not accept, and fast mode, which is never requested. */
+const DROPPED_PARAMS = new Set(["cyber", "context", "contextWindow", "fast", "fastMode"]);
 
 /** T3 cuts each item at 500 chars unless the read asks for more. Max is 20000. */
 const T3_READ_CHARS = 20000;
@@ -132,13 +131,11 @@ export function setT3DelegateHoldHook(fn) {
  */
 export function t3ModelSelection(model) {
   const spec = normalizeClaudeModelSpec(model) || model;
-  /** @type {Record<string, string|boolean>} */
+  /** @type {Record<string, string>} */
   const options = {};
   for (const param of spec?.params || []) {
     if (DROPPED_PARAMS.has(param.id)) continue;
-    const id = OPTION_TO_T3[param.id] || param.id;
-    if (id === "fastMode") options[id] = param.value === true || param.value === "true";
-    else options[id] = param.value;
+    options[OPTION_TO_T3[param.id] || param.id] = param.value;
   }
   return {
     instanceId: T3_PROVIDER_ID,

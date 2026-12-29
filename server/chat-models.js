@@ -12,7 +12,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   claudeEffortFromParams,
-  claudeHasFastParam,
   claudeModelSpec,
   FABLE_HIGH_SPEC,
   HAIKU_MEDIUM_SPEC,
@@ -42,8 +41,8 @@ import { refundLostCredits } from "./usage-credits.js";
 import { personFromEmail } from "./usage-log.js";
 
 /** @typedef {"haiku"|"sonnet"|"opus"|"fable"} ModelKey */
-/** @typedef {{ model: ModelKey, effort: string, fast: boolean }} ModelChoice */
-/** @typedef {{ capped: boolean, models: ModelKey[], efforts: string[], fast: boolean, start: ModelChoice }} ChatPolicy */
+/** @typedef {{ model: ModelKey, effort: string }} ModelChoice */
+/** @typedef {{ capped: boolean, models: ModelKey[], efforts: string[], start: ModelChoice }} ChatPolicy */
 /**
  * One app message on its way to an answer. The object follows the message
  * through the queue, and to the thread a router hands it to.
@@ -78,20 +77,12 @@ const EFFORT_NAMES = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra
 
 const PLATFORM = "jype";
 
-/**
- * Whether the selector offers Fast. Off because Claude ignores Fast while extra
- * usage is off on the account, and runs at normal speed. Set this to true once
- * extra usage is on. See "Fast" in docs/CHAT_MODELS.md.
- */
-export const OFFER_FAST = false;
-
 /** @type {ChatPolicy} */
 const FULL_POLICY = {
   capped: false,
   models: ["sonnet", "opus", "fable"],
   efforts: EFFORTS,
-  fast: true,
-  start: { model: "opus", effort: "high", fast: false },
+  start: { model: "opus", effort: "high" },
 };
 /** @type {ChatPolicy} */
 const CAPPED_POLICY = {
@@ -132,7 +123,7 @@ function fullName(key) {
 
 /** "Opus 5.6, High" @param {ModelChoice} choice */
 export function choiceLabel(choice) {
-  return `${fullName(choice.model)}, ${EFFORT_NAMES[choice.effort] || choice.effort}${choice.fast ? ", Fast" : ""}`;
+  return `${fullName(choice.model)}, ${EFFORT_NAMES[choice.effort] || choice.effort}`;
 }
 
 /**
@@ -143,18 +134,9 @@ export function senderKey(email) {
   return createHash("sha256").update(canonicalizeEmail(email)).digest("hex").slice(0, 12);
 }
 
-/** Every choice read or received passes here, so an old Fast is dropped too. @param {ModelKey} key */
-function hasFast(key) {
-  return OFFER_FAST && claudeHasFastParam(MODELS[key].spec.id);
-}
-
 /** The setting names each model accepts. @param {ModelChoice} choice */
 export function specForChoice(choice) {
-  const spec = claudeModelSpec(MODELS[choice.model].spec.id, choice.effort);
-  if (choice.fast) {
-    spec.params = spec.params.map((p) => (p.id === "fast" ? { id: "fast", value: "true" } : p));
-  }
-  return spec;
+  return claudeModelSpec(MODELS[choice.model].spec.id, choice.effort);
 }
 
 /**
@@ -167,15 +149,15 @@ export function choiceFromSpec(spec) {
   if (!key) return null;
   const params = now?.params || [];
   const effort = claudeEffortFromParams(params) || claudeEffortFromParams(MODELS[key].spec.params);
-  return { model: key, effort, fast: hasFast(key) && params.some((p) => p.id === "fast" && p.value === "true") };
+  return { model: key, effort };
 }
 
-/** @param {unknown} raw @returns {ModelChoice|null} */
+/** An older choice can hold `fast: true`. It is left out here. @param {unknown} raw @returns {ModelChoice|null} */
 function storedChoice(raw) {
   const row = /** @type {any} */ (raw);
   if (!row || typeof row !== "object") return null;
   if (!Object.hasOwn(MODELS, row.model) || !EFFORTS.includes(row.effort)) return null;
-  return { model: row.model, effort: row.effort, fast: row.fast === true && hasFast(row.model) };
+  return { model: row.model, effort: row.effort };
 }
 
 /** The models and levels a scheduled agent may use: all of them. For tool schemas and errors. */
@@ -185,36 +167,32 @@ export const SCHEDULE_EFFORTS = [...EFFORTS];
 /**
  * The model of a scheduled agent, from whoever schedules or changes it. The
  * agent picks, so no person's list or limit applies. null when none was named.
- * @param {{ model?: unknown, effort?: unknown, fast?: unknown }|null|undefined} raw
+ * @param {{ model?: unknown, effort?: unknown }|null|undefined} raw
  * @param {ModelChoice} [base] what a missing model or effort means
  * @returns {ModelChoice|null}
  */
-export function scheduleChoice(raw, base = { model: "sonnet", effort: "medium", fast: false }) {
+export function scheduleChoice(raw, base = { model: "sonnet", effort: "medium" }) {
   const name = String(raw?.model ?? "").trim().toLowerCase();
   const level = String(raw?.effort ?? "").trim().toLowerCase();
-  const askedFast = raw?.fast === true || raw?.fast === "true";
-  if (!name && !level && raw?.fast == null) return null;
+  if (!name && !level) return null;
   const bad = (message) => Object.assign(new Error(message), { status: 400 });
   const model = name ? MODEL_KEYS.find((key) => key === name || MODELS[key].spec.id === name) : base.model;
   if (!model) throw bad(`Unknown model "${name}". Use one of: ${MODEL_KEYS.join(", ")}.`);
   const effort =
     level || (model === base.model ? base.effort : claudeEffortFromParams(MODELS[model].spec.params));
   if (!EFFORTS.includes(effort)) throw bad(`Unknown effort "${level}". Use one of: ${EFFORTS.join(", ")}.`);
-  if (askedFast && !hasFast(model)) throw bad(`Fast is not available on ${fullName(model)}.`);
-  const fast = raw?.fast == null ? base.fast && hasFast(model) : askedFast;
-  return { model, effort, fast };
+  return { model, effort };
 }
 
 /** A choice as the one line a scheduled agent and its chat file keep, such as "haiku:low". @param {ModelChoice} choice */
 export function choiceToLock(choice) {
-  return `${choice.model}:${choice.effort}${choice.fast ? ":fast" : ""}`;
+  return `${choice.model}:${choice.effort}`;
 }
 
-/** @param {unknown} lock @returns {ModelChoice|null} null when it is not such a line */
+/** An older line can end in ":fast". It means the same. @param {unknown} lock @returns {ModelChoice|null} null when it is not such a line */
 export function choiceFromLock(lock) {
-  const [model, effort, fast, ...rest] = String(lock || "").split(":");
-  if (rest.length || (fast != null && fast !== "fast")) return null;
-  return storedChoice({ model, effort, fast: fast === "fast" });
+  const [model, effort, ...rest] = String(lock || "").replace(/:fast$/, "").split(":");
+  return rest.length ? null : storedChoice({ model, effort });
 }
 
 /** @param {string} message */
@@ -241,10 +219,7 @@ function requestedChoice(raw, policy, models) {
   if (!policy.efforts.includes(effort)) {
     throw notAllowed("That reasoning level is not available to you.");
   }
-  // Where Fast is not offered there is nothing to turn on, so a leftover true is dropped.
-  const fast = row.fast === true && hasFast(model);
-  if (fast && !policy.fast) throw notAllowed("Fast is not available to you.");
-  return { model, effort, fast };
+  return { model, effort };
 }
 
 /**
@@ -274,12 +249,7 @@ export function resolveChoice({ email, saved, ownSpec, asked, statePath }) {
   );
   const requested = requestedChoice(asked, policy, models);
   let kept = storedChoice(saved);
-  if (
-    kept &&
-    (!models.includes(kept.model) || !policy.efforts.includes(kept.effort) || (kept.fast && !policy.fast))
-  ) {
-    kept = null;
-  }
+  if (kept && (!models.includes(kept.model) || !policy.efforts.includes(kept.effort))) kept = null;
   return {
     policy,
     models,
@@ -333,6 +303,9 @@ function limitStatus(state, email, key, now, credits) {
   return { limited, resetAt: limited ? limitResetAt(limit.kind, now) : null, kind: limit.kind };
 }
 
+/** Apps from before 2026-12-28 cannot read a choice without `fast`. @param {ModelChoice} choice */
+const forClient = (choice) => ({ ...choice, fast: false });
+
 /**
  * GET /agent/model-options.
  * @param {{ email: string, saved?: unknown, ownSpec?: object|null, pinned?: boolean, now?: Date, statePath?: string }} opts
@@ -343,7 +316,7 @@ export async function modelOptions({ email, saved, ownSpec, pinned, now = new Da
   const found = resolveChoice({ email, saved: pinned ? null : saved, ownSpec, statePath });
   if (!found || pinned) {
     const only = choiceFromSpec(ownSpec) || FULL_POLICY.start;
-    return { me, models: [], default: only, current: only };
+    return { me, models: [], default: forClient(only), current: forClient(only) };
   }
   const { policy, models, current } = found;
   const state = policy.capped ? await withLimitState(statePath, () => loadLimitState(statePath)) : null;
@@ -358,13 +331,12 @@ export async function modelOptions({ email, saved, ownSpec, pinned, now = new Da
         key,
         ...modelLabel(key),
         efforts: [...policy.efforts],
-        fast: policy.fast && hasFast(key),
         limited,
         resetAt,
       };
     }),
-    default: { ...policy.start },
-    current: { ...current },
+    default: forClient(policy.start),
+    current: forClient(current),
   };
 }
 

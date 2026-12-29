@@ -5,7 +5,6 @@ import Foundation
 struct AgentModelChoice: Codable, Equatable {
     var model: String
     var effort: String
-    var fast: Bool
 }
 
 struct AgentModelOption: Codable, Equatable, Identifiable {
@@ -13,7 +12,6 @@ struct AgentModelOption: Codable, Equatable, Identifiable {
     let name: String
     let version: String
     let efforts: [String]
-    let fast: Bool
     /// The person has used up this model until `resetAt`.
     let limited: Bool
     let resetAt: String?
@@ -29,7 +27,6 @@ struct AgentModelOption: Codable, Equatable, Identifiable {
         name: String,
         version: String = "",
         efforts: [String],
-        fast: Bool = false,
         limited: Bool = false,
         resetAt: String? = nil
     ) {
@@ -37,7 +34,6 @@ struct AgentModelOption: Codable, Equatable, Identifiable {
         self.name = name
         self.version = version
         self.efforts = efforts
-        self.fast = fast
         self.limited = limited
         self.resetAt = resetAt
     }
@@ -48,7 +44,6 @@ struct AgentModelOption: Codable, Equatable, Identifiable {
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? key.capitalized
         version = try c.decodeIfPresent(String.self, forKey: .version) ?? ""
         efforts = try c.decodeIfPresent([String].self, forKey: .efforts) ?? []
-        fast = try c.decodeIfPresent(Bool.self, forKey: .fast) ?? false
         limited = try c.decodeIfPresent(Bool.self, forKey: .limited) ?? false
         resetAt = try c.decodeIfPresent(String.self, forKey: .resetAt)
     }
@@ -107,8 +102,6 @@ final class AgentModelStore: ObservableObject {
     private var offered: [String: [AgentModelOption]] = [:]
     /// The server has no answer for this chat, so the bar goes back to the title.
     private var failed = false
-    /// Turning Fast on is remembered while other models are tried.
-    private var wantsFast = false
     private var generation = 0
 
     init(defaults: UserDefaults = .standard) {
@@ -129,7 +122,6 @@ final class AgentModelStore: ObservableObject {
     func mayResume(_ resume: ChatResume) -> Bool { me == nil || resume.by == me }
     /// The open chat's models were asked for and did not arrive.
     var lacksOptions: Bool { failed }
-    var offersFast: Bool { models.contains(where: \.fast) }
 
     // MARK: which chat
 
@@ -142,7 +134,6 @@ final class AgentModelStore: ObservableObject {
         current = [:]
         offered = [:]
         failed = false
-        wantsFast = false
         choice = nil
         generation += 1
         refresh()
@@ -153,7 +144,6 @@ final class AgentModelStore: ObservableObject {
         guard next != sessionId else { return }
         sessionId = next
         failed = false
-        wantsFast = false
         generation += 1
         refresh()
     }
@@ -202,20 +192,12 @@ final class AgentModelStore: ObservableObject {
     func pick(model key: String) {
         guard var next = choiceToSend, let option = models.first(where: { $0.key == key }), !option.isLimited() else { return }
         next.model = key
-        next.fast = wantsFast
         set(next)
     }
 
     func pick(effort: String) {
         guard var next = choiceToSend else { return }
         next.effort = effort
-        set(next)
-    }
-
-    func toggleFast() {
-        guard var next = choiceToSend, option?.fast == true else { return }
-        next.fast.toggle()
-        wantsFast = next.fast
         set(next)
     }
 
@@ -278,7 +260,6 @@ final class AgentModelStore: ObservableObject {
             let fallback = saved.options?.default?.effort ?? ""
             choice.effort = option.efforts.contains(fallback) ? fallback : option.efforts[option.efforts.count / 2]
         }
-        choice.fast = choice.fast && option.fast
         return choice
     }
 
@@ -296,7 +277,6 @@ final class AgentModelStore: ObservableObject {
         if models != nextModels { models = nextModels }
         if me != saved.options?.me { me = saved.options?.me }
         if choice != nextChoice { choice = nextChoice }
-        if answer?.fast == true { wantsFast = true }
         let nextShown = nextChoice != nil
         if shown != nextShown { shown = nextShown }
         if !nextShown, trayOpen { trayOpen = false }

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { OFFER_FAST, SCHEDULE_EFFORTS, SCHEDULE_MODELS, specForChoice } from "./chat-models.js";
+import { SCHEDULE_EFFORTS, SCHEDULE_MODELS, specForChoice } from "./chat-models.js";
 import { parseChatHistoryMeta } from "./home-chat-history.js";
 import {
   cancelFutureAgent,
@@ -534,7 +534,7 @@ describe("the model of a scheduled agent", () => {
       for (const effort of SCHEDULE_EFFORTS) {
         const { sessionId } = await add({ model, effort });
         const record = await stored(sessionId);
-        assert.deepEqual(futureAgentChoice(record), { model, effort, fast: false });
+        assert.deepEqual(futureAgentChoice(record), { model, effort });
         const spec = scheduledAgentModelSpec(record);
         assert.match(spec.id, new RegExp(`^claude-${model}-`));
         assert.equal(effortOf(spec), effort);
@@ -549,12 +549,15 @@ describe("the model of a scheduled agent", () => {
     assert.equal(plain.record.modelLock, "");
     assert.match(plain.model, /^Sonnet .*, Medium$/);
     const choice = (modelLock) => futureAgentChoice({ modelLock });
-    assert.deepEqual(choice(""), { model: "sonnet", effort: "medium", fast: false });
-    assert.deepEqual(choice("sonnet"), { model: "sonnet", effort: "medium", fast: false });
-    assert.deepEqual(choice("opus"), { model: "opus", effort: "high", fast: false });
-    assert.deepEqual(futureAgentChoice((await add({ effort: "low" })).record), { model: "sonnet", effort: "low", fast: false });
-    assert.deepEqual(futureAgentChoice((await add({ model: "opus" })).record), { model: "opus", effort: "high", fast: false });
-    const full = specForChoice({ model: "haiku", effort: "low", fast: false }).id;
+    assert.deepEqual(choice(""), { model: "sonnet", effort: "medium" });
+    assert.deepEqual(choice("sonnet"), { model: "sonnet", effort: "medium" });
+    assert.deepEqual(choice("opus"), { model: "opus", effort: "high" });
+    // From before fast mode was removed.
+    assert.deepEqual(choice("fable:high:fast"), { model: "fable", effort: "high" });
+    assert.equal(parseChatHistoryMeta("# x\n\nmodelLock: fable:high:fast\n").modelLock, "fable:high");
+    assert.deepEqual(futureAgentChoice((await add({ effort: "low" })).record), { model: "sonnet", effort: "low" });
+    assert.deepEqual(futureAgentChoice((await add({ model: "opus" })).record), { model: "opus", effort: "high" });
+    const full = specForChoice({ model: "haiku", effort: "low" }).id;
     assert.equal((await add({ model: full, effort: "low" })).record.modelLock, "haiku:low");
   });
 
@@ -576,8 +579,6 @@ describe("the model of a scheduled agent", () => {
     await assert.rejects(add({ model: "gpt" }), /Unknown model "gpt"\. Use one of: haiku, sonnet, opus, fable/);
     await assert.rejects(add({ model: "claude-haiku-4-5" }), /Unknown model/);
     await assert.rejects(add({ model: "haiku", effort: "tiny" }), /Unknown effort "tiny"/);
-    await assert.rejects(add({ model: "haiku", fast: true }), /Fast is not available/);
-    if (!OFFER_FAST) await assert.rejects(add({ model: "fable", fast: true }), /Fast is not available/);
     assert.throws(() => scheduledAgentModelSpec({ modelLock: "gpt:low" }), /Unknown model "gpt:low"/);
   });
 

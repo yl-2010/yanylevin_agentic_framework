@@ -1,6 +1,6 @@
 # Chat model selector
 
-A person picks a model and a reasoning level in the web and app chat. Fast is hidden for now, see "Fast". The server decides what they may pick and what a message costs. The clients only draw it.
+A person picks a model and a reasoning level in the web and app chat. The server decides what they may pick and what a message costs. The clients only draw it.
 
 Code: `server/chat-models.js` (who may pick what, limits, refunds), `server/personal-agent.js` (sends), `server/index.js` and `api/home-api.js` / `api/jype-api.js` (routes).
 
@@ -11,7 +11,6 @@ Code: `server/chat-models.js` (who may pick what, limits, refunds), `server/pers
 | Starts on | Opus 5.6, high |
 | Models | Sonnet, Opus, Fable |
 | Reasoning | low, medium, high, xhigh, max |
-| Fast | hidden, see "Fast" |
 | Limits | none |
 
 A capped account has its own list, `CAPPED_POLICY` in `server/chat-models.js`, and its messages count against its @agent limits.
@@ -26,7 +25,7 @@ A capped account has its own list, `CAPPED_POLICY` in `server/chat-models.js`, a
 {
   "me": "3f9a1c0b7d52",
   "models": [
-    { "key": "opus", "name": "Opus", "version": "5.6", "efforts": ["low", "medium", "high"], "fast": false, "limited": true, "resetAt": "2026-12-22T08:00:00.000Z" }
+    { "key": "opus", "name": "Opus", "version": "5.6", "efforts": ["low", "medium", "high"], "limited": true, "resetAt": "2026-12-22T08:00:00.000Z" }
   ],
   "default": { "model": "sonnet", "effort": "medium", "fast": false },
   "current": { "model": "opus", "effort": "high", "fast": false }
@@ -41,7 +40,7 @@ A capped account has its own list, `CAPPED_POLICY` in `server/chat-models.js`, a
 
 ## Sending
 
-`/agent/start` and `/agent/message` take `modelChoice: { model, effort, fast }`. Without it, the server uses `current`. The old `model` field is ignored. The choice may change on any message. `fast: true` is dropped where Fast is not offered, not refused.
+`/agent/start` and `/agent/message` take `modelChoice: { model, effort }`. Without it, the server uses `current`. The old `model` field is ignored. The choice may change on any message.
 
 | Status | Body | Meaning |
 |---|---|---|
@@ -51,17 +50,14 @@ A capped account has its own list, `CAPPED_POLICY` in `server/chat-models.js`, a
 
 `error` is ready to show. `/agent/start` spends nothing. It refuses a used-up model only when the request names it.
 
-## Fast
+## Speed
 
-`OFFER_FAST` in `server/chat-models.js` is `false`, so no model reports `fast: true` and both clients leave out the bolt. Yan, 2026-12-21. Fable 5.2 is the only model here with Fast, and Claude ignores it while extra usage is off on the account: the run reports speed `standard` with the reason `extra_usage_disabled`.
+Every run is at standard speed. Claude's fast mode is billed to paid credits, so no choice, setting or tool here can ask for it, also when the account has credits. Yan, 2026-12-28.
 
-A chat, a waiting message or a request that still says `fast: true` runs at normal speed, and its usage row has no `-fast`. Usage rows from before the change keep theirs.
-
-To bring Fast back:
-
-1. Turn on extra usage for the Claude account.
-2. Set `OFFER_FAST` to `true`. People with full access get Fast on Fable again. The tests follow the setting.
-3. Run `npm run agent-worker:restart-when-idle`. No web deploy or app install is needed.
+- `deploy/t3-agent-home/claude-settings.json` sets `CLAUDE_CODE_DISABLE_FAST_MODE`, so an agent does not take it over from a person's own Claude Code settings, and a subagent cannot turn it on.
+- A saved chat, a waiting message, a scheduled agent or a request that still says `fast` runs as usual. The value is ignored.
+- `default` and `current` keep `"fast": false`, because an app from before 2026-12-28 cannot read them without it. Remove `forClient` in `server/chat-models.js` once no phone has that app.
+- Older usage rows can have a `-fast` suffix.
 
 ## Scheduled agents
 
@@ -70,7 +66,7 @@ A scheduled agent runs on any model in `MODELS` in `server/chat-models.js` at an
 - `schedule_future_agent` and `update_future_agent` take `model` and `effort`. The command line has `--model`, `--effort`, and `--repeat`. See the future-agents skill.
 - The record keeps the choice in `modelLock`, such as `haiku:low`. A repeat hands it to its next run, and the chat file keeps it for a later message in that chat. An old `opus` or `sonnet` means that model at its usual level.
 - An unknown model or level is refused with the list of valid ones. If somebody writes one into a record by hand, the run is marked failed and nothing else runs in its place.
-- Fast follows `OFFER_FAST`. T3's `ultrathink` and `ultracode` are not in the selector, so they are not offered here either.
+- T3's `ultrathink` and `ultracode` are not in the selector, so they are not offered here either.
 
 ## Limits
 

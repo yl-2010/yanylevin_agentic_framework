@@ -82,7 +82,7 @@ describe("stored Grok remap", () => {
 });
 
 describe("Claude model params", () => {
-  it("sends Haiku 5.5 medium as effort with no Fast", () => {
+  it("sends Haiku 5.5 medium as effort", () => {
     assert.deepEqual(HAIKU_MEDIUM_SPEC, {
       id: "claude-haiku-5-5",
       params: [
@@ -92,7 +92,7 @@ describe("Claude model params", () => {
     });
   });
 
-  it("sends Sonnet 5.6 medium as effort with no Fast", () => {
+  it("sends Sonnet 5.6 medium as effort", () => {
     assert.deepEqual(SONNET_MEDIUM_SPEC, {
       id: "claude-sonnet-5-6",
       params: [
@@ -102,7 +102,7 @@ describe("Claude model params", () => {
     });
   });
 
-  it("sends Opus 5.6 high as effort with no Fast", () => {
+  it("sends Opus 5.6 high as effort", () => {
     assert.deepEqual(OPUS_56_HIGH_SPEC, {
       id: "claude-opus-5-6",
       params: [
@@ -139,12 +139,10 @@ describe("Claude model params", () => {
     assert.equal(claudeIdFromEnv("claude-opus-5-5", "claude-sonnet-5-6"), "claude-opus-5-6");
   });
 
-  it("keeps Fable 5.2 high on effort with Fast off", () => {
+  it("keeps Fable 5.2 high on effort", () => {
     assert.deepEqual(FABLE_HIGH_SPEC.params, [
-      { id: "cyber", value: "false" },
       { id: "context", value: "300k" },
       { id: "effort", value: "high" },
-      { id: "fast", value: "false" },
     ]);
   });
 

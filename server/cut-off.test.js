@@ -42,7 +42,7 @@ after(() => rm(ROOT, { recursive: true, force: true }));
 // Two people with a limit, so what a message costs can be counted.
 const [OWNER, FRIEND] = [...JYPE_ACCESS_EMAILS].slice(-2);
 const GUESTS = { skip: FRIEND ? false : "needs two accounts with a limit" };
-const OPUS = { model: "opus", effort: "medium", fast: false };
+const OPUS = { model: "opus", effort: "medium" };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, what = "timed out") {
   for (let i = 0; i < 600; i += 1) {
@@ -990,7 +990,7 @@ describe("other ways a reply can end with nothing", GUESTS, () => {
 
 describe("the model of a resumed turn", () => {
   it("is the one it was cut off on, unless the person just picked another", () => {
-    const sonnet = { model: "sonnet", effort: "medium", fast: false };
+    const sonnet = { model: "sonnet", effort: "medium" };
     assert.deepEqual(resumeChoice(null, null, OPUS), OPUS);
     // A later message was on Sonnet, and nothing was picked since.
     assert.deepEqual(resumeChoice(sonnet, sonnet, OPUS), OPUS);

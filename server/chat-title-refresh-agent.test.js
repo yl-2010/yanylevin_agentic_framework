@@ -31,7 +31,7 @@ const META = {
 };
 
 describe("chat title refresh model", () => {
-  it("uses claude-haiku-5-5 with Fast off", () => {
+  it("uses claude-haiku-5-5", () => {
     assert.equal(CHAT_TITLE_REFRESH_MODEL_SPEC.id, "claude-haiku-5-5");
     const spec = chatTitleRefreshModelSpec();
     assert.equal(spec.id, "claude-haiku-5-5");

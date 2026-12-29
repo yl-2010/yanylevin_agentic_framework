@@ -370,7 +370,7 @@ export function futureAgentChoice(record) {
 
 /**
  * The lock for a new record. A named model or effort wins over a copied lock.
- * @param {{ model?: unknown, effort?: unknown, fast?: unknown, modelLock?: unknown }|null|undefined} input
+ * @param {{ model?: unknown, effort?: unknown, modelLock?: unknown }|null|undefined} input
  */
 function lockFromInput(input) {
   const choice = scheduleChoice(input);
@@ -798,7 +798,6 @@ function scheduledSender({ askedBy, email }) {
  *   sessionId?: string,
  *   model?: string,
  *   effort?: string,
- *   fast?: boolean,
  *   modelLock?: string,
  * }} input
  * modelLock is a stored lock, which a repeat hands to its next run.
@@ -887,7 +886,7 @@ export async function scheduleFutureAgent(input) {
  * The next run it starts has the change. A run already under way keeps its
  * model, and hands the change to the one after it.
  * @param {string} sessionId
- * @param {{ model?: string, effort?: string, fast?: boolean, repeatMinutes?: number }} changes
+ * @param {{ model?: string, effort?: string, repeatMinutes?: number }} changes
  *   repeatMinutes 0 ends the repeat after the next run.
  * @param {{ root?: string }} [opts]
  */

@@ -30,9 +30,7 @@ export function transcriptNote(mark) {
  * @param {any} ranOn
  */
 export function resumeChoice(asked, saved, ranOn) {
-  const same =
-    !asked ||
-    (asked.model === saved?.model && asked.effort === saved?.effort && Boolean(asked.fast) === Boolean(saved?.fast));
+  const same = !asked || (asked.model === saved?.model && asked.effort === saved?.effort);
   return ranOn && same ? ranOn : asked;
 }
 

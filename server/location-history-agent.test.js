@@ -19,7 +19,7 @@ const META = {
 };
 
 describe("location history model", () => {
-  it("uses claude-sonnet-5-6 with Fast off", () => {
+  it("uses claude-sonnet-5-6", () => {
     assert.equal(LOCATION_HISTORY_MODEL_SPEC.id, "claude-sonnet-5-6");
     const spec = locationHistoryModelSpec();
     assert.equal(spec.id, "claude-sonnet-5-6");

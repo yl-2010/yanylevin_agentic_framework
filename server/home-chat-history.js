@@ -747,7 +747,7 @@ function sanitizeMailScope(raw) {
  * Each person's last model choice in this chat, by email. chat-models.js
  * checks a choice against the current models before it is used.
  * @param {unknown} raw object, or the JSON of one
- * @returns {Record<string, { model: string, effort: string, fast: boolean }>}
+ * @returns {Record<string, { model: string, effort: string }>}
  */
 function sanitizeModelChoices(raw) {
   let rows = raw;
@@ -758,14 +758,14 @@ function sanitizeModelChoices(raw) {
       return {};
     }
   }
-  /** @type {Record<string, { model: string, effort: string, fast: boolean }>} */
+  /** @type {Record<string, { model: string, effort: string }>} */
   const out = {};
   if (!rows || typeof rows !== "object") return out;
   for (const [email, row] of Object.entries(rows)) {
     const model = String(row?.model || "");
     const effort = String(row?.effort || "");
     if (!email.includes("@") || !/^[a-z]{1,20}$/.test(model) || !/^[a-z]{1,20}$/.test(effort)) continue;
-    out[canonicalizeEmail(email)] = { model, effort, fast: row.fast === true };
+    out[canonicalizeEmail(email)] = { model, effort };
   }
   return out;
 }
@@ -778,7 +778,8 @@ function sanitizeModelChoices(raw) {
  * @returns {string}
  */
 function sanitizeModelLock(raw) {
-  const s = String(raw || "").trim().toLowerCase();
+  // An older lock can end in ":fast", which is ignored.
+  const s = String(raw || "").trim().toLowerCase().replace(/:fast$/, "");
   if (s === "grok" || s === "grok-fast") return s === "grok-fast" ? "grok-fast" : "opus";
   if (s === "composer") return "sonnet";
   if (
@@ -788,7 +789,7 @@ function sanitizeModelLock(raw) {
     s === "agent+" ||
     s === "agent!" ||
     s === "agent$" ||
-    /^[a-z]+:[a-z]+(:fast)?$/.test(s)
+    /^[a-z]+:[a-z]+$/.test(s)
   ) {
     return s;
   }
@@ -1025,7 +1026,7 @@ function takeMailFrom(raw) {
  *   id: string,
  *   by: string,
  *   kind?: "cut"|"background",
- *   choice?: { model: string, effort: string, fast: boolean },
+ *   choice?: { model: string, effort: string },
  *   since?: number,
  *   threads?: string[],
  *   ui?: Record<string, unknown>,
@@ -1061,9 +1062,9 @@ export function sanitizeResume(raw) {
   /** @type {ResumeMark} */
   const out = { id, by };
   if (row.kind === "cut" || row.kind === "background") out.kind = row.kind;
-  const { model = "", effort = "", fast } = row.choice || {};
+  const { model = "", effort = "" } = row.choice || {};
   if (/^[a-z]{2,20}$/.test(model) && /^[a-z]{2,20}$/.test(effort)) {
-    out.choice = { model, effort, fast: fast === true };
+    out.choice = { model, effort };
   }
   if (Number.isFinite(row.since) && row.since > 0) out.since = row.since;
   const threads = (Array.isArray(row.threads) ? row.threads : []).filter((t) => /^\S{1,300}$/.test(t));
@@ -1220,7 +1221,7 @@ export function chatIsListed(row, { list = "main", now = new Date(), workingIds 
  *   routerSession?: string,
  *   mailScope?: string,
  *   modelLock?: string,
- *   modelChoices?: Record<string, { model: string, effort: string, fast: boolean }>,
+ *   modelChoices?: Record<string, { model: string, effort: string }>,
  *   routerKey?: string,
  *   threads?: string[]|string,
  * }} opts

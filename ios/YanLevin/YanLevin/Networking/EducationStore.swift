@@ -23,7 +23,7 @@ struct AgentMessageBody: Encodable {
     var interrupt: Bool? = nil
     /// Server draft whose uploaded files ride along; the server deletes it.
     var draftId: String? = nil
-    /// The chat's model, level and Fast. Nil lets the server use its own.
+    /// The chat's model and level. Nil lets the server use its own.
     var modelChoice: AgentModelChoice? = nil
     /// Goes on with the reply above this error id. The server has the message.
     var resume: String? = nil

@@ -9,7 +9,7 @@ import {
 import { promptWithSkills } from "./job-prompt.js";
 
 describe("fact-check model", () => {
-  it("uses claude-sonnet-5-6 with Fast off", () => {
+  it("uses claude-sonnet-5-6", () => {
     assert.equal(FACT_CHECK_MODEL_SPEC.id, "claude-sonnet-5-6");
     assert.deepEqual(factCheckModelSpec().params, [
       { id: "context", value: "300k" },

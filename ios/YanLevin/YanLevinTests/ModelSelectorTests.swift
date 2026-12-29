@@ -26,11 +26,11 @@ final class ModelSelectorTests: XCTestCase {
         return AgentModelOptions(
             models: rows.map {
                 AgentModelOption(
-                    key: $0.0, name: $0.1, version: $0.2, efforts: five, fast: $0.0 == "fable",
+                    key: $0.0, name: $0.1, version: $0.2, efforts: five,
                     limited: limited.contains($0.0), resetAt: limited.contains($0.0) ? resetAt : nil
                 )
             },
-            default: .init(model: "opus", effort: "high", fast: false),
+            default: .init(model: "opus", effort: "high"),
             current: current
         )
     }
@@ -47,7 +47,7 @@ final class ModelSelectorTests: XCTestCase {
         XCTAssertEqual(options.models.map(\.key), ["fable", "opus"])
         XCTAssertEqual(options.models[0].fullName, "Fable 5.2")
         XCTAssertNotNil(options.models[0].resetDate)
-        XCTAssertEqual(options.current, .init(model: "fable", effort: "low", fast: true))
+        XCTAssertEqual(options.current, .init(model: "fable", effort: "low"))
         let reset = try XCTUnwrap(options.models[0].resetDate)
         XCTAssertTrue(options.models[0].isLimited(now: reset.addingTimeInterval(-1)))
         XCTAssertFalse(options.models[0].isLimited(now: reset.addingTimeInterval(1)))
@@ -59,36 +59,22 @@ final class ModelSelectorTests: XCTestCase {
         XCTAssertFalse(store.shown)
         store.apply(options())
         XCTAssertTrue(store.shown)
-        XCTAssertEqual(store.choice, .init(model: "opus", effort: "high", fast: false))
-    }
-
-    func testFastFollowsTheModelThatHasIt() {
-        let store = store()
-        store.apply(options())
-        store.toggleFast()
-        XCTAssertEqual(store.choice?.fast, false)
-        store.pick(model: "fable")
-        store.toggleFast()
-        XCTAssertEqual(store.choiceToSend, .init(model: "fable", effort: "high", fast: true))
-        store.pick(model: "opus")
-        XCTAssertEqual(store.choiceToSend, .init(model: "opus", effort: "high", fast: false))
-        store.pick(model: "fable")
-        XCTAssertEqual(store.choice?.fast, true)
+        XCTAssertEqual(store.choice, .init(model: "opus", effort: "high"))
     }
 
     func testEachChatKeepsItsOwnChoice() {
         let store = store()
         store.apply(options())
         store.open(sessionId: "one")
-        store.apply(options(current: .init(model: "sonnet", effort: "low", fast: false)))
+        store.apply(options(current: .init(model: "sonnet", effort: "low")))
         store.pick(effort: "max")
         store.open(sessionId: "two")
         XCTAssertTrue(store.loading)
         XCTAssertNil(store.choiceToSend)
-        store.apply(options(current: .init(model: "fable", effort: "high", fast: false)))
+        store.apply(options(current: .init(model: "fable", effort: "high")))
         XCTAssertEqual(store.choice?.model, "fable")
         store.open(sessionId: "one")
-        XCTAssertEqual(store.choice, .init(model: "sonnet", effort: "max", fast: false))
+        XCTAssertEqual(store.choice, .init(model: "sonnet", effort: "max"))
         store.open(sessionId: nil)
         XCTAssertEqual(store.choice?.model, "opus")
     }
@@ -98,13 +84,13 @@ final class ModelSelectorTests: XCTestCase {
         first.apply(options())
         first.pick(model: "fable")
         first.open(sessionId: "s")
-        first.apply(options(current: .init(model: "opus", effort: "high", fast: false)))
+        first.apply(options(current: .init(model: "opus", effort: "high")))
         first.pick(effort: "low")
 
         let second = store()
-        XCTAssertEqual(second.choice, .init(model: "fable", effort: "high", fast: false))
+        XCTAssertEqual(second.choice, .init(model: "fable", effort: "high"))
         second.open(sessionId: "s")
-        XCTAssertEqual(second.choice, .init(model: "opus", effort: "low", fast: false))
+        XCTAssertEqual(second.choice, .init(model: "opus", effort: "low"))
         // JYPE is its own place.
         XCTAssertNil(store("jype").choice)
     }
@@ -112,7 +98,7 @@ final class ModelSelectorTests: XCTestCase {
     func testAnUnsentPickSurvivesALostChat() {
         let store = store()
         store.open(sessionId: "gone")
-        store.apply(options(current: .init(model: "opus", effort: "high", fast: false)))
+        store.apply(options(current: .init(model: "opus", effort: "high")))
         store.pick(model: "fable")
         store.didLose(sessionId: "gone")
         store.open(sessionId: nil)
@@ -135,7 +121,7 @@ final class ModelSelectorTests: XCTestCase {
         XCTAssertEqual(store.choice?.effort, "max")
         store.didSend(sessionId: "new", with: store.choiceToSend)
         // Another device moves the chat. Nothing unsent is left to hide it.
-        store.apply(options(current: .init(model: "sonnet", effort: "low", fast: false)))
+        store.apply(options(current: .init(model: "sonnet", effort: "low")))
         XCTAssertEqual(store.choice?.model, "sonnet")
     }
 
@@ -157,19 +143,18 @@ final class ModelSelectorTests: XCTestCase {
         store.pick(effort: "max")
         let small = AgentModelOptions(
             models: [.init(key: "fable", name: "Fable", version: "5.2", efforts: ["low", "medium", "high"])],
-            default: .init(model: "fable", effort: "medium", fast: false),
+            default: .init(model: "fable", effort: "medium"),
             current: nil
         )
         store.apply(small)
-        XCTAssertEqual(store.choice, .init(model: "fable", effort: "medium", fast: false))
-        XCTAssertFalse(store.offersFast)
+        XCTAssertEqual(store.choice, .init(model: "fable", effort: "medium"))
     }
 
     func testAChatWithAFixedModelShowsItsTitleAndLeavesOthersAlone() {
         let store = store()
         store.apply(options())
         store.open(sessionId: "fixed")
-        store.apply(AgentModelOptions(models: [], default: .init(model: "opus", effort: "high", fast: false), current: nil))
+        store.apply(AgentModelOptions(models: [], default: .init(model: "opus", effort: "high"), current: nil))
         XCTAssertFalse(store.shown)
         XCTAssertFalse(store.loading)
         XCTAssertNil(store.choiceToSend)
@@ -185,8 +170,8 @@ final class ModelSelectorTests: XCTestCase {
         let extra = AgentModelOption(key: "haiku", name: "Haiku", version: "5.5", efforts: five)
         store.apply(AgentModelOptions(
             models: [extra] + options(limited: ["fable"]).models,
-            default: .init(model: "opus", effort: "high", fast: false),
-            current: .init(model: "haiku", effort: "medium", fast: false)
+            default: .init(model: "opus", effort: "high"),
+            current: .init(model: "haiku", effort: "medium")
         ))
         XCTAssertEqual(store.choice?.model, "haiku")
         store.open(sessionId: nil)
@@ -265,7 +250,7 @@ final class ModelSelectorTests: XCTestCase {
     func testAResumeNamesTheErrorAndCarriesNoText() throws {
         let body = AgentMessageBody(
             sessionId: "s", message: "", attachments: nil, uiContext: nil,
-            modelChoice: .init(model: "sonnet", effort: "low", fast: false),
+            modelChoice: .init(model: "sonnet", effort: "low"),
             resume: "a-1", clientId: "resume-a-1"
         )
         let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(body)) as? [String: Any])

@@ -227,7 +227,6 @@ import {
   choiceToLock,
   lostAppTurns as lostChargedTurns,
   modelOptions,
-  OFFER_FAST,
   openAppTurn,
   pendingAppTurn,
   rejectedReply,
@@ -476,7 +475,7 @@ const activeByEmail = new Map();
 
 /** Write tab focus bucket. Chat history files still live in the personal folder. */
 export const WRITE_WORKSPACE = "write";
-/** History modelLock that means WRITE_MODEL_SPEC, Fast included. */
+/** History modelLock that means WRITE_MODEL_SPEC. */
 export const WRITE_MODEL_LOCK = "grok-fast";
 
 /**
@@ -811,7 +810,7 @@ export const EMPTY_TURN_REPLY = "Done";
 /**
  * ModelSelection shape that createLocalAgent and agent.send take:
  *   { id: string, params?: [{ id: string, value: string }] }
- * Parameterized models need explicit params (not a separate "-fast" / "-high" id).
+ * Parameterized models need explicit params (not a separate "-high" id).
  *
  * @typedef {{ id: string, value: string }} ModelParam
  * @typedef {{ id: string, params: ModelParam[] }} ModelSelection
@@ -2523,7 +2522,6 @@ function modelToolFields(omitted) {
       enum: SCHEDULE_EFFORTS,
       description: "Its reasoning level. Every model takes every level. Leave it out for that model's usual level, or to keep the one it has.",
     },
-    ...(OFFER_FAST ? { fast: { type: "boolean", description: "Fast mode, on Fable only." } } : {}),
   };
 }
 
@@ -2575,7 +2573,7 @@ function futureAgentTools(sid, session) {
         },
         required: ["runAt", "prompt"],
       },
-      async execute({ runAt, prompt, context, repeatMinutes, history, forYan, model, effort, fast }) {
+      async execute({ runAt, prompt, context, repeatMinutes, history, forYan, model, effort }) {
         if (!sessions.has(sid) || sessions.get(sid) !== session) {
           return "session gone";
         }
@@ -2609,7 +2607,6 @@ function futureAgentTools(sid, session) {
             askedBy,
             model,
             effort,
-            fast,
           });
           const replyChat =
             origin.chat || origin.chatId || origin.to || "";
@@ -2644,12 +2641,12 @@ function futureAgentTools(sid, session) {
         },
         required: ["sessionId"],
       },
-      async execute({ sessionId, model, effort, fast, repeatMinutes }) {
+      async execute({ sessionId, model, effort, repeatMinutes }) {
         if (!sessions.has(sid) || sessions.get(sid) !== session) {
           return "session gone";
         }
         try {
-          const result = await updateFutureAgentLive(sessionId, { model, effort, fast, repeatMinutes }, session);
+          const result = await updateFutureAgentLive(sessionId, { model, effort, repeatMinutes }, session);
           return JSON.stringify(result);
         } catch (err) {
           return err instanceof Error ? err.message : String(err);
@@ -10108,7 +10105,7 @@ export async function scheduleFutureAgentLive({ thread, ...input }) {
 
 /**
  * @param {string} sessionId
- * @param {{ model?: string, effort?: string, fast?: boolean, repeatMinutes?: number }} changes
+ * @param {{ model?: string, effort?: string, repeatMinutes?: number }} changes
  * @param {Session|null} [session] the chat that asks. The local socket has none.
  */
 export async function updateFutureAgentLive(sessionId, changes, session = null) {

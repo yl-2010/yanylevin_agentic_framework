@@ -573,7 +573,6 @@ describe("t3 runtime", () => {
         model: "claude-fable-5-2",
         options: {
           effort: "high",
-          fastMode: false,
         },
       }
     );
@@ -593,7 +592,7 @@ describe("t3 runtime", () => {
       {
         instanceId: "claudeAgent",
         model: "claude-fable-5-2",
-        options: { effort: "high", fastMode: false },
+        options: { effort: "high" },
       }
     );
   });

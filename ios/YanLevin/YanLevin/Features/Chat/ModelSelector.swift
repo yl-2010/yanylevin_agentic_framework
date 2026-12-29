@@ -6,7 +6,7 @@ enum ModelWords {
         key == "xhigh" ? "XHigh" : key.prefix(1).uppercased() + key.dropFirst()
     }
 
-    /// Five levels share the row with Fast, so Medium is short there.
+    /// Five levels share one row, so Medium is short there.
     static func shortEffort(_ key: String, of count: Int) -> String {
         key == "medium" && count > 3 ? "Med" : effort(key)
     }
@@ -152,12 +152,6 @@ private struct ModelBar: View {
                 Text(ModelWords.effort(choice.effort)).id(choice.effort).transition(swap)
             }
             .foregroundStyle(option.isLimited() ? YLTheme.muted(scheme) : YLTheme.fg(scheme))
-            if choice.fast {
-                Image(systemName: "bolt.fill")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(YLTheme.chatSend(scheme, palette: palette))
-                    .transition(reduceMotion ? .opacity : .scale(scale: 0.3).combined(with: .opacity))
-            }
             Image(systemName: "chevron.down")
                 .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(YLTheme.muted(scheme))
@@ -179,7 +173,6 @@ private struct ModelBar: View {
 
     private var spoken: String {
         var parts = [option.fullName, ModelWords.effort(choice.effort)]
-        if choice.fast { parts.append("Fast") }
         if option.isLimited() { parts += ModelWords.limits([option], use24Hour: AppGroupStore.use24Hour) }
         return parts.joined(separator: ", ")
     }
@@ -333,22 +326,16 @@ private struct ModelTray: View {
                 shown: shown
             ) { store.pick(model: models[$0].key) }
             .frame(height: 48)
-            // Room for the lifted lens at the last level, so it never bends Fast.
-            HStack(spacing: 17) {
-                ModelLensRow(
-                    label: "Reasoning",
-                    content: .init(
-                        titles: efforts.map { ModelWords.shortEffort($0, of: efforts.count) },
-                        index: efforts.firstIndex(of: choice.effort) ?? 0,
-                        look: look(effortSize)
-                    ),
-                    shown: shown
-                ) { store.pick(effort: efforts[$0]) }
-                .frame(height: 48)
-                if store.offersFast {
-                    fast.opacity(shown ? 1 : 0)
-                }
-            }
+            ModelLensRow(
+                label: "Reasoning",
+                content: .init(
+                    titles: efforts.map { ModelWords.shortEffort($0, of: efforts.count) },
+                    index: efforts.firstIndex(of: choice.effort) ?? 0,
+                    look: look(effortSize)
+                ),
+                shown: shown
+            ) { store.pick(effort: efforts[$0]) }
+            .frame(height: 48)
             if !limits.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(limits, id: \.self) { line in
@@ -365,29 +352,6 @@ private struct ModelTray: View {
             }
         }
         .padding(12)
-    }
-
-    private var fast: some View {
-        let has = store.option?.fast == true, on = choice.fast
-        return Button {
-            YLHaptics.tap()
-            store.toggleFast()
-        } label: {
-            Image(systemName: has ? "bolt.fill" : "bolt.slash.fill")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(on ? onTint : has ? YLTheme.fg(scheme) : YLTheme.muted(scheme).opacity(0.6))
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
-                // On, one piece of tinted glass. Off, the bolt sits straight on the tray.
-                .background { if on { Color.clear.glassCircle(tint: tint).transition(.opacity) } }
-        }
-        .buttonStyle(.plain)
-        .disabled(!has)
-        .padding(2)
-        .animation(.easeInOut(duration: 0.25), value: choice)
-        .accessibilityLabel("Fast")
-        .accessibilityValue(!has ? "Not available on \(store.option?.name ?? "this model")" : on ? "On" : "Off")
-        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -415,9 +379,6 @@ private struct ModelList: View {
                     ForEach(store.option?.efforts ?? [], id: \.self) { effort in
                         row(ModelWords.effort(effort), on: effort == store.choice?.effort) { store.pick(effort: effort) }
                     }
-                }
-                if store.option?.fast == true {
-                    Toggle("Fast", isOn: Binding(get: { store.choice?.fast == true }, set: { _ in store.toggleFast() }))
                 }
             }
             .navigationTitle("Model")

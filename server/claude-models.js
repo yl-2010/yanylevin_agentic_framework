@@ -1,7 +1,7 @@
 /**
  * Claude model specs used by the personal agent on the T3 Claude provider.
- * Every current Claude id uses effort. Fable 5.2 also has Fast, kept off.
- * Haiku 5.5, Sonnet 5.6, and Opus 5.6 have no Fast.
+ * Every current Claude id uses effort. Fast mode is never requested, because
+ * it is billed to paid credits.
  * A stored Grok or Composer id is remapped on read so a live path does
  * not request those models. An older Claude id moves to the current version
  * of its family the same way.
@@ -36,28 +36,12 @@ export function currentClaudeModelId(id) {
   return older ? `claude-${m.groups.family}-${current.join("-")}` : raw;
 }
 
-/** Catalog ids with no Fast flag on the T3 Claude provider. */
-const NO_FAST_IDS = new Set([
-  "claude-haiku-5-5",
-  "claude-sonnet-5-6",
-  "claude-opus-5-6",
-]);
-
 /**
  * Cursor's old name for the same setting. Live Claude turns send effort.
  * @param {unknown} id
  */
 export function claudeUsesReasoningEffort(id) {
   return false;
-}
-
-/**
- * @param {unknown} id
- */
-export function claudeHasFastParam(id) {
-  const s = String(id || "").trim();
-  if (!s.startsWith("claude-")) return true;
-  return !NO_FAST_IDS.has(s);
 }
 
 /**
@@ -77,24 +61,11 @@ export function claudeEffortFromParams(params) {
  * @param {"low"|"medium"|"high"|string} effort
  */
 export function claudeModelSpec(id, effort) {
-  const modelId = String(id);
-  const value = String(effort);
-  if (!claudeHasFastParam(modelId)) {
-    return {
-      id: modelId,
-      params: [
-        { id: "context", value: "300k" },
-        { id: "effort", value },
-      ],
-    };
-  }
   return {
-    id: modelId,
+    id: String(id),
     params: [
-      { id: "cyber", value: "false" },
       { id: "context", value: "300k" },
-      { id: "effort", value },
-      { id: "fast", value: "false" },
+      { id: "effort", value: String(effort) },
     ],
   };
 }
@@ -119,15 +90,6 @@ export function normalizeClaudeModelSpec(spec) {
     next.params = next.params.map((p) =>
       p.id === "context" ? { id: "context", value: String(context.value) } : p
     );
-  }
-  if (claudeHasFastParam(id)) {
-    const fast = params.find((p) => p.id === "fast" || p.id === "fastMode");
-    if (fast) {
-      const on = fast.value === true || fast.value === "true";
-      next.params = next.params.map((p) =>
-        p.id === "fast" ? { id: "fast", value: on ? "true" : "false" } : p
-      );
-    }
   }
   return next;
 }

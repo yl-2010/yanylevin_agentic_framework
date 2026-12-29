@@ -26,10 +26,8 @@ import {
   replyTargetForMessage,
 } from "./imessage-mention.js";
 import {
-  claudeHasFastParam,
   FABLE_HIGH_SPEC,
   HAIKU_MEDIUM_SPEC,
-  normalizeClaudeModelSpec,
   OPUS_56_HIGH_SPEC,
   SONNET_MEDIUM_SPEC,
 } from "./claude-models.js";
@@ -287,17 +285,6 @@ export function copyModelSpec(spec) {
       value: String(p.value),
     })),
   };
-}
-
-/** Fast off, keep other params (effort, context, etc.). */
-export function withoutFast(spec) {
-  const next = copyModelSpec(spec);
-  next.params = next.params.filter((p) => p.id !== "fast" && p.id !== "fastMode");
-  if (claudeHasFastParam(next.id)) {
-    next.params.push({ id: "fast", value: "false" });
-    return next;
-  }
-  return normalizeClaudeModelSpec(next) || next;
 }
 
 export function isFriendGuest(slug, name = "") {
