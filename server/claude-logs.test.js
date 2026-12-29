@@ -165,3 +165,20 @@ test("a session that another one's shell started names it, and a compacted one d
   const { rows } = await read();
   assert.deepEqual(rows.filter((row) => row.t === "start"), [{ t: "start", id: "s1", by: "s0" }]);
 });
+
+test("a prompt also gives who wrote it, once, and a summary under the same id does not replace it", async () => {
+  const typed = (id, content) => ({ ...said(id, content), entrypoint: "t3-code" });
+  await writeFile(
+    join(root, "proj/s1.jsonl"),
+    text([
+      typed("p1", `hello${"!".repeat(3000)}`),
+      typed("p1", "This session is being continued from a previous conversation that ran out of context."),
+      typed("p1", "[Request interrupted by user]"),
+      typed("p2", "<task-notification><summary>Build finished</summary></task-notification>"),
+    ])
+  );
+  const { rows } = await read();
+  const parts = rows.filter((row) => row.t === "parts");
+  assert.deepEqual(parts.map((row) => [row.id, row.by, row.said.length, row.title]), [["p1", "person", 3005, undefined], ["p2", "system", 0, "Build finished"]]);
+  assert.deepEqual(rows.filter((row) => row.t === "prompt").map((row) => [row.id, row.text.length]), [["p1", 2000]]);
+});

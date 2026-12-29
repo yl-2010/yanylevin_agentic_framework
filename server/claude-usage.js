@@ -3,6 +3,8 @@
  * reads and this keeps it, because Claude Code deletes its logs after a month:
  *   rows/<day>.jsonl  one row per API message, prompt and chat title, and
  *                     whose thread it was in, see usage-people.js
+ *   parts/<day>.jsonl who wrote each prompt and what, by the day it was sent, see
+ *                     prompt-parts.js. Only read when a chat is opened
  *   limits.jsonl      the plan's limits, a line when a number moves
  *   status.json       the newest reading and when each Mac last checked in
  * The files are next to the other busy usage files, so the hourly copy to
@@ -14,6 +16,7 @@ import { basename, join } from "node:path";
 import usagePace from "../usage/pace.js";
 import { claudeCost, claudeModelName } from "./claude-rates.js";
 import { createJsonlTail } from "./jsonl-tail.js";
+import { beats, promptParts } from "./prompt-parts.js";
 import { CODING, GENERIC_TITLES, JOB_LABELS, JOB_NOTES, jobLabel, kindFromFirstLine, OTHER_JOB, VAGUE_KINDS } from "./usage-jobs.js";
 import { personFromEmail, USAGE_LIVE_DIR } from "./usage-log.js";
 import { claudeUsageDir, createPeople, peopleInOrder } from "./usage-people.js";
@@ -27,6 +30,11 @@ const SLOT = 10 * 60 * 1000;
 /** A quiet limit still gets a line this often, so a flat stretch is not a gap. */
 const LIMIT_BEAT = 30 * 60 * 1000;
 const PROMPTS_MAX = 200;
+/** How much of a prompt its own row has, see PROMPT_MAX in claude-logs.js. */
+const ROW_TEXT = 2000;
+const DAY = 24 * HOUR;
+/** The day file of a time, or "" for anything that is not a time. */
+const dayOf = (at) => (Number.isFinite(new Date(at).getTime()) ? new Date(at).toISOString().slice(0, 10) : "");
 
 /**
  * Agents that no row names the job of, so their prompt does. `kind` is the
@@ -214,10 +222,57 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     return !!have && signature(merged(have, row)) === signature(have);
   }
 
+  /**
+   * The parts of these prompts, from the files of these days.
+   * @param {Iterable<string>} days
+   * @param {Set<string>} ids
+   */
+  async function readParts(days, ids) {
+    /** @type {Map<string, object>} */
+    const found = new Map();
+    for (const day of new Set(days)) {
+      if (!day) continue;
+      const text = await readFile(join(dir, "parts", `${day}.jsonl`), "utf8").catch((err) => {
+        if (err?.code === "ENOENT") return "";
+        throw err;
+      });
+      for (const line of text.split("\n")) {
+        // The id comes first, so most lines need no parsing.
+        if (!ids.has(line.slice(7, line.indexOf('"', 7)))) continue;
+        const row = parse(line);
+        if (row && beats(row, found.get(row.id))) found.set(row.id, row);
+      }
+    }
+    return found;
+  }
+
+  /** @param {object[]} rows of kind "parts" */
+  async function storeParts(rows) {
+    const byDay = new Map();
+    for (const { t, id, at, ...parts } of rows) {
+      const day = dayOf(at);
+      if (!day) continue;
+      if (!byDay.has(day)) byDay.set(day, []);
+      byDay.get(day).push({ id: String(id), at, ...parts });
+    }
+    let stored = 0;
+    for (const [day, list] of byDay) {
+      const have = await readParts([day], new Set(list.map((row) => row.id)));
+      const fresh = list.filter((row) => beats(row, have.get(row.id)) && have.set(row.id, row));
+      if (!fresh.length) continue;
+      await mkdir(join(dir, "parts"), { recursive: true });
+      await appendFile(join(dir, "parts", `${day}.jsonl`), fresh.map((row) => `${JSON.stringify(row)}\n`).join(""), "utf8");
+      stored += fresh.length;
+    }
+    return stored;
+  }
+
   /** @param {{ machine?: string, rows?: object[], reading?: object, limitError?: string }} body */
   async function store(body) {
     await load();
     const now = new Date();
+    const parts = (Array.isArray(body.rows) ? body.rows : []).filter((row) => row?.t === "parts" && row.id);
+    const storedParts = parts.length ? await storeParts(parts) : 0;
     const fresh = (Array.isArray(body.rows) ? body.rows : []).filter(
       (row) => row && row.id && ROW_KINDS.includes(row.t) && !known(row)
     );
@@ -245,7 +300,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     const tmp = `${statusPath}.${process.pid}.tmp`;
     await writeFile(tmp, JSON.stringify(status), "utf8");
     await rename(tmp, statusPath);
-    return { ok: true, stored: fresh.length };
+    return { ok: true, stored: fresh.length + storedParts };
   }
 
   /** One at a time, so two posts cannot both store a row. */
@@ -353,6 +408,23 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     };
   }
 
+  /**
+   * Who wrote each prompt and what, as `message`. A prompt whose log was gone
+   * before its parts were kept only has the start of its text. `incomplete`
+   * says so. Null when there is no text at all.
+   */
+  async function addMessages(groups) {
+    // A notice has no prompt row, so its time here is its first answer's.
+    const days = groups.flatMap(({ id, at }) => (prompts.has(id) ? [dayOf(at)] : [dayOf(at), dayOf(Date.parse(at) - DAY)]));
+    const found = await readParts(days, new Set(groups.map((group) => group.id)));
+    return groups.map(({ app, ...group }) => {
+      const { id, at, ...kept } = found.get(group.id) || {};
+      if (id) return { ...group, message: kept };
+      const whole = group.text.length < ROW_TEXT;
+      return { ...group, message: group.text ? { ...promptParts(group.text, { app, whole }), ...(whole ? {} : { incomplete: true }) } : null };
+    });
+  }
+
   /** One chat's prompts in a window, newest first, each with what it used. */
   async function sessionPrompts({ session, from, to }) {
     await load();
@@ -365,7 +437,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
       if (row.session !== session || !(at >= start && at <= end)) continue;
       let group = groups.get(row.prompt);
       if (!group) {
-        group = { id: row.prompt, at: prompts.get(row.prompt)?.at || row.at, text: prompts.get(row.prompt)?.text || "", parts: new Map() };
+        group = { id: row.prompt, at: prompts.get(row.prompt)?.at || row.at, text: prompts.get(row.prompt)?.text || "", app: row.app || "", parts: new Map() };
         groups.set(row.prompt, group);
       }
       const model = claudeModelName(row.model);
@@ -386,7 +458,8 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     const list = [...groups.values()]
       .map((group) => ({ ...group, parts: [...group.parts.values()] }))
       .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-    return { ok: true, total: list.length, prompts: list.slice(0, PROMPTS_MAX) };
+    const shown = await addMessages(list.slice(0, PROMPTS_MAX));
+    return { ok: true, total: list.length, prompts: shown };
   }
 
   /** What a typed range is read against: the plan's week in progress and the oldest use on file. */

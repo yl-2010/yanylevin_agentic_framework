@@ -1,7 +1,8 @@
 /**
  * Reads Claude Code's own session logs (~/.claude/projects/**.jsonl) and hands
  * back what ran on the Claude plan: one row per API message, one per prompt,
- * one per chat title, and what a session started, see claude-log-links.js.
+ * one per chat title, what a session started, see claude-log-links.js, and what
+ * the person wrote in each prompt, see prompt-parts.js.
  *
  * Claude Code writes which credential each request used. "login" is the
  * claude.ai plan. A request on an API key or a cloud provider is not plan use
@@ -14,6 +15,7 @@ import { open, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { startedIds } from "./claude-log-links.js";
+import { beats, promptParts } from "./prompt-parts.js";
 
 export const CLAUDE_PROJECTS = join(homedir(), ".claude", "projects");
 const PROMPT_MAX = 2000;
@@ -100,8 +102,8 @@ export function projectOf(cwd, home = homedir()) {
   return gone || basename(path) || "Other";
 }
 
-/** What Yan typed or sent. Tool results, reminders and compaction summaries are not prompts. */
-export function promptText(row) {
+/** All the text a prompt line holds. Tool results and reminders are not prompts. */
+function wholeText(row) {
   if (row?.type !== "user" || row.isMeta || row.isSidechain || row.toolUseResult) return "";
   const content = row.message?.content;
   let text = "";
@@ -110,9 +112,24 @@ export function promptText(row) {
     if (content.some((part) => part?.type === "tool_result")) return "";
     text = content.map((part) => (part?.type === "text" ? part.text : "")).filter(Boolean).join("\n");
   }
-  text = text.trim();
+  return text.trim();
+}
+
+/** What Yan typed or sent. Notices and compaction summaries are not prompts. */
+export function promptText(row) {
+  const text = wholeText(row);
   if (/^(\[Request interrupted|This session is being continued from a previous|<local-command|<command-name>|<task-notification)/.test(text)) return "";
   return text.length > PROMPT_MAX ? text.slice(0, PROMPT_MAX) : text;
+}
+
+/** Lines Claude Code logs for itself. Only /compact makes a call of its own. */
+const LOCAL = /^(\[Request interrupted|<local-command|<command-name>(?!\/compact<))/;
+
+/** Who wrote a prompt and what, for the notices too, since their answers are use. */
+function partsRow(row) {
+  const text = row.promptId ? wholeText(row) : "";
+  if (!text || LOCAL.test(text)) return null;
+  return { t: "parts", id: row.promptId, at: row.timestamp, ...promptParts(text, { app: row.entrypoint }) };
 }
 
 const count = (value) => (Number(value) > 0 ? Math.round(Number(value)) : 0);
@@ -205,6 +222,8 @@ export function readLogLine(line, mark, to) {
       if (row.promptId) mark.prompt = row.promptId;
       if (to.subagent && !mark.start) mark.start = mark.prompt;
       if (text && row.promptId) rows.push({ t: "prompt", id: row.promptId, at: row.timestamp, session, text });
+      const parts = partsRow(row);
+      if (parts) rows.push(parts);
       for (const { call, at, id } of startedIds(row, mark)) {
         rows.push({ t: "from", id: `${id}|${call}`, started: id, at, session });
       }
@@ -282,7 +301,11 @@ export async function readNewUsage({ marks, account = "", root = CLAUDE_PROJECTS
           readLogLine(line, next, { session, account, projectName, rows, skipped, subagent: parts.length > 2 && !name.endsWith(".record") });
         }
         // One message is several lines with the same id. The last one has the whole count.
-        const last = new Map(rows.map((row) => [`${row.t}:${row.id}`, row]));
+        const last = new Map();
+        for (const row of rows) {
+          const key = `${row.t}:${row.id}`;
+          if (row.t !== "parts" || beats(row, last.get(key))) last.set(key, row);
+        }
         if (last.size) await send([...last.values()]);
         next.offset += end;
         mark = next;

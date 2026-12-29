@@ -464,3 +464,47 @@ test("a model limit has its own key", () => {
   assert.equal(limitKey({ kind: "weekly_all", scope: "" }), "weekly_all");
   assert.equal(limitKey({ kind: "weekly_scoped", scope: "Fable" }), "weekly_scoped:Fable");
 });
+
+test("an opened chat says who wrote each prompt, and that text is in a file of its own", async () => {
+  const usage = createClaudeUsage(dir);
+  const text = "Automatic text. ".repeat(125);
+  const parts = { t: "parts", id: "p1", at: ago(1), by: "person", source: "teams", sender: "Sam", said: "hello", before: text, after: "" };
+  const rows = [call("m1"), { t: "prompt", id: "p1", at: ago(1), session: "s1", text }, parts];
+  assert.equal((await usage.ingest({ rows })).stored, 3);
+  assert.equal((await usage.ingest({ rows })).stored, 0);
+  assert.equal((await createClaudeUsage(dir).ingest({ rows: [parts] })).stored, 0);
+  const { prompts } = await usage.sessionPrompts({ session: "s1" });
+  assert.equal(prompts[0].text, text);
+  assert.deepEqual(prompts[0].message, { by: "person", source: "teams", sender: "Sam", said: "hello", before: text, after: "" });
+  assert.deepEqual(await readdir(join(dir, "parts")), [`${ago(1).slice(0, 10)}.jsonl`]);
+  assert.ok(!(await readFile(join(dir, "rows", (await readdir(join(dir, "rows")))[0]), "utf8")).includes('"said"'));
+  assert.ok(!JSON.stringify(await usage.index({ now: NOW })).includes('"said"'));
+});
+
+test("a prompt with no parts on file is split from the text there is, and says when that is not all of it", async () => {
+  const usage = createClaudeUsage(dir);
+  const at = ago(1);
+  const long = "[T3 Code: the agent in T3 thread \"x\" sent this message, not the user.]\n\nGoal: tidy up.\n".padEnd(2000, "z");
+  await usage.ingest({
+    rows: [
+      call("m1", { app: "t3-code" }), { t: "prompt", id: "p1", at, session: "s1", text: "fix it" },
+      call("m2", { app: "t3-code", prompt: "p2" }), { t: "prompt", id: "p2", at, session: "s1", text: long },
+      call("m3", { prompt: "p3" }),
+    ],
+  });
+  const { prompts } = await usage.sessionPrompts({ session: "s1" });
+  const message = Object.fromEntries(prompts.map((row) => [row.id, row.message]));
+  assert.deepEqual(message.p1, { by: "person", source: "t3", said: "fix it", before: "", after: "" });
+  assert.deepEqual([message.p2.by, message.p2.title, message.p2.incomplete], ["agent", "tidy up.", true]);
+  assert.equal(message.p3, null);
+});
+
+test("a notice is found by its first answer, also past midnight, and a real prompt replaces it", async () => {
+  const usage = createClaudeUsage(dir);
+  const notice = { t: "parts", id: "p1", at: "2030-01-09T23:59:59Z", by: "system", source: "notice", said: "", before: "x", after: "", title: "Build finished" };
+  await usage.ingest({ rows: [call("m1", { at: "2030-01-10T00:00:05Z" }), notice, { ...notice, id: "../p", at: "../../x" }] });
+  assert.equal((await usage.sessionPrompts({ session: "s1" })).prompts[0].message.title, "Build finished");
+  assert.deepEqual(await readdir(join(dir, "parts")), ["2030-01-09.jsonl"]);
+  await usage.ingest({ rows: [{ ...notice, by: "person", source: "t3", said: "go on" }, notice] });
+  assert.equal((await usage.sessionPrompts({ session: "s1" })).prompts[0].message.said, "go on");
+});
