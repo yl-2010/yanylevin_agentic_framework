@@ -1457,8 +1457,8 @@ describe("titles", () => {
     assert.ok(titled.slice("Scheduled: ".length).length <= 40);
     const opts = { email: EMAIL, workspace: "jype", starter: "Alex" };
     const named = applyChatTitleStarter(titled, opts);
-    assert.ok(named.startsWith("Scheduled: Alex: spanish mastery"));
-    assert.ok(named.slice("Scheduled: ".length).length <= 40);
+    assert.equal(named, titled.replace("Scheduled: ", "Scheduled: Alex: "));
+    assert.equal(sanitizeChatTitle(named), named);
     assert.equal(applyChatTitleStarter(named, opts), named);
   });
 
@@ -1582,6 +1582,8 @@ describe("titles", () => {
       }),
       "Teams: Alex: Spanish link"
     );
+    const full = "Teams: Alex: Spanish Mastery Assessment Link Friday";
+    assert.equal(withRoleTitlePrefix("thread", full, "teams"), full);
     // Yan's own chats in the personal list have no name.
     assert.equal(
       applyChatTitleStarter("Teams: Spanish link", { email: EMAIL, starter: "Yan" }),

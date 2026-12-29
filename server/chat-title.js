@@ -13,7 +13,6 @@ import {
   fallbackChatTitle,
   loadChatHistory,
   patchChatHistoryTitle,
-  prefixChatTitle,
   resolveChatStarter,
   sanitizeChatTitle,
   scheduledTaskFromUserMessage,
@@ -151,8 +150,7 @@ export function isStubChatTitle(title, firstUserMessage, starter) {
   if (!collapsed) return false;
   return [collapsed, String(firstUserMessage), titleSeedFromUserMessage(firstUserMessage)]
     .map(fallbackChatTitle)
-    // The name counts toward the length, so it can cut a copied title shorter.
-    .some((copy) => t === copy || named === copy || named === prefixChatTitle(copy, name));
+    .some((copy) => t === copy || named === copy || bare === copy);
 }
 
 /** @type {{ email: string, sessionId: string, root?: string, attempt?: number }[]} */

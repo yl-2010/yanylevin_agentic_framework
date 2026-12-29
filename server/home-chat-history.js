@@ -293,6 +293,12 @@ function clampChatTitle(s, max) {
   return s;
 }
 
+/** TITLE_MAX for a title. A one-word "Name: " in front sits outside it, so a name cuts nothing off. */
+function clampTitleBody(s) {
+  const name = s.match(/^[^\s:]{1,20}: /)?.[0] || "";
+  return `${name}${clampChatTitle(s.slice(name.length), TITLE_MAX)}`.trim();
+}
+
 /**
  * Scheduled, Router, Thread, iMessage, Teams, and Voice sit outside TITLE_MAX.
  * An empty tail after the prefix is not a title.
@@ -303,7 +309,7 @@ function sanitizePrefixedChatTitle(s) {
   for (const prefix of TITLE_ROLE_PREFIXES) {
     const lead = prefix.trimEnd();
     if (!s.toLowerCase().startsWith(lead.toLowerCase())) continue;
-    const rest = clampChatTitle(s.slice(lead.length).trim(), TITLE_MAX);
+    const rest = clampTitleBody(s.slice(lead.length).trim());
     return rest ? `${prefix}${rest}` : "";
   }
   return null;
@@ -313,7 +319,7 @@ export function sanitizeChatTitle(raw) {
   const s = normalizeChatTitle(raw);
   const prefixed = sanitizePrefixedChatTitle(s);
   if (prefixed !== null) return prefixed;
-  return clampChatTitle(s, TITLE_MAX);
+  return clampTitleBody(s);
 }
 
 /**
@@ -335,7 +341,7 @@ function currentTitlePrefix(title, role) {
 export function withScheduledTitlePrefix(title) {
   const s = sanitizeChatTitle(title);
   if (s.startsWith(SCHEDULED_TITLE_PREFIX)) return s;
-  const bare = clampChatTitle(s, TITLE_MAX) || "Agent";
+  const bare = clampTitleBody(s) || "Agent";
   return `${SCHEDULED_TITLE_PREFIX}${bare}`;
 }
 
@@ -370,7 +376,7 @@ export function withRoleTitlePrefix(role, title, channel) {
     if (next === s) break;
     s = next;
   }
-  const bare = clampChatTitle(s, TITLE_MAX) || "Chat";
+  const bare = clampTitleBody(s) || "Chat";
   const which = String(role || "").trim().toLowerCase();
   const kind = String(channel || "").trim().toLowerCase();
   let prefix = ROUTER_TITLE_PREFIX;
@@ -396,7 +402,7 @@ export function withVoiceTitlePrefix(title, kind) {
     if (next === s) break;
     s = next;
   }
-  const bare = clampChatTitle(s, TITLE_MAX) || "Chat";
+  const bare = clampTitleBody(s) || "Chat";
   const which = String(kind || "").trim().toLowerCase();
   const prefix =
     which === "router" || which === "transcript"
