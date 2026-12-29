@@ -1,5 +1,6 @@
-// No scheduled chat is in a chat list before its first run starts. After that a
-// personal one stays hidden until someone types in it in the web or iOS app.
+// No scheduled chat is in a chat list before its first run starts. A personal one
+// is in the Chat tab during its run and for 10 minutes after, and then only once
+// someone types in it in the web or iOS app.
 import "./fake-senders.js";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -12,13 +13,15 @@ process.env.GUEST_LIMITS_PATH = join(ROOT, "limits.json");
 process.env.USAGE_DIR = join(ROOT, "usage");
 process.env.USAGE_LIVE_DIR = join(ROOT, "usage-live");
 
-const { setLocalAgentFactoryForTests } = await import("./agent-turns.js");
+const { promptWithAuthRetry, setLocalAgentFactoryForTests } = await import("./agent-turns.js");
+const { FULL_ACCESS_EMAILS } = await import("./identity.js");
 const { cancelFutureAgent, claimFutureAgent, futureAgentsDir, markFutureAgentStatus, readFutureAgent, scheduleFutureAgent } =
   await import("./future-agents.js");
-const { listChatHistory, loadChatHistory, patchChatHistoryVisibility, persistChatHistory } = await import("./home-chat-history.js");
+const { listChatHistory, loadChatHistory, patchChatHistoryScheduledEnd, patchChatHistoryVisibility, persistChatHistory } = await import("./home-chat-history.js");
 const {
   applyScheduledVisibility,
   discardAgentSessionForTests,
+  getRunningAgents,
   installAgentSessionForTests,
   listAgentChats,
   messageAgent,
@@ -27,6 +30,8 @@ const {
 } = await import("./personal-agent.js");
 
 const YAN = "you@example.com";
+/** Someone else with a personal agent, when there is one. */
+const OTHER = [...FULL_ACCESS_EMAILS].find((email) => email !== YAN) || "";
 const agent = () => ({
   agentId: "fake",
   async send() {
@@ -204,6 +209,111 @@ describe("a scheduled chat and the chat list", () => {
       assert.equal(await listed(sid), false);
     });
   }
+
+  describe("around its run", () => {
+    const rows = async (sid, email = YAN, workspace = "") =>
+      (await listAgentChats(email, { workspace, root: ROOT })).chats.filter((row) => row.sessionId === sid);
+    /** Under way, as startScheduledTurn leaves it. */
+    async function run(chat) {
+      await begin(chat);
+      Object.assign(chat.session, { status: "running", scheduledKickoff: true });
+    }
+    /** Over, that many minutes ago. */
+    async function end({ sid, session }, minutes, status = "done") {
+      await mark(sid, status);
+      Object.assign(session, { status: "idle", scheduledKickoff: false, scheduledStatus: status });
+      await patchChatHistoryScheduledEnd({
+        email: YAN, sessionId: sid, workspace: session.workspace, root: ROOT,
+        at: new Date(Date.now() - minutes * 60_000).toISOString(),
+      });
+    }
+
+    it("is listed once while it runs, and for 10 minutes after", async () => {
+      const chat = await scheduled("personal");
+      assert.equal((await rows(chat.sid)).length, 0);
+      await run(chat);
+      assert.deepEqual((await rows(chat.sid)).map((row) => row.working), [true]);
+      for (const status of ["done", "failed"]) {
+        await end(chat, 9, status);
+        assert.deepEqual((await rows(chat.sid)).map((row) => row.working), [false]);
+        await persistSessionHistoryForTests(chat.sid);
+        assert.equal((await rows(chat.sid)).length, 1);
+        await end(chat, 11, status);
+        assert.equal((await rows(chat.sid)).length, 0);
+      }
+    });
+
+    it("counts a run canceled partway as ended when it stops", async () => {
+      const chat = await scheduled("personal");
+      await run(chat);
+      await cancelFutureAgent(chat.sid, { root: ROOT });
+      assert.equal((await rows(chat.sid)).length, 1);
+      await end(chat, 9, "canceled");
+      assert.equal((await rows(chat.sid)).length, 1);
+      await end(chat, 11, "canceled");
+      assert.equal((await rows(chat.sid)).length, 0);
+    });
+
+    it("leaves out a record that only says it is running", async () => {
+      const chat = await scheduled("personal");
+      await run(chat);
+      discardAgentSessionForTests(chat.sid);
+      assert.equal((await readFutureAgent(chat.sid, { root: ROOT })).status, "running");
+      assert.equal((await rows(chat.sid)).length, 0);
+    });
+
+    it("stays out of another person's list, the Write list, and the Live Activity", async () => {
+      const chat = await scheduled("personal");
+      await run(chat);
+      const away = async () => {
+        if (OTHER) assert.equal((await rows(chat.sid, OTHER)).length, 0);
+        assert.equal((await rows(chat.sid, YAN, "jype")).length, 0);
+        const write = await listAgentChats(YAN, { origin: "write", root: ROOT });
+        assert.equal(write.chats.some((row) => row.sessionId === chat.sid), false);
+        const { agents } = await getRunningAgents(YAN, { root: ROOT });
+        assert.equal(agents.some((row) => row.sessionId === chat.sid), false);
+      };
+      await away();
+      await end(chat, 1);
+      await away();
+    });
+
+    it("stays hidden once someone hid it, also when its transcript is saved again", async () => {
+      const chat = await scheduled("personal");
+      await run(chat);
+      await setChatListVisibility(chat.session, chat.sid, "", "main", "hidden");
+      assert.equal((await rows(chat.sid)).length, 0);
+      await persistSessionHistoryForTests(chat.sid);
+      await end(chat, 1);
+      assert.equal((await rows(chat.sid)).length, 0);
+      await setChatListVisibility(chat.session, chat.sid, "", "main", "showing");
+      assert.equal((await rows(chat.sid)).length, 1);
+    });
+
+    it("leaves out a server job, such as a nightly one, while it runs and after", async () => {
+      const ids = async () => (await listAgentChats(YAN, { root: ROOT })).chats.map((row) => row.sessionId);
+      const before = await ids();
+      let during;
+      const { result } = await promptWithAuthRetry({
+        prefix: "nightly-triage", prompt: "Write the digest.", usage: false,
+        promptFn: async () => {
+          during = await ids();
+          return { status: "finished", result: "Done." };
+        },
+      });
+      assert.equal(result.result, "Done.");
+      assert.deepEqual(during, before);
+      assert.deepEqual(await ids(), before);
+    });
+
+    it("leaves out a JYPE one that was asked to be hidden", async () => {
+      const chat = await scheduled("jype", { history: "hidden" });
+      await run(chat);
+      assert.equal((await rows(chat.sid, YAN, "jype")).length, 0);
+      await end(chat, 1);
+      assert.equal((await rows(chat.sid, YAN, "jype")).length, 0);
+    });
+  });
 
   it("leaves the JYPE list alone", async () => {
     const plain = await scheduled("jype");

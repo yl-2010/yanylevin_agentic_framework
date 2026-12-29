@@ -76,6 +76,8 @@ const LIST_MAX = 500;
 const CHAT_HISTORY_TZ = "America/Los_Angeles";
 /** iMessage/Teams @agent threads drop from the UI list this long after the last persist. */
 export const EPHEMERAL_HIDE_MS = 10 * 60 * 1000;
+/** A hidden scheduled chat stays in the chat list this long after its run ends. */
+export const SCHEDULED_SHOW_MS = 10 * 60 * 1000;
 
 /**
  * @param {string} email
@@ -1267,16 +1269,34 @@ function scheduledChatNeverRan(meta) {
 }
 
 /**
+ * When a personal scheduled chat leaves the Chat tab, in ms. It starts hidden,
+ * and is there during its run and for 10 minutes after. 0 means it is not
+ * there for a run. A chat someone hid stays out, and so does a JYPE one, which
+ * is hidden only when someone asked for that.
+ * @param {object} row
+ * @param {Date} now
+ * @param {Set<string>|undefined} scheduledIds chats whose scheduled run is under way
+ */
+function scheduledShownUntil(row, now, scheduledIds) {
+  if (row.hiddenByPerson || row.workspace === "jype") return 0;
+  if (scheduledIds?.has(row.sessionId)) return Infinity;
+  const until = Date.parse(row.scheduledEndedAt || "") + SCHEDULED_SHOW_MS;
+  return until > now.getTime() ? until : 0;
+}
+
+/**
  * The one rule for whether a person sees a thread. The chat lists use it, and
  * so does everything else that names running chats, such as the Live Activity.
  * A new kind of hidden thread belongs here. A scheduled chat that never ran is
- * hidden even when its visibility says showing.
+ * hidden even when its visibility says showing. Only the Chat tab also has the
+ * hidden ones of scheduledShownUntil.
  * @param {object|null|undefined} row a chat list row
- * @param {{ list?: "main"|"write"|"any", now?: Date, workingIds?: Iterable<string>|Set<string> }} [opts]
+ * @param {{ list?: "main"|"write"|"any", now?: Date, workingIds?: Iterable<string>|Set<string>, scheduledIds?: Set<string> }} [opts]
  *   list any: seen in the Chat tab or in Write
  */
-export function chatIsListed(row, { list = "main", now = new Date(), workingIds } = {}) {
+export function chatIsListed(row, { list = "main", now = new Date(), workingIds, scheduledIds } = {}) {
   if (!row || row.neverRan || historyHidesRouterThread(row)) return false;
+  if (list === "main" && scheduledShownUntil(row, now, scheduledIds)) return true;
   const shown =
     (list !== "write" && chatShownInMain(row)) || (list !== "main" && chatShownInWrite(row));
   return shown && !chatHistoryIsEphemeralHidden(row, now, workingIds);
@@ -1350,6 +1370,8 @@ export function formatChatHistoryMarkdown(opts) {
     const status = String(opts.scheduledStatus || "").trim();
     if (status) lines.push(`scheduledStatus: ${status}`);
     if (opts.scheduledRan) lines.push("scheduledRan: true");
+    if (opts.scheduledEndedAt) lines.push(`scheduledEndedAt: ${opts.scheduledEndedAt}`);
+    if (opts.hiddenByPerson) lines.push("hiddenByPerson: true");
   }
   const role = sanitizeChatRole(opts?.role);
   const appSpoke = opts?.appSpoke === true;
@@ -1429,6 +1451,8 @@ export function formatChatHistoryMarkdown(opts) {
  *   scheduledRunAt: string,
  *   scheduledStatus: string,
  *   scheduledRan: boolean,
+ *   scheduledEndedAt: string,
+ *   hiddenByPerson: boolean,
  *   role: ''|'router'|'thread',
  *   cursorAgent: string,
  *   routerSession: string,
@@ -1494,6 +1518,8 @@ export function parseChatHistoryMeta(markdown) {
     scheduledRunAt: field("scheduledRunAt"),
     scheduledStatus: field("scheduledStatus"),
     scheduledRan: field("scheduledRan") === "true",
+    scheduledEndedAt: field("scheduledEndedAt"),
+    hiddenByPerson: field("hiddenByPerson") === "true",
     role,
     voice,
     appSpoke: field("appSpoke") === "true",
@@ -1931,6 +1957,8 @@ async function persistChatHistoryNow(opts) {
   let scheduledRunAt = String(opts?.scheduledRunAt || "").trim();
   let scheduledStatus = String(opts?.scheduledStatus || "").trim();
   let scheduledRan = false;
+  let scheduledEndedAt = "";
+  let hiddenByPerson = false;
   let keepEphemeralAt = "";
   const stampEphemeralClock = opts?.stampEphemeralClock === true;
   const provided = (key) =>
@@ -1978,6 +2006,8 @@ async function persistChatHistoryNow(opts) {
     if (!scheduledRunAt) scheduledRunAt = meta.scheduledRunAt;
     if (!scheduledStatus) scheduledStatus = meta.scheduledStatus;
     scheduledRan = meta.scheduledRan;
+    scheduledEndedAt = meta.scheduledEndedAt;
+    hiddenByPerson = meta.hiddenByPerson;
     if (role == null) role = meta.role;
     if (voice == null) voice = meta.voice;
     if (appSpoke == null) appSpoke = meta.appSpoke === true;
@@ -2092,6 +2122,8 @@ async function persistChatHistoryNow(opts) {
     scheduledRunAt,
     scheduledStatus,
     scheduledRan,
+    scheduledEndedAt,
+    hiddenByPerson,
     role,
     voice,
     appSpoke,
@@ -2252,8 +2284,10 @@ function upsertHeaderLine(text, key, value) {
  *   sessionId: string,
  *   visibility: string,
  *   list?: 'main'|'write',
+ *   byPerson?: boolean,
  *   root?: string,
  * }} opts
+ *   byPerson: someone asked for it, so a scheduled chat is not listed for its run either
  * @returns {Promise<'showing'|'hidden'|null>}
  */
 export function patchChatHistoryVisibility(opts) {
@@ -2294,6 +2328,9 @@ async function patchChatHistoryVisibilityNow(opts) {
       next = upsertHeaderLine(next, "writeVisibility", "showing");
     }
     next = upsertHeaderLine(next, "visibility", visibility);
+    if (opts?.byPerson && meta.scheduled && visibility === "hidden") {
+      next = upsertHeaderLine(next, "hiddenByPerson", "true");
+    }
   }
   if (next === text) return visibility;
   await replaceFile(abs, next);
@@ -2390,6 +2427,21 @@ async function patchChatHistoryScheduledNow(opts) {
   if (next === text) return status;
   await replaceFile(abs, next);
   return status;
+}
+
+/**
+ * Save when a scheduled run ended, however it ended. The chat list counts from it.
+ * @param {{ email: string, sessionId: string, workspace?: string, root?: string, at?: string }} opts
+ */
+export function patchChatHistoryScheduledEnd(opts) {
+  return queueChatWrite(opts, async () => {
+    const rel = chatHistoryFileRel(opts.email, opts.sessionId, opts.workspace);
+    if (!rel) return;
+    const abs = absChatFile(opts.email, rel, opts.workspace, opts.root);
+    const text = await readFile(abs, "utf8");
+    if (!parseChatHistoryMeta(text).scheduled) return;
+    await replaceFile(abs, upsertHeaderLine(text, "scheduledEndedAt", isoOrNow(opts.at)));
+  });
 }
 
 /**
@@ -2803,6 +2855,8 @@ async function scanChatFolder(dir, workspace, state) {
         appSpoke: meta.appSpoke === true,
         routerSession: meta.routerSession || "",
         neverRan: scheduledChatNeverRan(meta),
+        scheduledEndedAt: meta.scheduledEndedAt,
+        hiddenByPerson: meta.hiddenByPerson,
         mtimeMs: file.mtimeMs,
       };
       // The fields are slices of the 20 KB head. A copy lets that text go.
@@ -2950,8 +3004,11 @@ export async function listRecentChatHistory(opts) {
  *   root?: string,
  *   now?: Date,
  *   workingIds?: Iterable<string>|Set<string>,
+ *   scheduledIds?: Set<string>,
+ *   onLeaves?: (sessionId: string, at: number) => void,
  *   anyList?: boolean,
  * }} opts
+ *   onLeaves: a listed chat that goes at that time, because its scheduled run ended
  */
 export async function listChatHistory(opts) {
   const limit = Math.max(1, Math.min(LIST_MAX, Number(opts?.limit) || LIST_MAX));
@@ -2964,10 +3021,13 @@ export async function listChatHistory(opts) {
       ? opts.workingIds
       : new Set(opts?.workingIds || []);
   const list = opts?.anyList === true ? "any" : originFilter === "write" ? "write" : "main";
+  const { scheduledIds } = opts;
   return rows
-    .filter((row) => chatIsListed(row, { list, now, workingIds }))
+    .filter((row) => chatIsListed(row, { list, now, workingIds, scheduledIds }))
     .slice(0, limit)
     .map((row) => {
+      const until = scheduledShownUntil(row, now, scheduledIds);
+      if (until && until !== Infinity) opts.onLeaves?.(row.sessionId, until);
       const { title, starter } = listedTitle(row);
       /** @type {Record<string, unknown>} */
       const item = {

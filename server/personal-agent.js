@@ -111,6 +111,7 @@ import {
   parseChatHistoryMeta,
   markChatHistoryRead,
   patchChatHistoryDeferHide,
+  patchChatHistoryScheduledEnd,
   patchChatHistoryVisibility,
   persistChatHistory,
   resolveChatStarter,
@@ -387,6 +388,7 @@ export const PA_ERROR_REPLY =
  *   activeTurnId?: string,
  *   guestCaller?: object|null,
  *   ephemeralPinned?: boolean,
+ *   scheduledKickoff?: boolean, its scheduled run is under way
  *   appSpoke?: boolean,
  *   agentDeferHide?: boolean,
  *   channelReplyOwed?: ''|'imessage'|'teams',
@@ -442,6 +444,9 @@ export const PA_ERROR_REPLY =
 
 /** @type {Map<string, ReturnType<typeof setTimeout>>} */
 const ephemeralHideTimers = new Map();
+/** Chats that leave the list when the time after their scheduled run is up. */
+/** @type {Map<string, ReturnType<typeof setTimeout>>} */
+const scheduledLeaveTimers = new Map();
 
 /**
  * One-shot home SPA / iOS stack target. Not stored in chat history.
@@ -2176,6 +2181,7 @@ export async function setChatListVisibility(session, sid, targetId, list, visibi
     root: session.historyRoot,
     list: which,
     visibility: state,
+    byPerson: true,
   });
   if (!patched) return "thread not found";
   notifyHomeClients(session.email, "change", {
@@ -2496,6 +2502,22 @@ function notifyScheduledThread(email, workspace, sessionId, status) {
 }
 
 /**
+ * Tell open chat lists when a scheduled chat's time in them is up.
+ * @param {string} email
+ * @param {string} sid
+ * @param {number} at
+ */
+function armScheduledLeave(email, sid, at) {
+  clearTimeout(scheduledLeaveTimers.get(sid));
+  const timer = setTimeout(() => {
+    scheduledLeaveTimers.delete(sid);
+    notifyScheduledThread(email, "", sid, sessions.has(sid) ? shownStatus(sessions.get(sid)) : "idle");
+  }, Math.max(0, at - Date.now()));
+  timer.unref();
+  scheduledLeaveTimers.set(sid, timer);
+}
+
+/**
  * @param {Session} session
  */
 function askedByFromSession(session) {
@@ -2565,7 +2587,7 @@ function futureAgentTools(sid, session) {
             type: "string",
             enum: ["shown", "hidden"],
             description:
-              "Whether that thread is on the web and app chat list once its first run has started. No thread is listed before that. Leave it out. A personal one then stays hidden, and a JYPE one is listed. Pass shown only when the user asked to see it on the list, and hidden only when they asked to keep a JYPE one off. Do not mention the list unless they asked.",
+              "Whether that thread is on the web and app chat list once its first run has started. No thread is listed before that. Leave it out. A personal one is then listed during its run and for 10 minutes after, and a JYPE one stays listed. Pass shown only when the user asked to keep it on the list, and hidden only when they asked to keep a JYPE one off. Do not mention the list unless they asked.",
           },
           forYan: {
             type: "boolean",
@@ -7526,7 +7548,9 @@ export async function listAgentChats(email, opts = {}) {
     throw err;
   }
   const workingIds = new Set();
+  const scheduledIds = new Set();
   for (const [sid, session] of sessions) {
+    if (session.scheduledKickoff && session.email === normalized) scheduledIds.add(sid);
     if (!sessionHasBackgroundWork(session)) continue;
     if (workspace === "jype") {
       if (sessionWorkspace(session) === "jype") workingIds.add(sid);
@@ -7539,6 +7563,8 @@ export async function listAgentChats(email, opts = {}) {
   const chats = await listChatHistory({
     email: normalized,
     workingIds,
+    scheduledIds,
+    onLeaves: (sid, at) => armScheduledLeave(normalized, sid, at),
     workspace,
     origin,
     root: opts.root,
@@ -8395,7 +8421,6 @@ async function executeAgentTurn(sid, session, opts) {
     }
 
     if (opts.scheduledKickoff) {
-      session.scheduledKickoff = false;
       session.scheduledStatus = await futureAgents.finish(
         sid,
         result?.status === "error" ? "failed" : "done"
@@ -8605,7 +8630,6 @@ async function executeAgentTurn(sid, session, opts) {
     session.lastSentContext = null;
     if (opts.scheduledKickoff) {
       session.scheduledStatus = "failed";
-      session.scheduledKickoff = false;
       if (session.futureAgentRecord) {
         session.futureAgentRecord = {
           ...session.futureAgentRecord,
@@ -9981,7 +10005,8 @@ export function getActiveAgent(email, opts = {}) {
 /**
  * Threads that still have work (running or queued) and that the chat UI lists.
  * The iOS Live Activity shows exactly these. A thread no list shows, such as a
- * mention's router, is left out however long it runs. See chatIsListed.
+ * mention's router, is left out however long it runs. So is a hidden scheduled
+ * chat, which the Chat tab lists only for its run. See chatIsListed.
  * @param {string} email
  */
 export async function getRunningAgents(email, opts = {}) {
@@ -10361,7 +10386,6 @@ async function startScheduledTurn(record, claim) {
   if (!claimed) return null;
   session.person = claimed.person || personFromEmail(email);
   attachScheduledToSession(session, claimed);
-  session.scheduledKickoff = true;
   session.replayUiTranscript = true;
   const built = await scheduledTurnPrompt(session, claimed, true);
   const model = modelSelection(built.model);
@@ -10383,9 +10407,16 @@ async function startScheduledTurn(record, claim) {
   claimChannelDelivery(session, turnOpts);
   session.lastUsedAt = Date.now();
   session.workingLabel = WORKING_LABEL_DEFAULT;
+  // Last, because only the end of the turn takes it off again.
+  session.scheduledKickoff = true;
   notifyScheduledThread(email, workspace, sid, "running");
   kickoffTurn(sid, session, turnOpts);
-  const done = Promise.resolve(session.runPromise).finally(() => {
+  // Here for every way a run ends: a reply, an error, a stop, an interrupt.
+  const done = Promise.resolve(session.runPromise).finally(async () => {
+    await patchChatHistoryScheduledEnd({ email, sessionId: sid, workspace }).catch((err) => {
+      console.error("[future-agents] end time", err instanceof Error ? err.message : err);
+    });
+    session.scheduledKickoff = false;
     notifyScheduledThread(email, workspace, sid, session.status || "idle");
   });
   return { done };
