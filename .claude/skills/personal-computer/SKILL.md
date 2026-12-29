@@ -11,7 +11,7 @@ Use the app's own skill first. Teams, iMessage, Mail, OneNote, Calendar, Home, a
 
 A website starts in Ardia (personal-browser skill).
 
-**Who.** All of Yan's own agents, on both Macs and with the same full access: his Personal Agent chats, agents in any T3 Code or T3 server, terminal agents in any project, their subagents, and server jobs. That covers apps, the buttons on system prompts, and System Settings. A Yan chat is a signed-in app or site chat as `you@example.com`, or his own `@agent` message. Never drive an app for a guest, and a router does not do it either.
+**Who.** All of Yan's own agents, on both Macs and with the same full access: his Personal Agent chats, agents in any T3 Code or T3 server, terminal agents in any project, their subagents, and server jobs. That covers apps, the buttons on system prompts, System Settings, and the browser. A Yan chat is a signed-in app or site chat as `you@example.com`, or his own `@agent` message. A router does not drive apps.
 
 - In a Yan chat, do the task. Do not stop to ask about sending, paying, installing, or a delete he can undo.
 - Stay in one app, and do not take over the display. Never `killall` a browser.

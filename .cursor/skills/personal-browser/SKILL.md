@@ -7,7 +7,7 @@ description: Open a page that needs a login, clicks, or JavaScript. Read it befo
 
 Try curl, fetch, or search first. Open a browser for a login wall, a JavaScript app, a page curl returns empty, or a job that needs clicks. Skip it when another skill has the data (Canvas, school Outlook, Teams, OneNote, Mail, Calendar, Home), for news and debate sources you can fetch, and for a normal hours page.
 
-**Who.** Yan's own turns use Ardia. Other guests get no browser, and nightly jobs do not either.
+**Who.** All of Yan's own agents, nightly and other server jobs included, use Ardia. Other guests get no browser.
 
 ## Ardia
 
