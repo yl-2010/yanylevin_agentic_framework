@@ -615,7 +615,7 @@ struct AgentChatListItem: Codable, Identifiable, Equatable {
     var unread: Bool
     /// Set on a Write chat. The Chat tab uses it for the Open in Write chip.
     let writePage: String?
-    /// Who started the chat, when the server puts that name in the title.
+    /// The person whose name the server puts in the title.
     let starter: String?
 
     var id: String { sessionId }

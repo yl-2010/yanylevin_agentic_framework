@@ -568,8 +568,9 @@ export function starterFromGuestUserMessage(raw) {
 /**
  * Who the title should be attributed to.
  * JYPE always prefixes the person who started the thread.
- * Personal Agent only prefixes someone other than the folder owner
- * (guest @agent in a non-JYPE chat that lands in Yan's history).
+ * Personal Agent only prefixes someone other than the folder owner. When the
+ * owner writes @agent in someone's DM, the name is the router's starter, the
+ * other person, because the thread is about them.
  * @param {{
  *   workspace?: string,
  *   email?: string,
@@ -618,7 +619,7 @@ export function prefixChatTitle(title, starter) {
 
 /**
  * Final list title: JYPE always `Name: …`. Personal Agent never `Yan:`.
- * Guest @agent in Yan's personal history keeps `Name:`.
+ * An @agent thread in Yan's personal history keeps the other person's `Name:`.
  * A prefix stays first, as in `Teams: Name: …`. The apps swap the two on screen.
  * @param {unknown} title
  * @param {{

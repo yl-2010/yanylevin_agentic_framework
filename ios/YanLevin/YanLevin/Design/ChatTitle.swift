@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// A saved chat title, split for display. The server puts what kind of chat it is
-/// and who started it in front, such as "iMessage: " or "Teams: Alex: ". The
+/// and the person it is about in front, such as "iMessage: " or "Teams: Alex: ". The
 /// saved title keeps them, and only the drawing changes. It puts the name first.
 struct ChatTitle: Equatable {
     private(set) var name: String?

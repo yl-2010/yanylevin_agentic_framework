@@ -2611,7 +2611,7 @@
   /**
    * Split a saved "Teams: Alex: Group Chat Rules" into its label "Alex Teams" and
    * the plain title. The name goes first, and either one can be missing.
-   * A name counts only when it is who started the chat, so "Physics: unit 3" stays whole.
+   * A name counts only when it is the chat's saved starter, so "Physics: unit 3" stays whole.
    * @param {string} title
    * @param {string} [starter]
    * @returns {{ label: string, rest: string }}

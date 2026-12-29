@@ -6,7 +6,7 @@ struct AgentActivityRow: Codable, Hashable {
     var title: String
     var workingLabel: String
     var startedAt: Date
-    /// Who started the chat, when that name is in the title.
+    /// The person whose name the server puts in the title.
     var starter: String?
 
     init(sessionId: String, title: String, workingLabel: String, startedAt: Date, starter: String? = nil) {
