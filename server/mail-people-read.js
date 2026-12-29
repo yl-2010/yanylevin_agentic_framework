@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { permissionHelp } from "./mac-permission.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -73,7 +74,7 @@ export async function listMailCorrespondents(opts = {}) {
     const msg = err instanceof Error ? err.message : String(err);
     const wrapped = new Error(
       /unable to open|authorization|permission|not a database/i.test(msg)
-        ? "Mail Envelope Index unreadable. Grant Full Disk Access to node."
+        ? `Mail Envelope Index unreadable. The program this runs in, such as node, has no Full Disk Access. ${permissionHelp("turn it on for that program in System Settings > Privacy & Security > Full Disk Access")}`
         : msg
     );
     wrapped.cause = err;

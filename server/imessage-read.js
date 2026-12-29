@@ -10,6 +10,7 @@ import { extname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { textHasAgentSentFooter } from "./imessage-mention.js";
+import { permissionHelp } from "./mac-permission.js";
 import {
   applyDumpClock,
   contactHandleNames,
@@ -455,7 +456,7 @@ export async function queryMessages(sql, opts = {}) {
     const msg = err instanceof Error ? err.message : String(err);
     const wrapped = new Error(
       /unable to open|authorization|permission|not a database/i.test(msg)
-        ? "Messages DB unreadable. Grant Full Disk Access to Terminal/node (System Settings > Privacy & Security > Full Disk Access)."
+        ? `Messages DB unreadable. The program this runs in, such as node, has no Full Disk Access. ${permissionHelp("turn it on for that program in System Settings > Privacy & Security > Full Disk Access")}`
         : msg
     );
     wrapped.cause = err;

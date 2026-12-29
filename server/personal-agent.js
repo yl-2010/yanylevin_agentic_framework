@@ -5829,7 +5829,7 @@ const CHROME_HINT =
   "Leave the homepage and the app chrome alone: index.html, liquid-glass.js, theme-orb.js, js/, the home, fitness, dashboard, and debate shells, brand/, privacy/, vercel.json, and api/.";
 
 const BROWSER_HINT =
-  "Pages that need a login or a click: Ardia, with your own tabs in the For agents profile (personal-browser skill)." +
+  "Pages that need a login or a click: Ardia, with your own tabs in the For agents profile (personal-browser skill). Close them when done, unless one is for the person to see." +
   "";
 
 

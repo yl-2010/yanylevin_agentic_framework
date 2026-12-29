@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { applyAgentSentFooter, stripAgentSentFooter } from "./imessage-mention.js";
 import { textFromAttributedBody } from "./imessage-read.js";
+import { permissionHelp } from "./mac-permission.js";
 import { refuseWorkerShellSend } from "./calling-thread.js";
 import { recordChannelSend, sendMarks } from "./channel-send-log.js";
 
@@ -700,9 +701,9 @@ export async function sendIMessage(opts = {}, deps = {}) {
     }
     const msg = err instanceof Error ? err.message : String(err);
     const friendly = /not authorized|(-1743)|osascript is not allowed/i.test(msg)
-      ? "Messages Automation denied. Grant node control of Messages (System Settings > Privacy & Security > Automation)."
+      ? `Messages Automation denied. Node has no control of Messages. ${permissionHelp("turn it on in System Settings > Privacy & Security > Automation")}`
       : uncertain
-        ? "Messages send timed out. If a permission prompt is on the Studio, click Allow."
+        ? `Messages send timed out. A permission prompt may be open on the Studio. ${permissionHelp("click Allow on it")}`
         : msg;
     throw statusError(friendly, 500);
   } finally {

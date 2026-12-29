@@ -421,7 +421,7 @@ describe("imessage-send", () => {
             },
           }
         ),
-      /Automation denied/
+      /Automation denied.*turn it on in System Settings/
     );
     assert.equal(queries, 0);
   });
