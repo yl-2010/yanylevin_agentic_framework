@@ -19,6 +19,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
+import { IN_TEST } from "./in-test.js";
 
 /** @typedef {"agent"|"agent+"|"agent!"|"agent$"} CreditBucket */
 /** @type {CreditBucket[]} */
@@ -35,7 +36,7 @@ export const USAGE_CREDITS_PATH =
   process.env.USAGE_CREDITS_PATH ||
   (process.env.GUEST_LIMITS_PATH
     ? creditsBeside(process.env.GUEST_LIMITS_PATH)
-    : process.env.NODE_TEST_CONTEXT
+    : IN_TEST
       ? join(tmpdir(), `yanylevin-usage-credits-test-${process.pid}.sqlite`)
       : join(homedir(), "Library/Application Support/yanylevin/usage-credits.sqlite"));
 

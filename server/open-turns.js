@@ -11,9 +11,10 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { IN_TEST } from "./in-test.js";
 
 /** A test, or a second worker next to the live one, never reads the live file. */
-const apart = process.env.NODE_TEST_CONTEXT || String(process.env.AGENT_WORKER_SCHEDULERS || "1") === "0";
+const apart = IN_TEST || String(process.env.AGENT_WORKER_SCHEDULERS || "1") === "0";
 const FILE =
   process.env.OPEN_TURNS_FILE ||
   (apart

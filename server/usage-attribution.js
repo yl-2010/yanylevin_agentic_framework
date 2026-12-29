@@ -35,7 +35,7 @@ const T3_NOTE = /^\[T3 Code: [^\]]*\]\s*/;
 /** A message from another Personal Agent chat, below the server's line about it. */
 const MAIL = /(?:^|\n)Sender, checked by the server: another agent[^\n]*\s*\nUser:\n((?:>[^\n]*(?:\n|$))+)/;
 /** How a wake opens, see wakeText in subagents.js. */
-const REPORT = /^Subagent "[^\n]*" \((subagent-[\w-]+)\) \[(?:completed|failed)\]/;
+const REPORT = /^Subagent "[^\n]*" \((subagent-[\w-]+)\) \[(?:completed|failed|cancelled)\]/;
 /** How long a router can take to hand a mention over. */
 const HANDOVER = 10 * 60 * 1000;
 const KEY_CHARS = 300;

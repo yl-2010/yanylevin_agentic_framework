@@ -1,5 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -56,7 +58,10 @@ import {
   chatHistoryIsEphemeralHidden,
   EPHEMERAL_HIDE_MS,
   sanitizeSessionId,
+  replaceFile,
+  moveChatHistory,
 } from "./home-chat-history.js";
+import { JYPE_DIR } from "./onedrive-projects.js";
 
 const SID = "7f3a91c2-abcd-4ef0-8123-456789abcdef";
 const EMAIL = "you@example.com";
@@ -137,6 +142,40 @@ describe("sanitizeSessionId", () => {
     assert.equal(sanitizeSessionId("../secret"), "");
     assert.equal(sanitizeSessionId("a/b"), "");
     assert.equal(sanitizeSessionId("short"), "");
+  });
+});
+
+/** None of these folders is there, so nothing is written even without the check. */
+describe("a test without its own folder", () => {
+  it("cannot write a chat to the real one", async () => {
+    const file = join(JYPE_DIR, "a-test", "a.md");
+    await assert.rejects(replaceFile(file, "test"), /a test may not write/);
+    await assert.rejects(readFile(file), { code: "ENOENT" });
+  });
+
+  it("cannot move a chat out of it or into it, or make a folder there", async () => {
+    const chat = { email: "you@example.com", sessionId: "a-test-chat-0001", workspace: "" };
+    await assert.rejects(moveChatHistory(chat, { ...chat, workspace: "jype" }), /a test may not write/);
+    const dir = join(JYPE_DIR, "a-test", ".chat-history");
+    await assert.rejects(replaceFile(join(dir, "a.md"), "test"), /a test may not write/);
+    assert.equal(existsSync(join(JYPE_DIR, "a-test")), false);
+  });
+
+  it("is a test also when it runs with plain node", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "plain-node-"));
+    const file = join(dir, "a.test.mjs");
+    const from = (name) => JSON.stringify(new URL(name, import.meta.url).href);
+    await writeFile(file, `import { replaceFile } from ${from("./home-chat-history.js")};
+import { listDelegateWatches, rememberDelegateWatch } from ${from("./delegate-watch.js")};
+await replaceFile(${JSON.stringify(join(JYPE_DIR, "a-test", "a.md"))}, "test").then(() => console.log("wrote"), (err) => console.log(err.message));
+const before = listDelegateWatches().length;
+rememberDelegateWatch({ sessionId: "a", email: "you@example.com" });
+console.log("watches", before, listDelegateWatches().length);
+`);
+    const env = { ...process.env, NODE_TEST_CONTEXT: "", DELEGATE_WATCH_FILE: "", HOME: dir };
+    const out = execFileSync(process.execPath, [file], { env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    assert.equal(out, "a test may not write to the real project folders\nwatches 0 1\n");
+    await rm(dir, { recursive: true });
   });
 });
 

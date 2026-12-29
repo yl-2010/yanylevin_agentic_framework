@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -8,10 +8,11 @@ import { fileURLToPath } from "node:url";
 
 const DIR = mkdtempSync(join(tmpdir(), "vault-access-"));
 process.env.VAULT_ACCESS_DIR = DIR;
+process.env.SUBAGENT_LIMITS_DIR = mkdtempSync(join(tmpdir(), "vault-limits-"));
 const { processChain, readVaultAccess, saveVaultAccess, touchesVault, vaultCallerProblem } = await import("./vault-access.js");
 const { createMemoryT3Client, createT3LocalAgent, setT3ClientForTests } = await import("./t3-runtime.js");
 
-after(() => rmSync(DIR, { recursive: true, force: true }));
+after(() => [DIR, process.env.SUBAGENT_LIMITS_DIR].forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
 const VAULT = fileURLToPath(new URL("./passwords.js", import.meta.url));
 const SPEC = { id: "claude-haiku-5-5", params: [{ id: "effort", value: "medium" }] };
@@ -80,6 +81,28 @@ describe("who may use the password vault", () => {
       };
       for (const ownerTurn of [true, false]) await (await agent.send("hi", { model: SPEC, ownerTurn })).wait();
       assert.deepEqual(saved, ["owner", "other"]);
+    } finally {
+      setT3ClientForTests(null);
+    }
+  });
+
+  it("is saved as it is when the turn goes out, not when it was made ready", async () => {
+    const fake = createMemoryT3Client({ cwd: "/tmp" });
+    setT3ClientForTests(fake);
+    try {
+      let owner = true;
+      let limits = "OLD";
+      const call = fake.call;
+      const agent = await createT3LocalAgent({ model: SPEC, cwd: "/tmp" });
+      let saved = "";
+      fake.call = async (name, args) => {
+        // Someone writes while T3 is told which model to use.
+        if (name === "t3_thread_configure") [owner, limits] = [false, "NEW"];
+        if (name === "t3_thread_send") saved = `${readVaultAccess(String(args.threadId), DIR)} ${readFileSync(join(process.env.SUBAGENT_LIMITS_DIR, readdirSync(process.env.SUBAGENT_LIMITS_DIR)[0]), "utf8").includes("NEW")}`;
+        return call.call(fake, name, args);
+      };
+      await (await agent.send("hi", { model: SPEC, ownerTurn: () => owner, subagentLimits: () => limits })).wait();
+      assert.equal(saved, "other true");
     } finally {
       setT3ClientForTests(null);
     }

@@ -15,6 +15,7 @@ import { listEntities } from "./brain-lib.js";
 import { canonicalizeEmail, VISITOR_EMAIL } from "./identity.js";
 import { createJsonlTail } from "./jsonl-tail.js";
 import { USAGE_DIR as ONEDRIVE_USAGE_DIR } from "./onedrive-projects.js";
+import { IN_TEST } from "./in-test.js";
 
 export const USAGE_DIR = process.env.USAGE_DIR || ONEDRIVE_USAGE_DIR;
 /**
@@ -26,7 +27,7 @@ export const USAGE_DIR = process.env.USAGE_DIR || ONEDRIVE_USAGE_DIR;
  */
 export const USAGE_LIVE_DIR =
   process.env.USAGE_LIVE_DIR ||
-  (process.env.NODE_TEST_CONTEXT || /\.test\.m?js$/.test(process.argv[1] || "")
+  (IN_TEST
     ? join(tmpdir(), `yanylevin-usage-test-${process.pid}`)
     : join(homedir(), "Library/Application Support/yanylevin/usage"));
 

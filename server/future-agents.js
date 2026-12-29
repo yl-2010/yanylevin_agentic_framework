@@ -34,7 +34,7 @@ import { canonicalizeEmail, isJypeAccessEmail } from "./identity.js";
 import { LOCAL_SOCK } from "./local-ipc.js";
 import { normalizeJypeWorkspace } from "./jype.js";
 import { zonedLocalToUtc } from "./local-clock.js";
-import { FUTURE_AGENTS_DIR } from "./onedrive-projects.js";
+import { FUTURE_AGENTS_DIR, keepTestsOut } from "./onedrive-projects.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const DIR_NAME = "future-agents";
@@ -430,19 +430,29 @@ export function scheduleKeepHidden(input) {
   return input?.listHidden === true && normalizeJypeWorkspace(input?.workspace) === "jype";
 }
 
+/** Who asked for it. alongside: others whose limits hold too, see sharedSender. */
 export function cleanAskedBy(raw) {
   const src = raw && typeof raw === "object" ? /** @type {Record<string, unknown>} */ (raw) : null;
   if (!src) return null;
   const name = String(src.name || "").trim().slice(0, 80);
   if (!name) return null;
   const kind = String(src.kind || "").trim();
+  const alongside = (Array.isArray(src.alongside) ? src.alongside : []).map((one) => cleanAskedBy({ ...one, alongside: null })).filter(Boolean);
   return {
     name,
     kind: kind === "dm" || kind === "group" ? kind : "",
     chat: String(src.chat || "").trim().slice(0, 120),
     ...(src.slug ? { slug: String(src.slug).trim().slice(0, 80) } : {}),
     ...(src.familyAccess === true ? { familyAccess: true } : {}),
+    ...(src.account ? { account: String(src.account).trim().slice(0, 200) } : {}),
+    ...(alongside.length ? { alongside } : {}),
   };
+}
+
+/** An older record has no account. The chat it came from had checked it. */
+function withAccount(asked, createdAt) {
+  if (!asked?.slug || asked.account || !(Date.parse(String(createdAt)) < Date.parse("2026-12-29T14:00:00Z"))) return asked;
+  return { ...asked, account: asked.slug };
 }
 
 function cleanOrigin(raw) {
@@ -585,13 +595,14 @@ export function normalizeFutureAgentRecord(raw) {
     listHidden: raw?.listHidden === true,
     keepHidden: scheduleKeepHidden({ ...raw, history: "" }),
     repeatMinutes: cleanRepeatMinutes(raw?.repeatMinutes),
-    askedBy: cleanAskedBy(raw?.askedBy),
+    askedBy: withAccount(cleanAskedBy(raw?.askedBy), raw?.createdAt),
     modelLock: cleanModelLock(raw?.modelLock),
   };
 }
 
 async function writeRecord(record, root) {
   const dir = futureAgentsDir(root);
+  keepTestsOut(dir);
   await mkdir(dir, { recursive: true });
   // Swapped in whole. A plain write on a full disk leaves an empty record.
   await replaceFile(recordPath(record.sessionId, root), `${JSON.stringify(record, null, 2)}\n`);

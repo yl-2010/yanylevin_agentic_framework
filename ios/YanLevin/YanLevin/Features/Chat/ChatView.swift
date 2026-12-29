@@ -78,7 +78,7 @@ struct ChatView: View {
     /// The model button is up, in place of the chat title.
     @State private var showsModels = false
     /// The title slot in window space. The model button is drawn over it.
-    @State private var titleSlot: CGRect = .zero
+    @State private var titleSlots: [String: CGRect] = [:]
     @State private var historyMemo = ChatHistoryMemo()
     /// Subagents pushed over the chat, the one on screen last.
     @State private var subagentPath: [SubagentRef] = []
@@ -318,7 +318,7 @@ struct ChatView: View {
                     }
                 }
                 if usesEducation, showsModels {
-                    ToolbarItem(placement: .principal) { modelSlot }
+                    ToolbarItem(placement: .principal) { modelSlot("") }
                 } else if usesEducation, let title = openChatTitle, title.label != nil {
                     ToolbarItem(placement: .principal) {
                         title
@@ -441,7 +441,7 @@ struct ChatView: View {
                 )
                 .toolbar {
                     // Keeps the title out of the bar, where the model button goes.
-                    ToolbarItem(placement: .principal) { modelSlot }
+                    ToolbarItem(placement: .principal) { modelSlot(ref.sessionId) }
                 }
                 // The covered chat does not report a rotation.
                 .onGeometryChange(for: CGFloat.self) { proxy in
@@ -626,6 +626,7 @@ struct ChatView: View {
     private func openSubagent(_ ref: SubagentRef) {
         closeModelTray()
         composerFocused = false
+        titleSlots[ref.sessionId] = nil
         subagentPath.append(ref)
     }
 
@@ -673,15 +674,17 @@ struct ChatView: View {
         }
     }
 
-    /// Holds the middle of the bar for the model button, which is drawn over it.
-    private var modelSlot: some View {
-        Color.clear
-            .frame(width: 120, height: 36)
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
-                // One that is off screen reports its own origin.
-                if $0.minY > 1 { titleSlot = $0 }
-            }
-            .accessibilityHidden(true)
+    /// The title's place in the bar of the page on screen.
+    private var titleSlot: CGRect {
+        titleSlots[subagentPath.last?.sessionId ?? ""] ?? titleSlots[""] ?? .zero
+    }
+
+    /// Each page has its own. One that slides away reports a wrong place last.
+    private func modelSlot(_ page: String) -> some View {
+        ModelTitleSlot { frame in
+            // One that is off screen reports its own origin.
+            if frame.minY > 1 { titleSlots[page] = frame }
+        }
     }
 
     /// The one of the thread on screen.
@@ -1815,3 +1818,33 @@ private struct BackendToggleChrome: ViewModifier {
     }
 }
 
+/// Holds the middle of the bar for the model button, which is drawn over it.
+private struct ModelTitleSlot: View {
+    let report: (CGRect) -> Void
+    @State private var probe = UIView()
+    @State private var settle: Task<Void, Never>?
+
+    var body: some View {
+        Color.clear
+            .frame(width: 120, height: 36)
+            .background(Probe(view: probe))
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                report(frame)
+                // The bar can still be moving, and the end of that is not always reported.
+                settle?.cancel()
+                settle = Task {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    guard !Task.isCancelled, probe.window != nil else { return }
+                    report(probe.convert(probe.bounds, to: nil))
+                }
+            }
+            .accessibilityHidden(true)
+    }
+
+    private struct Probe: UIViewRepresentable {
+        let view: UIView
+
+        func makeUIView(context: Context) -> UIView { view }
+        func updateUIView(_ uiView: UIView, context: Context) {}
+    }
+}

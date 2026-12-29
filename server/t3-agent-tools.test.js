@@ -57,6 +57,14 @@ describe("the tools server at boot", () => {
     assert.deepEqual(out, { external: false, status: 200 });
   });
 
+  it("asks again whether a turn still has the Mac tools", async () => {
+    let may = false;
+    const ticket = openToolTurn({ tools: { hello: { execute: async () => "hi" } }, allowCua: true, mayUseCua: () => may });
+    assert.match((await dispatchAgentTool("cua_snapshot", { ticket })).error || "", /Yan's turns only/);
+    assert.equal((await dispatchAgentTool("hello", { ticket })).result, "hi");
+    closeToolTurn(ticket);
+  });
+
   it("leaves the registration to the process that has the port", async () => {
     const owner = createServer();
     await new Promise((resolve) => owner.listen(0, "127.0.0.1", resolve));

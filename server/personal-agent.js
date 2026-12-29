@@ -12,11 +12,12 @@ import { fileURLToPath } from "node:url";
 import { isHomeUser, resolveNowScheduleContext } from "./home-data.js";
 import { notifyHomeClients, onHomeNotify } from "./home-events.js";
 import {
+  anyoneKey,
   personKey,
   samePerson,
-  sharedSender,
   promptSender,
   senderFromRecord,
+  sharedSender,
   SUBAGENT_RULE,
   subagentLimitText,
   subagentTurnLine,
@@ -39,19 +40,23 @@ import {
 import {
   addSubagentTask,
   changeSubagentTasks,
+  clip,
   latestTask,
+  limitWork,
   MAX_WAKE_TRIES,
   nextWake,
   replayedResult,
   resultRowText,
   runningSubagents,
   SUBAGENT_SELF_RULE,
+  subagentTask,
   subagentTaskNote,
   subagentTasks,
   subagentToolSpecs,
   unsettledSubagents,
   untoldNote,
   waitingResults,
+  WAKE_BYTES,
   wakeNote,
   wakeText,
 } from "./subagents.js";
@@ -60,7 +65,9 @@ import { canonicalizeEmail, isJypeAccessEmail, isFullAccessEmail, OWNER_EMAIL as
 import { usageCreditTools } from "./usage-credit-tools.js";
 import { logSdkResult, personFromEmail, personFromGuest } from "./usage-log.js";
 import { personOfChat, personOfThread } from "./usage-people.js";
+import { saveSubagentLimits } from "./subagent-limits.js";
 import { rememberToolSchemas } from "./t3-agent-tools.js";
+import { readVaultAccess, saveVaultAccess } from "./vault-access.js";
 import {
   browserActorIsYan,
   browserCustomTools,
@@ -235,6 +242,7 @@ import {
   dmPersonName,
   getCachedPeople,
   guestRunModels,
+  knownGuestSlug,
   lostMentionCharges,
   mentionWasAnswered,
   noteMentionCharges,
@@ -359,9 +367,11 @@ export const PA_ERROR_REPLY =
  *   follow?: { thread: string, sentAt: number },
  *   resume?: ResumedTurn,
  *   work?: ServerWork,
+ *   ownerWork?: boolean,
  *   untold?: import("./subagents.js").SubagentTask[],
  * }} TurnOpts
  *
+ * ownerWork: in a subagent, whether this message came with the rights of Yan's request.
  * work: the server started this turn, not a message of a person. A task for a
  *   subagent, or a wake with the results of some.
  * untold: subagents that ended without a wake. This turn says so.
@@ -373,10 +383,11 @@ export const PA_ERROR_REPLY =
  *   serverSends?: boolean,
  *   owedTo?: import("./subagent-rules.js").PromptSender,
  *   since?: number,
+ *   answered?: boolean,
  *   model?: ModelSelection|null,
  * }} ServerWork
  *   ownerWork: it is part of Yan's own request. wake: the id of a wake.
- *   kind, owed, serverSends, owedTo, since, model: as in SubagentTask.
+ *   kind, owed, serverSends, owedTo, since, answered, model: as in SubagentTask.
  *
  * sender: verified email of the person whose message this turn answers. Empty
  * when the server did not see one, such as mail, a wake or a restart.
@@ -465,6 +476,7 @@ export const PA_ERROR_REPLY =
  *   resuming?: Set<string>, cut-off turns being resumed right now
  *   ownerWork?: boolean, what it is working on is Yan's own request, or one Yan approved. See turnActor
  *   byMail?: boolean, that prompt is mail from another thread
+ *   workId?: string, in a subagent, the record its turn works on. It has the rights, see turnRights
  *   subagentsLeft?: boolean, the newest run was let go with subagents still at work
  *   pendingFrom?: import("./subagent-rules.js").PromptSender|null, who sent pendingMention
  *   origin?: ''|'write',
@@ -493,10 +505,11 @@ export const PA_ERROR_REPLY =
  *   parentTitle?: string,
  *   place?: string, a subagent's: the app its parent answers in
  *   claim?: string, the server turn being prepared. A message that interrupts takes it away
+ *   asideRun?: any, the run that a message goes into, until its turn has started
  *   starting?: Promise<unknown>, a subagent's task on its way to the model
  *   stops?: number, how often its work was stopped. A message on its way in then does not start
  *   wakeAt?: number, not before then, after a wake that failed
- *   wakeCharges?: { key: string, charges: MentionCharge[] }[], mentions whose answer waits for subagents
+ *   wakeCharges?: { key: string, charges: MentionCharge[], answered?: boolean }[], mentions whose answer waits for subagents. answered: the person has it already
  * }} Session
  */
 
@@ -2605,6 +2618,8 @@ function attachScheduledToSession(session, record) {
   session.scheduledRunAt = record.runAt;
   session.scheduledStatus = record.status || "pending";
   session.futureAgentRecord = record;
+  // Mail from Yan's thread gives it no more than this person has, see actorFor.
+  session.guestCaller ||= askedGuest(cleanAskedBy(record.askedBy), record.origin?.chat);
   session.forceGrok = false;
   session.modelLock = scheduledModelLock(record);
   applyScheduledVisibility(session, record);
@@ -2676,23 +2691,54 @@ function armScheduledLeave(email, sid, at) {
 }
 
 /**
+ * Who something scheduled from this chat is for. It gets the rights of the turn
+ * that schedules it and no more, so mail from Yan's thread in a guest's thread
+ * makes nothing that runs for Yan.
  * @param {Session} session
+ * @param {string} workspace where it runs
+ * @returns {{ owner: boolean, askedBy: ReturnType<typeof cleanAskedBy>, email: string }}
  */
-function askedByFromSession(session) {
-  const sender = session?.promptSender;
-  // Without a turn, the newest guest on file.
-  const guest = sender ? sender.guest : session?.guestCaller;
-  const name = String(guest?.displayName || "").trim();
-  if (!name) return null;
-  const audience =
-    guest.audience && typeof guest.audience === "object" ? guest.audience : null;
-  return cleanAskedBy({
-    name,
-    kind: audience?.kind || "",
-    chat: audience?.threadLabel || "",
-    slug: guest.slug || "",
-    familyAccess: guest.familyAccess === true,
-  });
+function scheduledFor(session, workspace) {
+  const { sender } = turnRights(session);
+  if ((!sender || sender.operator) && turnActor(session).operator) {
+    return { owner: true, askedBy: null, email: YAN_EMAIL };
+  }
+  const known = sender && !sender.operator ? sender : null;
+  const { guest = null, email = "", alongside = [] } = known || { guest: session.guestCaller, email: session.email };
+  const asked = (one) => {
+    const { audience, slug, familyAccess, displayName, account } = one.guest || {};
+    return {
+      name: displayName || one.name || jypeGivenName(one.email) || one.email,
+      kind: audience?.kind || "",
+      chat: audience?.threadLabel || "",
+      slug: slug || knownGuestSlug({ email: one.email }),
+      familyAccess,
+      account: account || (one.email ? knownGuestSlug({ email: one.email }) : ""),
+    };
+  };
+  // A member's own account says enough in the workspace they share.
+  const named = guest || alongside.length || workspace !== "jype";
+  const askedBy = named ? cleanAskedBy({ ...asked(known || { guest, email }), alongside: alongside.map(asked) }) : null;
+  return { owner: false, askedBy, email: jypeEmailForSlug(askedBy?.slug) || email || session.email };
+}
+
+/** @param {ReturnType<typeof cleanAskedBy>} asked @param {string} [chat] */
+function askedGuest(asked, chat = "") {
+  if (!asked) return null;
+  return {
+    displayName: asked.name,
+    slug: asked.slug || "",
+    ...(asked.familyAccess === true ? { familyAccess: true } : {}),
+    ...(asked.account ? { account: asked.account } : {}),
+    audience: { kind: asked.kind || "", threadLabel: asked.chat || chat },
+  };
+}
+
+/** Who a scheduled run is for, held to the limits of everyone it was scheduled for. @param {object|null|undefined} record @param {string} email */
+function scheduledRunSender(record, email) {
+  const asked = cleanAskedBy(record?.askedBy);
+  const of = (one) => promptSender({ email, guestCaller: askedGuest(one, record?.origin?.chat) });
+  return (asked?.alongside || []).reduce((now, one) => sharedSender(now, of(one)), of(asked));
 }
 
 /** What a scheduled agent runs on, from the chat model list. @param {string} omitted */
@@ -2748,15 +2794,10 @@ function futureAgentTools(sid, session) {
             description:
               "Whether its thread is in the web and app chat list. No thread is there before its first run starts. Leave this out for most agents: a personal thread is then listed during its run and for 10 minutes after, and a JYPE thread stays listed. hidden keeps the thread out of the list and the Live Activity for good, also while it runs, and its messages still go out. You decide that. Pass it for an agent that runs really often, such as one that repeats every 5 minutes, or when they asked for it. Every run of a repeat keeps it. shown keeps a personal thread listed after the 10 minutes, only when they asked for that. Do not mention the list unless they asked.",
           },
-          forYan: {
-            type: "boolean",
-            description:
-              "Only when the newest message is from someone else and this schedules the unfinished work Yan asked for or approved. Then pass true, and it runs as Yan's request. Leave it out for anything that person asked for.",
-          },
         },
         required: ["runAt", "prompt"],
       },
-      async execute({ runAt, prompt, context, repeatMinutes, history, forYan, model, effort }) {
+      async execute({ runAt, prompt, context, repeatMinutes, history, model, effort }) {
         if (!sessions.has(sid) || sessions.get(sid) !== session) {
           return "session gone";
         }
@@ -2768,21 +2809,16 @@ function futureAgentTools(sid, session) {
               sessionWorkspace(session) !== "jype" ||
                 session.futureAgentRecord?.listHidden === true
             ) === "hidden";
-          const actor = turnActor(session);
-          const owner = session.promptSender?.operator === true || (forYan === true && actor.operator);
-          const askedBy = owner ? null : askedByFromSession(session);
+          const workspace = sessionWorkspace(session);
+          const { askedBy, email } = scheduledFor(session, workspace);
           const result = await scheduleFutureAgentLive({
             runAt,
             prompt,
             context,
-            workspace: sessionWorkspace(session),
+            workspace,
             // A shared chat keeps the account of whoever started it.
-            email:
-              sessionWorkspace(session) !== "jype" || !session.promptSender
-                ? session.email
-                : owner
-                  ? YAN_EMAIL
-                  : jypeEmailForSlug(askedBy?.slug) || session.promptSender.email || session.email,
+            email: workspace === "jype" ? email : session.email,
+            root: session.historyRoot,
             person: usagePerson(session),
             origin,
             history,
@@ -3445,16 +3481,23 @@ const LOST_THREAD_POLL_MS = 15_000;
  */
 export async function settleLostMentions(charges, deps = {}) {
   const isWorking = deps.isWorking || t3ThreadIsWorking;
+  // The thread can have answered someone else since. The records say whose reply went out.
+  const answered = (charge) =>
+    charge.work
+      ? subagentTasks((task) => task.parentId === charge.sessionId && task.answered === true && owedKey(task) === charge.work).some(
+          (task) => (task.since || 0) >= charge.since
+        )
+      : mentionWasAnswered(charge);
   await Promise.all(
     charges.splice(0).map(async (charge) => {
-      while (!(await mentionWasAnswered(charge))) {
+      while (!(await answered(charge))) {
         const working = await Promise.all(charge.threads.map((id) => isWorking(id)));
         // Its subagents can still be at work, and the answer comes after them.
         const waits = unsettledSubagents(charge.sessionId).some((task) => task.owed);
         if (!working.includes(true) && !waits) break;
         await new Promise((resolve) => setTimeout(resolve, deps.pollMs || LOST_THREAD_POLL_MS));
       }
-      await settleMentions([charge]);
+      await settleMentions([charge], await answered(charge));
     })
   );
 }
@@ -3689,7 +3732,7 @@ async function followOpenTurn(sid, session, row, sent, task) {
   /** @type {TurnOpts} */
   const turn = {
     ...(work ? { work } : {}),
-    ...(work?.since ? { channelWatchSince: work.since } : {}),
+    ...(work ? { channelWatchSince: row.sentAt } : {}),
     prompt: "",
     images: [],
     model,
@@ -3976,23 +4019,54 @@ async function moveThreadToChat(sid, thread, router, from) {
  * @param {{ email: string, workspace: string, root?: string }} old
  */
 async function moveSubagents(sid, thread, old) {
-  const rows = (thread.messages || []).flatMap((m) => m.subagentResults || []).map((row) => row.sessionId);
-  const ids = new Set([...rows, ...subagentTasks((task) => task.parentId === sid).map((task) => task.childId)]);
   const to = { email: thread.email, workspace: sessionWorkspace(thread) };
-  for (const id of ids) {
-    try {
-      const child = await hydrateAgentSession(id, old.email, { workspace: old.workspace, root: old.root });
-      changeSubagentTasks(subagentTasks((task) => task.childId === id), { email: to.email, workspace: chatFileWorkspace(thread.workspace) });
-      if (!child) continue;
-      child.email = to.email;
-      child.workspace = to.workspace;
-      await moveChatHistory({ ...old, sessionId: id }, to);
-      notifyHomeClients(old.email, "change", { source: "agent", sessionId: id, status: "stopped", workspace: old.workspace });
-      await moveSubagents(id, child, old);
-    } catch (err) {
-      console.error("[personal-agent] move subagent", id, err instanceof Error ? err.message : err);
-    }
+  const under = (id) => [...new Set(subagentTasks((task) => task.parentId === id).map((task) => task.childId))].flatMap((kid) => [kid, ...under(kid)]);
+  // First of all, the records. From here on nobody opens one in the old place, whatever its file does.
+  const below = new Set(under(sid));
+  changeSubagentTasks(subagentTasks((task) => below.has(task.childId)), { email: to.email, workspace: to.workspace, leftIn: old });
+  for (const id of below) Object.assign(sessions.get(id) || {}, to);
+  const shown = (thread.messages || []).flatMap((m) => m.subagentResults || []).map((row) => row.sessionId);
+  for (const id of new Set([...shown, ...below])) await moveSubagent(id, to, old);
+}
+
+/**
+ * Move one, and try until it works. A worker that starts goes on with it.
+ * @param {string} id
+ * @param {{ email: string, workspace: string }} to
+ * @param {{ email: string, workspace: string, root?: string }} old
+ * @param {number} [tries]
+ */
+async function moveSubagent(id, to, old, tries = 1) {
+  try {
+    // A later try can find that it was written to in the new place already.
+    const there = await hydrateAgentSession(id, to.email, { workspace: to.workspace, root: old.root });
+    const child = there || (await hydrateAgentSession(id, old.email, { workspace: old.workspace, root: old.root, moving: true }));
+    if (child) Object.assign(child, to);
+    await moveChatHistory({ ...old, sessionId: id }, to);
+    // It can have been written to in the new place already.
+    if (child) await persistSessionHistory(id, child);
+    changeSubagentTasks(subagentTasks((task) => task.childId === id && Boolean(task.leftIn)), { leftIn: undefined });
+    if (!child) return;
+    notifyHomeClients(old.email, "change", { source: "agent", sessionId: id, status: "stopped", workspace: old.workspace });
+    await moveSubagents(id, child, old);
+  } catch (err) {
+    console.error("[personal-agent] move subagent", id, err instanceof Error ? err.message : err);
+    setTimeout(() => void moveSubagent(id, to, old, tries + 1), Math.min(parentRetryMs * tries, PARENT_RETRY_MAX_MS)).unref?.();
   }
+}
+
+/**
+ * True when the record of a subagent says that its chat is in another place
+ * than this one. The file can still be here, and nobody may open it.
+ * @param {string} id
+ * @param {string} email
+ * @param {string} workspace
+ */
+function subagentIsElsewhere(id, email, workspace) {
+  const task = isSubagentId(id) ? latestTask(id) : undefined;
+  if (!task) return false;
+  const [has, asked] = [task.workspace, workspace].map(normalizeJypeWorkspace);
+  return has !== asked || (has !== "jype" && canonicalizeEmail(task.email) !== canonicalizeEmail(email));
 }
 
 /**
@@ -4530,7 +4604,7 @@ function sessionCustomTools(sid, session, turn) {
     return {
       ...subagentUpdateTool(sid, session, turn),
       ...subagentTools(sid, session, turn),
-      ...(sessionMayUseBrowser(turnActor(session)) ? browserCustomTools(turnActor(session)) : {}),
+      ...subagentBrowserTools(session),
     };
   }
   return {
@@ -4549,6 +4623,46 @@ function sessionCustomTools(sid, session, turn) {
     ...(session.origin === "write" ? writeCanvasTools(sid, session) : {}),
     ...(session.origin === "write" ? hideChatTool(sid, session) : {}),
   };
+}
+
+/** Tools that act with the rights of the chat's turn. */
+const RIGHTS_TOOLS = ["run_subagent", "message_subagent", "subagent_status", "schedule_future_agent", "update_future_agent", "cancel_future_agent", "message_agent"];
+
+/**
+ * A turn can go on for a moment after the next one took its place, and so can
+ * its helpers. When the next one is for someone who may do more, these no
+ * longer work for the old one.
+ * @param {Session} session
+ * @param {Record<string, { execute: Function }>} tools
+ */
+function ofThisTurn(session, tools) {
+  const sender = turnSender(session);
+  for (const name of RIGHTS_TOOLS) {
+    const tool = tools[name];
+    if (!tool || session.role === "router") continue;
+    tools[name] = {
+      ...tool,
+      execute: async (input) => {
+        const now = turnSender(session);
+        return sharedSender(now, sender) === now ? tool.execute(input) : "This turn is over. A newer message took its place, and that turn goes on with the work.";
+      },
+    };
+  }
+  return tools;
+}
+
+/**
+ * The work can lose rights while the turn that has these runs, so each call looks again.
+ * @param {Session} session
+ */
+function subagentBrowserTools(session) {
+  const now = () => (sessionMayUseBrowser(turnActor(session)) ? browserCustomTools(turnActor(session)) : {});
+  return Object.fromEntries(
+    Object.entries(now()).map(([name, tool]) => [
+      name,
+      { ...tool, execute: async (input) => now()[name]?.execute(input) ?? "This work may no longer use the browser. Someone who has no browser wrote to it." },
+    ])
+  );
 }
 
 /**
@@ -4571,6 +4685,7 @@ function subagentUpdateTool(sid, session, turn) {
  */
 function subagentTools(sid, session, turn) {
   const specs = subagentToolSpecs(SCHEDULE_MODELS, SCHEDULE_EFFORTS);
+  const began = isSubagentId(sid) ? undefined : { sender: turnSender(session), ownerWork: turnRights(session).ownerWork };
   /** @param {(task: import("./subagents.js").SubagentTask, input: any) => any} run */
   const onTask = (run) => async (input = {}) => {
     const task = latestTask(String(input.taskId || "").trim());
@@ -4588,7 +4703,7 @@ function subagentTools(sid, session, turn) {
       return JSON.stringify({ taskId: id, sessionId: id });
     },
     subagent_status: async (input = {}) => {
-      if (input.taskId) return onTask((task) => subagentReport(task, session, turn))(input);
+      if (input.taskId) return onTask((task) => subagentReport(task, session, turn, began))(input);
       const ids = new Set(subagentTasks((task) => task.parentId === sid).map((task) => task.childId));
       const rows = [...ids].slice(-20).map(latestTask);
       return JSON.stringify({ subagents: rows.map((task) => ({ taskId: task.childId, title: task.title, status: task.status })) });
@@ -4609,9 +4724,16 @@ function subagentTools(sid, session, turn) {
  * @param {import("./subagents.js").SubagentTask} task
  * @param {Session} session
  * @param {TurnOpts} [turn]
+ * @param {import("./subagents.js").WorkRights} [began] what the turn that reads began with
  */
-async function subagentReport(task, session, turn) {
+async function subagentReport(task, session, turn, began) {
   const child = sessions.get(task.childId);
+  // Someone's next message can take the place of a turn of Yan's that still works.
+  const now = { sender: turnSender(session), ownerWork: turnRights(session).ownerWork };
+  const reader = began?.sender.operator ? began : now;
+  const less = hasLess(task, reader);
+  // The wake has the rights of the work. After that wake the report is part of this chat.
+  const held = less && !["delivered", "acknowledged"].includes(task.delivery);
   if (task.status === "running") {
     return JSON.stringify({
       taskId: task.childId,
@@ -4619,12 +4741,40 @@ async function subagentReport(task, session, turn) {
       status: "running",
       startedAt: task.startedAt,
       doing: (child && shownWorkingLabel(child)) || WORKING_LABEL_DEFAULT,
-      updates: child ? saidSince(child, task.startedAt).slice(-10) : [],
+      updates: child && !held ? saidSince(child, task.startedAt).slice(-10) : [],
+      ...(held ? { note: `${HELD_REPORT} You are woken with its report when it ends.` } : {}),
     });
+  }
+  if (held) {
+    const comes = task.delivery === "pending" || task.delivery === "claimed";
+    const note = comes
+      ? `${HELD_REPORT} Its report comes in a turn of its own once this one is over. Do not wait for it and do not do its work again. End this turn, and say that the answer comes next if someone waits for it.`
+      : `${HELD_REPORT} Its report is only in its own chat.`;
+    return JSON.stringify({ taskId: task.childId, title: task.title, status: task.status, note });
   }
   const wakes = task.owed && task.chat === replyChat(session) && !turnOwes(session, turn, task);
   if (task.delivery === "pending" && !wakes) changeSubagentTasks([task], { delivery: "acknowledged" });
-  return JSON.stringify({ taskId: task.childId, title: task.title, status: task.status, report: await wholeReport(task) });
+  const report = await wholeReport(task);
+  // As much as the wake put in this chat, and no more.
+  const known = less ? clip(report, Math.floor(WAKE_BYTES / (subagentTasks((one) => one.wakeId && one.wakeId === task.wakeId).length || 1))) : { text: report, cut: false };
+  return JSON.stringify({ taskId: task.childId, title: task.title, status: task.status, report: known.cut ? `${known.text}\n[cut. The rest is only in its own chat]` : report });
+}
+
+const HELD_REPORT = "This subagent works for someone else than this turn does, or someone who may do less wrote to it.";
+
+/** Who this chat's turn is for. @param {Session} session */
+function turnSender(session) {
+  return turnRights(session).sender || promptSender({ email: session.email, guestCaller: session.guestCaller, channel: sessionHasChannel(session) });
+}
+
+/**
+ * True when this work has fewer rights than a turn. Its report can have the
+ * words of someone who may do less, and that turn would act on them.
+ * @param {import("./subagents.js").SubagentTask} task
+ * @param {import("./subagents.js").WorkRights} turn
+ */
+function hasLess(task, { sender, ownerWork }) {
+  return sharedSender(sender, task.sender) !== sender || (sender.operator && ownerWork && !task.ownerWork);
 }
 
 /** An older record has only the start. All of it is in the subagent's chat. @param {import("./subagents.js").SubagentTask} task */
@@ -4646,21 +4796,23 @@ async function wholeReport(task) {
  */
 function workFor(sid, session, turn) {
   const kind = channelProgressKind(turn);
-  const sender = session.promptSender || promptSender({ email: session.email, guestCaller: session.guestCaller, channel: sessionHasChannel(session) });
+  const rights = turnRights(session);
+  const sender = turnSender(session);
   return {
     parentId: sid,
     email: session.email,
     workspace: chatFileWorkspace(session.workspace),
     sender,
     owedTo: turn?.work?.owedTo || sender,
-    guest: session.promptSender?.guest || session.guestCaller || null,
-    ownerWork: session.ownerWork === true,
+    guest: sender.guest || session.guestCaller || null,
+    // Someone else can write in the middle of Yan's request. What they start is theirs.
+    ownerWork: rights.ownerWork && sender.operator,
     person: usagePerson(session),
     kind: usageKind(session, turn),
     place: originKind(session) || session.place || "",
     chat: originKind(session) ? replyChat(session) : "",
     owed: Boolean(kind),
-    since: (kind && turn?.channelWatchSince) || 0,
+    since: (kind && (turn?.work?.since || turn?.channelWatchSince)) || 0,
     model: turn?.model ? modelSelection(turn.model) : null,
     ...((kind === "tiktok" || kind === "instagram") && (turn?.scheduledKickoff || turn?.work?.serverSends) ? { serverSends: true } : {}),
     ...(session.historyRoot ? { root: session.historyRoot } : {}),
@@ -4770,36 +4922,116 @@ function runTask(id, child, task, text, note) {
  */
 async function messageSubagent(sid, session, turn, task, text) {
   const id = task.childId;
+  const running = task.status === "running";
   const child = await hydrateAgentSession(id, task.email, { workspace: task.workspace, root: task.root });
   if (!child) return "that subagent's chat is gone. Start a new one.";
-  const work = workFor(sid, session, turn);
-  if (latestTask(id)?.status !== "running" && child.status !== "running") {
-    giveWork(id, child, session, addSubagentTask({ ...work, childId: id, title: task.title }), text);
-    return "it is at work again. You are woken when it ends.";
+  const stopped = "not sent. It was stopped before it could read this.";
+  if (running && task.status === "cancelled") return stopped;
+  const work = { ...workFor(sid, session, turn), childId: id, title: task.title };
+  if (latestTask(id)?.status !== "running") {
+    const live = child.status === "running";
+    const next = addWork(id, child, work, live);
+    if (!live) {
+      giveWork(id, child, session, next, text);
+      return "it is at work again. You are woken when it ends.";
+    }
   }
-  shareWork(task, work.sender);
+  const now = latestTask(id);
+  limitRights(now, work);
   // Until its task is with the model there is no step to read this after.
   await child.starting;
-  await acceptMessage(id, child.email, text, [], { client: "agent", workspace: child.workspace }, true, {
+  const sent = await acceptMessage(id, child.email, text, [], { client: "agent", workspace: child.workspace }, true, {
     adds: true,
+    /** The last look before its turn starts. That turn needs a record, or nobody sees it. */
+    begin: () => {
+      if (now.status === "completed" || now.status === "failed") addWork(id, child, work, false);
+      return now.status !== "cancelled";
+    },
     note: "This is from the thread that started you, about the task you are on. Go on with that task with this in mind. It takes away nothing you were told before, unless it says so.",
     mail: { fromSessionId: sid },
     from: work.sender,
     person: work.person,
     work: { ownerWork: work.ownerWork },
   });
-  return "sent. It reads this after the step it is on.";
+  return sent.ok === false ? stopped : "sent. It reads this after the step it is on.";
 }
 
 /**
- * Someone else wrote in the middle of this work. The wake has no more rights
- * than the two of them share. The reply still goes to whoever asked first.
- * @param {import("./subagents.js").SubagentTask} task
- * @param {import("./subagent-rules.js").PromptSender} sender
+ * Whose rights this chat's turn has. For a subagent they are on the record of
+ * its work, whoever wrote to it last, so a turn at work loses them with it. A
+ * subagent that is only woken by one of its own has no such record. It has the
+ * rights of that wake.
+ * @param {Session} session
+ * @returns {{ sender: import("./subagent-rules.js").PromptSender|undefined, ownerWork: boolean, byMail: boolean }}
  */
-function shareWork(task, sender) {
-  const shared = sharedSender(task.sender, sender);
-  if (shared !== task.sender) changeSubagentTasks([task], { sender: shared });
+function turnRights(session) {
+  const id = String(session.sid || "");
+  const task = !isSubagentId(id) ? undefined : session.workId === undefined ? latestTask(id) : subagentTask(session.workId);
+  const { sender, ownerWork } = task || { sender: session.promptSender, ownerWork: session.ownerWork };
+  return { sender, ownerWork: ownerWork === true, byMail: task ? true : session.byMail === true };
+}
+
+/**
+ * The rights of the turn a message starts. In a subagent at work, those of its
+ * work, once this message is part of it.
+ * @param {string} sid
+ * @param {import("./subagents.js").WorkRights} by
+ * @returns {import("./subagents.js").WorkRights}
+ */
+function messageRights(sid, by) {
+  const task = isSubagentId(sid) ? latestTask(sid) : undefined;
+  if (task?.status !== "running") return by;
+  limitRights(task, by);
+  return { sender: task.sender, ownerWork: task.ownerWork };
+}
+
+/** For Yan's message in work that has someone else's limits. @param {import("./subagent-rules.js").PromptSender} sender */
+function heldLine(sender) {
+  const names = [sender, ...(sender.alongside || [])].map((one) => one.name).join(" and ");
+  return `This work is also for ${names}, so it has only the rights they have until it ends, also for what Yan writes. If that stops something Yan asks for, say so. Yan can start it in the main thread.`;
+}
+
+/**
+ * Words with these rights reach this work, see limitWork. A turn that is at work
+ * on it now has fewer too, in what other processes read of it as well. The
+ * reply still goes to whoever asked first.
+ * @param {import("./subagents.js").SubagentTask} task
+ * @param {import("./subagents.js").WorkRights} by
+ */
+function limitRights(task, by) {
+  for (const row of limitWork(task, by)) {
+    const child = sessions.get(row.childId);
+    if (child && subagentTask(child.workId || "") === row) saveRights(child);
+  }
+}
+
+/** For the password vault and the Agent tool's helpers, which read them outside this process. @param {Session} child */
+function saveRights(child) {
+  if (!child.cursorAgentId || !turnRights(child).sender) return;
+  saveVaultAccess(child.cursorAgentId, turnMayUseVault(child));
+  saveSubagentLimits(child.cursorAgentId, limitsNow(child));
+}
+
+/** @param {Session} child */
+function limitsNow(child) {
+  const { sender, ownerWork } = turnRights(child);
+  return subagentLimitText({ sender, limits: senderLimitLines(child, sender, child.email), ownerWork });
+}
+
+/**
+ * New work for a subagent. When it is still at work on something else, such as
+ * the report of one of its own, the new work goes on in the same run, so it
+ * gets no more rights than that has.
+ * @param {string} id
+ * @param {Session} child
+ * @param {Parameters<typeof addSubagentTask>[0]} work
+ * @param {boolean} live a turn of it is running
+ */
+function addWork(id, child, work, live) {
+  const now = live && subagentTask(child.workId || "")?.status !== "cancelled" ? turnRights(child) : null;
+  const task = addSubagentTask(work);
+  if (now?.sender) limitRights(task, /** @type {import("./subagents.js").WorkRights} */ (now));
+  return task;
 }
 
 /**
@@ -4808,20 +5040,20 @@ function shareWork(task, sender) {
  * No chat waits for a reply to it.
  * @param {string} id
  * @param {Session} child
- * @param {{ sentBy: import("./subagent-rules.js").PromptSender, from: import("./message-sender.js").MessageSender, text: string, person: string, model?: ModelSelection }} message
- *   model: what this person picked for it
+ * @param {{ sentBy: import("./subagent-rules.js").PromptSender, from: import("./message-sender.js").MessageSender, text: string, person: string, model?: ModelSelection, live: boolean }} message
+ *   model: what this person picked for it. live: a turn was running when it came
  */
-function noteTypedToSubagent(id, child, { sentBy, from, text, person, model }) {
+function noteTypedToSubagent(id, child, { sentBy, from, text, person, model, live }) {
   const task = latestTask(id);
   const typed = { from, text };
   if (task?.status === "running") {
-    shareWork(task, sentBy);
+    limitRights(task, { sender: sentBy, ownerWork: startsOwnerWork(from) });
     changeSubagentTasks([task], { typed: [...(task.typed || []), typed] });
     return;
   }
   const parentId = child.parentSessionId || task?.parentId || "";
   if (!parentId) return;
-  addSubagentTask({
+  const next = addWork(id, child, {
     childId: id,
     parentId,
     email: child.email,
@@ -4840,7 +5072,9 @@ function noteTypedToSubagent(id, child, { sentBy, from, text, person, model }) {
     owed: false,
     typed: [typed],
     ...(child.historyRoot ? { root: child.historyRoot } : {}),
-  });
+  }, live);
+  // Its parent can read this report before it is woken for it.
+  limitRights(next, next);
   const parent = sessions.get(parentId);
   if (parent) notifyAgentClients(parent, parent.email, { source: "agent", sessionId: parentId, status: "running" });
 }
@@ -4998,6 +5232,7 @@ function wakeWork(session, tasks, id) {
     serverSends: owed && first.serverSends === true,
     owedTo: first.owedTo || first.sender,
     since: owed ? since : 0,
+    answered: owed && tasks.every((task) => task.answered === true),
     model,
   };
 }
@@ -5007,8 +5242,14 @@ async function sendWake(sid, session, tasks, id) {
   const [first] = tasks;
   const key = owedKey(first);
   const charges = [];
+  const work = wakeWork(session, tasks, id);
   if (first.owed) {
-    for (const row of session.wakeCharges || []) if (row.key === key) charges.push(...row.charges.splice(0));
+    for (const row of session.wakeCharges || []) {
+      if (row.key !== key) continue;
+      // This one had its answer already, whatever this wake does.
+      if (row.answered) await settleMentions(row.charges, true);
+      else charges.push(...row.charges.splice(0));
+    }
   }
   try {
     await acceptMessage(sid, session.email, wakeText(tasks), [], { client: "agent", workspace: session.workspace }, false, {
@@ -5017,10 +5258,10 @@ async function sendWake(sid, session, tasks, id) {
       from: first.sender,
       person: first.person,
       charges,
-      work: wakeWork(session, tasks, id),
+      work,
     });
   } catch (err) {
-    if (charges.length) (session.wakeCharges ||= []).push({ key, charges });
+    if (charges.length) (session.wakeCharges ||= []).push({ key, charges, answered: work.answered });
     const lost = session.claim !== id || sessions.get(sid) !== session;
     if (!lost) console.error("[personal-agent] wake", sid, err);
     dropWake(session, id, { failed: !lost });
@@ -5057,7 +5298,7 @@ function goOnSoon(sid, session) {
 
 /** @param {import("./subagent-rules.js").PromptSender|undefined} sender @param {string} chat */
 function chargeKey(sender, chat) {
-  return JSON.stringify([personKey(sender) || sender?.name || "", chat]);
+  return JSON.stringify([anyoneKey(sender), chat]);
 }
 
 /** Who waits for the reply this work is for, and where. @param {import("./subagents.js").SubagentTask} task */
@@ -5083,7 +5324,7 @@ function owedWork(session, opts) {
 /** Mentions whose subagents all ended without a wake. @param {string} sid @param {Session} session */
 async function settleWakeCharges(sid, session) {
   const open = new Set(unsettledSubagents(sid).filter((task) => task.owed).map(owedKey));
-  for (const row of session.wakeCharges || []) if (!open.has(row.key)) await settleMentions(row.charges);
+  for (const row of session.wakeCharges || []) if (!open.has(row.key)) await settleMentions(row.charges, row.answered === true);
   if (session.wakeCharges) session.wakeCharges = session.wakeCharges.filter((row) => row.charges.length);
 }
 
@@ -5102,7 +5343,7 @@ async function cancelSubagent(id, { told = false, wake = true } = {}) {
   const under = runningSubagents(id).map((row) => cancelSubagent(row.childId, { told: true, wake: false }));
   // A chat that waits for the reply gets it from the last wake. Without this
   // one there would be none.
-  const last = wake && task.owed && !unsettledSubagents(task.parentId).some((row) => row !== task && row.owed && owedKey(row) === owedKey(task));
+  const last = wake && task.owed && !task.answered && !unsettledSubagents(task.parentId).some((row) => row !== task && row.owed && owedKey(row) === owedKey(task));
   endSubagent(task, "cancelled", child ? sentSince(child, task.startedAt).join("\n\n") : "", { told, wakes: last });
   if (child) await endWork(id, child);
   await Promise.all(under);
@@ -5141,6 +5382,8 @@ async function endWork(sid, session) {
  * ended as the worker died, and results that woke nobody.
  */
 async function recoverSubagents() {
+  const left = new Map(subagentTasks((task) => Boolean(task.leftIn)).map((task) => [task.childId, task]));
+  for (const [id, task] of left) void moveSubagent(id, { email: task.email, workspace: normalizeJypeWorkspace(task.workspace) }, task.leftIn, 2);
   const parents = new Map();
   let done = false;
   for (const task of subagentTasks()) {
@@ -5217,17 +5460,18 @@ function afterTurn(sid, session, status) {
  */
 export function turnActor(session) {
   // Work that several people wrote to has the rights of the one with the fewest.
-  const others = (session.promptSender?.alongside || []).map((one) => actorFor(session, one));
+  const rights = turnRights(session);
+  const others = (rights.sender?.alongside || []).map((one) => actorFor(session, rights, one));
   const rank = (actor) => (sessionMayUseBrowser(actor) ? 0 : 2) + (actor.guestCaller ? 1 : 0);
-  return others.reduce((least, actor) => (!least.operator && rank(actor) > rank(least) ? actor : least), actorFor(session, session.promptSender));
+  return others.reduce((least, actor) => (!least.operator && rank(actor) > rank(least) ? actor : least), actorFor(session, rights, rights.sender));
 }
 
-/** @param {Session} session @param {import("./subagent-rules.js").PromptSender|undefined} sender */
-function actorFor(session, sender) {
+/** @param {Session} session @param {ReturnType<typeof turnRights>} rights @param {import("./subagent-rules.js").PromptSender|undefined} sender */
+function actorFor(session, rights, sender) {
   const { workspace } = session;
   // Mail from a thread of Yan's gives a guest's thread nothing new.
-  const own = sender?.operator && !session.byMail;
-  if (session.ownerWork || own) return { email: YAN_EMAIL, workspace, guestCaller: null, operator: true };
+  const own = sender?.operator && !rights.byMail;
+  if (rights.ownerWork || own) return { email: YAN_EMAIL, workspace, guestCaller: null, operator: true };
   if (!sender || sender.operator) {
     const { email, guestCaller = null } = session;
     return { email, workspace, guestCaller, operator: browserActorIsYan(session) };
@@ -5242,7 +5486,33 @@ function actorFor(session, sender) {
  * @param {Session} session
  */
 export function turnMayUseVault(session) {
-  return session.role !== "router" && session.promptSender?.operator !== false && turnActor(session).operator;
+  return session.role !== "router" && turnRights(session).sender?.operator !== false && turnActor(session).operator;
+}
+
+/**
+ * A turn of a subagent starts. Its rights are those its work has now, and the
+ * prompt was written when the message came in.
+ * @param {string} sid
+ * @param {Session} session
+ * @param {TurnOpts} opts
+ */
+function takeRights(sid, session, opts) {
+  const task = latestTask(sid);
+  session.workId = task?.status === "running" ? task.id : "";
+  if (!session.workId) return;
+  const wrote = opts.promptSender;
+  // It can be from before this work was given.
+  if (wrote) limitRights(task, { sender: wrote, ownerWork: opts.ownerWork === true });
+  const { sender, ownerWork } = task;
+  Object.assign(session, { promptSender: sender, ownerWork });
+  // No send saves them, and an older worker can have saved more.
+  if (opts.follow) saveRights(session);
+  if (!wrote || (wrote === sender && opts.ownerWork === ownerWork)) return;
+  opts.promptSender = sender;
+  opts.subagentLimits = senderLimitLines(session, sender, opts.normalized);
+  if (!opts.promptPlan) return;
+  opts.promptPlan.rules = opts.subagentLimits.join("\n");
+  opts.promptPlan.live = { ...opts.promptPlan.live, appendix: "" };
 }
 
 /** Yan's own request, typed or scheduled. Mail between threads is not one. */
@@ -5257,7 +5527,8 @@ function startsOwnerWork(from) {
  */
 function restoreSender(session, row = session.messages?.findLast(isMessageRow)) {
   if (session.promptSender || !row?.from) return;
-  session.promptSender = senderFromRecord(row.from, session.guestCaller) || undefined;
+  const run = row.from.via === "schedule" ? session.futureAgentRecord : null;
+  session.promptSender = (run ? scheduledRunSender(run, run.email) : senderFromRecord(row.from, session.guestCaller)) || undefined;
   session.byMail = row.from.via === "mail";
   session.ownerWork = startsOwnerWork(row.from) || row.from.duringOwnerWork === true;
 }
@@ -5406,7 +5677,9 @@ function sendChatMessageTool(sid, session, turn) {
  * @param {Session} session
  */
 async function cancelActiveRun(session) {
-  const run = session.activeRun;
+  // Between a turn that stepped aside and the next one, the model still works.
+  const run = session.activeRun || session.asideRun;
+  session.asideRun = null;
   if (run && typeof run.cancel === "function") {
     try {
       await run.cancel();
@@ -5446,6 +5719,7 @@ async function endTurnForMessage(session, { adds = false } = {}) {
 async function letGoOfRun(session, run) {
   if (session.steering && (await run?.stepAside?.({ always: session.steering === "always" }).catch(() => false))) {
     session.steered = true;
+    session.asideRun = run;
     return;
   }
   // The reply is in, and only subagents are left. A cancel would end them.
@@ -5912,8 +6186,9 @@ async function continueAgentSend(session, sid, text, model, opts) {
       styleKnown: true,
       releaseWhen: () => turnWaits(session),
       local: {
-        customTools: sessionCustomTools(sid, session),
+        customTools: ofThisTurn(session, sessionCustomTools(sid, session)),
         allowCua: browserActorIsYan(turnActor(session)),
+        ...(isSubagentId(sid) ? { mayUseCua: () => browserActorIsYan(turnActor(session)) } : {}),
       },
     });
     session.activeRun = run;
@@ -6072,6 +6347,9 @@ export function channelSendReminder(channel, content, origin, latestAssistant = 
     opts.chosenUpdates
       ? "If your work is still running in the background and this reply only says where it stands, it is an update, not the reply. Do not send it because of this reminder. Close with the same line word for word."
       : "",
+    opts.wake
+      ? "This turn was for a subagent's report. If the person already has the whole answer in that chat and the report adds nothing to it, send nothing. A line that only said you were working on it is not the answer, and neither is an answer to someone else."
+      : "",
     target ? `The ${where} target on this turn is ${target}.` : "",
     "",
     "The reply you wrote:",
@@ -6134,9 +6412,11 @@ function queueChannelReminder(session, content, opts, model, channel) {
 async function remindChannelSend(session, sid, content, opts, model, channel) {
   const origin = originForChannel(session, channel);
   const sinceMs = Number(opts?.channelWatchSince) || 0;
-  let sent = false;
+  const wake = Boolean(opts?.work?.wake);
+  let sent = opts?.work?.answered === true;
   try {
-    sent = await channelHadSend({
+    // A wake answers for one person, in a thread that can have several.
+    sent ||= wake ? await turnAnswered(session, opts) : await channelHadSend({
       kind: channel,
       ids: callingThreadKeys(origin),
       sinceMs,
@@ -6201,6 +6481,7 @@ async function remindChannelSend(session, sid, content, opts, model, channel) {
     sid,
     channelSendReminder(channel, content, origin, latestSessionAssistant(session), {
       chosenUpdates: updatesAreChosen(session),
+      wake,
     }),
     model,
     opts
@@ -6509,7 +6790,7 @@ async function disposeSession(id, beforeClose) {
     await settleMentions(turn?.charges);
   }
   await settleMentions(s?.owedCharges);
-  for (const row of s?.wakeCharges?.splice(0) || []) await settleMentions(row.charges);
+  for (const row of s?.wakeCharges?.splice(0) || []) await settleMentions(row.charges, row.answered === true);
   if (s?.email && activeByEmail.get(focusKey(s.email, s.workspace)) === id) {
     activeByEmail.delete(focusKey(s.email, s.workspace));
   }
@@ -6748,7 +7029,7 @@ export async function resolveChatUploadFile(email, workspace, sessionId, nameRaw
       throw err;
     }
   } else {
-    const loaded = await loadChatHistory({
+    const loaded = subagentIsElsewhere(sid, normalized, ws) ? null : await loadChatHistory({
       email: normalized,
       sessionId: sid,
       workspace: ws,
@@ -8887,11 +9168,30 @@ function isPlainChatTurn(session, opts) {
 /**
  * Settle mentions by what their chat got, whatever else went wrong.
  * @param {MentionCharge[]|null|undefined} charges
+ * @param {boolean} [answered] when that is known. The chat can have an answer to someone else since
  */
-async function settleMentions(charges) {
+async function settleMentions(charges, answered) {
   for (const charge of (charges || []).splice(0)) {
-    await settleCharge(charge, { answered: await mentionWasAnswered(charge) });
+    await settleCharge(charge, { answered: answered ?? (await mentionWasAnswered(charge)) });
   }
+}
+
+/**
+ * True when this turn itself sent its chat the reply. A line sent as an update
+ * is none, and neither is what the same thread sent for someone else before.
+ * @param {Session} session
+ * @param {TurnOpts} opts
+ */
+async function turnAnswered(session, opts) {
+  const kind = channelProgressKind(opts);
+  if (!kind) return false;
+  const thread = String(session.agent?.agentId || session.cursorAgentId || "");
+  return channelHadSend({
+    kind,
+    ids: callingThreadKeys(originForChannel(session, kind)),
+    sinceMs: Number(opts.channelWatchSince) || 0,
+    answerFrom: thread ? [thread] : [],
+  });
 }
 
 /**
@@ -8925,19 +9225,36 @@ async function noteTurnCharges(sid, session, opts) {
  * @param {TurnOpts} opts
  */
 async function closeTurnCharges(sid, session, opts) {
-  if (session.role === "router" || !opts.charges?.length) return;
-  const charges = opts.charges.splice(0);
+  if (session.role === "router") return;
+  const owed = sessions.get(sid) === session ? owedWork(session, opts) : [];
+  const charges = (opts.charges || []).splice(0);
+  if (!owed.length && !charges.length) return;
   const goesOn =
     sessions.get(sid) === session &&
     (session.interrupting ||
       (session.activeRun?.released?.() && turnWaits(session)) ||
       session.turnQueue?.[0]?.channelNudge);
+  /** @type {{ key: string, charges: MentionCharge[], answered?: boolean }} */
+  const later = { key: turnKey(session, opts), charges };
   if (goesOn) (session.owedCharges ||= []).push(...charges);
   // The reply comes after the subagents this turn started. A message from
   // someone else in between must not take these.
-  else if (sessions.get(sid) === session && owedWork(session, opts).length) {
-    (session.wakeCharges ||= []).push({ key: turnKey(session, opts), charges });
-  } else await settleMentions(charges);
+  else if (owed.length && charges.length) (session.wakeCharges ||= []).push(later);
+  const { wake, since, answered: before } = opts.work || {};
+  const answered = before === true || ((owed.length > 0 || Boolean(wake)) && (await turnAnswered(session, opts)));
+  if (wake && answered) changeSubagentTasks(subagentTasks((task) => task.wakeId === wake), { answered: true });
+  if (!goesOn && !owed.length) return settleMentions(charges, wake ? answered : undefined);
+  if (!answered) {
+    // Until a wake sends the reply, nothing this chat gets is one.
+    if (!goesOn && charges.length) await noteMentionCharges(charges, { work: later.key });
+    return;
+  }
+  later.answered = true;
+  // Only its own. The chat can wait for other work of the same person.
+  const own = owed.filter((task) => task.since === (since || opts.channelWatchSince));
+  changeSubagentTasks(own, { answered: true });
+  // One that was stopped meanwhile had a wake only for the reply.
+  changeSubagentTasks(own.filter((task) => task.status === "cancelled" && task.delivery === "pending"), { delivery: "none", told: false });
 }
 
 /**
@@ -9000,6 +9317,7 @@ async function executeAgentTurn(sid, session, opts) {
     if (!opts.interrupted && !session.subagentsLeft) session.startedBy = session.byMail && !opts.work?.wake ? null : opts.promptSender;
     if (opts.mention) session.guestCaller = opts.promptSender.guest;
   }
+  if (isSubagentId(sid)) takeRights(sid, session, opts);
   session.subagentsLeft = false;
   if (opts.promptPlan) opts.promptPlan.said = senderSection(session, opts);
   const subagentLimits =
@@ -9096,6 +9414,7 @@ async function executeAgentTurn(sid, session, opts) {
     /** @param {any} run */
     const readRun = async (run) => {
       session.activeRun = run;
+      session.asideRun = null;
       // Interrupted or stopped while the run was starting, so nothing cancelled it.
       const stopped = session.interrupting || sessions.get(sid) !== session;
       if (stopped) await letGoOfRun(session, run);
@@ -9215,21 +9534,28 @@ async function executeAgentTurn(sid, session, opts) {
           session.cursorAgentId = liveId;
           persistSessionHistory(sid, session);
         }
+        const rights = turnRights(session);
+        const mayUseVault = turnMayUseVault(session);
         const sendOpts = {
           model: nextModel,
           role: session.role || "",
           strictModel: Boolean(opts.app),
-          // T3 can restart in the middle of a turn.
-          keepWaiting: canResume,
+          // T3 can restart in the middle of a turn. One failed read must not end a subagent's step.
+          keepWaiting: canResume || isSubagentId(sid),
           person: usagePerson(session),
           job: usageKind(session, opts),
-          subagentLimits,
-          ownerTurn: turnMayUseVault(session),
+          // Asked when the message goes out. Someone can write while it is handed over.
+          subagentLimits: () => {
+            const now = turnRights(session);
+            return isSubagentId(sid) && now.sender && (now.sender !== rights.sender || now.ownerWork !== rights.ownerWork) ? limitsNow(session) : subagentLimits;
+          },
+          ownerTurn: () => mayUseVault && turnMayUseVault(session),
           releaseWhen: () => turnWaits(session),
           stopped: () => Boolean(session.interrupting) || sessions.get(sid) !== session,
           local: {
-            customTools: sessionCustomTools(sid, session, opts),
+            customTools: ofThisTurn(session, sessionCustomTools(sid, session, opts)),
             allowCua: browserActorIsYan(turnActor(session)),
+            ...(isSubagentId(sid) ? { mayUseCua: () => browserActorIsYan(turnActor(session)) } : {}),
           },
         };
         if (opts.voiceUtteranceId && opts.promptPlan) {
@@ -10099,7 +10425,7 @@ async function acceptMessage(
   if (mailThread) restoreSender(mailThread);
   const sentBy =
     (work && opts.from) ||
-    mailThread?.promptSender ||
+    (mailThread && turnRights(mailThread).sender) ||
     opts?.from ||
     promptSender({
       email: normalized,
@@ -10108,8 +10434,11 @@ async function acceptMessage(
       appEmail: appTurn?.email,
       channel: sessionHasChannel(session),
     });
+  const rights = messageRights(sid, { sender: sentBy, ownerWork: work ? work.ownerWork : sentBy.operator && !mailFrom });
+  /** Who the turn is held to. In every chat but a subagent it is who sent this. */
+  const heldTo = rights.sender;
   const from = work
-    ? taskSender({ sender: sentBy, ownerWork: work.ownerWork })
+    ? taskSender(rights)
     : senderRecord(sentBy, mailFrom ? { via: "mail", agent: true } : { via: String(uiContext?.client || "") });
   const person = opts?.person || senderName(session, { app: appTurn, fromApp: isUiChatClient(uiContext), email: normalized });
   session.person ||= person;
@@ -10206,9 +10535,9 @@ async function acceptMessage(
   const account =
     router || sessionWorkspace(session) !== "jype" || (mailFrom && !work)
       ? normalized
-      : sentBy.operator || ownerBusy || work?.ownerWork
+      : (isSubagentId(sid) ? rights.ownerWork : sentBy.operator || ownerBusy || work?.ownerWork)
         ? YAN_EMAIL
-        : sentBy.email || jypeEmailForSlug(sentBy.guest?.slug) || normalized;
+        : (!heldTo.operator && heldTo.email) || jypeEmailForSlug(heldTo.guest?.slug) || normalized;
   const isOwner = account === YAN_EMAIL;
 
   let nowContext = null;
@@ -10238,7 +10567,7 @@ async function acceptMessage(
         origin: isWriteSession(session) ? "write" : "",
         earlierUpdates: !updatesAreChosen(session),
         channel: originKind(session) || session.place,
-        callerRules: guestCallerLines(sentBy.guest, guestPlace(session)).length > 0,
+        callerRules: guestCallerLines(heldTo.guest, guestPlace(session)).length > 0,
         subagent: isSubagentId(sid),
       });
   const live = liveContextSections(
@@ -10320,7 +10649,7 @@ async function acceptMessage(
     ? ""
     : formatIMessageOriginBlock(session.imessageOrigin, {
     deliverFinal: Boolean(session.imessageDeliverFinal),
-    guestCaller: sentBy.guest,
+    guestCaller: heldTo.guest,
   });
   if (imessageBlock) {
     channelParts.push(imessageBlock);
@@ -10329,7 +10658,7 @@ async function acceptMessage(
     ? ""
     : formatTeamsOriginBlock(session.teamsOrigin, {
         deliverFinal: Boolean(session.teamsDeliverFinal),
-        guestCaller: sentBy.guest,
+        guestCaller: heldTo.guest,
       });
   if (teamsBlock) {
     channelParts.push(teamsBlock);
@@ -10338,7 +10667,7 @@ async function acceptMessage(
     ? ""
     : formatTikTokOriginBlock(session.tiktokOrigin, {
         deliverFinal: Boolean(session.tiktokDeliverFinal),
-        guestCaller: sentBy.guest,
+        guestCaller: heldTo.guest,
         serverSends: work?.serverSends === true,
       });
   if (tiktokBlock) {
@@ -10349,7 +10678,7 @@ async function acceptMessage(
     const { formatInstagramOriginBlock } = await import("./instagram-mention.js");
     instagramBlock = formatInstagramOriginBlock(session.instagramOrigin, {
       deliverFinal: Boolean(session.instagramDeliverFinal),
-      guestCaller: sentBy.guest,
+      guestCaller: heldTo.guest,
       serverSends: work?.serverSends === true,
     }) || "";
   }
@@ -10371,7 +10700,7 @@ async function acceptMessage(
     promptParts.push(interruptClarificationNote(session.channelReplyOwed, steered), "");
   }
   if (opts?.note) promptParts.push(opts.note, "");
-  const untold = router ? [] : subagentTasks((task) => task.parentId === sid && task.told === false);
+  const untold = router ? [] : subagentTasks((task) => task.parentId === sid && task.told === false && !(task.delivery === "dropped" && hasLess(task, { sender: sentBy, ownerWork: rights.ownerWork })));
   if (untold.length) promptParts.push(untoldNote(untold), "");
   if (mail && !router && !work) {
     promptParts.push(mailTurnNote(mail.fromSessionId), "");
@@ -10398,7 +10727,8 @@ async function acceptMessage(
     );
   }
   if (!router) {
-    promptParts.push(subagentTurnLine(sentBy, model), "");
+    promptParts.push(subagentTurnLine(heldTo, model), "");
+    if (sentBy.operator && !heldTo.operator) promptParts.push(heldLine(heldTo), "");
   }
   const userPart = promptParts.length;
 
@@ -10437,7 +10767,7 @@ async function acceptMessage(
     turn: promptParts.join("\n"),
     // A thread that was moved needs the lines of its new chat.
     verbatim: mentionForward && !opts?.note,
-    rules: router ? "" : [...guestCallerLines(sentBy.guest, guestPlace(session)), ...alongsideLines(session, sentBy)].join("\n"),
+    rules: router ? "" : [...guestCallerLines(heldTo.guest, guestPlace(session)), ...alongsideLines(session, heldTo)].join("\n"),
   };
   const prompt = composeTurnPrompt(promptPlan, null, null).text;
 
@@ -10469,10 +10799,11 @@ async function acceptMessage(
   const turnOpts = {
     prompt,
     promptPlan,
-    promptSender: sentBy,
+    promptSender: heldTo,
+    ...(isSubagentId(sid) ? { ownerWork: rights.ownerWork } : {}),
     from,
     ...(sessionHasChannel(session) && !isUiChatClient(uiContext) && !mailFrom && !work && !appTurn ? { mention: true } : {}),
-    subagentLimits: senderLimitLines(session, sentBy, normalized),
+    subagentLimits: senderLimitLines(session, heldTo, normalized),
     images,
     model,
     normalized,
@@ -10487,7 +10818,6 @@ async function acceptMessage(
       : "",
     ...(mailFrom ? { mailFrom } : {}),
     ...(work ? { work } : {}),
-    ...(work?.since ? { channelWatchSince: work.since } : {}),
     ...(untold.length ? { untold } : {}),
     ...(appTurn ? { app: appTurn } : {}),
     ...(charges.length ? { charges: [...charges] } : {}),
@@ -10510,6 +10840,10 @@ async function acceptMessage(
   if (charges.length) await noteMentionCharges(charges, { sessionId: sid });
   // No awaits from here to the start of the turn.
   if (claim && (session.claim !== claim || sessions.get(sid) !== session)) throw new Error("another message took its place");
+  if (opts?.begin && !opts.begin()) {
+    giveBack();
+    return { ok: false, sessionId: sid };
+  }
   if ((mailEffects.channel || work?.owed) && session.role !== "router") {
     claimChannelDelivery(session, turnOpts);
   }
@@ -10532,7 +10866,7 @@ async function acceptMessage(
     if (again.kind && session.cursorAgentId) session.freshAgent = false;
   } else if (asker && !opts?.resend) closeOldErrors(session, asker);
   if (isSubagentId(sid) && !work && !(opts?.resend && latestTask(sid)?.status === "running")) {
-    noteTypedToSubagent(sid, session, { sentBy, from, person, model: appTurn?.spec, text: text || files.map((f) => f.name).join(", ") });
+    noteTypedToSubagent(sid, session, { sentBy, from, person, live: !claimedIdleSlot && !claim, model: appTurn?.spec, text: text || files.map((f) => f.name).join(", ") });
   }
   if (offersResume(session, turnOpts)) {
     // On disk before the message is in the chat, so no crash can hide it.
@@ -10769,7 +11103,7 @@ export async function promoteQueuedTurn(sessionId, email, queueIdRaw, opts = {})
  * The agent is created on the next send.
  * @param {string} sid
  * @param {string} email
- * @param {{ workspace?: string, root?: string }} [opts]
+ * @param {{ workspace?: string, root?: string, moving?: boolean }} [opts] moving: a subagent's file is read in the place it moves out of
  */
 async function hydrateAgentSession(sid, email, opts = {}) {
   const normalized = canonicalizeEmail(email);
@@ -10784,6 +11118,7 @@ async function hydrateAgentSession(sid, email, opts = {}) {
   if (!workspaces.includes("jype")) workspaces.push("jype");
   let loaded = null;
   for (const ws of workspaces) {
+    if (!opts.moving && subagentIsElsewhere(sid, normalized, ws)) continue;
     loaded = await loadChatHistory({
       email: normalized,
       sessionId: sid,
@@ -10866,12 +11201,12 @@ async function hydrateAgentSession(sid, email, opts = {}) {
     voiceKeep: loaded.voice === "thread" ? loaded.ephemeral === false : false,
   };
   applyStoredThreadChannel(session, loaded.channelOrigin);
+  if (opts.root) session.historyRoot = opts.root;
   if (isSubagentId(sid)) {
     const task = latestTask(sid);
     session.parentSessionId = loaded.subagentOf || task?.parentId || "";
     session.place = task?.place || "";
     session.guestCaller = task?.guest || task?.sender?.guest || null;
-    if (opts.root) session.historyRoot = opts.root;
     await nameParent(session);
   }
   if (loaded.scheduled) {
@@ -10880,6 +11215,8 @@ async function hydrateAgentSession(sid, email, opts = {}) {
     session.scheduledStatus = loaded.scheduledStatus || "pending";
     session.forceGrok = false;
     session.modelLock = session.modelLock || "sonnet";
+    const record = await readFutureAgent(sid, { root: opts.root }).catch(() => null);
+    session.guestCaller ||= askedGuest(cleanAskedBy(record?.askedBy), record?.origin?.chat);
   }
   if (
     session.role === "router" &&
@@ -11226,9 +11563,18 @@ async function continueRepeatedFutureAgent(record) {
 export async function scheduleFutureAgentLive({ thread, ...input }) {
   const person = (await personOfThread(thread).catch(() => "")) || input.person;
   // A shell command cannot say who asked, but the chat it ran in can.
-  const chat = thread && !input.askedBy ? [...sessions.values()].find((row) => row.cursorAgentId === thread) : null;
-  const askedBy = input.askedBy || (chat?.promptSender?.operator === false ? askedByFromSession(chat) : null);
-  const result = await scheduleFutureAgent({ ...input, person, askedBy });
+  const chat = thread ? [...sessions.values()].find((row) => row.cursorAgentId === thread) : null;
+  if (thread && !chat) {
+    // A delegate, or a thread from before a restart. Yan's own sessions have nothing on file but Yan's name.
+    const turn = readVaultAccess(thread, process.env.VAULT_ACCESS_DIR || undefined);
+    const other = person && person !== personFromEmail(YAN_EMAIL) ? person : turn === "other" ? "someone" : "";
+    if (other && turn !== "owner") input.askedBy = { name: other };
+  }
+  // A chat that was loaded again does not know yet who wrote last.
+  if (chat) restoreSender(chat);
+  const by = chat ? scheduledFor(chat, normalizeJypeWorkspace(input.workspace)) : null;
+  const held = by && !by.owner ? { askedBy: by.askedBy, ...(normalizeJypeWorkspace(input.workspace) === "jype" ? { email: by.email } : {}) } : {};
+  const result = await scheduleFutureAgent({ ...input, person, ...held });
   futureAgents.arm(result.record);
   notifyScheduledThread(
     result.record.email,
@@ -11319,32 +11665,22 @@ async function scheduledTurnPrompt(session, record, kickoff) {
   if (kickoff && record.origin?.kind === "instagram") {
     session.instagramDeliverFinal = true;
   }
-  const askedGuest = record?.askedBy?.name
-    ? {
-        displayName: record.askedBy.name,
-        slug: record.askedBy.slug || "",
-        ...(record.askedBy.familyAccess === true ? { familyAccess: true } : {}),
-        audience: {
-          kind: record.askedBy.kind || "",
-          threadLabel: record.askedBy.chat || record.origin?.chat || "",
-        },
-      }
-    : null;
+  const guest = askedGuest(cleanAskedBy(record?.askedBy), record?.origin?.chat);
   const imessageBlock = formatIMessageOriginBlock(session.imessageOrigin, {
     deliverFinal: Boolean(session.imessageDeliverFinal),
-    guestCaller: askedGuest,
+    guestCaller: guest,
   });
   if (imessageBlock) parts.push("", imessageBlock);
   const teamsBlock = formatTeamsOriginBlock(session.teamsOrigin, {
     deliverFinal: Boolean(session.teamsDeliverFinal),
-    guestCaller: askedGuest,
+    guestCaller: guest,
   });
   if (teamsBlock) parts.push("", teamsBlock);
-  const tiktokBlock = formatTikTokOriginBlock(session.tiktokOrigin, { guestCaller: askedGuest, serverSends: kickoff });
+  const tiktokBlock = formatTikTokOriginBlock(session.tiktokOrigin, { guestCaller: guest, serverSends: kickoff });
   if (tiktokBlock) parts.push("", tiktokBlock);
   if (session.instagramOrigin) {
     const { formatInstagramOriginBlock } = await import("./instagram-mention.js");
-    const instagramBlock = formatInstagramOriginBlock(session.instagramOrigin, { guestCaller: askedGuest, serverSends: kickoff });
+    const instagramBlock = formatInstagramOriginBlock(session.instagramOrigin, { guestCaller: guest, serverSends: kickoff });
     if (instagramBlock) parts.push("", instagramBlock);
   }
   parts.push("", formatScheduledSystemBlock(record, { kickoff }));
@@ -11354,10 +11690,11 @@ async function scheduledTurnPrompt(session, record, kickoff) {
       "It is now the scheduled time. Do the task. The first user message is already in the thread."
     );
   }
-  const sentBy = promptSender({ email, guestCaller: askedGuest });
+  const sentBy = scheduledRunSender(record, email);
   const from = senderRecord(sentBy, { via: "schedule", agent: true });
   // The other channel blocks carry these for a guest.
-  if (askedGuest && !originKind(session)) parts.push("", ...guestCallerLines(askedGuest, guestPlace(session)));
+  if (guest && !originKind(session)) parts.push("", ...guestCallerLines(guest, guestPlace(session)));
+  if (sentBy.alongside) parts.push("", ...alongsideLines(session, sentBy));
   parts.push("", subagentTurnLine(sentBy, model), "", senderLine(from));
   const subagentLimits = senderLimitLines(session, sentBy, email);
   return { prompt: parts.join("\n"), nowContext, model, promptSender: sentBy, from, subagentLimits };
@@ -11903,6 +12240,8 @@ export async function speakVoiceTranscript(email, info = {}) {
 export function installAgentSessionForTests(id, session) {
   sessions.set(id, session);
 }
+
+export const startScheduledTurnForTests = startScheduledTurn;
 
 /** @param {string} id */
 export function discardAgentSessionForTests(id) {

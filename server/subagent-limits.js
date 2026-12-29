@@ -26,6 +26,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, wri
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { IN_TEST } from "./in-test.js";
 
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 const SWEEP_MS = 24 * 60 * 60 * 1000;
@@ -47,8 +48,8 @@ const UNREADABLE =
 
 function limitsDir() {
   if (process.env.SUBAGENT_LIMITS_DIR) return process.env.SUBAGENT_LIMITS_DIR;
-  // node --test sets this. A fake thread must not write to the real folder.
-  if (process.env.NODE_TEST_CONTEXT) return join(tmpdir(), "subagent-limits-test");
+  // A fake thread must not write to the real folder.
+  if (IN_TEST) return join(tmpdir(), "subagent-limits-test");
   return join(homedir(), "Library", "Application Support", "yanylevin", "subagent-limits");
 }
 

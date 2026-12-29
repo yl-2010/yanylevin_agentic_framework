@@ -32,6 +32,7 @@ import { isModelRejection, isModelUnavailable, isProviderErrorLine } from "./mod
 import { personFromEmail } from "./usage-log.js";
 import { noteTurn } from "./usage-people.js";
 import { saveVaultAccess } from "./vault-access.js";
+import { IN_TEST } from "./in-test.js";
 
 export const T3_AGENT_HOME = process.env.T3_AGENT_HOME || "/Users/you/.t3-agent";
 export const T3_AGENT_ORIGIN = process.env.T3_AGENT_ORIGIN || "http://127.0.0.1:4773";
@@ -345,8 +346,6 @@ export function createLiveT3Client() {
 }
 
 let liveClient = null;
-/** A test that forgot its fake T3 must not start a real agent. */
-const IN_TEST = Boolean(process.env.NODE_TEST_CONTEXT);
 
 function client() {
   if (testClient) return testClient;
@@ -1127,6 +1126,27 @@ export function endedSubagentsNote(names) {
 }
 
 /**
+ * T3 can be out of reach for a moment. Ask it again until it has been away for
+ * a while, for a message that must not cut off a step.
+ * @template T
+ * @param {() => Promise<T>} ask
+ * @param {{ stopped?: () => boolean, refusals?: boolean }} [how] refusals: false when an error from T3 itself is the answer
+ * @returns {Promise<T>}
+ */
+async function askAgain(ask, { stopped = () => false, refusals = true } = {}) {
+  const from = Date.now();
+  while (true) {
+    try {
+      return await ask();
+    } catch (err) {
+      if (stopped() || (err?.t3Status && !refusals) || Date.now() - from >= t3LostMs) throw err;
+      console.warn("[t3] asking again", err instanceof Error ? err.message : err);
+      await new Promise((resolve) => setTimeout(resolve, Math.min(300, steerReadMs)));
+    }
+  }
+}
+
+/**
  * Give a new message to a main agent that is at work, with subagents under it.
  * An interrupt ends them all before the agent has read a word, so the message
  * goes into the live run instead. The agent reads it between two steps, and T3
@@ -1142,19 +1162,18 @@ export function endedSubagentsNote(names) {
  *   to send, "" when it was read. before: rows from before the agent read it.
  */
 async function steerOrInterrupt(threadId, t3, message, names, stopped = null) {
+  // The same id each time, so T3 takes it once.
+  const clientRequestId = randomUUID();
+  const send = () => t3.call("t3_thread_send", { threadId, message, mode: "steer", clientRequestId });
+  const look = () => threadRead(t3, { threadId, view: "activity", limit: 200, runLimit: 2 });
   try {
-    const sent = await t3.call("t3_thread_send", {
-      threadId,
-      message,
-      mode: "steer",
-      clientRequestId: randomUUID(),
-    });
+    const sent = await (stopped ? askAgain(send, { stopped, refusals: false }) : send());
     const messageId = String(sent?.messageId || "");
     const until = stopped ? Infinity : Date.now() + steerReadMs;
     let waited = false;
     let over = 0;
     while (messageId) {
-      const read = await threadRead(t3, { threadId, view: "activity", limit: 200, runLimit: 2 });
+      const read = await (stopped ? askAgain(look, { stopped }) : look());
       const items = read?.items || [];
       const at = items.findIndex((item) => item?.messageId === messageId);
       const status = String(items[at]?.status || "").toLowerCase();
@@ -1166,12 +1185,13 @@ async function steerOrInterrupt(threadId, t3, message, names, stopped = null) {
         return { unread: "", before: stopped ? [] : items.slice(0, at).map(activityItemId) };
       }
       if (stopped?.()) return { unread: "", before: [] };
-      // The run ended and nobody read it.
-      if (!runIsLive(read) && (over += 1) > 3) break;
+      // The run ended and nobody read it. Without `until`, nothing else ends this.
+      if (stopped && !runIsLive(read) && (over += 1) > 3) break;
       if (Date.now() >= until) break;
       await new Promise((resolve) => setTimeout(resolve, Math.min(300, steerReadMs)));
     }
   } catch (err) {
+    if (stopped?.()) return { unread: "", before: [] };
     console.warn("[t3] steer", err instanceof Error ? err.message : err);
   }
   // T3 drops a message that is still waiting, so it is not read twice.
@@ -1484,9 +1504,9 @@ function createHandle(opts) {
      *   model?: { id: string, params?: { id: string, value: string }[] },
      *   role?: string,
      *   strictModel?: boolean,
-     *   local?: { customTools?: Record<string, object>, allowCua?: boolean },
-     *   subagentLimits?: string,
-     *   ownerTurn?: boolean,
+     *   local?: { customTools?: Record<string, object>, allowCua?: boolean, mayUseCua?: () => boolean },
+     *   subagentLimits?: string | (() => string|undefined),
+     *   ownerTurn?: boolean | (() => boolean),
      *   person?: string,
      *   job?: string,
      *   releaseWhen?: () => boolean,
@@ -1502,12 +1522,13 @@ function createHandle(opts) {
      *   turn may use the password vault. Leave it out to go on with the turn before.
      */
     async send(payload, sendOpts = {}) {
-      const read = await threadRead(t3, {
+      const look = () => threadRead(t3, {
         threadId,
         view: "activity",
         limit: 200,
         runLimit: 3,
       });
+      const read = await (aside.always ? askAgain(look, { stopped: sendOpts.stopped }) : look());
       if (threadIsMissing(read)) {
         throw new Error(`resume failed for ${threadId}`);
       }
@@ -1547,7 +1568,7 @@ function createHandle(opts) {
       const tools = sendOpts.local?.customTools;
       const allowCua = sendOpts.local?.allowCua === true;
       const hasTools = tools && Object.keys(tools).length > 0;
-      const ticket = hasTools || allowCua ? openToolTurn({ tools, allowCua, session: `agent-${threadId.slice(-8)}` }) : "";
+      const ticket = hasTools || allowCua ? openToolTurn({ tools, allowCua, mayUseCua: sendOpts.local?.mayUseCua, session: `agent-${threadId.slice(-8)}` }) : "";
       let text = typeof payload === "string" ? payload : String(payload?.text || "");
       if (sendOpts.replyStyle !== false) {
         text = ensureReplyStyle(text, { role: sendOpts.role, known: sendOpts.styleKnown === true });
@@ -1565,8 +1586,9 @@ function createHandle(opts) {
       }
 
       // Subagents already at work keep what they were given.
-      saveSubagentLimits(threadId, sendOpts.subagentLimits);
-      saveVaultAccess(threadId, sendOpts.ownerTurn);
+      const asOfNow = (value) => (typeof value === "function" ? value() : value);
+      saveSubagentLimits(threadId, asOfNow(sendOpts.subagentLimits));
+      saveVaultAccess(threadId, asOfNow(sendOpts.ownerTurn));
 
       const role = String(sendOpts.role || "");
       const sentAt = Date.now();
@@ -2025,7 +2047,7 @@ function createRun(opts) {
      */
     async stepAside({ always = false } = {}) {
       if (closed || role === "router" || !opts.aside) return false;
-      const read = await readActivity().catch(() => null);
+      const read = await (always ? askAgain(readActivity, { stopped: () => closed }) : readActivity()).catch(() => null);
       if (closed || !runIsLive(read) || !(always || subagentsAtWork(threadId).length)) return false;
       Object.assign(opts.aside, { on: true, always });
       closed = true;

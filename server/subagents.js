@@ -24,10 +24,12 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { HOOK_TEXT_MAX } from "./subagent-limits.js";
 import { quoteLines, senderLabel } from "./message-sender.js";
-import { personKey, saidForSubagent } from "./subagent-rules.js";
+import { isSubagentId } from "./home-chat-history.js";
+import { personKey, promptSender, saidForSubagent, sharedSender } from "./subagent-rules.js";
+import { IN_TEST } from "./in-test.js";
 
 /** A test, or a second worker next to the live one, never reads the live file. */
-const apart = process.env.NODE_TEST_CONTEXT || String(process.env.AGENT_WORKER_SCHEDULERS || "1") === "0";
+const apart = IN_TEST || String(process.env.AGENT_WORKER_SCHEDULERS || "1") === "0";
 const FILE =
   process.env.SUBAGENT_TASKS_FILE ||
   (apart
@@ -54,14 +56,19 @@ export const WAKE_BYTES = 16_000;
  * guest: the guest whose thread it comes from, also when the sender is Yan. Mail
  * from a thread of Yan's gives a guest's thread nothing new, see turnActor.
  * ownerWork: it is part of Yan's own request, see turnActor.
+ * Those two are the rights of this work, and limitWork is the only thing that
+ * changes them. held: that was so from the start. An older record can have too many.
  * person, kind: how its use is counted, see usagePerson and usageKind.
  * place: the app the parent answers in. chat: that chat, see replyChat.
  * owed: that chat still waits for the reply this work is for.
  * serverSends: the server posts that reply itself, see settleOutboundSend.
- * since: when the turn that owes that reply began. What it sent there counts.
+ * since: when the turn that owes that reply began. It tells that turn's work from
+ * other work for the same chat.
+ * answered: that turn, or a wake of its work, sent the reply already.
  * model: what that turn ran on. The wake goes on with it.
  * typed: what a person wrote to the subagent, oldest first.
  * cut: result has only the start of the report. The subagent's chat has the rest.
+ * leftIn: the place its chat file still has to be moved out of, see moveSubagent.
  * told: false until the parent's model knows that this one was stopped.
  * wakeId, tries: the wake that has it. saved: its row is in the parent's file.
  * @typedef {{
@@ -77,6 +84,7 @@ export const WAKE_BYTES = 16_000;
  *   owedTo?: import("./subagent-rules.js").PromptSender,
  *   guest?: object|null,
  *   ownerWork: boolean,
+ *   held?: boolean,
  *   person: string,
  *   kind: string,
  *   place: string,
@@ -84,12 +92,14 @@ export const WAKE_BYTES = 16_000;
  *   owed: boolean,
  *   serverSends?: boolean,
  *   since?: number,
+ *   answered?: boolean,
  *   model?: { id: string, params: { id: string, value: string }[] }|null,
  *   startedAt: string,
  *   endedAt?: string,
  *   result?: string,
  *   cut?: boolean,
  *   typed?: { from: import("./message-sender.js").MessageSender, text: string }[],
+ *   leftIn?: { email: string, workspace: string, root?: string },
  *   told?: boolean,
  *   wakeId?: string,
  *   tries?: number,
@@ -107,6 +117,11 @@ function all() {
   try {
     const rows = JSON.parse(readFileSync(FILE, "utf8"));
     tasks = Array.isArray(rows) ? rows.filter((row) => row?.id && row.childId && row.parentId) : [];
+    for (const row of tasks) {
+      if (!row.held && !settled(row)) limitOldWork(row);
+      // Only Yan's own work has it. An older record can say otherwise.
+      if (!row.sender?.operator) row.ownerWork = false;
+    }
   } catch (err) {
     if (err?.code !== "ENOENT") console.error("[subagents] read", err instanceof Error ? err.message : err);
     tasks = [];
@@ -117,7 +132,7 @@ function all() {
 /** Whole or not at all. A crash can come in the middle of this too. */
 function save() {
   const old = Date.now() - KEEP_MS;
-  tasks = all().filter((row) => !settled(row) || !(Date.parse(row.endedAt || "") < old));
+  tasks = all().filter((row) => !settled(row) || row.leftIn || !(Date.parse(row.endedAt || "") < old));
   for (const row of tasks) {
     if (row.cut || !settled(row) || row.told === false || !(Date.parse(row.endedAt || "") < Date.now() - SHORTEN_AFTER_MS)) continue;
     const { text, cut } = clip(row.result || "", KEEP_RESULT_BYTES);
@@ -141,7 +156,7 @@ function settled(task) {
 /** @param {Omit<SubagentTask, "id"|"status"|"delivery"|"startedAt">} task @returns {SubagentTask} */
 export function addSubagentTask(task) {
   /** @type {SubagentTask} */
-  const row = { ...task, id: randomUUID(), status: "running", delivery: "", startedAt: new Date().toISOString() };
+  const row = { ...task, held: true, id: randomUUID(), status: "running", delivery: "", startedAt: new Date().toISOString() };
   all().push(row);
   save();
   return row;
@@ -152,6 +167,52 @@ export function changeSubagentTasks(rows, change) {
   if (!rows.length) return;
   for (const row of rows) Object.assign(row, change);
   save();
+}
+
+/**
+ * Whose rights something has. ownerWork: it is part of Yan's own request.
+ * @typedef {{ sender: import("./subagent-rules.js").PromptSender, ownerWork: boolean }} WorkRights
+ */
+
+/** Someone nothing is known about. */
+const UNKNOWN_SENDER = promptSender({ email: "", guestCaller: { displayName: "someone" } });
+
+/**
+ * Words with these rights go into this work. From then on it has no more than
+ * it had, and no more than they have. Neither does the work it is a part of, up
+ * to the thread that is no subagent, because each level reads the one below.
+ * Nothing gives rights back while the work goes on.
+ * @param {SubagentTask} task
+ * @param {WorkRights} by
+ * @returns {SubagentTask[]} the ones that have fewer now
+ */
+export function limitWork(task, by) {
+  const fewer = [];
+  for (let row = task; row; row = isSubagentId(row.parentId) ? latestTask(row.parentId) : undefined) {
+    if (row !== task && row.status !== "running") break;
+    // Without Yan's request, Yan's name has only the rights of the thread it is in.
+    const now = row.sender.operator && !row.ownerWork ? promptSender({ email: row.email, guestCaller: row.guest }) : row.sender;
+    const sender = sharedSender(now, by.sender);
+    const ownerWork = row.ownerWork && by.ownerWork && sender === now;
+    if (sender === now && ownerWork === row.ownerWork) continue;
+    Object.assign(row, { sender: sender === now ? row.sender : sender, ownerWork });
+    fewer.push(row);
+  }
+  if (fewer.length) save();
+  return fewer;
+}
+
+/** From before limitWork. What is not certain about it counts as fewer rights. @param {SubagentTask} row */
+function limitOldWork(row) {
+  row.held = true;
+  row.sender ||= UNKNOWN_SENDER;
+  row.ownerWork = row.ownerWork === true && row.sender.operator === true && !row.typed?.some(({ from }) => from?.owner !== true);
+  limitWork(row, row);
+}
+
+/** @param {string} id */
+export function subagentTask(id) {
+  return all().find((row) => row.id === id);
 }
 
 /** @param {(task: SubagentTask) => boolean} [want] */
@@ -206,7 +267,7 @@ export function resultRowText(task) {
 }
 
 /** @param {string} text @param {number} bytes */
-function clip(text, bytes) {
+export function clip(text, bytes) {
   const raw = Buffer.from(text, "utf8");
   if (raw.length <= bytes) return { text, cut: false };
   return { text: raw.subarray(0, Math.max(0, bytes)).toString("utf8").replace(/\uFFFD+$/, ""), cut: true };
@@ -223,6 +284,9 @@ function resultText(task, bytes = Infinity) {
   return [
     `Subagent "${task.title}" (${task.childId}) [${task.status}]`,
     ...typedLines(task),
+    ...(task.typed?.length && all().some((row) => row.childId === task.childId && row.startedAt < task.startedAt)
+      ? ["It had ended before, and this is new work, after the report you know."]
+      : []),
     "Its report:",
     text,
     ...(cut || task.cut ? [`[cut. subagent_status with taskId ${task.childId} has all of it]`] : []),
@@ -240,8 +304,8 @@ export function wakeNote(done, running) {
   const typed = done.some((task) => task.typed?.length);
   const stopped = done.filter((task) => task.status === "cancelled").map((task) => `"${task.title}" (${task.childId})`);
   return [
-    "Nobody typed this message. The server started this turn because work you gave a subagent has ended. Its report is below. Go on with the job: check the report, use it, start more work if the job needs it, and give the person the answer when you have all of it. The chat shows only that the subagent ended, so say what matters from the report yourself.",
-    typed ? "A person wrote to a subagent directly, and its answer to them is in its own chat already. Take what they said into account. Say something here only when it changes the job or they need to know it." : "",
+    "Nobody typed this message. The server started this turn because the work of a subagent has ended. Its report is below. Go on with the job: check the report, use it, start more work if the job needs it, and give the person the answer when you have all of it. The chat shows only that the subagent ended, so say what matters from the report yourself.",
+    typed ? "A person wrote to a subagent directly and asked for work there. Their words are above its report, which answers them, and they can read it in the subagent's own chat. Take both into account for the job. Say here in a line what came of it, and do not repeat an earlier line of yours." : "",
     stopped.length ? `Stopped before it was done: ${stopped.join(", ")}. Leave that work stopped. The chat still waits for its reply, so give it what you have and say what was stopped.` : "",
     running.length
       ? `Still running: ${running.map((task) => `"${task.title}" (${task.childId})`).join(", ")}. You are woken again when each one ends, so do not wait for them or ask how they are doing.`

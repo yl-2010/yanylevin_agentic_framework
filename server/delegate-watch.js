@@ -4,12 +4,15 @@
  */
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { IN_TEST } from "./in-test.js";
 
 const FILE =
   process.env.DELEGATE_WATCH_FILE ||
-  join(homedir(), "Library/Application Support/yanylevin/delegate-watches.json");
+  (IN_TEST
+    ? join(tmpdir(), `delegate-watches-test-${process.pid}.json`)
+    : join(homedir(), "Library/Application Support/yanylevin/delegate-watches.json"));
 
 /**
  * @returns {{ sessionId: string, email: string, prompt: string }[]}

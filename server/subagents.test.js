@@ -15,6 +15,7 @@ Object.assign(process.env, {
   GUEST_LIMITS_PATH: join(ROOT, "limits.json"),
   DELEGATE_WATCH_FILE: join(ROOT, "watches.json"),
   SUBAGENT_LIMITS_DIR: join(ROOT, "subagent-limits"),
+  VAULT_ACCESS_DIR: join(ROOT, "vault-access"),
   CHANNEL_SEND_LOG_PATH: join(ROOT, "sends.jsonl"),
   OPEN_TURNS_FILE: join(ROOT, "open-turns.json"),
   SUBAGENT_TASKS_FILE: join(ROOT, "tasks.json"),
@@ -24,12 +25,14 @@ delete process.env.T3CODE_THREAD_ID;
 
 const { setLocalAgentFactoryForTests } = await import("./agent-turns.js");
 const { recordChannelSend } = await import("./channel-send-log.js");
-const { evaluateGuestMention, loadLimitState } = await import("./guest-agent.js");
+const { evaluateGuestMention, loadLimitState, lostMentionCharges } = await import("./guest-agent.js");
 const { chatHistoryDirRel, isSubagentId, listChatHistory, loadChatHistory, parseChatHistoryMessages, parseChatHistoryMeta } = await import("./home-chat-history.js");
+const { readFutureAgent } = await import("./future-agents.js");
 const { FULL_ACCESS_EMAILS } = await import("./identity.js");
 const { isMessageRow, isSubagentRow } = await import("./message-sender.js");
 const { listOpenTurns } = await import("./open-turns.js");
 const { changeSubagentTasks, latestTask, MAX_WAKE_TRIES, reloadSubagentTasksForTests, subagentTasks, wakeText } = await import("./subagents.js");
+const { readVaultAccess, saveVaultAccess } = await import("./vault-access.js");
 const { setT3ChatSendEventsForTests, setT3ClientForTests, setT3DelegatePollForTests } = await import("./t3-runtime.js");
 const {
   busySessionCount,
@@ -46,6 +49,9 @@ const {
   messageAgent,
   recoverOpenTurns,
   resumeAgent,
+  scheduleFutureAgentLive,
+  settleLostMentions,
+  startScheduledTurnForTests,
   stopAgent,
 } = await import("./personal-agent.js");
 
@@ -81,6 +87,8 @@ let turns = [];
 let made = 0;
 /** What ends a turn by itself. @type {(turn: Turn) => void} */
 let onTurn = () => {};
+/** What goes on while T3 takes a message. @type {(text: string) => any} */
+let handing = () => {};
 /** A send that throws, as when T3 does not take it. @type {(text: string) => boolean} */
 let refuse = () => false;
 
@@ -88,7 +96,10 @@ setLocalAgentFactoryForTests(async ({ agentId = `agent-${++made}` } = {}) => ({
   agentId,
   async send(payload, opts) {
     const text = typeof payload === "string" ? payload : payload.text || JSON.stringify(payload);
+    await handing(text);
     if (refuse(text)) throw new Error("T3 did not take it");
+    // A thread has one run. T3 ends the one before.
+    for (const row of turns) if (row.thread === agentId && !row.over) row.fail("cancelled");
     let end;
     const over = new Promise((resolve) => (end = resolve));
     const turn = {
@@ -110,6 +121,8 @@ setLocalAgentFactoryForTests(async ({ agentId = `agent-${++made}` } = {}) => ({
       line: (words) => lines.push({ type: "assistant", message: { content: [{ type: "text", text: words }] }, startedAt: new Date().toISOString() }),
     };
     const lines = [];
+    Object.assign(turn, { allowCua: opts.local?.allowCua === true, mayUseCua: opts.local?.mayUseCua });
+    saveVaultAccess(agentId, typeof opts.ownerTurn === "function" ? opts.ownerTurn() : opts.ownerTurn);
     turns.push(turn);
     onTurn(turn);
     return {
@@ -127,6 +140,7 @@ setLocalAgentFactoryForTests(async ({ agentId = `agent-${++made}` } = {}) => ({
         return true;
       },
       async cancel() {
+        turn.stopped = true;
         if (!turn.over) turn.fail("cancelled");
       },
     };
@@ -208,6 +222,7 @@ beforeEach(async () => {
   seen = new Set();
   onTurn = () => {};
   refuse = () => false;
+  handing = () => {};
   await rm(process.env.GUEST_LIMITS_PATH, { force: true });
 });
 afterEach(async () => {
@@ -536,6 +551,8 @@ describe("the subagent as a chat", () => {
     const wake = await turn("Yes, on the roof");
     assert.match(wake.text, /wrote to this subagent:\n> > Does it have a pool\?/);
     assert.match(wake.text, /A person wrote to a subagent directly/);
+    assert.match(wake.text, /Say here in a line what came of it, and do not repeat an earlier line/);
+    assert.match(wake.text, /this is new work, after the report you know\.\n> Its report:\n> Yes, on the roof/);
     wake.done("It has a pool");
     await quiet(sid);
     assert.equal((await results(sid)).length, 2, "one row for each time it finished");
@@ -816,9 +833,9 @@ const mention = (made, text, from) => {
   made.session.teamsDeliverFinal = true;
   return messageAgent(made.sid, OWNER, text, [], { client: "teams", workspace: "jype" }, false, { from });
 };
-const sentTo = async (row) => {
+const sentTo = async (row, mark = {}) => {
   process.env.T3CODE_THREAD_ID = row.thread;
-  await recordChannelSend({ kind: "teams", ids: [CHAT] });
+  await recordChannelSend({ kind: "teams", ids: [CHAT], ...mark });
   delete process.env.T3CODE_THREAD_ID;
 };
 const reminders = () => turns.filter((row) => /finished without|without a Teams send|did not send|has not been sent/i.test(row.text));
@@ -882,7 +899,8 @@ describe("a wake goes on with the turn that started the work", () => {
     const kid = await turn("Do: Find hotels");
     ann.done("ok");
     await mainIs(made.sid, "idle");
-    await say(made.sid, "how is it going", { app: true });
+    // Ann asks in the app, and that turn answers there.
+    await messageAgent(made.sid, OWNER, "how is it going", [], { client: "web", workspace: "jype" }, false, { from: ANN });
     const app = await turn("how is it going");
     kid.done("The Grand");
     await until(() => latestTask(id).status === "completed");
@@ -943,6 +961,165 @@ describe("a wake goes on with the turn that started the work", () => {
     assert.equal(turns.length, 3);
   });
 
+  it("reminds a wake when only someone else was answered since", async () => {
+    const made = chat({ ...TEAMS });
+    await mention(made, "Ann asks", ANN);
+    const ann = await turn("Ann asks");
+    await start(ann, "Find hotels");
+    const kid = await turn("Do: Find hotels");
+    ann.done("On it");
+    await mainIs(made.sid, "idle");
+    await mention(made, "Bob asks", BOB);
+    const bob = await turn("Bob asks");
+    await sentTo(bob);
+    bob.done("Sent to Bob");
+    await mainIs(made.sid, "idle");
+    await wait(5);
+    kid.done("The Grand");
+    (await turn("The Grand")).done("Nothing to add");
+    const reminder = await until(() => turns.find((row) => !seen.has(row)), "Ann got nothing, and nothing reminded it");
+    seen.add(reminder);
+    assert.match(reminder.text, /neither is an answer to someone else/);
+    await sentTo(reminder);
+    reminder.done("Sent");
+    await quiet(made.sid);
+  });
+
+  it("does not take a progress update for the answer", async () => {
+    const made = chat({ ...TEAMS });
+    await mention(made, "Ann asks", ANN);
+    const ann = await turn("Ann asks");
+    await start(ann, "Find hotels");
+    const kid = await turn("Do: Find hotels");
+    await sentTo(ann, { starting: true });
+    ann.done("On it");
+    await mainIs(made.sid, "idle");
+    await wait(5);
+    kid.done("The Grand");
+    (await turn("The Grand")).done("Nothing to add");
+    const reminder = await until(() => turns.find((row) => !seen.has(row)), "nothing reminded it");
+    seen.add(reminder);
+    reminder.done("ok");
+    await quiet(made.sid);
+    assert.equal(latestTask(subagentTasks((t) => t.parentId === made.sid)[0].childId).answered, undefined);
+  });
+
+  it("gives a mention back when its person got nothing, and keeps it when they did", async () => {
+    for (const [answered, dies] of [[false, false], [true, false], [false, true], [true, true]]) {
+      const made = chat({ ...TEAMS });
+      const guest = { displayName: "General Person", slug, audience: null, account: "teams:general" };
+      await rm(process.env.GUEST_LIMITS_PATH, { force: true });
+      const message = { text: "@agent+ hi", from: "General Person", fromEmail: "general@example.com", chatId: CHAT, chatType: "group" };
+      const { charge } = await evaluateGuestMention({ platform: "teams", people, messageKey: `charge-${answered}-${dies}`, message });
+      const used = async () => (await loadLimitState()).teams[slug].plusDayCount;
+      assert.equal(await used(), 1);
+      made.session.teamsDeliverFinal = true;
+      await messageAgent(made.sid, OWNER, `General asks ${answered} ${dies}`, [], { client: "teams", workspace: "jype" }, false, {
+        from: { name: "General Person", operator: false, mayGoHigher: false, guest },
+        charges: [charge],
+      });
+      const first = await turn(`General asks ${answered} ${dies}`);
+      await start(first, `Hotels ${answered} ${dies}`);
+      const kid = await turn(`Do: Hotels ${answered} ${dies}`);
+      if (answered) await sentTo(first);
+      first.done("ok");
+      await mainIs(made.sid, "idle");
+      await mention(made, `Bob asks ${answered} ${dies}`, BOB);
+      const bob = await turn(`Bob asks ${answered} ${dies}`);
+      await sentTo(bob);
+      bob.done("Sent to Bob");
+      await mainIs(made.sid, "idle");
+      await wait(5);
+      if (dies) {
+        // The next worker has only the files.
+        discardAgentSessionForTests(made.sid);
+        const lost = await lostMentionCharges();
+        assert.equal(lost.length, 1);
+        changeSubagentTasks(subagentTasks((t) => t.parentId === made.sid), { status: "failed", delivery: "dropped", told: true, saved: true });
+        await settleLostMentions(lost, { isWorking: async () => false });
+      } else {
+        onTurn = (row) => row.done("Nothing");
+        kid.done("The Grand");
+        await quiet(made.sid);
+        onTurn = () => {};
+      }
+      assert.deepEqual((await loadLimitState()).pending || {}, {});
+      assert.equal(await used(), answered ? 1 : 0, `answered: ${answered}, the worker died: ${dies}`);
+    }
+  });
+
+  it("charges for a mention that was answered, also when a wake for the same person's next one is not", async () => {
+    const made = chat({ ...TEAMS });
+    await mention(made, "Ann asks", ANN);
+    const ann = await turn("Ann asks");
+    await start(ann, "Find hotels");
+    const kid = await turn("Do: Find hotels");
+    ann.done("ok");
+    await mainIs(made.sid, "idle");
+    const key = JSON.stringify(["teams:ann", latestTask(subagentTasks((t) => t.parentId === made.sid)[0].childId).chat]);
+    const charges = ["paid", "open"].map((messageKey) => ({ messageKey }));
+    for (const one of charges) {
+      const message = { text: "@agent+ hi", from: "General Person", fromEmail: "general@example.com", chatId: CHAT, chatType: "group" };
+      one.charge = (await evaluateGuestMention({ platform: "teams", people, messageKey: one.messageKey, message })).charge;
+    }
+    const used = async () => (await loadLimitState()).teams[slug].plusDayCount;
+    assert.equal(await used(), 2);
+    made.session.wakeCharges = [{ key, charges: [charges[0].charge], answered: true }, { key, charges: [charges[1].charge] }];
+    onTurn = (row) => row.done("Nothing");
+    kid.done("The Grand");
+    await quiet(made.sid);
+    assert.deepEqual([await used(), (await loadLimitState()).pending], [1, {}]);
+  });
+
+  it("ends as a mention does when its model never works: nothing in the chat, an error in the app, no charge", async () => {
+    for (const wakes of [false, true]) {
+      await rm(process.env.GUEST_LIMITS_PATH, { force: true });
+      const made = chat({ ...TEAMS });
+      const message = { text: "@agent+ hi", from: "General Person", fromEmail: "general@example.com", chatId: CHAT, chatType: "group" };
+      const { charge } = await evaluateGuestMention({ platform: "teams", people, messageKey: `never-${wakes}`, message });
+      const guest = { displayName: "General Person", slug, audience: null, account: "teams:general" };
+      onTurn = (row) => wakes || row.fail("no network");
+      made.session.teamsDeliverFinal = true;
+      await messageAgent(made.sid, OWNER, `General asks ${wakes}`, [], { client: "teams", workspace: "jype" }, false, { from: { name: "General Person", operator: false, mayGoHigher: false, guest }, charges: [charge] });
+      if (wakes) {
+        const first = await turn(`General asks ${wakes}`);
+        await start(first, "Find hotels");
+        const kid = await turn("Do: Find hotels");
+        first.done("On it");
+        await mainIs(made.sid, "idle");
+        const [task] = subagentTasks((t) => t.parentId === made.sid);
+        refuse = (text) => text.includes("Nobody typed this message");
+        changeSubagentTasks([task], { tries: MAX_WAKE_TRIES - 1 });
+        kid.done("The Grand");
+        await until(() => task.delivery === "dropped", "never given up", 4000);
+      }
+      await until(async () => (await state(made.sid)).status !== "running", "never over", 4000);
+      assert.match((await shown(made.sid)).at(-1), /hit an error/, `wakes: ${wakes}`);
+      assert.deepEqual([(await loadLimitState()).teams[slug].plusDayCount, (await loadLimitState()).pending], [0, {}], `wakes: ${wakes}`);
+      assert.equal(reminders().length, 0);
+    }
+  });
+
+  it("does not wake a chat that has its answer for work that is stopped", async () => {
+    for (const early of [false, true]) {
+      const made = chat({ ...TEAMS });
+      await mention(made, "Ann asks", ANN);
+      const ann = await turn("Ann asks");
+      const id = await start(ann, "Find hotels");
+      await turn("Do: Find hotels");
+      await sentTo(ann);
+      if (early) await stopAgent(id, OWNER, WHERE);
+      ann.done("Sent");
+      await mainIs(made.sid, "idle");
+      const before = turns.length;
+      if (!early) await stopAgent(id, OWNER, WHERE);
+      await wait(30);
+      assert.equal(turns.length, before, `woken again, stopped ${early ? "before" : "after"} the turn ended`);
+      assert.deepEqual([latestTask(id).status, latestTask(id).delivery], ["cancelled", "none"]);
+      await quiet(made.sid);
+    }
+  });
+
   it("has only the rights both have when a second person wrote, and still answers the first", async () => {
     const { sid } = chat();
     // Someone with an account may use the browser. A guest may not.
@@ -974,6 +1151,7 @@ describe("a wake goes on with the turn that started the work", () => {
   });
 });
 
+
 describe("starts and stops that cross", () => {
   it("does not start a subagent that was stopped while it was being started", async () => {
     const { sid } = chat();
@@ -989,6 +1167,31 @@ describe("starts and stops that cross", () => {
       const now = await state(id);
       assert.equal(now.main.status, "idle", `round ${i}`);
       assert.equal(turns.some((row) => row !== main && !row.over), false, `round ${i} still runs`);
+    }
+    main.done("ok");
+    await quiet(sid);
+  });
+
+  it("does not go on unseen when a stop comes while a message is handed over", async () => {
+    const { sid } = chat();
+    await say(sid, "Plan the trip");
+    const main = await turn("Plan the trip");
+    const id = await start(main, "Find hotels");
+    for (let i = 0; i < 60; i += 1) {
+      const before = turns.length;
+      if (latestTask(id).status !== "running") await main.tools.message_subagent({ taskId: id, text: `Again ${i}` });
+      const kid = await until(() => turns.slice(i ? before : 0).find((row) => row !== main && !row.over));
+      const sending = main.tools.message_subagent({ taskId: id, text: `Round ${i}` });
+      if (i < 40) for (let k = 0; k < i; k += 1) await new Promise((r) => setImmediate(r));
+      else await wait(i - 40);
+      await main.tools.stop_subagent({ taskId: id });
+      const answer = await sending;
+      await wait(3);
+      assert.equal(latestTask(id).status, "cancelled", answer);
+      assert.equal((await state(id)).main.status, "idle", `round ${i}: ${answer}`);
+      assert.deepEqual(turns.filter((row) => row !== main && !row.over).length, 0, `round ${i} still runs`);
+      // The model reads the message in the same run, so the last turn of it has to be stopped.
+      assert.equal(turns.filter((row) => row.thread === kid.thread).slice(-2).some((row) => row.stopped), true, `round ${i} was not stopped`);
     }
     main.done("ok");
     await quiet(sid);
@@ -1128,7 +1331,12 @@ function t3AfterRestart() {
       if (name === "t3_project_list") return { projects: [{ projectId: "p", workspaceRoot: args.cwd || "/tmp" }] };
       if (name === "t3_project_create") return { projectId: "p" };
       if (name === "t3_thread_configure" || name === "t3_thread_organize") return { ok: true };
+      if (name === "t3_thread_interrupt") {
+        for (const row of of(args.threadId)) if (!row.over) row.fail("cancelled");
+        return { ok: true };
+      }
       if (name === "t3_thread_send") {
+        for (const row of of(args.threadId)) if (!row.over) row.fail("cancelled");
         const row = { thread: args.threadId, text: args.message, sentAt: Date.now(), over: true, result: { status: "finished", result: "ok" } };
         turns.push(row);
         return { ok: true, runId: run(row).runId };

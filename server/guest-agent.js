@@ -58,12 +58,13 @@ import {
 } from "./jype.js";
 import { canonicalizeEmail, OWNER_EMAIL as YAN_EMAIL } from "./identity.js";
 import { channelOriginIsGroup } from "./home-chat-history.js";
+import { IN_TEST } from "./in-test.js";
 
 
-/** node --test sets NODE_TEST_CONTEXT. A test must not count against a real person. */
+/** A test must not count against a real person. */
 export const GUEST_LIMITS_PATH =
   process.env.GUEST_LIMITS_PATH ||
-  (process.env.NODE_TEST_CONTEXT
+  (IN_TEST
     ? join(tmpdir(), `yanylevin-guest-limits-test-${process.pid}.json`)
     : "/tmp/yanylevin-guest-agent-limits.json");
 export const GUEST_TZ = "America/Los_Angeles";
@@ -943,7 +944,9 @@ export async function takeGuestSlotNow(opts) {
  *   settled?: boolean,
  *   handedOff?: boolean,
  *   routerDone?: boolean,
+ *   work?: string,
  * }} MentionCharge
+ * work: whose reply it pays for, when only the subagents it waits for are left, see owedKey in personal-agent.js.
  * since: when the thread's turn for it began. 0 before that.
  * threads: the model threads that worked on it.
  * chat: ids of the chat its answer goes to.
@@ -962,6 +965,7 @@ function mentionCharge(chargeId, row, statePath) {
     threads: Array.isArray(row.threads) ? row.threads.map(String) : [],
     chat: Array.isArray(row.chat) ? row.chat.map(String) : [],
     app: String(row.app || ""),
+    ...(row.work ? { work: String(row.work) } : {}),
   };
 }
 
@@ -1036,7 +1040,7 @@ export async function settleCharge(charge, { answered }) {
 /**
  * Write down how far a mention got. The next worker reads it after a crash.
  * @param {MentionCharge[]} charges
- * @param {{ sessionId?: string, since?: number, thread?: string, chat?: string[], app?: string }} at
+ * @param {{ sessionId?: string, since?: number, thread?: string, chat?: string[], app?: string, work?: string }} at
  */
 export async function noteMentionCharges(charges, at) {
   const open = charges.filter((charge) => !charge.settled);
@@ -1044,6 +1048,7 @@ export async function noteMentionCharges(charges, at) {
     if (at.sessionId) charge.sessionId = at.sessionId;
     if (at.since && !charge.since) charge.since = at.since;
     if (at.chat?.length) Object.assign(charge, { chat: at.chat, app: at.app || "" });
+    if (at.work) charge.work = at.work;
     if (at.thread && !charge.threads.includes(at.thread)) charge.threads.push(at.thread);
   }
   for (const path of new Set(open.map((charge) => charge.statePath))) {
@@ -1053,8 +1058,8 @@ export async function noteMentionCharges(charges, at) {
         for (const charge of open) {
           const row = charge.statePath === path && state.pending[charge.chargeId];
           if (!row) continue;
-          const { sessionId, since, threads, chat, app } = charge;
-          Object.assign(row, { sessionId, since, threads, chat, app });
+          const { sessionId, since, threads, chat, app, work } = charge;
+          Object.assign(row, { sessionId, since, threads, chat, app, work });
         }
         await saveLimitState(state, path);
       });

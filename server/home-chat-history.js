@@ -20,7 +20,7 @@ import {
   jypeGivenName,
   normalizeJypeWorkspace,
 } from "./jype.js";
-import { chatHistoryAbsDir } from "./onedrive-projects.js";
+import { chatHistoryAbsDir, keepTestsOut } from "./onedrive-projects.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const CHAT_HISTORY_DIRNAME = ".chat-history";
@@ -1700,6 +1700,7 @@ function customRoot(root) {
  * @param {string} text
  */
 export async function replaceFile(abs, text) {
+  keepTestsOut(abs);
   const tmp = `${abs}.${randomBytes(4).toString("hex")}.tmp`;
   try {
     await writeFile(tmp, text, "utf8");
@@ -1846,6 +1847,7 @@ async function writeChatLastReadMap(opts) {
   if (!email) return;
   const rel = chatHistoryReadFileRel(email, opts?.workspace);
   const abs = absChatFile(email, rel, opts?.workspace, opts?.root);
+  keepTestsOut(abs);
   await mkdir(dirname(abs), { recursive: true });
   const map = opts?.map && typeof opts.map === "object" ? opts.map : {};
   /** @type {Record<string, string>} */
@@ -1961,6 +1963,7 @@ export function moveChatHistory(from, to) {
     absChatFile(email, chatHistoryFileRel(email, from.sessionId, workspace), workspace, from.root);
   return queueChatWrite(from, async () => {
     const target = fileOf(to);
+    keepTestsOut(fileOf(from), target);
     await mkdir(dirname(target), { recursive: true });
     await retryCloudRead(() => rename(fileOf(from), target)).catch((err) => {
       if (err?.code !== "ENOENT") throw err;
@@ -1976,6 +1979,7 @@ async function persistChatHistoryNow(opts) {
 
   const rel = chatHistoryFileRel(email, sessionId, opts?.workspace);
   const abs = absChatFile(email, rel, opts?.workspace, opts?.root);
+  keepTestsOut(abs);
   await mkdir(dirname(abs), { recursive: true });
 
   let startedAt = "";

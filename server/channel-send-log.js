@@ -9,13 +9,14 @@ import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { IN_TEST } from "./in-test.js";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-/** node --test sets NODE_TEST_CONTEXT. A made-up send must not land in the real log. */
+/** A made-up send must not land in the real log. */
 export const CHANNEL_SEND_LOG_PATH =
   process.env.CHANNEL_SEND_LOG_PATH ||
-  (process.env.NODE_TEST_CONTEXT
+  (IN_TEST
     ? join(tmpdir(), `yanylevin-channel-sends-test-${process.pid}.jsonl`)
     : join(repoRoot, "data", "agent-mentions", "channel-sends.jsonl"));
 

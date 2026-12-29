@@ -78,7 +78,8 @@ export function sessionMayUseBrowser(session) {
   if (!session || typeof session !== "object") return false;
   const guest = session.guestCaller;
   if (guest && typeof guest === "object") {
-    if (jypeEmailForSlug(guest.slug)) return true;
+    // The card can come from a display name. Only the account the server checked says who it is.
+    if (guest.account === guest.slug && jypeEmailForSlug(guest.slug)) return true;
     if (isJypeMember(guest.email)) return true;
     return false;
   }

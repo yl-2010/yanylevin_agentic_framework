@@ -386,7 +386,7 @@ async function finished(...chats) {
 }
 
 /** Ana starts a subagent, which starts its own. Ben writes while they work, and Ana writes to the first one later. */
-async function subagentChat() {
+async function subagentChat(ended = "completed") {
   await log("main", [
     typed("p-ana", 1, wrote("Ana", "find it")),
     says("ana-1", 2, [run("go", "Look\neverywhere")]),
@@ -398,7 +398,7 @@ async function subagentChat() {
     result("p-wake", 42, "more", "it is at work again. You are woken when it ends."),
     typed("p-wake2", 60, report("subagent-a", "failed")),
     says("wake-2", 61),
-    typed("p-wake3", 80, report("subagent-a")),
+    typed("p-wake3", 80, report("subagent-a", ended)),
     says("wake-3", 81),
   ]);
   await log("child", [
@@ -433,6 +433,12 @@ for (const [when, chats] of [["while its first turn runs", []], ["once its turns
     assert.deepEqual(await usage.guessed(), []);
   });
 }
+
+test("the wake after a subagent was stopped goes to the prompt that wrote to it last", async () => {
+  const usage = store();
+  await collect(usage, { rows: await subagentChat("cancelled") });
+  assert.deepEqual(await attached(usage, "main"), SUBAGENT_CHAT);
+});
 
 test("a subagent that goes on in a new thread is still part of its chat", async () => {
   await finished(["subagent-a", "T-child"], ["subagent-b", "T-deep"], ["subagent-a", "T-later"]);

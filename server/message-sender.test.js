@@ -86,6 +86,11 @@ describe("the saved sender", () => {
     assert.equal(channel(caller("Jordan")), undefined);
     assert.equal(cleanAskedBy({ name: "Jordan", familyAccess: true }).familyAccess, true);
     assert.equal(cleanAskedBy({ name: "Jordan" }).familyAccess, undefined);
+    // Several people, saved with a message and read back after a restart.
+    const guest = (name, account) => ({ name, operator: false, mayGoHigher: false, guest: { displayName: name, slug: "", audience: null, account } });
+    const two = { ...guest("Ann", "teams:ann"), alongside: [guest("Bob", "teams:bob")] };
+    const both = senderFromRecord(sanitizeSender(JSON.parse(JSON.stringify(senderRecord(two, { via: "mail", agent: true })))));
+    assert.deepEqual([both.name, both.alongside.map((one) => [one.name, one.guest.account])], ["Ann", [["Bob", "teams:bob"]]]);
   });
 });
 
@@ -169,7 +174,7 @@ describe("a thread with two people", () => {
     return {
       agentId: "fake",
       async send(payload, opts) {
-        sent.push({ text: typeof payload === "string" ? payload : payload.text, limits: opts.subagentLimits, cua: opts.local.allowCua });
+        sent.push({ text: typeof payload === "string" ? payload : payload.text, limits: opts.subagentLimits(), cua: opts.local.allowCua });
         if (opts.role === "router") await opts.local.customTools.message_agent.execute({ sessionId: "two-people-e", text: "hi" });
         const wait = hold ? new Promise((resolve) => { hold = resolve; }) : null;
         return {

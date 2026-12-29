@@ -98,7 +98,7 @@ const CUA_SCHEMAS = {
  */
 const OLD_TOOL_NAMES = { start_subagent: "start_thread" };
 
-/** @type {Map<string, { allow: Set<string>, tools: Record<string, { execute?: Function }>, allowCua: boolean, session: string }>} */
+/** @type {Map<string, { allow: Set<string>, tools: Record<string, { execute?: Function }>, allowCua: boolean, mayUseCua?: () => boolean, session: string }>} */
 const turns = new Map();
 
 /** @type {Map<string, { description: string, inputSchema: object }>} */
@@ -224,8 +224,9 @@ function readSharedTicket(ticket) {
  * @param {{
  *   tools?: Record<string, { description?: string, inputSchema?: object, execute?: Function }>,
  *   allowCua?: boolean,
+ *   mayUseCua?: () => boolean,
  *   session?: string,
- * }} opts allowCua with no tools is a job of the owner's, and it gets the
+ * }} opts mayUseCua: asked again at each call, for a turn that can lose the right to it. allowCua with no tools is a job of the owner's, and it gets the
  *   Chrome tools too. A chat brings its own. session is the cua-driver session. One per chat keeps its element
  *   tokens apart from another agent's and gives it a cursor of its own.
  * @returns {string} ticket
@@ -243,7 +244,7 @@ export function openToolTurn(opts = {}) {
     turns.set(ticket, ownerJobTurn(ticket, session));
     writeSharedTicket(ticket, session);
   } else {
-    turns.set(ticket, { allow, tools, allowCua: opts.allowCua === true, session });
+    turns.set(ticket, { allow, tools, allowCua: opts.allowCua === true, mayUseCua: opts.mayUseCua, session });
   }
   return ticket;
 }
@@ -278,7 +279,7 @@ export async function dispatchAgentTool(asked, args) {
   if (!turn) return { ok: false, error: "rejected: missing or wrong ticket" };
   if (!turn.allow.has(name)) return { ok: false, error: "rejected: tool not on this turn" };
   if (CUA_TOOL_NAMES.includes(name)) {
-    if (!turn.allowCua) return { ok: false, error: "rejected: cua tools are Yan's turns only" };
+    if (!turn.allowCua || turn.mayUseCua?.() === false) return { ok: false, error: "rejected: cua tools are Yan's turns only" };
     const { ticket: _ticket, ...rest } = args || {};
     return runCua(name, { ...rest, session: turn.session });
   }

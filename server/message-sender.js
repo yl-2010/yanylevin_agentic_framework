@@ -28,6 +28,7 @@ const LEDGER_TEXT = 400;
  *   duringOwnerWork?: boolean,
  *   familyAccess?: boolean,
  *   account?: string,
+ *   alongside?: MessageSender[],
  * }} MessageSender
  *   owner: this is Yan. Only this field says so. The name can be anyone's.
  *   slug: their people card. email: the account they signed in with.
@@ -36,6 +37,7 @@ const LEDGER_TEXT = 400;
  *   duringOwnerWork: it came in while the agent was at work on Yan's request
  *   familyAccess: the phone or account is really theirs, see accountIsTheirs in guest-agent.js
  *   account: the person behind that phone or account, see checkedAccount there
+ *   alongside: others whose limits hold too, see sharedSender in subagent-rules.js
  */
 
 /**
@@ -83,12 +85,14 @@ export function sanitizeSender(raw) {
   if (src.familyAccess === true) out.familyAccess = true;
   const account = oneLine(src.account, 200);
   if (account) out.account = account;
+  const alongside = (Array.isArray(src.alongside) ? src.alongside : []).map((one) => sanitizeSender({ ...one, alongside: null })).filter(Boolean);
+  if (alongside.length) out.alongside = /** @type {MessageSender[]} */ (alongside);
   return out;
 }
 
 /**
  * The record to save for a message, from who the server says sent the prompt.
- * @param {{ name: string, operator: boolean, email?: string, guest?: { slug?: string, familyAccess?: boolean, account?: string }|null }} sender see promptSender in subagent-rules.js
+ * @param {{ name: string, operator: boolean, email?: string, guest?: { slug?: string, familyAccess?: boolean, account?: string }|null, alongside?: any[] }} sender see promptSender in subagent-rules.js
  * @param {{ via?: string, agent?: boolean, duringOwnerWork?: boolean }} [how]
  */
 export function senderRecord(sender, how = {}) {
@@ -99,6 +103,7 @@ export function senderRecord(sender, how = {}) {
     familyAccess: sender?.guest?.familyAccess,
     account: sender?.guest?.account,
     email: sender?.email,
+    alongside: sender?.alongside?.map((one) => senderRecord(one)),
     ...how,
   });
 }

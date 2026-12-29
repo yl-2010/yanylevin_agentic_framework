@@ -84,6 +84,10 @@ export function promptSender(turn) {
  */
 export function senderFromRecord(from, guest) {
   if (!from) return null;
+  if (from.alongside?.length) {
+    const { alongside, ...one } = from;
+    return alongside.reduce((now, other) => sharedSender(now, /** @type {PromptSender} */ (senderFromRecord(other))), /** @type {PromptSender} */ (senderFromRecord(one, guest)));
+  }
   if (from.owner || from.email) {
     return promptSender({ email: from.owner ? YAN_EMAIL : from.email || "", fromApp: true });
   }
@@ -121,9 +125,22 @@ export function personKey(sender) {
   return sender.guest?.account || "";
 }
 
-/** Someone the server could not check goes by name. @param {PromptSender|null|undefined} a @param {PromptSender|null|undefined} b */
+/** What the server knew about someone it could not check. Their name could be anyone's. @param {PromptSender|null|undefined} sender */
+const uncheckedKey = (sender) => JSON.stringify([sender?.name || "", sender?.guest?.slug || "", sender?.guest?.familyAccess === true]);
+
+/** Two people the server could not check are the same one only with the same name and rights. @param {PromptSender|null|undefined} a @param {PromptSender|null|undefined} b */
 export function samePerson(a, b) {
-  return (personKey(a) || a?.name) === (personKey(b) || b?.name);
+  const [one, other] = [personKey(a), personKey(b)];
+  return one || other ? one === other : uncheckedKey(a) === uncheckedKey(b);
+}
+
+/**
+ * personKey, and for someone the server could not check a key that no account
+ * can have.
+ * @param {PromptSender|null|undefined} sender
+ */
+export function anyoneKey(sender) {
+  return personKey(sender) || `unchecked:${uncheckedKey(sender)}`;
 }
 
 /**

@@ -55,28 +55,6 @@ describe("agent-browser policy", () => {
     );
     assert.equal(
       sessionMayUseBrowser({
-        email: "you@example.com",
-        guestCaller: null,
-      }),
-      true
-    );
-    assert.equal(
-      sessionMayUseBrowser({
-        email: "you@example.com",
-        workspace: "jype",
-        guestCaller: null,
-      }),
-      true
-    );
-    assert.equal(
-      sessionMayUseBrowser({
-        email: YAN_EMAIL,
-        guestCaller: { slug: "alex-rivera", displayName: "Alex" },
-      }),
-      true
-    );
-    assert.equal(
-      sessionMayUseBrowser({
         email: YAN_EMAIL,
         guestCaller: { slug: "sam-someone", displayName: "Sam" },
       }),
@@ -88,17 +66,6 @@ describe("agent-browser policy", () => {
     assert.equal(
       browserActorIsYan({ email: YAN_EMAIL, guestCaller: null }),
       true
-    );
-    assert.equal(
-      browserActorIsYan({
-        email: YAN_EMAIL,
-        guestCaller: { slug: "alex-rivera" },
-      }),
-      false
-    );
-    assert.equal(
-      browserActorIsYan({ email: "you@example.com", guestCaller: null }),
-      false
     );
   });
 

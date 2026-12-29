@@ -25,6 +25,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, wri
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { IN_TEST } from "./in-test.js";
 
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 const SWEEP_MS = 24 * 60 * 60 * 1000;
@@ -38,8 +39,8 @@ const OWN_ROOT = /\.app\/Contents\/|(?:^|\/)sshd/;
 
 function saveDir() {
   if (process.env.VAULT_ACCESS_DIR) return process.env.VAULT_ACCESS_DIR;
-  // node --test sets this. A fake thread must not write to the real folder.
-  return process.env.NODE_TEST_CONTEXT ? join(tmpdir(), "vault-access-test") : REAL_DIR;
+  // A fake thread must not write to the real folder.
+  return IN_TEST ? join(tmpdir(), "vault-access-test") : REAL_DIR;
 }
 
 const fileFor = (dir, thread) => join(dir, createHash("sha256").update(thread).digest("hex"));

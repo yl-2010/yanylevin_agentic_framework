@@ -18,6 +18,7 @@ import {
   withCloudRetry,
 } from "./cloud-storage-io.js";
 import { canonicalizeEmail, OWNER_EMAIL as YAN_EMAIL } from "./identity.js";
+import { IN_TEST } from "./in-test.js";
 
 export const PERSONAL_PROJECTS =
   "/Users/you/Library/CloudStorage/OneDrive-Personal/Projects";
@@ -47,6 +48,14 @@ export const AGENT_ACTIONS_PATH = join(YAN_BACKEND_DIR, "agent-actions.jsonl");
 export const YAN_MD_PATH = join(YAN_BACKEND_DIR, "yan.md");
 
 export const PROJECT_ROOTS = [PERSONAL_PROJECTS, SCHOOL_PROJECTS];
+
+/** A test that lost its own folder must not change the real one. @param {...string} paths */
+export function keepTestsOut(...paths) {
+  const real = IN_TEST && paths.find((path) => PROJECT_ROOTS.some((root) => (resolve(path) + sep).startsWith(root + sep)));
+  if (!real) return;
+  console.error(`[test] a write to the real folder was stopped: ${real}`);
+  throw new Error("a test may not write to the real project folders");
+}
 
 export const SCHOOL_ONEDRIVE_ROOT =
   "$HOME/Documents";

@@ -768,6 +768,84 @@ describe("a chat with subagents", { skip: MEMBER ? false : "needs a second accou
     }
   });
 
+  it("cuts off no step and sends nothing twice when T3 is away for a moment", async () => {
+    for (const when of ["before it steps aside", "at the start of the send", "while it waits to be read"]) {
+      const agent = await createT3LocalAgent({ model: MODEL, cwd: "/tmp" });
+      let main;
+      t3.sends.length = 0;
+      t3.stops = 0;
+      t3.onSend = (run) => (main = run);
+      const first = await agent.send("go", { keepWaiting: true });
+      await until(() => main);
+      const away = async () => {
+        t3.down = true;
+        setTimeout(() => (t3.down = false), 40);
+      };
+      if (when === "before it steps aside") away();
+      assert.equal(await first.stepAside({ always: true }), true, when);
+      if (when === "at the start of the send") away();
+      const next = agent.send("With a pool", { keepWaiting: true });
+      await until(() => t3.sends.at(-1)?.mode === "steer");
+      if (when === "while it waits to be read") {
+        await wait(15);
+        away();
+      }
+      await wait(120);
+      assert.equal(t3.stops, 0, when);
+      t3.items.findLast((item) => item.type === "user_message").status = "completed";
+      t3.say(main, "With a pool: the Plaza");
+      main.status = "completed";
+      assert.equal((await (await next).wait()).result, "With a pool: the Plaza");
+      assert.equal(t3.stops, 0, when);
+      assert.deepEqual(t3.sends.map((row) => row.mode), ["auto", "steer"], when);
+    }
+  });
+
+  it("interrupts for it once T3 has been away for a while", async () => {
+    setT3LostForTests(30);
+    try {
+      const agent = await createT3LocalAgent({ model: MODEL, cwd: "/tmp" });
+      t3.onSend = () => {};
+      const first = await agent.send("go");
+      assert.equal(await first.stepAside({ always: true }), true);
+      const { call } = t3;
+      let steered = false;
+      t3.call = async (name, args) => {
+        if (args?.mode === "steer") steered = true;
+        if (steered && name === "t3_thread_read" && !t3.stops) throw new Error("fetch failed");
+        return call(name, args);
+      };
+      t3.onSend = (run) => {
+        t3.say(run, "The Plaza");
+        run.status = "completed";
+      };
+      assert.equal((await (await agent.send("With a pool")).wait()).result, "The Plaza");
+      assert.equal(t3.stops, 1);
+    } finally {
+      setT3LostForTests(null);
+    }
+  });
+
+  it("gives a person's message the whole wait when the run ends before it is read, as it always did", async () => {
+    setT3SteerReadForTests(3000);
+    const sid = "steer-ends";
+    const { session, main } = await working(sid, ["a"]);
+    const sending = send(sid, "and this", true);
+    await until(() => t3.sends.at(-1)?.mode === "steer");
+    await wait(20);
+    main.status = "completed";
+    // Longer than the four looks after which it once gave up.
+    await wait(1700);
+    assert.equal(t3.stops, 0, "its helpers were stopped too soon");
+    assert.equal(t3.tasks.has("a"), true);
+    const row = t3.items.findLast((item) => item.type === "user_message");
+    row.status = "completed";
+    await sending;
+    t3.tasks.clear();
+    await until(() => session.status !== "running", "never idle").catch(() => {});
+    discardAgentSessionForTests(sid);
+  });
+
   it("does not start again when a stopped delegate reports", async () => {
     const sid = "steer-late";
     const session = openChat(sid);

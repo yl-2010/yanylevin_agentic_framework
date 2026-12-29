@@ -106,7 +106,7 @@ An `@agent` mention on iMessage, Teams, TikTok, or Instagram is charged when it 
 - An answer from the fallback model counts as an answer. In the app it does not, because there the person picked the model.
 - A mention that interrupts another one takes over its reply, so both charges go to that turn and end the same way. A charge whose chat already got its answer is settled first.
 - While helpers of the Agent tool still work, the turn is not over. If a new message ends the wait early, the charge moves to the next turn.
-- A turn that leaves subagents at work (`run_subagent`) can end without a reply. The charge waits for the turn that has the last of their results, and that turn sends the reply.
+- A turn that leaves subagents at work (`run_subagent`) can end without a reply. The charge waits for the turn that has the last of their results, and that turn sends the reply. It counts as answered only when one of the turns on that person's work sent it, so an answer to someone else in the same chat does not settle it.
 - After a crash, a resumed turn keeps the old charge. If the model thread is still running with nobody watching it, the charge waits for it to end.
 
 ## Resume
