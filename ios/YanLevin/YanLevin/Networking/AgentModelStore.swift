@@ -11,12 +11,17 @@ struct AgentModelOption: Codable, Equatable, Identifiable {
     let key: String
     let name: String
     let version: String
+    /// Lowest first, without `hiddenEffort`.
     let efforts: [String]
     /// The person has used up this model until `resetAt`.
     let limited: Bool
     let resetAt: String?
 
     var id: String { key }
+
+    /// The server offers this level, and the app has no column for it. A choice
+    /// already on it becomes the highest level left.
+    static let hiddenEffort = "max"
 
     var fullName: String {
         version.isEmpty || name.hasSuffix(version) ? name : "\(name) \(version)"
@@ -33,7 +38,7 @@ struct AgentModelOption: Codable, Equatable, Identifiable {
         self.key = key
         self.name = name
         self.version = version
-        self.efforts = efforts
+        self.efforts = efforts.filter { $0 != Self.hiddenEffort }
         self.limited = limited
         self.resetAt = resetAt
     }
@@ -43,7 +48,7 @@ struct AgentModelOption: Codable, Equatable, Identifiable {
         key = try c.decode(String.self, forKey: .key)
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? key.capitalized
         version = try c.decodeIfPresent(String.self, forKey: .version) ?? ""
-        efforts = try c.decodeIfPresent([String].self, forKey: .efforts) ?? []
+        efforts = (try c.decodeIfPresent([String].self, forKey: .efforts) ?? []).filter { $0 != Self.hiddenEffort }
         limited = try c.decodeIfPresent(Bool.self, forKey: .limited) ?? false
         resetAt = try c.decodeIfPresent(String.self, forKey: .resetAt)
     }
@@ -158,7 +163,7 @@ final class AgentModelStore: ObservableObject {
             return refresh()
         }
         current[sid] = sent
-        if saved.picks[""] == sent {
+        if fitted(saved.picks[""], in: "") == sent {
             saved.picks[""] = nil
             saved.picks[sid] = sent
             save()
@@ -170,7 +175,7 @@ final class AgentModelStore: ObservableObject {
     func didSend(sessionId sid: String, with sent: AgentModelChoice?) {
         guard let sent else { return }
         current[sid] = sent
-        if saved.picks[sid] == sent {
+        if fitted(saved.picks[sid], in: sid) == sent {
             saved.picks[sid] = nil
             save()
         }
@@ -247,16 +252,20 @@ final class AgentModelStore: ObservableObject {
         refresh()
     }
 
-    private var offeredHere: [AgentModelOption] { offered[sessionId] ?? saved.options?.models ?? [] }
+    private var offeredHere: [AgentModelOption] { offered(in: sessionId) }
+
+    private func offered(in sid: String) -> [AgentModelOption] { offered[sid] ?? saved.options?.models ?? [] }
 
     private var serverChoice: AgentModelChoice? {
         sessionId.isEmpty ? saved.options?.default : current[sessionId]
     }
 
     /// A model or a level the server no longer offers must not be shown or sent.
-    private func fitted(_ choice: AgentModelChoice?) -> AgentModelChoice? {
-        guard var choice, let option = offeredHere.first(where: { $0.key == choice.model }) else { return nil }
-        if !option.efforts.isEmpty, !option.efforts.contains(choice.effort) {
+    private func fitted(_ choice: AgentModelChoice?, in sid: String? = nil) -> AgentModelChoice? {
+        guard var choice, let option = offered(in: sid ?? sessionId).first(where: { $0.key == choice.model }) else { return nil }
+        if choice.effort == AgentModelOption.hiddenEffort, let highest = option.efforts.last {
+            choice.effort = highest
+        } else if !option.efforts.isEmpty, !option.efforts.contains(choice.effort) {
             let fallback = saved.options?.default?.effort ?? ""
             choice.effort = option.efforts.contains(fallback) ? fallback : option.efforts[option.efforts.count / 2]
         }

@@ -6,7 +6,7 @@ enum ModelWords {
         key == "xhigh" ? "XHigh" : key.prefix(1).uppercased() + key.dropFirst()
     }
 
-    /// Five levels share one row, so Medium is short there.
+    /// Four levels share one row, so Medium is short there.
     static func shortEffort(_ key: String, of count: Int) -> String {
         key == "medium" && count > 3 ? "Med" : effort(key)
     }
@@ -192,7 +192,7 @@ private struct ModelBar: View {
     private func toggle() {
         guard !store.loading else { return }
         YLHaptics.tap()
-        // Five levels cannot fit across a phone at these sizes. A list can.
+        // Four levels cannot fit across a phone at these sizes. A list can.
         if asList { listOpen = true } else { store.trayOpen.toggle() }
     }
 

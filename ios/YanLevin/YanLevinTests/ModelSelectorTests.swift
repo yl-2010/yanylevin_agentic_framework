@@ -15,6 +15,7 @@ final class ModelSelectorTests: XCTestCase {
         defaults.removePersistentDomain(forName: suite)
     }
 
+    /// What the server sends. The app leaves out the last one.
     private let five = ["low", "medium", "high", "xhigh", "max"]
 
     private func options(
@@ -67,14 +68,14 @@ final class ModelSelectorTests: XCTestCase {
         store.apply(options())
         store.open(sessionId: "one")
         store.apply(options(current: .init(model: "sonnet", effort: "low")))
-        store.pick(effort: "max")
+        store.pick(effort: "xhigh")
         store.open(sessionId: "two")
         XCTAssertTrue(store.loading)
         XCTAssertNil(store.choiceToSend)
         store.apply(options(current: .init(model: "fable", effort: "high")))
         XCTAssertEqual(store.choice?.model, "fable")
         store.open(sessionId: "one")
-        XCTAssertEqual(store.choice, .init(model: "sonnet", effort: "max"))
+        XCTAssertEqual(store.choice, .init(model: "sonnet", effort: "xhigh"))
         store.open(sessionId: nil)
         XCTAssertEqual(store.choice?.model, "opus")
     }
@@ -116,9 +117,9 @@ final class ModelSelectorTests: XCTestCase {
         // Refused here: the pick is still this chat's.
         XCTAssertEqual(self.store().choice?.model, "opus")
         // Picked again while the first send was on its way.
-        store.pick(effort: "max")
+        store.pick(effort: "xhigh")
         store.didSend(sessionId: "new", with: sent)
-        XCTAssertEqual(store.choice?.effort, "max")
+        XCTAssertEqual(store.choice?.effort, "xhigh")
         store.didSend(sessionId: "new", with: store.choiceToSend)
         // Another device moves the chat. Nothing unsent is left to hide it.
         store.apply(options(current: .init(model: "sonnet", effort: "low")))
@@ -140,7 +141,7 @@ final class ModelSelectorTests: XCTestCase {
         let store = store()
         store.apply(options())
         store.pick(model: "fable")
-        store.pick(effort: "max")
+        store.pick(effort: "xhigh")
         let small = AgentModelOptions(
             models: [.init(key: "fable", name: "Fable", version: "5.2", efforts: ["low", "medium", "high"])],
             default: .init(model: "fable", effort: "medium"),
@@ -148,6 +149,51 @@ final class ModelSelectorTests: XCTestCase {
         )
         store.apply(small)
         XCTAssertEqual(store.choice, .init(model: "fable", effort: "medium"))
+    }
+
+    func testMaxHasNoColumn() throws {
+        XCTAssertEqual(options().models[0].efforts, ["low", "medium", "high", "xhigh"])
+        let json = #"{"key":"opus","name":"Opus","efforts":["low","medium","high","xhigh","max"]}"#
+        let read = try JSONDecoder().decode(AgentModelOption.self, from: Data(json.utf8))
+        XCTAssertEqual(read.efforts, ["low", "medium", "high", "xhigh"])
+    }
+
+    func testAChatOnMaxShowsTheHighestLevelLeft() {
+        let store = store()
+        store.apply(options())
+        store.open(sessionId: "old")
+        store.apply(options(current: .init(model: "opus", effort: "max")))
+        XCTAssertEqual(store.choice, .init(model: "opus", effort: "xhigh"))
+        XCTAssertEqual(store.choiceToSend, .init(model: "opus", effort: "xhigh"))
+        store.pick(effort: "low")
+        XCTAssertEqual(store.choice?.effort, "low")
+        store.pick(effort: "xhigh")
+        XCTAssertEqual(store.choice?.effort, "xhigh")
+        // Fewer levels, and a default that is not the highest of them.
+        store.open(sessionId: "other")
+        store.apply(AgentModelOptions(
+            models: [.init(key: "opus", name: "Opus", efforts: ["low", "medium", "high"])],
+            default: .init(model: "opus", effort: "medium"),
+            current: .init(model: "opus", effort: "max")
+        ))
+        XCTAssertEqual(store.choice?.effort, "high")
+    }
+
+    /// Saved by a build that still had the column.
+    func testASavedMaxPickIsSentAsTheHighestLevelAndThenGone() throws {
+        let row = #"{"key":"opus","name":"Opus","version":"5.6","efforts":["low","medium","high","xhigh","max"],"limited":false}"#
+        let json = #"{"picks":{"":{"model":"opus","effort":"max"},"s":{"model":"opus","effort":"max"}},"options":{"models":[\#(row)],"default":{"model":"opus","effort":"high"}}}"#
+        defaults.set(Data(json.utf8), forKey: AgentModelStore.storageKey(workspace: "", email: "a@x.com"))
+        let store = store()
+        XCTAssertEqual(store.models.first?.efforts.last, "xhigh")
+        XCTAssertEqual(store.choice, .init(model: "opus", effort: "xhigh"))
+        store.didStart(sessionId: "new", with: store.choiceToSend)
+        XCTAssertEqual(store.choice?.effort, "high", "The blank chat is back on the default.")
+        store.open(sessionId: "s")
+        XCTAssertEqual(store.choice?.effort, "xhigh")
+        store.didSend(sessionId: "s", with: store.choiceToSend)
+        store.apply(options(current: .init(model: "opus", effort: "low")))
+        XCTAssertEqual(store.choice?.effort, "low")
     }
 
     func testAChatWithAFixedModelShowsItsTitleAndLeavesOthersAlone() {
