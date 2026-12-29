@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { browserCustomTools, YAN_EMAIL } from "./agent-browser.js";
+import { browserCustomTools } from "./agent-browser.js";
 import { closeToolTurn, CUA_TOOL_NAMES, dispatchAgentTool, openToolTurn, setCuaCommandForTests, toolNamesForTicket } from "./t3-agent-tools.js";
 
 const run = promisify(execFile);
@@ -57,14 +57,6 @@ describe("the tools server at boot", () => {
     assert.deepEqual(out, { external: false, status: 200 });
   });
 
-  it("asks again whether a turn still has the Mac tools", async () => {
-    let may = false;
-    const ticket = openToolTurn({ tools: { hello: { execute: async () => "hi" } }, allowCua: true, mayUseCua: () => may });
-    assert.match((await dispatchAgentTool("cua_snapshot", { ticket })).error || "", /Yan's turns only/);
-    assert.equal((await dispatchAgentTool("hello", { ticket })).result, "hi");
-    closeToolTurn(ticket);
-  });
-
   it("leaves the registration to the process that has the port", async () => {
     const owner = createServer();
     await new Promise((resolve) => owner.listen(0, "127.0.0.1", resolve));
@@ -93,7 +85,7 @@ describe("the Mac app tools", () => {
       if (shot > 0) writeFileSync(argv[shot + 1], "pixels");
       return { ok: true, out: "", error: "", ...answer?.(call, calls.length) };
     });
-    const ticket = openToolTurn({ allowCua: true, session: "agent-test" });
+    const ticket = openToolTurn({ session: "agent-test" });
     try {
       return { calls, outcome: await dispatchAgentTool(name, { ticket, ...args }) };
     } finally {
@@ -143,20 +135,19 @@ describe("the Mac app tools", () => {
     assert.equal(outcome.ok, true);
   });
 
-  it("refuses a turn that is not Yan's", async () => {
+  it("come with every ticket, next to a chat's own tools", () => {
     const ticket = openToolTurn({ tools: { message_agent: {} } });
-    const { error } = await dispatchAgentTool("cua_snapshot", { ticket });
+    assert.deepEqual(toolNamesForTicket(ticket).sort(), [...CUA_TOOL_NAMES, "message_agent"].sort());
     closeToolTurn(ticket);
-    assert.match(error, /not on this turn/);
   });
 });
 
-describe("a job of the owner's", () => {
+describe("a job with no tools of its own", () => {
   const names = (ticket) => toolNamesForTicket(ticket).sort();
 
-  it("gets the Mac app tools and the Chrome tools of the owner's chats", () => {
-    const ticket = openToolTurn({ allowCua: true });
-    const chat = Object.keys(browserCustomTools({ email: YAN_EMAIL }));
+  it("gets the Mac app tools and the Chrome tools of the chats", () => {
+    const ticket = openToolTurn();
+    const chat = Object.keys(browserCustomTools());
     assert.deepEqual(names(ticket), [...CUA_TOOL_NAMES, ...chat].sort());
     closeToolTurn(ticket);
     assert.deepEqual(names(ticket), []);
@@ -166,7 +157,7 @@ describe("a job of the owner's", () => {
     const dir = mkdtempSync(join(tmpdir(), "tickets-"));
     const script = `
       const { closeToolTurn, openToolTurn } = await import(${JSON.stringify(new URL("t3-agent-tools.js", here).href)});
-      const ticket = openToolTurn({ allowCua: true });
+      const ticket = openToolTurn();
       console.log(ticket);
       process.stdin.once("data", () => { closeToolTurn(ticket); process.exit(0); });`;
     const env = { ...process.env, AGENT_TOOLS_TICKET_DIR: dir };

@@ -99,18 +99,6 @@ export function routerToolAllowed(name) {
 
 const STOP_SENTENCE = "If this is already the answer to what you asked, stop.";
 
-function addId(set, id) {
-  if (id == null) return;
-  const text = String(id);
-  if (!text) return;
-  set.add(text);
-}
-
-function familyRouterId(sender) {
-  if (!sender) return "";
-  return sender.role === "thread" ? sender.routerSessionId : sender.sessionId;
-}
-
 export function formatAgentMailBubble(title, text) {
   const cleaned = String(title ?? "")
     .replaceAll('"', "'")
@@ -127,71 +115,6 @@ export function agentMailInterrupts(sender, target) {
     target.role === "thread" &&
     String(target.routerSessionId) === String(sender.sessionId) &&
     target.status === "running"
-  );
-}
-
-export function mailFamilyIds(sender, rows) {
-  const ids = new Set();
-  if (!sender) return ids;
-  const routerId = familyRouterId(sender);
-  addId(ids, sender.sessionId);
-  addId(ids, routerId);
-  if (Array.isArray(sender.threadSessionIds)) {
-    for (const id of sender.threadSessionIds) addId(ids, id);
-  }
-  addId(ids, sender.lastMailFromSessionId);
-
-  const routerKey = routerId == null || routerId === "" ? "" : String(routerId);
-  const selfKey =
-    sender.sessionId == null || sender.sessionId === ""
-      ? ""
-      : String(sender.sessionId);
-  for (const row of Array.isArray(rows) ? rows : []) {
-    if (!row || row.sessionId == null || row.sessionId === "") continue;
-    const sid = String(row.sessionId);
-    const routerSession =
-      row.routerSession == null || row.routerSession === ""
-        ? ""
-        : String(row.routerSession);
-    const underRouter =
-      routerKey !== "" && (sid === routerKey || routerSession === routerKey);
-    const startedBySender = selfKey !== "" && routerSession === selfKey;
-    if (underRouter || startedBySender) ids.add(sid);
-  }
-  return ids;
-}
-
-export function canMailThread(sender, target, rows) {
-  if (!sender || !target) return false;
-  if (String(sender.workspace || "") !== String(target.workspace || "")) {
-    return false;
-  }
-  if (sender.mailScope !== "family") return true;
-  if (target.sessionId == null || target.sessionId === "") return false;
-  return mailFamilyIds(sender, rows).has(String(target.sessionId));
-}
-
-function rowWorkspace(row, senderWorkspace) {
-  if (!row || row.workspace == null) return senderWorkspace;
-  return String(row.workspace);
-}
-
-export function filterMailThreads(rows, sender) {
-  const list = Array.isArray(rows) ? rows : [];
-  if (!sender) return [];
-  if (sender.mailScope !== "family") {
-    const senderWorkspace = String(sender.workspace || "");
-    return list.filter(
-      (row) => row && rowWorkspace(row, senderWorkspace) === senderWorkspace
-    );
-  }
-  const ids = mailFamilyIds(sender, list);
-  return list.filter(
-    (row) =>
-      row &&
-      row.sessionId != null &&
-      row.sessionId !== "" &&
-      ids.has(String(row.sessionId))
   );
 }
 

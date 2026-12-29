@@ -42,7 +42,7 @@ test("the owner's words in an agent chat, without the files the server lists bel
   const files = "\n\nFiles in this chat, on disk at these paths:\n- a.png (image/png, 9 bytes) [new this turn] → tmp/a.png\n\n1 image attachment(s) are on disk at the paths above.";
   const parts = promptParts(agentPrompt("what is due\n\nand when", OWNER, { below: files }), T3);
   assert.deepEqual([parts.by, parts.source, parts.sender, parts.said], ["person", "personal-agent", "Yan", "what is due\n\nand when"]);
-  assert.match(parts.before, /Sender, checked by the server: Yan\.\n\nUser:$/);
+  assert.match(parts.before, /Sender, checked by the server: Yan \(account confirmed\)\.\n\nUser:$/);
   assert.ok(parts.after.startsWith("Files in this chat"));
 });
 
@@ -52,6 +52,25 @@ test("a mention has the name and the app, for a thread and for a router", () => 
       const parts = promptParts(agentPrompt(`From Sam on ${platform}:\n\n@agent hello\nthere`, SAM, { quote }), T3);
       assert.deepEqual([parts.by, parts.source, parts.sender, parts.said, parts.after], ["person", source, "Sam", "@agent hello\nthere", ""]);
     }
+  }
+});
+
+test("the sender is only the name, whatever else the server says about them", () => {
+  const place = 'on Teams, in the group "Trip (not Yan), in June"';
+  for (const [from, name] of [
+    [{ ...OWNER, place }, "Yan"],
+    [{ ...SAM, place, account: "teams:sam" }, "Sam"],
+    [{ ...SAM, place }, "Sam"],
+    [{ ...SAM, name: "Sam, in short", place }, "Sam, in short"],
+    [{ ...SAM, name: "someone", place }, "someone the server could not identify"],
+    [{ ...OWNER, place, alongside: [{ ...SAM, place }] }, "Yan"],
+  ]) {
+    assert.equal(promptParts(agentPrompt("hi", from), T3).sender, name);
+    assert.equal(promptParts(agentPrompt("hi", { ...from, agent: true }), T3).sender, name);
+  }
+  // The line as it was before December 29, 2026.
+  for (const line of ["Yan.", 'Sam (not Yan). Each line below that starts with ">" is what Sam wrote.']) {
+    assert.equal(promptParts(`Live context (authoritative):\n\nSender, checked by the server: ${line}\n\nUser:\n> hi`, T3).sender, line.startsWith("Yan") ? "Yan" : "Sam");
   }
 });
 

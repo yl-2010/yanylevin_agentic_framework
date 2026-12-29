@@ -3,8 +3,8 @@
  * Registered on the agent-home project only (127.0.0.1:4773, ~/.t3-agent).
  * Each call must carry the per-turn ticket injected into that prompt.
  * A missing ticket, a stale ticket, or a tool outside that turn's allowlist
- * is rejected. A nightly or a one-shot of the owner's opens one for the Mac app
- * tools only.
+ * is rejected. Every ticket has the Mac app tools, whoever asked. A job with no
+ * tools of its own opens one for those and the Chrome tools.
  */
 
 import { randomBytes, randomUUID } from "node:crypto";
@@ -13,7 +13,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { browserCustomTools, closeAgentBrowser, YAN_EMAIL } from "./agent-browser.js";
+import { browserCustomTools, closeAgentBrowser } from "./agent-browser.js";
 
 export const CUA_TOOL_NAMES = [
   "cua_snapshot",
@@ -46,7 +46,7 @@ const CUA_TARGET = {
 const CUA_SCHEMAS = {
   cua_snapshot: {
     description:
-      "Read one Mac app window: its rows and a screenshot. Pass app, which opens the app in the background if needed and picks its front window, or pass pid and window_id. With no arguments it lists the open windows. Take a new one after each action, because old tokens go stale. Yan's turns only.",
+      "Read one Mac app window: its rows and a screenshot. Pass app, which opens the app in the background if needed and picks its front window, or pass pid and window_id. With no arguments it lists the open windows. Take a new one after each action, because old tokens go stale.",
     properties: {
       app: { type: "string", description: "App name or bundle id." },
       pid: { type: "integer" },
@@ -57,7 +57,7 @@ const CUA_SCHEMAS = {
     },
   },
   cua_click: {
-    description: "Click in a Mac app: an element_token, or x and y. Yan's turns only.",
+    description: "Click in a Mac app: an element_token, or x and y.",
     properties: {
       ...CUA_TARGET,
       button: { type: "string", enum: ["left", "right", "middle"] },
@@ -66,13 +66,13 @@ const CUA_SCHEMAS = {
   },
   cua_type: {
     description:
-      "Type text into a Mac app: into an element_token, or into the focused field of pid and window_id. For Return, Tab or a shortcut use cua_key. Yan's turns only.",
+      "Type text into a Mac app: into an element_token, or into the focused field of pid and window_id. For Return, Tab or a shortcut use cua_key.",
     properties: { text: { type: "string" }, ...CUA_TARGET },
     required: ["text"],
   },
   cua_key: {
     description:
-      "Press a key or a shortcut in a Mac app. Command-S is key s with modifiers [cmd]. Pass pid and window_id, or an element_token. Yan's turns only.",
+      "Press a key or a shortcut in a Mac app. Command-S is key s with modifiers [cmd]. Pass pid and window_id, or an element_token.",
     properties: {
       key: { type: "string", description: "return, tab, escape, up, down, left, right, space, delete, home, end, pageup, pagedown, f1 to f12, or one letter or digit. For * use key 8 with shift, or cua_type in a text field." },
       modifiers: { type: "array", items: { type: "string", enum: ["cmd", "shift", "option", "ctrl", "fn"] } },
@@ -81,7 +81,7 @@ const CUA_SCHEMAS = {
     required: ["key"],
   },
   cua_scroll: {
-    description: "Scroll a Mac app at an element_token, or at x and y. Yan's turns only.",
+    description: "Scroll a Mac app at an element_token, or at x and y.",
     properties: {
       direction: { type: "string", enum: ["up", "down", "left", "right"] },
       amount: { type: "integer", description: "Wheel notches, 1 to 50. Default 3." },
@@ -98,14 +98,11 @@ const CUA_SCHEMAS = {
  */
 const OLD_TOOL_NAMES = { start_subagent: "start_thread" };
 
-/** @type {Map<string, { allow: Set<string>, tools: Record<string, { execute?: Function }>, allowCua: boolean, mayUseCua?: () => boolean, session: string }>} */
+/** @type {Map<string, { allow: Set<string>, tools: Record<string, { execute?: Function }>, session: string }>} */
 const turns = new Map();
 
 /** @type {Map<string, { description: string, inputSchema: object }>} */
 const schemas = new Map();
-
-/** The Chrome tools of the owner's chats, for a job of the owner's, in a tab of its own. */
-const ownerBrowserTools = (ticket) => browserCustomTools({ email: YAN_EMAIL }, ticket);
 
 let authToken = "";
 /** @type {import("node:http").Server|null} */
@@ -136,7 +133,7 @@ function withTicket(schema, extraRequired = []) {
  * @param {Record<string, { description?: string, inputSchema?: object }>|undefined} tools
  */
 export function rememberToolSchemas(tools) {
-  for (const [name, tool] of Object.entries({ ...ownerBrowserTools(""), ...tools })) {
+  for (const [name, tool] of Object.entries({ ...browserCustomTools(), ...tools })) {
     schemas.set(name, {
       description: String(tool?.description || name),
       inputSchema: withTicket(tool?.inputSchema),
@@ -156,7 +153,7 @@ export function rememberToolSchemas(tools) {
 
 /**
  * The AP video runs inside the API, but the agent worker already holds the
- * tools port 4784. Tickets of the owner's jobs are also written here, so the
+ * tools port 4784. Tickets of such jobs are also written here, so the
  * process that owns the port can serve the Mac app and Chrome tools for a turn
  * another process opened. A chat's custom tools never leave their process.
  */
@@ -174,7 +171,7 @@ function writeSharedTicket(ticket, session) {
     mkdirSync(SHARED_TICKET_DIR, { recursive: true, mode: 0o700 });
     writeFileSync(
       sharedTicketPath(ticket),
-      JSON.stringify({ allowCua: true, session, pid: process.pid, at: Date.now() }),
+      JSON.stringify({ session, pid: process.pid, at: Date.now() }),
       { mode: 0o600 }
     );
   } catch (err) {
@@ -200,10 +197,10 @@ function pidAlive(pid) {
   }
 }
 
-/** What a job of the owner's may call. */
-function ownerJobTurn(ticket, session) {
-  const tools = ownerBrowserTools(ticket);
-  return { allow: new Set([...CUA_TOOL_NAMES, ...Object.keys(tools)]), tools, allowCua: true, session };
+/** What a job with no tools of its own gets. Its Chrome tools have a tab of their own. */
+function jobTurn(ticket, session) {
+  const tools = browserCustomTools(ticket);
+  return { allow: new Set([...CUA_TOOL_NAMES, ...Object.keys(tools)]), tools, session };
 }
 
 function readSharedTicket(ticket) {
@@ -213,8 +210,7 @@ function readSharedTicket(ticket) {
     const age = Date.now() - statSync(path).mtimeMs;
     const row = JSON.parse(readFileSync(path, "utf8"));
     if (age > SHARED_TICKET_MAX_AGE_MS || !pidAlive(Number(row?.pid))) return null;
-    if (row?.allowCua !== true) return null;
-    return ownerJobTurn(ticket, String(row.session || ticket));
+    return jobTurn(ticket, String(row.session || ticket));
   } catch {
     return null;
   }
@@ -223,28 +219,21 @@ function readSharedTicket(ticket) {
 /**
  * @param {{
  *   tools?: Record<string, { description?: string, inputSchema?: object, execute?: Function }>,
- *   allowCua?: boolean,
- *   mayUseCua?: () => boolean,
  *   session?: string,
- * }} opts mayUseCua: asked again at each call, for a turn that can lose the right to it. allowCua with no tools is a job of the owner's, and it gets the
- *   Chrome tools too. A chat brings its own. session is the cua-driver session. One per chat keeps its element
+ * }} opts no tools: a job, and it gets the Chrome tools too. A chat brings its own. session is the cua-driver session. One per chat keeps its element
  *   tokens apart from another agent's and gives it a cursor of its own.
  * @returns {string} ticket
  */
 export function openToolTurn(opts = {}) {
   const tools = opts.tools || {};
   rememberToolSchemas(tools);
-  const allow = new Set(Object.keys(tools));
-  if (opts.allowCua) {
-    for (const name of CUA_TOOL_NAMES) allow.add(name);
-  }
   const ticket = randomUUID();
   const session = opts.session || ticket;
-  if (opts.allowCua === true && Object.keys(tools).length === 0) {
-    turns.set(ticket, ownerJobTurn(ticket, session));
+  if (Object.keys(tools).length === 0) {
+    turns.set(ticket, jobTurn(ticket, session));
     writeSharedTicket(ticket, session);
   } else {
-    turns.set(ticket, { allow, tools, allowCua: opts.allowCua === true, mayUseCua: opts.mayUseCua, session });
+    turns.set(ticket, { allow: new Set([...CUA_TOOL_NAMES, ...Object.keys(tools)]), tools, session });
   }
   return ticket;
 }
@@ -279,7 +268,6 @@ export async function dispatchAgentTool(asked, args) {
   if (!turn) return { ok: false, error: "rejected: missing or wrong ticket" };
   if (!turn.allow.has(name)) return { ok: false, error: "rejected: tool not on this turn" };
   if (CUA_TOOL_NAMES.includes(name)) {
-    if (!turn.allowCua || turn.mayUseCua?.() === false) return { ok: false, error: "rejected: cua tools are Yan's turns only" };
     const { ticket: _ticket, ...rest } = args || {};
     return runCua(name, { ...rest, session: turn.session });
   }

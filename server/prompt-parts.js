@@ -109,13 +109,23 @@ function findMessage(text) {
   return { line: "", at: from < 0 ? -1 : from + 1 + USER.length };
 }
 
+/** The name in the server's line, without the chat and account after it. See senderTag in message-sender.js. */
+function senderName(line) {
+  const text = line.replace(/^another agent, working for /, "");
+  // Someone else called Yan is "another person named Yan".
+  const found =
+    text.match(/^(Yan|someone the server could not identify)(?=, | \(|\.)/) ||
+    text.match(/^(.+?) \(not Yan(?: Levin)?\)/) ||
+    text.match(/^(.+?)\. |^([^.]+)\.$/);
+  return oneLine(found?.[1] || found?.[2]);
+}
+
 /** A prompt of the site's Personal Agent, for the web, the apps and mentions. Null when no line in it says who wrote it. */
 function agentParts(text, whole) {
   const { line, at } = findMessage(text);
   const task = text.match(SCHEDULED)?.[1];
   const byAgent = line.startsWith("another agent");
-  const name = line.match(/^(?:another agent, working for )?(.+?)(?: \(not Yan(?: Levin)?\))?\. |^([^.]+)\.$/);
-  const sender = oneLine(name?.[1] || name?.[2] || text.match(/(?:^|\n)This prompt is from ([^\n]{1,80}?)\. /)?.[1]);
+  const sender = senderName(line) || oneLine(text.match(/(?:^|\n)This prompt is from ([^\n]{1,80}?)\. /)?.[1]);
   const who = sender ? { sender } : {};
   if (at < 0) {
     // The message may be in the part that was not kept.

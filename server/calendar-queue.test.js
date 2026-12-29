@@ -437,20 +437,21 @@ describe("a one-shot T3 run that outlives its caller", () => {
     assert.equal(fake.threads.get("thread-1").lastMessage, "add it");
   });
 
-  it("gives the owner's job the Mac app and Chrome tools until it ends, and nobody else's", async () => {
+  it("gives a job the Mac app and Chrome tools until it ends, whoever it is for", async () => {
     const lastMessage = async (person) => {
       const fake = createMemoryT3Client({ cwd: "/tmp" });
       setT3ClientForTests(fake);
       await t3OneShotPrompt("add it", { model: MODEL, cwd: "/tmp", person, onThread: () => {} });
       return fake.threads.get("thread-1").lastMessage;
     };
-    const own = await lastMessage(personFromEmail(""));
-    assert.match(own, /^add it\n\nCustom tool ticket \S+\.\n.*cua_snapshot.*browser_navigate.*\n.*you may use one: Ardia/);
-    const [, ticket] = own.match(/ticket ([0-9a-f-]+)/);
-    for (const tool of ["cua_snapshot", "browser_navigate"]) {
-      assert.match((await dispatchAgentTool(tool, { ticket })).error, /wrong ticket/);
+    for (const person of [personFromEmail(""), "Someone else"]) {
+      const text = await lastMessage(person);
+      assert.match(text, /^add it\n\nCustom tool ticket \S+\.\n.*cua_snapshot.*browser_navigate.*\n.*you may use one: Ardia/);
+      const [, ticket] = text.match(/ticket ([0-9a-f-]+)/);
+      for (const tool of ["cua_snapshot", "browser_navigate"]) {
+        assert.match((await dispatchAgentTool(tool, { ticket })).error, /wrong ticket/);
+      }
     }
-    assert.equal(await lastMessage("Someone else"), "add it");
   });
 
   it("is waited for, and is null when it is gone or never got a prompt", async () => {

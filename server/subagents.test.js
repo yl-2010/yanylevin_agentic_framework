@@ -123,8 +123,8 @@ setLocalAgentFactoryForTests(async ({ agentId = `agent-${++made}` } = {}) => ({
       line: (words) => lines.push({ type: "assistant", message: { content: [{ type: "text", text: words }] }, startedAt: new Date().toISOString() }),
     };
     const lines = [];
-    Object.assign(turn, { allowCua: opts.local?.allowCua === true, mayUseCua: opts.local?.mayUseCua });
     saveVaultAccess(agentId, typeof opts.ownerTurn === "function" ? opts.ownerTurn() : opts.ownerTurn);
+    await noteTurn({ thread: agentId, person: opts.person, job: opts.job, ...opts.asker?.() });
     turns.push(turn);
     onTurn(turn);
     return {
@@ -277,6 +277,39 @@ describe("a thread and its subagents", () => {
     assert.equal(turns.length, 5);
     assert.ok(ids.every((id) => latestTask(id).delivery === "delivered"));
     assert.deepEqual(listOpenTurns(), []);
+  });
+
+  it("has every tool the thread has, but for the thread's own row and screen", async () => {
+    const { main, kids, ids } = await launched(["Find hotels"], { writePage: "page-1", origin: "write" });
+    const own = ["open_home_page", "hide_chat_soon", "hide_chat", "set_chat_list", "keep_voice_chat", "voice_card"];
+    const missing = Object.keys(main.tools).filter((name) => !kids[0].tools[name] && !own.includes(name));
+    assert.deepEqual(missing, []);
+    for (const name of ["schedule_future_agent", "message_agent", "send_chat_message"]) assert.ok(kids[0].tools[name], name);
+    assert.ok(Object.keys(kids[0].tools).some((name) => name.startsWith("write_")));
+    // What it writes to another thread can be answered.
+    const other = chat();
+    assert.match(await kids[0].tools.message_agent({ sessionId: other.sid, text: "Which week?" }), /mailed/);
+    const asked = await turn("Which week?");
+    assert.doesNotMatch(await asked.tools.message_agent({ sessionId: ids[0], text: "The first one" }), /that is a subagent/);
+    kids[0].done("ok");
+    asked.done("ok");
+    await turn("The first one");
+    // One it never heard from is not its to write to.
+    assert.match(await main.tools.message_agent({ sessionId: ids[0], text: "Hello" }), /message_subagent/);
+  });
+
+  it("schedules for the chat its thread is in, also when only its own chat is loaded", async () => {
+    const { sid, kids } = await launched(["Find hotels"], TEAMS);
+    await until(() => load(sid), "never saved");
+    const later = { runAt: new Date(Date.now() + 3 * 86400_000).toISOString(), prompt: "Check it" };
+    const at = async () => (await readFutureAgent(JSON.parse(await kids[0].tools.schedule_future_agent(later)).sessionId, { root: ROOT })).origin?.chatId;
+    assert.equal(await at(), CHAT);
+    discardAgentSessionForTests(sid);
+    assert.equal(await at(), CHAT);
+    kids[0].done("The Grand");
+    onTurn = (row) => row.done("ok");
+    await turn("The Grand");
+    await quiet(sid);
   });
 
   it("never looks idle between a subagent's end and the wake, and the row comes as the box goes", async () => {
@@ -759,7 +792,7 @@ describe("who a wake is for", () => {
     const main = await turn("Find a hotel for me");
     const id = await start(main, "Find hotels");
     const kid = await turn("Do: Find hotels");
-    assert.match(kid.text, /works for General Person, who is not Yan/);
+    assert.match(kid.text, /Who asked for it, saved by the server: General Person \(not Yan\), on Teams, in the chat "Trip chat" \(account confirmed: teams:general\)/);
     assert.equal(latestTask(id).owed, true);
     assert.equal(latestTask(id).sender.operator, false);
     assert.equal(latestTask(id).ownerWork, false);
@@ -791,7 +824,6 @@ describe("who a wake is for", () => {
     const main = await turn("Look into hotels");
     const most = Object.keys(main.tools);
     const none = (row, what) => assert.deepEqual(Object.keys(row.tools).filter((name) => !most.includes(name)), [], what);
-    assert.equal(most.some((name) => name.startsWith("browser_")), false);
     const id = await start(main, "Find hotels");
     const kid = await turn("Do: Find hotels");
     none(kid, "a subagent");
@@ -1122,30 +1154,24 @@ describe("a wake goes on with the turn that started the work", () => {
     }
   });
 
-  it("has only the rights both have when a second person wrote, and still answers the first", async () => {
+  it("is still the first one's when a second person wrote, and says that both did", async () => {
     const { sid } = chat();
-    // Someone with an account may use the browser. A guest may not.
     await say(sid, "Plan the trip", { app: true });
     const main = await turn("Plan the trip");
     const id = await start(main, "Find hotels");
     const kid = await turn("Do: Find hotels");
-    assert.equal(latestTask(id).owedTo.email, OWNER);
     main.done("ok");
     await mainIs(sid, "idle");
     await messageAgent(id, OWNER, "Bob here", [], { client: "teams", workspace: "jype" }, false, { from: BOB });
-    const task = latestTask(id);
-    assert.equal(task.owedTo.email, OWNER);
-    assert.equal(task.sender.email, OWNER);
-    assert.deepEqual(task.sender.alongside.map((one) => one.name), ["Bob Person"]);
+    assert.equal(latestTask(id).sender.email, OWNER);
+    assert.deepEqual(latestTask(id).sender.alongside.map((one) => one.name), ["Bob Person"]);
     kid.done("The Grand");
     (await turn("Bob here")).done("Hi Bob");
     const wake = await turn("Hi Bob");
-    assert.match(wake.text, /Do only what the limits of .* and of Bob Person both allow/);
-    const has = (row) => Object.keys(row.tools).some((name) => name.startsWith("browser_"));
-    assert.deepEqual([has(main), has(wake)], [true, false]);
+    assert.match(wake.text, /Bob Person, who is not Yan, wrote to this work too/);
+    assert.deepEqual(Object.keys(wake.tools), Object.keys(main.tools));
     await start(wake, "Find flights");
     const next = await turn("Do: Find flights");
-    assert.equal(has(next), false, "nor what it starts");
     wake.done("ok");
     next.done("KLM");
     (await turn("KLM")).done("ok");

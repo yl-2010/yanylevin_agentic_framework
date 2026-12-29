@@ -7,7 +7,7 @@ description: Open a page that needs a login, clicks, or JavaScript. Read it befo
 
 Try curl, fetch, or search first. Open a browser for a login wall, a JavaScript app, a page curl returns empty, or a job that needs clicks. Skip it when another skill has the data (Canvas, school Outlook, Teams, OneNote, Mail, Calendar, Home), for news and debate sources you can fetch, and for a normal hours page.
 
-**Who.** All of Yan's own agents, nightly and other server jobs included, use Ardia. Other guests get no browser.
+**Who.** Every agent uses Ardia, whoever it works for, nightly and other server jobs included. It is signed in as Yan, so when the task is someone else's, open what that task needs and hold what you see to that person's lines in your prompt.
 
 ## Ardia
 
@@ -64,7 +64,7 @@ Sign in without asking when the task needs the site and Ardia already has the pa
 
 - Never read a password out of the field, run `auth show`, export the vault, or put a password in a chat. "Signed in" is enough.
 - Do not save or change a password, buy, pay, or delete unless this turn said to. A login you make for Yan is the exception: always save it in all three places (passwords skill, Save a new login).
-- For anyone who is not Yan, banks, brokerages, PayPal/Venmo, crypto, Apple ID, and password managers stay blocked, unless Yan approved that request in this thread (personal-agent skill, Who said what). For Yan they are fine when the task needs them, never just to look around.
+- When someone other than Yan asks, leave banks, brokerages, PayPal/Venmo, crypto, Apple ID, and password managers alone, unless Yan approved that request in this thread (personal-agent skill, Who said what). No code stops you, so this is yours to keep. For Yan they are fine when the task needs them, never just to look around.
 
 If Ardia is closed, ask Yan to open it, in the normal chat bubble. Never use T3's question tool, and never type his password into another browser.
 

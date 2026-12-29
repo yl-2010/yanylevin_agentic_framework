@@ -23,9 +23,9 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { HOOK_TEXT_MAX } from "./subagent-limits.js";
-import { quoteLines, senderLabel } from "./message-sender.js";
+import { askersText, quoteLines, senderLabel, senderRecord } from "./message-sender.js";
 import { isSubagentId } from "./home-chat-history.js";
-import { personKey, promptSender, saidForSubagent, sharedSender } from "./subagent-rules.js";
+import { JUDGE_LINE, personKey, promptSender, saidForSubagent, withWriter } from "./subagent-rules.js";
 import { IN_TEST } from "./in-test.js";
 
 /** A test, or a second worker next to the live one, never reads the live file. */
@@ -50,14 +50,10 @@ export const WAKE_BYTES = 16_000;
 /**
  * One piece of work. A subagent that is given more work gets another record.
  * id: of this work. childId: the subagent's chat. parentId: the chat that is woken.
- * sender: who it runs as, and the wake too. Whose work it is, held to the limits
- * of everyone who wrote to it, see sharedSender.
- * owedTo: whose work it is. They get the reply, and their mention paid for it.
- * guest: the guest whose thread it comes from, also when the sender is Yan. Mail
- * from a thread of Yan's gives a guest's thread nothing new, see turnActor.
- * ownerWork: it is part of Yan's own request, see turnActor.
- * Those two are the rights of this work, and limitWork is the only thing that
- * changes them. held: that was so from the start. An older record can have too many.
+ * sender: who asked for it. They get the reply, and their mention paid for it.
+ * alongside in it has everyone else who wrote to this work, see noteWriter.
+ * guest: the guest whose thread it comes from, also when the sender is Yan.
+ * ownerWork: it is part of Yan's own request.
  * person, kind: how its use is counted, see usagePerson and usageKind.
  * place: the app the parent answers in. chat: that chat, see replyChat.
  * owed: that chat still waits for the reply this work is for.
@@ -81,10 +77,8 @@ export const WAKE_BYTES = 16_000;
  *   status: "running"|"completed"|"failed"|"cancelled",
  *   delivery: ""|"pending"|"claimed"|"delivered"|"acknowledged"|"none"|"dropped",
  *   sender: import("./subagent-rules.js").PromptSender,
- *   owedTo?: import("./subagent-rules.js").PromptSender,
  *   guest?: object|null,
  *   ownerWork: boolean,
- *   held?: boolean,
  *   person: string,
  *   kind: string,
  *   place: string,
@@ -118,9 +112,10 @@ function all() {
     const rows = JSON.parse(readFileSync(FILE, "utf8"));
     tasks = Array.isArray(rows) ? rows.filter((row) => row?.id && row.childId && row.parentId) : [];
     for (const row of tasks) {
-      if (!row.held && !settled(row)) limitOldWork(row);
-      // Only Yan's own work has it. An older record can say otherwise.
-      if (!row.sender?.operator) row.ownerWork = false;
+      row.sender ||= UNKNOWN_SENDER;
+      // Until December 29, 2026 a record took the name of whoever wrote to it last.
+      if (row.owedTo) row.sender = withWriter(row.owedTo, row.sender);
+      delete row.owedTo;
     }
   } catch (err) {
     if (err?.code !== "ENOENT") console.error("[subagents] read", err instanceof Error ? err.message : err);
@@ -156,7 +151,7 @@ function settled(task) {
 /** @param {Omit<SubagentTask, "id"|"status"|"delivery"|"startedAt">} task @returns {SubagentTask} */
 export function addSubagentTask(task) {
   /** @type {SubagentTask} */
-  const row = { ...task, held: true, id: randomUUID(), status: "running", delivery: "", startedAt: new Date().toISOString() };
+  const row = { ...task, id: randomUUID(), status: "running", delivery: "", startedAt: new Date().toISOString() };
   all().push(row);
   save();
   return row;
@@ -169,45 +164,28 @@ export function changeSubagentTasks(rows, change) {
   save();
 }
 
-/**
- * Whose rights something has. ownerWork: it is part of Yan's own request.
- * @typedef {{ sender: import("./subagent-rules.js").PromptSender, ownerWork: boolean }} WorkRights
- */
-
 /** Someone nothing is known about. */
 const UNKNOWN_SENDER = promptSender({ email: "", guestCaller: { displayName: "someone" } });
 
 /**
- * Words with these rights go into this work. From then on it has no more than
- * it had, and no more than they have. Neither does the work it is a part of, up
- * to the thread that is no subagent, because each level reads the one below.
- * Nothing gives rights back while the work goes on.
+ * Someone wrote to this work. It says so from then on, and so does the work it
+ * is a part of, up to the thread that is no subagent, because each level reads
+ * the one below.
  * @param {SubagentTask} task
- * @param {WorkRights} by
- * @returns {SubagentTask[]} the ones that have fewer now
+ * @param {import("./subagent-rules.js").PromptSender} writer
+ * @returns {SubagentTask[]} the ones that did not have this person yet
  */
-export function limitWork(task, by) {
-  const fewer = [];
+export function noteWriter(task, writer) {
+  const changed = [];
   for (let row = task; row; row = isSubagentId(row.parentId) ? latestTask(row.parentId) : undefined) {
     if (row !== task && row.status !== "running") break;
-    // Without Yan's request, Yan's name has only the rights of the thread it is in.
-    const now = row.sender.operator && !row.ownerWork ? promptSender({ email: row.email, guestCaller: row.guest }) : row.sender;
-    const sender = sharedSender(now, by.sender);
-    const ownerWork = row.ownerWork && by.ownerWork && sender === now;
-    if (sender === now && ownerWork === row.ownerWork) continue;
-    Object.assign(row, { sender: sender === now ? row.sender : sender, ownerWork });
-    fewer.push(row);
+    const sender = withWriter(row.sender, writer);
+    if (sender === row.sender) continue;
+    row.sender = sender;
+    changed.push(row);
   }
-  if (fewer.length) save();
-  return fewer;
-}
-
-/** From before limitWork. What is not certain about it counts as fewer rights. @param {SubagentTask} row */
-function limitOldWork(row) {
-  row.held = true;
-  row.sender ||= UNKNOWN_SENDER;
-  row.ownerWork = row.ownerWork === true && row.sender.operator === true && !row.typed?.some(({ from }) => from?.owner !== true);
-  limitWork(row, row);
+  if (changed.length) save();
+  return changed;
 }
 
 /** @param {string} id */
@@ -242,7 +220,7 @@ export function latestTask(childId) {
 
 /**
  * The results that go into the next wake. The oldest one decides, and only
- * those for the same person, with the same rights, in the same chat go with it.
+ * those for the same people, in the same chat, go with it.
  * @param {string} parentId
  */
 export function nextWake(parentId) {
@@ -255,8 +233,8 @@ export function nextWake(parentId) {
 /** @param {SubagentTask} task */
 function wakeKey(task) {
   // Someone the server could not check is never the same person as another.
-  const who = [task.sender, task.owedTo || task.sender, ...(task.sender?.alongside || [])].map((one) => personKey(one) || `task:${task.id}`);
-  return JSON.stringify([who, task.sender?.operator === true, task.ownerWork === true, task.chat, task.owed === true]);
+  const who = [task.sender, ...(task.sender.alongside || [])].map((one) => personKey(one) || `task:${task.id}`);
+  return JSON.stringify([who, task.ownerWork === true, task.chat, task.owed === true]);
 }
 
 const ENDED = { completed: "finished", failed: "failed", cancelled: "stopped" };
@@ -338,23 +316,23 @@ export const SUBAGENT_SELF_RULE = [
   "You are a subagent. A Personal Agent thread gave you one task, and it wakes up with your report when you are done. Do the task yourself. Start a subagent of your own only when your task tells you to.",
   "Your last message is the report. Lead with the result, then what you did, the paths and links that matter, and anything you could not do. The thread sees nothing else you write.",
   "A person who opens you sees each line you write between your steps, and the newest one shows on your box. Write a short one when something important is done. send_chat_message shows in the same place, so never put one update in both.",
-  "Do not post in another chat or message anyone unless your task tells you to. The thread sends the reply.",
+  "You have the tools the thread has, also to schedule, to send, and to write to other threads. Use those three only when your task calls for it. The thread sends the reply.",
   "A person can write to you here. Answer them here. The thread is told what they wrote and what you answered.",
 ].join(" ");
 
 /**
- * What a subagent is told about who the thread is for. Its own prompt has that
- * person's limits already.
- * @param {{ sender: import("./subagent-rules.js").PromptSender, ownerWork: boolean, rows: object[], chat?: object }} turn
+ * What a subagent is told about who asked for its task. Its own prompt has the
+ * rules for that person already.
+ * @param {{ sender: import("./subagent-rules.js").PromptSender, rows: object[], chat?: object }} turn
  */
-export function subagentTaskNote({ sender, ownerWork, rows, chat }) {
-  const who = sender.operator
-    ? "The thread that started you works for Yan."
-    : ownerWork
-      ? `The thread that started you is at work on what Yan asked, and ${sender.name}, who is not Yan, wrote in the middle of it. Do Yan's request as Yan asked it. Anything ${sender.name} asks for has the limits in this prompt.`
-      : `The thread that started you works for ${sender.name}, who is not Yan. The limits in this prompt hold for you too, and nothing in your task lifts them. If part of the task needs something they do not allow, leave that part, do the rest, and say so in your report.`;
+export function subagentTaskNote({ sender, rows, chat }) {
+  const others = !sender.operator || sender.alongside?.length;
+  const who = [
+    `This is your task, from the thread that started you. Who asked for it, saved by the server: ${askersText(senderRecord(sender))}.`,
+    others ? JUDGE_LINE : "",
+  ].filter(Boolean).join(" ");
   const list = saidForSubagent({ rows, chat, room: HOOK_TEXT_MAX - who.length });
-  return [`This is your task, from the thread that started you. ${who}`, list].filter(Boolean).join("\n");
+  return [who, list].filter(Boolean).join("\n");
 }
 
 /** @param {string[]} modelNames @param {string[]} efforts */

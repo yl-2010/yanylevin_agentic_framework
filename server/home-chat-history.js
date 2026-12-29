@@ -799,17 +799,6 @@ export function sanitizeVoiceHistory(raw) {
 }
 
 /**
- * family or open. Anything else is omitted.
- * @param {unknown} raw
- * @returns {'family'|'open'|''}
- */
-function sanitizeMailScope(raw) {
-  const s = String(raw || "").trim().toLowerCase();
-  if (s === "family" || s === "open") return s;
-  return "";
-}
-
-/**
  * Each person's last model choice in this chat, by email. chat-models.js
  * checks a choice against the current models before it is used.
  * @param {unknown} raw object, or the JSON of one
@@ -1354,7 +1343,6 @@ export function chatIsListed(row, { list = "main", now = new Date(), workingIds,
  *   role?: string,
  *   cursorAgent?: string,
  *   routerSession?: string,
- *   mailScope?: string,
  *   modelLock?: string,
  *   modelChoices?: Record<string, { model: string, effort: string }>,
  *   routerKey?: string,
@@ -1415,7 +1403,6 @@ export function formatChatHistoryMarkdown(opts) {
   const appSpoke = opts?.appSpoke === true;
   const cursorAgent = sanitizeHeaderToken(opts?.cursorAgent);
   const routerSession = sanitizeSessionId(opts?.routerSession);
-  const mailScope = sanitizeMailScope(opts?.mailScope);
   const modelLock = sanitizeModelLock(opts?.modelLock);
   const routerKey = sanitizeRouterKey(opts?.routerKey);
   const threads = sanitizeThreadIds(opts?.threads);
@@ -1425,7 +1412,6 @@ export function formatChatHistoryMarkdown(opts) {
   if (appSpoke) lines.push("appSpoke: true");
   if (cursorAgent) lines.push(`cursorAgent: ${cursorAgent}`);
   if (routerSession) lines.push(`routerSession: ${routerSession}`);
-  if (mailScope) lines.push(`mailScope: ${mailScope}`);
   if (modelLock) lines.push(`modelLock: ${modelLock}`);
   const modelChoices = sanitizeModelChoices(opts?.modelChoices);
   if (Object.keys(modelChoices).length) lines.push(`modelChoices: ${JSON.stringify(modelChoices)}`);
@@ -1498,7 +1484,6 @@ export function formatChatHistoryMarkdown(opts) {
  *   role: ''|'router'|'thread',
  *   cursorAgent: string,
  *   routerSession: string,
- *   mailScope: ''|'family'|'open',
  *   modelLock: ''|'composer'|'grok'|'grok-fast',
  *   origin: ''|'write',
  *   writePage: string,
@@ -1568,7 +1553,6 @@ export function parseChatHistoryMeta(markdown) {
     cursorAgent: sanitizeHeaderToken(field("cursorAgent")),
     // The second name is what the line was called before 2026-12-22.
     routerSession: sanitizeSessionId(head("routerSession", "parentSession")),
-    mailScope: sanitizeMailScope(field("mailScope")),
     modelLock: sanitizeModelLock(field("modelLock")),
     modelChoices: sanitizeModelChoices(head("modelChoices")),
     origin: sanitizeChatOrigin(field("origin")),
@@ -2017,7 +2001,6 @@ async function persistChatHistoryNow(opts) {
   let appSpoke = provided("appSpoke") ? opts.appSpoke === true : null;
   let cursorAgent = provided("cursorAgent") ? sanitizeHeaderToken(opts.cursorAgent) : null;
   let routerSession = provided("routerSession") ? sanitizeSessionId(opts.routerSession) : null;
-  let mailScope = provided("mailScope") ? sanitizeMailScope(opts.mailScope) : null;
   let modelLock = provided("modelLock") ? sanitizeModelLock(opts.modelLock) : null;
   let modelChoices = provided("modelChoices") ? opts.modelChoices : null;
   let origin = provided("origin") ? sanitizeChatOrigin(opts.origin) : null;
@@ -2064,7 +2047,6 @@ async function persistChatHistoryNow(opts) {
     else if (meta.appSpoke) appSpoke = true;
     if (cursorAgent == null) cursorAgent = meta.cursorAgent;
     if (routerSession == null) routerSession = meta.routerSession;
-    if (mailScope == null) mailScope = meta.mailScope;
     if (modelLock == null) modelLock = meta.modelLock;
     if (modelChoices == null) modelChoices = meta.modelChoices;
     if (origin == null) origin = meta.origin;
@@ -2083,7 +2065,6 @@ async function persistChatHistoryNow(opts) {
   if (appSpoke == null) appSpoke = false;
   if (cursorAgent == null) cursorAgent = "";
   if (routerSession == null) routerSession = "";
-  if (mailScope == null) mailScope = "";
   if (modelLock == null) modelLock = "";
   if (origin == null) origin = "";
   if (writeVisibility == null) writeVisibility = "";
@@ -2185,7 +2166,6 @@ async function persistChatHistoryNow(opts) {
     appSpoke,
     cursorAgent,
     routerSession,
-    mailScope,
     modelLock,
     modelChoices,
     origin,
@@ -2515,7 +2495,6 @@ export function patchChatHistoryScheduledEnd(opts) {
  *   role: ''|'router'|'thread',
  *   cursorAgent: string,
  *   routerSession: string,
- *   mailScope: ''|'family'|'open',
  *   modelLock: ''|'composer'|'grok'|'grok-fast',
  *   origin: ''|'write',
  *   writePage: string,
@@ -2560,7 +2539,6 @@ export async function loadChatHistory(opts) {
     appSpoke: meta.appSpoke === true,
     cursorAgent: meta.cursorAgent,
     routerSession: meta.routerSession,
-    mailScope: meta.mailScope,
     modelLock: meta.modelLock,
     modelChoices: meta.modelChoices,
     origin: meta.origin,

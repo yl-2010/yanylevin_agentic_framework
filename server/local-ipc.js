@@ -406,7 +406,8 @@ export function createLocalIpcHandler(deps = {}) {
         return sendJson(res, 200, { ok: true, count: entries.length, entries });
       }
       if (method === "POST" && path === "/future-agents/schedule") {
-        const payload = await readJsonBody(req);
+        // The server knows who asked. A command does not get to say.
+        const { askedBy, ...payload } = (await readJsonBody(req)) || {};
         const { scheduleFutureAgentLive } = await import("./agent-worker-client.js");
         const result = await scheduleFutureAgentLive(payload);
         return sendJson(res, 200, result);

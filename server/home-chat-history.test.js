@@ -1952,7 +1952,7 @@ describe("router mail metadata", () => {
   const key = "team:family:yan:home";
   const bubble = 'From "Cafe hunt": send the link';
 
-  it("round-trips role, agent, router, scope, lock, key, and threads", () => {
+  it("round-trips role, agent, router, lock, key, and threads", () => {
     const md = formatChatHistoryMarkdown({
       email: EMAIL,
       sessionId: SID,
@@ -1960,7 +1960,6 @@ describe("router mail metadata", () => {
       role: "router",
       cursorAgent: agent,
       routerSession: routerId,
-      mailScope: "family",
       modelLock: "composer",
       routerKey: key,
       threads: [threadA, threadB],
@@ -1970,25 +1969,21 @@ describe("router mail metadata", () => {
     assert.equal(meta.role, "router");
     assert.equal(meta.cursorAgent, agent);
     assert.equal(meta.routerSession, routerId);
-    assert.equal(meta.mailScope, "family");
     assert.equal(meta.modelLock, "sonnet");
     assert.equal(meta.routerKey, key);
     assert.deepEqual(meta.threads, [threadA, threadB]);
     assert.match(md, /^role: router$/m);
     assert.match(md, new RegExp(`^routerKey: ${key}$`, "m"));
     assert.match(md, new RegExp(`^threads: ${threadA},${threadB}$`, "m"));
-    assert.doesNotMatch(md, /^mailScope: $/m);
 
     const omitted = formatChatHistoryMarkdown({
       email: EMAIL,
       sessionId: SID,
       role: "",
-      mailScope: "nope",
       modelLock: "",
       messages: [{ role: "user", content: "start" }],
     });
     assert.doesNotMatch(omitted, /^role:/m);
-    assert.doesNotMatch(omitted, /^mailScope:/m);
     assert.doesNotMatch(omitted, /^modelLock:/m);
   });
 
@@ -2058,7 +2053,6 @@ describe("router mail metadata", () => {
         role: "router",
         cursorAgent: agent,
         routerSession: routerId,
-        mailScope: "family",
         modelLock: "composer",
         routerKey: key,
         threads: [threadA, threadB],
@@ -2068,7 +2062,6 @@ describe("router mail metadata", () => {
       assert.equal(first?.role, "router");
       assert.equal(first?.cursorAgent, agent);
       assert.equal(first?.routerSession, routerId);
-      assert.equal(first?.mailScope, "family");
       assert.equal(first?.modelLock, "sonnet");
       assert.equal(first?.routerKey, key);
       assert.deepEqual(first?.threads, [threadA, threadB]);
@@ -2088,7 +2081,6 @@ describe("router mail metadata", () => {
       assert.equal(kept?.role, "router");
       assert.equal(kept?.cursorAgent, agent);
       assert.equal(kept?.routerSession, routerId);
-      assert.equal(kept?.mailScope, "family");
       assert.equal(kept?.modelLock, "sonnet");
       assert.equal(kept?.routerKey, key);
       assert.deepEqual(kept?.threads, [threadA, threadB]);
@@ -2100,7 +2092,6 @@ describe("router mail metadata", () => {
         sessionId: SID,
         role: "thread",
         modelLock: "grok",
-        mailScope: "open",
         messages: [
           { role: "user", content: bubble, mailFrom: routerId },
           { role: "assistant", content: "sent" },
@@ -2109,7 +2100,6 @@ describe("router mail metadata", () => {
       const next = await loadChatHistory({ root, email: EMAIL, sessionId: SID });
       assert.equal(next?.role, "thread");
       assert.equal(next?.modelLock, "opus");
-      assert.equal(next?.mailScope, "open");
       assert.equal(next?.cursorAgent, agent);
       assert.equal(next?.routerKey, key);
 

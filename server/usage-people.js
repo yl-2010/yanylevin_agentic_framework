@@ -54,9 +54,10 @@ function countedName(person) {
 /**
  * Say whose a thread is and which job it is about to do. Call it before the
  * prompt goes out, so a turn that is still running, or dies, already has both.
- * @param {{ thread: string, person?: string, job?: string, at?: number }} turn person is whoever sent the thread's first message. job is a kind from usage-log.js
+ * @param {{ thread: string, person?: string, job?: string, at?: number, asker?: object|null, chat?: { email: string, workspace: string } }} turn person is whoever sent the thread's first message. job is a kind from usage-log.js
+ *   asker: who directed this turn, see askerOfThread. chat: the account and workspace it is in
  */
-export async function noteTurn({ thread, person, job, at = Date.now() }) {
+export async function noteTurn({ thread, person, job, asker, chat, at = Date.now() }) {
   const name = String(person || "").trim().slice(0, 80);
   if (!thread) return;
   if (!name) {
@@ -64,7 +65,7 @@ export async function noteTurn({ thread, person, job, at = Date.now() }) {
     return;
   }
   const time = new Date(at).toISOString();
-  const row = { t: "turn", id: `${thread}|${time}`, at: time, thread, person: name, ...(job ? { job: String(job).slice(0, 80) } : {}) };
+  const row = { t: "turn", id: `${thread}|${time}`, at: time, thread, person: name, ...(job ? { job: String(job).slice(0, 80) } : {}), ...(asker ? { asker, chat } : {}) };
   const dir = join(claudeUsageDir(), "rows");
   try {
     await mkdir(dir, { recursive: true });
@@ -97,6 +98,24 @@ export function personOfChat(chat) {
 /** A thread at work has a note from the last few days. */
 const NOTE_FILES = 7;
 
+/** The notes about turns of the last few days, oldest file first. @returns {Promise<any[]>} */
+async function turnRows() {
+  const dir = join(claudeUsageDir(), "rows");
+  const names = await readdir(dir).catch(() => []);
+  const rows = [];
+  for (const name of names.filter((file) => file.endsWith(".jsonl")).sort().slice(-NOTE_FILES)) {
+    for (const line of (await readFile(join(dir, name), "utf8")).split("\n")) {
+      if (!line.startsWith('{"t":"turn"') && !line.startsWith('{"t":"first"')) continue;
+      try {
+        rows.push(JSON.parse(line));
+      } catch {
+        // torn line
+      }
+    }
+  }
+  return rows;
+}
+
 /**
  * Whose a T3 thread is, or "" when nothing on file says. For what an agent
  * starts from a shell, where only the thread's id is known.
@@ -106,19 +125,9 @@ const NOTE_FILES = 7;
 export async function personOfThread(thread, homes) {
   if (!thread) return "";
   const people = createPeople();
-  const dir = join(claudeUsageDir(), "rows");
-  const names = await readdir(dir).catch(() => []);
-  for (const name of names.filter((file) => file.endsWith(".jsonl")).sort().slice(-NOTE_FILES)) {
-    for (const line of (await readFile(join(dir, name), "utf8")).split("\n")) {
-      if (!line.startsWith('{"t":"turn"') && !line.startsWith('{"t":"first"')) continue;
-      try {
-        const row = JSON.parse(line);
-        if (row.t === "first") people.addFirst(row);
-        else people.addTurn(row.thread, row.at, row.person);
-      } catch {
-        // torn line
-      }
-    }
+  for (const row of await turnRows()) {
+    if (row.t === "first") people.addFirst(row);
+    else people.addTurn(row.thread, row.at, row.person);
   }
   for (const row of readT3Threads(homes)) people.addThread(row);
   return people.personOf(thread);
@@ -167,18 +176,27 @@ export function readT3Threads(homes = HOMES) {
 }
 
 /**
- * The threads that a delegate hangs from, nearest first, as T3 saved them. Only
- * in the home whose agents work for many people.
+ * Who directed the turn that a shell or a delegate comes from. For a thread of
+ * the worker, that is its newest turn. For a delegate, it is the turn of the
+ * nearest thread above it that was at work when the delegate was made, and
+ * whoever directed that thread since is in `later`.
  * @param {string} thread
  * @param {{ home: string, dir: string }[]} [homes]
- * @returns {Promise<string[]>}
+ * @returns {Promise<{ asker: object, later: object[], chat: { email: string, workspace: string } }|null>} null when nothing on file says
  */
-export async function threadsAbove(thread, homes = HOMES) {
-  const parents = new Map(readT3Threads(homes.filter((row) => row.home === "agents")).map((row) => [row.thread, row.parent]));
-  /** @type {string[]} */
-  const above = [];
-  for (let id = parents.get(thread); id && id !== thread && !above.includes(id); id = parents.get(id)) above.push(id);
-  return above;
+export async function askerOfThread(thread, homes = HOMES) {
+  if (!thread) return null;
+  /** @type {Map<string, { at: number, asker: object, chat: { email: string, workspace: string } }[]>} */
+  const notes = new Map();
+  for (const row of await turnRows()) if (row.asker) insert(notes, row.thread, { at: Date.parse(row.at), asker: row.asker, chat: row.chat });
+  const made = new Map(readT3Threads(homes.filter((row) => row.home === "agents")).map((row) => [row.thread, row]));
+  const seen = new Set();
+  for (let [id, at] = [thread, Infinity]; id && !seen.has(id); [id, at] = [made.get(id)?.parent, Date.parse(made.get(id)?.at || "") || Infinity]) {
+    seen.add(id);
+    const note = latest(notes, id, at);
+    if (note) return { ...note, later: notes.get(id).filter((one) => one.at > at).map((one) => one.asker) };
+  }
+  return null;
 }
 
 /** Put `item` in a list kept oldest first. A later one at the same time wins. */

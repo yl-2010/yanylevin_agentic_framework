@@ -32,6 +32,7 @@ import { applyAgentSentFooter } from "./imessage-mention.js";
 import { choiceFromLock, choiceLabel, choiceToLock, scheduleChoice } from "./chat-models.js";
 import { canonicalizeEmail, isJypeAccessEmail } from "./identity.js";
 import { LOCAL_SOCK } from "./local-ipc.js";
+import { askersText } from "./message-sender.js";
 import { normalizeJypeWorkspace } from "./jype.js";
 import { zonedLocalToUtc } from "./local-clock.js";
 import { FUTURE_AGENTS_DIR, keepTestsOut } from "./onedrive-projects.js";
@@ -211,7 +212,8 @@ export function formatScheduledSystemBlock(record, opts = {}) {
   const origin = record?.origin && typeof record.origin === "object" ? record.origin : {};
   const kind = String(origin.kind || "").trim();
   const asked = cleanAskedBy(record?.askedBy);
-  if (asked) {
+  lines.push("", `Who asked for this, saved by the server: ${askersText(scheduledSender({ askedBy: asked, email: record?.email }))}.`);
+  if (asked && !asked.owner && asked.email !== record.email) {
     const where =
       kind === "teams"
         ? "Teams"
@@ -430,7 +432,7 @@ export function scheduleKeepHidden(input) {
   return input?.listHidden === true && normalizeJypeWorkspace(input?.workspace) === "jype";
 }
 
-/** Who asked for it. alongside: others whose limits hold too, see sharedSender. */
+/** Who asked for it, as the server saw it. owner: Yan. email: the account of someone who was signed in. alongside: others who wrote to that work. */
 export function cleanAskedBy(raw) {
   const src = raw && typeof raw === "object" ? /** @type {Record<string, unknown>} */ (raw) : null;
   if (!src) return null;
@@ -440,11 +442,14 @@ export function cleanAskedBy(raw) {
   const alongside = (Array.isArray(src.alongside) ? src.alongside : []).map((one) => cleanAskedBy({ ...one, alongside: null })).filter(Boolean);
   return {
     name,
+    ...(src.owner === true ? { owner: true } : {}),
+    ...(src.email ? { email: canonicalizeEmail(String(src.email).trim().slice(0, 200)) } : {}),
     kind: kind === "dm" || kind === "group" ? kind : "",
     chat: String(src.chat || "").trim().slice(0, 120),
     ...(src.slug ? { slug: String(src.slug).trim().slice(0, 80) } : {}),
     ...(src.familyAccess === true ? { familyAccess: true } : {}),
     ...(src.account ? { account: String(src.account).trim().slice(0, 200) } : {}),
+    ...(src.place ? { place: String(src.place).trim().slice(0, 160) } : {}),
     ...(alongside.length ? { alongside } : {}),
   };
 }
@@ -792,16 +797,8 @@ export function publicFutureAgentEntry(record) {
 
 /** Who the task is for. An agent wrote the text of it. */
 function scheduledSender({ askedBy, email }) {
-  const owner = !askedBy?.name && email === "you@example.com";
-  return {
-    name: askedBy?.name || (owner ? "Yan" : email),
-    owner,
-    ...(askedBy?.slug ? { slug: askedBy.slug } : {}),
-    ...(askedBy?.familyAccess === true ? { familyAccess: true } : {}),
-    ...(askedBy?.name ? {} : { email }),
-    via: "schedule",
-    agent: true,
-  };
+  const owner = email === "you@example.com";
+  return { ...(askedBy || { name: owner ? "Yan" : email, owner, email }), via: "schedule", agent: true };
 }
 
 /**

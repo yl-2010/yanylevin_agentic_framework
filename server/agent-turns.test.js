@@ -1140,7 +1140,5 @@ describe("t3 runtime", () => {
     assert.match(missing.error, /ticket/);
     const other = await dispatchAgentTool("browser_navigate", { ticket, url: "https://bank.example" });
     assert.match(other.error, /not on this turn/);
-    const cua = await dispatchAgentTool("cua_click", { ticket, element_token: "s1:1" });
-    assert.match(cua.error, /not on this turn/);
   });
 });

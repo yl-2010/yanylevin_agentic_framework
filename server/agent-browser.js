@@ -9,17 +9,13 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { canonicalizeEmail, OWNER_EMAIL as YAN_EMAIL } from "./identity.js";
-import { jypeEmailForSlug, isJypeMember, normalizeJypeWorkspace } from "./jype.js";
+import { OWNER_EMAIL as YAN_EMAIL } from "./identity.js";
 
 export { YAN_EMAIL };
 export const LOGIN_WAIT_MS = 10 * 60_000;
 export const IDLE_MS = 2 * 60_000;
 export const SNAPSHOT_MAX = 300;
 const VIEWPORT = { width: 1280, height: 900 };
-
-const SENSITIVE_HOST_RE =
-  /(^|\.)(fidelity|vanguard|schwab|chase|wellsfargo|bankofamerica|capitalone|americanexpress|discover|paypal|venmo|coinbase|binance|kraken|appleid\.apple|iforgot\.apple|1password|lastpass|bitwarden)(\.|$)/i;
 
 const LOGIN_HOST_RE =
   /login\.microsoftonline\.com|login\.microsoft\.com|accounts\.google\.com|okta\.com/i;
@@ -48,17 +44,6 @@ export function profileDir(root = agentBrowserDir()) {
   return join(root, "chrome-profile");
 }
 
-export function isSensitiveUrl(url) {
-  let host = "";
-  try {
-    host = new URL(String(url || "")).hostname.toLowerCase();
-  } catch {
-    return false;
-  }
-  if (!host) return false;
-  return SENSITIVE_HOST_RE.test(host);
-}
-
 export function isLoginUrl(url) {
   const raw = String(url || "");
   try {
@@ -68,35 +53,6 @@ export function isLoginUrl(url) {
   } catch {
     return LOGIN_HOST_RE.test(raw);
   }
-}
-
-/**
- * Who gets the Chrome tools. Guests outside these checks do not.
- * @param {object|null|undefined} session
- */
-export function sessionMayUseBrowser(session) {
-  if (!session || typeof session !== "object") return false;
-  const guest = session.guestCaller;
-  if (guest && typeof guest === "object") {
-    // The card can come from a display name. Only the account the server checked says who it is.
-    if (guest.account === guest.slug && jypeEmailForSlug(guest.slug)) return true;
-    if (isJypeMember(guest.email)) return true;
-    return false;
-  }
-  if (normalizeJypeWorkspace(session.workspace) === "jype") {
-    return isJypeMember(session.email);
-  }
-  return isJypeMember(session.email);
-}
-
-/**
- * Only Yan's own turn (not a guest @agent on his session) may open banking.
- * @param {object|null|undefined} session
- */
-export function browserActorIsYan(session) {
-  if (!session || typeof session !== "object") return false;
-  if (session.guestCaller) return false;
-  return canonicalizeEmail(session.email) === YAN_EMAIL;
 }
 
 export function formatSnapshotLines(rows, meta = {}) {
@@ -289,25 +245,11 @@ async function collectSnapshot(active) {
   };
 }
 
-function denySensitive(url, allowSensitive) {
-  if (allowSensitive) return null;
-  if (isSensitiveUrl(url)) {
-    return {
-      ok: false,
-      error: "blocked sensitive url",
-      hint: "Banking, brokerage, Apple ID, and password managers are Yan-only.",
-    };
-  }
-  return null;
-}
-
 export async function navigate(url, opts = {}) {
   const target = String(url || "").trim();
   if (!/^https?:\/\//i.test(target)) {
     return { ok: false, error: "url must be http(s)" };
   }
-  const blocked = denySensitive(target, opts.allowSensitive);
-  if (blocked) return blocked;
   return withLock(async () => {
     const active = await ensureBrowser(opts);
     await active.goto(target, {
@@ -423,10 +365,6 @@ export async function screenshot(opts = {}) {
 
 export async function loginHeaded(url, opts = {}) {
   const target = String(url || "").trim();
-  if (target) {
-    const blocked = denySensitive(target, opts.allowSensitive);
-    if (blocked) return blocked;
-  }
   return withLock(async () => {
     await quitChrome();
     const active = await ensureBrowser({ ...opts, headed: true });
@@ -495,17 +433,15 @@ function toolResult(payload) {
 }
 
 /**
- * @param {object} session
+ * The same for everyone who asks. What to open for whom is in the prompt.
  * @param {string} [tab] a scheduled job's ticket. Chats share the tab "".
  */
-export function browserCustomTools(session, tab = "") {
-  const allowSensitive = browserActorIsYan(session);
-  const opts = { allowSensitive, tab };
+export function browserCustomTools(tab = "") {
+  const opts = { tab };
   return {
     browser_navigate: {
       description:
-        "Open a URL in the Studio's dedicated Google Chrome. Use only when curl/fetch/search cannot do it (login, JS, clicking). Not for static articles." +
-          " Chrome quits when the turn ends; cookies stay on disk. Read .cursor/skills/personal-browser/SKILL.md.",
+        "Open a URL in the Studio's dedicated Google Chrome. Use only when curl/fetch/search cannot do it (login, JS, clicking). Not for static articles. Chrome quits when the turn ends; cookies stay on disk. Read .cursor/skills/personal-browser/SKILL.md.",
       inputSchema: {
         type: "object",
         properties: {
@@ -624,7 +560,7 @@ export async function runAgentBrowser(argv) {
     return { ok: true, open: false };
   }
   if (cmd === "goto" || cmd === "open" || cmd === "navigate") {
-    return navigate(parsed.url, { headed: parsed.headed, allowSensitive: true });
+    return navigate(parsed.url, { headed: parsed.headed });
   }
   if (cmd === "snapshot") {
     return snapshot({ headed: parsed.headed });
@@ -644,10 +580,7 @@ export async function runAgentBrowser(argv) {
     return pageText({ headed: parsed.headed });
   }
   if (cmd === "login") {
-    return loginHeaded(parsed.url, {
-      headed: true,
-      allowSensitive: true,
-    });
+    return loginHeaded(parsed.url, { headed: true });
   }
   return { ok: false, error: `unknown command: ${cmd}` };
 }

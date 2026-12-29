@@ -5,11 +5,8 @@ import {
   ROUTER_RULE,
   routerThreadLines,
   agentMailInterrupts,
-  canMailThread,
-  filterMailThreads,
   formatAgentMailBubble,
   incomingMailEffects,
-  mailFamilyIds,
   mailTurnNote,
   routerToolAllowed,
   rolePrompt,
@@ -103,121 +100,6 @@ describe("agentMailInterrupts", () => {
     );
     assert.equal(agentMailInterrupts(null, sender), false);
     assert.equal(agentMailInterrupts(sender, null), false);
-  });
-});
-
-describe("canMailThread", () => {
-  const rows = [
-    { sessionId: "router-1", routerSession: "", workspace: "" },
-    { sessionId: "sub-1", routerSession: "router-1", workspace: "" },
-    { sessionId: "mailer-1", routerSession: "", workspace: "" },
-    { sessionId: "random-1", routerSession: "stranger", workspace: "" },
-    { sessionId: "jype-1", routerSession: "", workspace: "jype" },
-  ];
-
-  const guest = {
-    role: "router",
-    sessionId: "router-1",
-    workspace: "",
-    mailScope: "family",
-    threadSessionIds: ["sub-1"],
-    lastMailFromSessionId: "mailer-1",
-  };
-
-  it("lets a guest router mail its thread and the thread that just mailed it", () => {
-    const family = mailFamilyIds(guest, rows);
-    assert.equal(family.has("router-1"), true);
-    assert.equal(family.has("sub-1"), true);
-    assert.equal(family.has("mailer-1"), true);
-    assert.equal(family.has("random-1"), false);
-
-    assert.equal(
-      canMailThread(guest, { sessionId: "sub-1", workspace: "" }, rows),
-      true
-    );
-    assert.equal(
-      canMailThread(guest, { sessionId: "mailer-1", workspace: "" }, rows),
-      true
-    );
-    assert.equal(
-      canMailThread(guest, { sessionId: "random-1", workspace: "" }, rows),
-      false
-    );
-  });
-
-  it("picks up a thread from the row list when threadSessionIds is empty", () => {
-    const sender = { ...guest, threadSessionIds: [] };
-    assert.equal(
-      canMailThread(sender, { sessionId: "sub-1", workspace: "" }, rows),
-      true
-    );
-  });
-
-  it("lets open scope mail any same-workspace thread, and blocks a different workspace", () => {
-    const open = {
-      role: "router",
-      sessionId: "router-1",
-      workspace: "",
-      mailScope: "open",
-    };
-    assert.equal(
-      canMailThread(open, { sessionId: "random-1", workspace: "" }, rows),
-      true
-    );
-    assert.equal(
-      canMailThread(open, { sessionId: "jype-1", workspace: "jype" }, rows),
-      false
-    );
-    assert.equal(
-      canMailThread(
-        { ...open, workspace: "jype" },
-        { sessionId: "home-thread", workspace: "" },
-        rows
-      ),
-      false
-    );
-    assert.equal(canMailThread(null, { sessionId: "random-1" }, rows), false);
-    assert.equal(canMailThread(open, null, rows), false);
-  });
-});
-
-describe("filterMailThreads", () => {
-  it("keeps a hidden row for open scope, including a row with no workspace of its own", () => {
-    const sender = {
-      sessionId: "a",
-      workspace: "jype",
-      mailScope: "open",
-    };
-    const hidden = {
-      sessionId: "hidden-1",
-      workspace: "jype",
-      hidden: true,
-      title: "secret",
-    };
-    const prefiltered = { sessionId: "pre-1", hidden: true, title: "already scoped" };
-    const otherHome = { sessionId: "home-1", workspace: "", hidden: true };
-    const kept = filterMailThreads([hidden, prefiltered, otherHome], sender);
-    assert.deepEqual(kept, [hidden, prefiltered]);
-  });
-
-  it("keeps only family session ids when mailScope is family", () => {
-    const sender = {
-      role: "thread",
-      sessionId: "sub-1",
-      routerSessionId: "router-1",
-      workspace: "",
-      mailScope: "family",
-      lastMailFromSessionId: "mailer-1",
-    };
-    const rows = [
-      { sessionId: "router-1", routerSession: "" },
-      { sessionId: "sub-1", routerSession: "router-1" },
-      { sessionId: "sib-1", routerSession: "router-1", hidden: true },
-      { sessionId: "mailer-1", routerSession: "" },
-      { sessionId: "random-1", routerSession: "stranger", hidden: true },
-    ];
-    const kept = filterMailThreads(rows, sender).map((row) => row.sessionId);
-    assert.deepEqual(kept, ["router-1", "sub-1", "sib-1", "mailer-1"]);
   });
 });
 

@@ -1,17 +1,13 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  browserActorIsYan,
   browserCustomTools,
   browserStatus,
   closeAgentBrowser,
   formatSnapshotLines,
   isLoginUrl,
-  isSensitiveUrl,
   parseArgs,
-  sessionMayUseBrowser,
   setChromeForTests,
-  YAN_EMAIL,
 } from "./agent-browser.js";
 
 describe("agent-browser parseArgs", () => {
@@ -34,48 +30,10 @@ describe("agent-browser parseArgs", () => {
   });
 });
 
-describe("agent-browser policy", () => {
-  it("flags brokerage and apple id hosts", () => {
-    assert.equal(isSensitiveUrl("https://oltx.fidelity.com/ftgw/fbc/ofsummary/defaultFlow"), true);
-    assert.equal(isSensitiveUrl("https://appleid.apple.com/"), true);
-    assert.equal(isSensitiveUrl("https://www.paypal.com/signin"), true);
-    assert.equal(isSensitiveUrl("https://example.com/login"), false);
-    assert.equal(isSensitiveUrl("https://four11.example.com/pdf"), false);
-  });
-
+describe("agent-browser logins", () => {
   it("detects IdP login urls", () => {
     assert.equal(isLoginUrl("https://login.microsoftonline.com/common/oauth2"), true);
     assert.equal(isLoginUrl("https://example.com/calendar"), false);
-  });
-
-  it("allows the listed accounts, blocks other guests", () => {
-    assert.equal(
-      sessionMayUseBrowser({ email: YAN_EMAIL, guestCaller: null }),
-      true
-    );
-    assert.equal(
-      sessionMayUseBrowser({
-        email: YAN_EMAIL,
-        guestCaller: { slug: "sam-someone", displayName: "Sam" },
-      }),
-      false
-    );
-  });
-
-  it("treats only Yan's own turn as allowed to open sensitive sites", () => {
-    assert.equal(
-      browserActorIsYan({ email: YAN_EMAIL, guestCaller: null }),
-      true
-    );
-  });
-
-  it("blocks sensitive urls before launching Chrome", async () => {
-    const { navigate } = await import("./agent-browser.js");
-    const result = await navigate("https://www.fidelity.com/", {
-      allowSensitive: false,
-    });
-    assert.equal(result.ok, false);
-    assert.match(result.error, /sensitive/);
   });
 });
 
@@ -121,8 +79,8 @@ describe("agent-browser tabs", () => {
     const log = [];
     fakeChrome(log);
     try {
-      const chat = browserCustomTools({ email: "you@example.com" });
-      const job = browserCustomTools({ email: YAN_EMAIL }, "ticket-1");
+      const chat = browserCustomTools();
+      const job = browserCustomTools("ticket-1");
       await job.browser_navigate.execute({ url: "https://example.com/job" });
       await chat.browser_navigate.execute({ url: "https://example.com/chat" });
       assert.match(await job.browser_snapshot.execute({}), /example\.com\/job/);
@@ -144,7 +102,7 @@ describe("agent-browser tabs", () => {
     const log = [];
     fakeChrome(log);
     try {
-      const chat = browserCustomTools({ email: YAN_EMAIL });
+      const chat = browserCustomTools();
       await chat.browser_login.execute({ url: "https://example.com/home" });
       await chat.browser_snapshot.execute({});
       assert.deepEqual(log, ["headed", "quit", "launch"]);
