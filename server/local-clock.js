@@ -178,6 +178,36 @@ export function zonedLocalToUtc(dateKey, hm, timeZone = DEFAULT_LOCAL_TZ) {
   return new Date(Math.max(utc, prev));
 }
 
+const DAY_MINUTES = 24 * 60;
+
+/**
+ * The next planned time of a repeat after `now`. It counts from the planned
+ * start, so a run that starts late or takes long moves nothing. A repeat of
+ * whole days keeps its Pacific clock time when the clocks change. A shorter one
+ * stays on its own grid.
+ * @param {{ runAt: string, repeatMinutes: number, repeatFrom?: string }} repeat
+ *   runAt: the time that was just used, which never comes back.
+ *   repeatFrom: the first planned time. Counting from runAt would lose a 2:30 AM
+ *   repeat its clock time on the day that has no 2:30.
+ * @param {number} [now]
+ * @returns {string}
+ */
+export function nextRepeatAt({ runAt, repeatMinutes, repeatFrom }, now = Date.now()) {
+  const from = Date.parse(repeatFrom || runAt);
+  const after = Math.max(Date.parse(runAt), now);
+  const every = repeatMinutes * 60_000;
+  let n = Math.max(1, Math.floor((after - from) / every));
+  let slot = (count) => new Date(from + count * every);
+  if (repeatMinutes % DAY_MINUTES === 0) {
+    const at = zonedWallParts(from, DEFAULT_LOCAL_TZ);
+    const two = (value) => String(value).padStart(2, "0");
+    const day = `${at.y}-${two(at.m)}-${two(at.d)}`;
+    slot = (count) => zonedLocalToUtc(addDateKeyDays(day, (count * repeatMinutes) / DAY_MINUTES), `${two(at.hour)}:${two(at.minute)}`);
+  }
+  while (slot(n).getTime() <= after) n += 1;
+  return slot(n).toISOString();
+}
+
 /**
  * YYYY-MM in `timeZone` for an ISO instant. Log files follow the local month,
  * so a 11pm Pacific sample stays in that month when UTC has already rolled.

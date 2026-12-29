@@ -13,6 +13,7 @@ import {
   claimFutureAgent,
   futureAgentWait,
   isFutureAgentDue,
+  laterRepeatRun,
   markFutureAgentStatus,
   readFutureAgent,
   scheduleFutureAgent,
@@ -174,6 +175,11 @@ export function createFutureAgentScheduler(opts) {
       if (!isFutureAgentDue(record)) {
         // Moved to a later time.
         if (record.status === "pending") arm(record);
+        return;
+      }
+      // A repeat that has its next run already is over. Only its status did not get saved.
+      if (record.status === "running" && (await laterRepeatRun(record, { root }))) {
+        await finish(sid, "done");
         return;
       }
       const turn = busy(sid);

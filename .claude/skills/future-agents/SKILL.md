@@ -18,7 +18,7 @@ Call `schedule_future_agent`:
 - `runAt`: a Pacific clock time in ISO, like `2026-12-01T09:35:00-08:00`.
 - `prompt`: the task in plain words. It is shown as the first message in the new thread.
 - `context`: what the later agent cannot work out alone, such as the live URL, who asked, which chat, and what you finished. It is not shown.
-- `repeatMinutes`: only for a repeat. 30 is every half hour. The later run calls `cancel_future_agent` when the updates should stop.
+- `repeatMinutes`: only for a repeat. 30 is every half hour, 1440 is every day, and 10080 is every week. It counts from `runAt`, so set `runAt` to the time the person wants. A repeat of whole days keeps that clock time in Pacific time, also when the clocks change. A slow or late run moves nothing. A run missed while the server was down goes once, late, and the next one is back on time. The later run calls `cancel_future_agent` when the updates should stop.
 - `model` and `effort`: leave them out for Sonnet at medium. Any Claude model works, `haiku`, `sonnet`, `opus`, or `fable`, at `low`, `medium`, `high`, `xhigh`, or `max`. Use what they ask for. Otherwise pick a cheaper one for a simple check that repeats often, and a stronger one only when the task needs it. Each run of a repeat keeps the choice.
 - `history`: whether its thread is in the chat list. You decide, and most of the time you leave it out. A personal thread is then listed during its run and for 10 minutes after, and a JYPE thread stays listed. Pass `hidden` for one that runs really often, such as one that repeats every 5 minutes, or when they asked for it. Pass `shown` only when they asked to keep a personal thread in the list for good.
 

@@ -186,10 +186,9 @@ import {
 } from "./voice-agent.js";
 import {
   cleanAskedBy,
-  cleanModelLock,
-  cleanRepeatMinutes,
   formatScheduledSystemBlock,
   isQuietScheduledReply,
+  nextRepeatRun,
   deliverScheduledInstagram,
   deliverScheduledTikTok,
   readFutureAgent,
@@ -2787,7 +2786,7 @@ function futureAgentTools(sid, session) {
           "Run an agent later in this chat: a reminder, a message after something finishes, or anything that has to wait. A hint is enough. Do what can be done now yourself, and schedule only the rest.",
           "It answers in the Teams, iMessage, TikTok, or Instagram chat that mentioned you, a private DM included. The JYPE group gets it only when the mention was in that group. Do not run future-agents.js, and do not schedule a second copy into another chat.",
           "For one that runs really often, such as every 5 minutes, also pass history hidden, or it fills the chat list and the phone's Live Activity.",
-          "For a repeat, pass repeatMinutes. The server schedules the next run after each good one, and a run calls cancel_future_agent when the updates should stop.",
+          "For a repeat, pass repeatMinutes. The server schedules the next run after each good one. It counts from runAt, not from when a run ends, so a daily or weekly one keeps its Pacific clock time. A run calls cancel_future_agent when the updates should stop.",
           "When it should message only if something changed, say so in the prompt, and tell it to reply with exactly (no update) when nothing did. The server does not post a reply that ends with that line.",
         ].join(" "),
       inputSchema: {
@@ -11469,41 +11468,16 @@ const futureAgents = createFutureAgentScheduler({
   },
 });
 
-/**
- * Schedule from a live session or the local socket. Arms the timer and
- * tells open history drawers the thread exists.
- * @param {object} input
- */
+/** After a good run of a repeat. @param {object} record */
 async function continueRepeatedFutureAgent(record) {
-  if (!record?.email || !record?.prompt) return null;
-  // The file wins. update_future_agent may have changed it during the run.
-  const disk = await readFutureAgent(record.sessionId).catch(() => null);
-  const prompt = String(disk?.prompt || record.prompt || "").trim();
-  const context = disk ? String(disk.context || "") : String(record.context || "");
-  const repeatMinutes = cleanRepeatMinutes(disk ? disk.repeatMinutes : record.repeatMinutes);
-  if (!repeatMinutes) return null;
-  const modelLock = cleanModelLock(disk?.modelLock || record.modelLock);
-  if (!prompt) return null;
-  const runAt = new Date(Date.now() + repeatMinutes * 60 * 1000).toISOString();
-  const next = {
-    sessionId: randomUUID(),
-    runAt,
-    prompt,
-    context,
-    modelLock,
-    workspace: record.workspace,
-    email: record.email,
-    person: record.person,
-    origin: record.origin,
-    listHidden: (disk || record).listHidden,
-    keepHidden: (disk || record).keepHidden,
-    repeatMinutes,
-    askedBy: record.askedBy || disk?.askedBy || null,
-  };
-  return futureAgents.scheduleNext(next, scheduleFutureAgentLive);
+  const next = await nextRepeatRun(record);
+  return next && futureAgents.scheduleNext(next, scheduleFutureAgentLive);
 }
 
 /**
+ * Schedule from a live session or the local socket. Arms the timer and
+ * tells open history drawers the thread exists.
+ *
  * `thread` is the T3 thread it was scheduled from. The run belongs to whoever
  * that thread belongs to, and it says who directed the turn it comes from. A
  * shell command cannot say who asked, but the chat it ran in can.

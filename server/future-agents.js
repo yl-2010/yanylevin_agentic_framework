@@ -34,7 +34,7 @@ import { canonicalizeEmail, isJypeAccessEmail } from "./identity.js";
 import { LOCAL_SOCK } from "./local-ipc.js";
 import { askersText } from "./message-sender.js";
 import { normalizeJypeWorkspace } from "./jype.js";
-import { zonedLocalToUtc } from "./local-clock.js";
+import { nextRepeatAt, zonedLocalToUtc } from "./local-clock.js";
 import { FUTURE_AGENTS_DIR, keepTestsOut } from "./onedrive-projects.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -246,7 +246,7 @@ export function formatScheduledSystemBlock(record, opts = {}) {
   if (repeatMinutes) {
     lines.push(
       "",
-      `This check repeats every ${repeatMinutes} minutes. When you finish, the server schedules the next one. If this is the last update, call cancel_future_agent with session ${String(record?.sessionId || "").trim()} before you finish.`
+      `This check repeats every ${repeatMinutes} minutes. When you finish, the server schedules the next one for its planned time, however long this one takes. If this is the last update, call cancel_future_agent with session ${String(record?.sessionId || "").trim()} before you finish.`
     );
   }
   if (record?.keepHidden === true) {
@@ -585,6 +585,7 @@ export function normalizeFutureAgentRecord(raw) {
   const workspace = normalizeJypeWorkspace(raw?.workspace);
   const email = canonicalizeEmail(raw?.email);
   if (!email) return null;
+  const repeatMinutes = cleanRepeatMinutes(raw?.repeatMinutes);
   return {
     sessionId,
     runAt,
@@ -600,10 +601,18 @@ export function normalizeFutureAgentRecord(raw) {
     ephemeral: raw?.ephemeral === true,
     listHidden: raw?.listHidden === true,
     keepHidden: scheduleKeepHidden({ ...raw, history: "" }),
-    repeatMinutes: cleanRepeatMinutes(raw?.repeatMinutes),
+    repeatMinutes,
+    repeatFrom: repeatStart(repeatMinutes, raw?.repeatFrom, runAt),
     askedBy: withAccount(cleanAskedBy(raw?.askedBy), raw?.createdAt),
     modelLock: cleanModelLock(raw?.modelLock),
   };
+}
+
+/** The planned time a repeat counts from. "" for an agent that runs once. */
+function repeatStart(repeatMinutes, from, runAt) {
+  if (!repeatMinutes) return "";
+  const at = Date.parse(String(from || ""));
+  return Number.isFinite(at) ? new Date(at).toISOString() : runAt;
 }
 
 async function writeRecord(record, root) {
@@ -820,8 +829,10 @@ function scheduledSender({ askedBy, email }) {
  *   model?: string,
  *   effort?: string,
  *   modelLock?: string,
+ *   repeatFrom?: string,
  * }} input
- * modelLock is a stored lock, which a repeat hands to its next run.
+ * modelLock is a stored lock, and repeatFrom the time a repeat counts from. A
+ * repeat hands both to its next run.
  */
 export async function scheduleFutureAgent(input) {
   const email = canonicalizeEmail(input?.email);
@@ -844,6 +855,7 @@ export async function scheduleFutureAgent(input) {
   const createdAt = new Date().toISOString();
   const keepHidden = scheduleKeepHidden(input);
   const listHidden = keepHidden || scheduleListHidden(input);
+  const repeatMinutes = cleanRepeatMinutes(input?.repeatMinutes);
   const record = {
     sessionId,
     runAt,
@@ -858,7 +870,8 @@ export async function scheduleFutureAgent(input) {
     createdAt,
     listHidden,
     keepHidden,
-    repeatMinutes: cleanRepeatMinutes(input?.repeatMinutes),
+    repeatMinutes,
+    repeatFrom: repeatStart(repeatMinutes, input?.repeatFrom, runAt),
     askedBy: cleanAskedBy(input?.askedBy),
     modelLock,
   };
@@ -908,6 +921,55 @@ export async function scheduleFutureAgent(input) {
 }
 
 /**
+ * The run of the same repeat after this one, whatever became of it. When there
+ * is one, this run is over.
+ * @param {object} record
+ * @param {{ root?: string }} [opts]
+ */
+export async function laterRepeatRun(record, opts = {}) {
+  if (!record?.repeatMinutes) return null;
+  const series = ({ workspace, email, prompt, repeatFrom, origin }) =>
+    JSON.stringify([workspace, email, prompt, repeatFrom, origin?.kind, origin?.chatId || origin?.threadId || origin?.to]);
+  const key = series(record);
+  const at = Date.parse(record.runAt);
+  return (await sharedFutureAgentRecords(opts)).find((row) => Date.parse(row.runAt) > at && row.repeatMinutes && series(row) === key) || null;
+}
+
+/**
+ * What to schedule after a good run of a repeat, for scheduleFutureAgent. Null
+ * when the repeat ends here, or its next run is there already.
+ * @param {object} record the run that ended
+ * @param {{ root?: string, now?: number }} [opts]
+ */
+export async function nextRepeatRun(record, opts = {}) {
+  if (!record?.email) return null;
+  // The file wins. update_future_agent may have changed it during the run.
+  const disk = await readFutureAgent(record.sessionId, opts).catch(() => null);
+  const last = disk || record;
+  const repeatMinutes = cleanRepeatMinutes(last.repeatMinutes);
+  const prompt = String(last.prompt || record.prompt || "").trim();
+  if (!repeatMinutes || !prompt) return null;
+  // A list that cannot be read must not end the repeat.
+  if (await laterRepeatRun(last, opts).catch(() => null)) return null;
+  return {
+    sessionId: randomUUID(),
+    runAt: nextRepeatAt({ ...last, repeatMinutes }, opts.now),
+    prompt,
+    context: String(last.context || ""),
+    modelLock: cleanModelLock(disk?.modelLock || record.modelLock),
+    workspace: record.workspace,
+    email: record.email,
+    person: record.person,
+    origin: record.origin,
+    listHidden: last.listHidden,
+    keepHidden: last.keepHidden,
+    repeatMinutes,
+    repeatFrom: last.repeatFrom || last.runAt,
+    askedBy: record.askedBy || disk?.askedBy || null,
+  };
+}
+
+/**
  * Change the model, the effort, the repeat, or the chat list setting of an agent
  * that has not finished.
  * The next run it starts has the change. A run already under way keeps its
@@ -941,6 +1003,7 @@ export async function updateFutureAgent(sessionId, changes, opts = {}) {
     if (repeat != null) {
       const minutes = cleanRepeatMinutes(repeat);
       if (!minutes && Number(repeat) !== 0) throw httpError("repeatMinutes must be 0, or 5 to 10080", 400);
+      if (minutes !== record.repeatMinutes) record.repeatFrom = repeatStart(minutes, "", record.runAt);
       record.repeatMinutes = minutes;
     }
     if (choice) record.modelLock = choiceToLock(choice);
