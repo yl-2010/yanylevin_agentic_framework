@@ -9968,16 +9968,16 @@ export async function getRunningAgents(email, opts = {}) {
         root: opts.root,
       })
     : [];
-  const titleById = new Map(
-    chats.map((row) => [String(row.sessionId || ""), row.title || row.preview || ""])
-  );
+  const chatById = new Map(chats.map((row) => [String(row.sessionId || ""), row]));
   return {
     ok: true,
-    agents: live.filter((row) => titleById.has(row.sessionId)).map((row) => {
-      const raw = String(titleById.get(row.sessionId) || "").trim();
+    agents: live.filter((row) => chatById.has(row.sessionId)).map((row) => {
+      const chat = chatById.get(row.sessionId);
+      const raw = String(chat.title || chat.preview || "").trim();
       return {
         sessionId: row.sessionId,
         title: raw || "Chat",
+        ...(chat.starter ? { starter: chat.starter } : {}),
         workingLabel: row.workingLabel,
         status: row.status,
         queueLength: row.queueLength,

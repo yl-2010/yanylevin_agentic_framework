@@ -2641,6 +2641,44 @@
     return preview || "Chat";
   }
 
+  /** The prefixes the server puts on a title, from server/home-chat-history.js. */
+  const TITLE_MODIFIERS = ["Scheduled", "Voice router", "Router", "Thread", "iMessage", "Teams", "Voice"];
+
+  /**
+   * Split "Teams: Alex: Group Chat Rules" into its modifiers and the plain title.
+   * A name counts only when it is who started the chat, so "Physics: unit 3" stays whole.
+   * @param {string} title
+   * @param {string} [starter]
+   * @returns {{ modifiers: string[], rest: string }}
+   */
+  function splitChatTitle(title, starter) {
+    const modifiers = [];
+    let rest = title;
+    const take = (name) => {
+      const after = rest.slice(name.length + 2).trim();
+      if (!after) return;
+      modifiers.push(rest.slice(0, name.length));
+      rest = after;
+    };
+    const role = TITLE_MODIFIERS.find((name) => rest.startsWith(`${name}: `));
+    if (role) take(role);
+    if (starter && rest.toLowerCase().startsWith(`${starter.toLowerCase()}: `)) take(starter);
+    return { modifiers, rest };
+  }
+
+  /** @param {Element} el @param {HistoryEntry} entry */
+  function paintHistoryTitle(el, entry) {
+    const { modifiers, rest } = splitChatTitle(entry.title || "Chat", entry.starter);
+    const nodes = [];
+    for (const name of modifiers) {
+      const mark = document.createElement("span");
+      mark.className = "yan-chat-history-modifier";
+      mark.textContent = name;
+      nodes.push(mark, " ");
+    }
+    el.replaceChildren(...nodes, rest);
+  }
+
   function syncHistoryFrost() {
     root.classList.toggle("is-history", showingHistory);
   }
@@ -2722,7 +2760,7 @@
   }
 
   /**
-   * @typedef {{ key: string, title: string, updated: string, sessionId: string, draftId: string,
+   * @typedef {{ key: string, title: string, starter?: string, updated: string, sessionId: string, draftId: string,
    *   working: boolean, unread: boolean, pending: boolean, draft: boolean }} HistoryEntry
    */
 
@@ -2752,6 +2790,7 @@
       byKey.set(key, {
         key,
         title: chatDisplayTitle(chat),
+        starter: chat.title ? String(chat.starter || "") : "",
         updated: String(chat.updated || ""),
         sessionId: sid,
         draftId: "",
@@ -2768,6 +2807,7 @@
       byKey.set(p.key, {
         key: p.key,
         title: (prev && !prev.draft && prev.title) || p.title,
+        starter: prev?.starter || "",
         updated: p.updated,
         sessionId: sid,
         draftId: sid ? "" : p.draftId,
@@ -2791,7 +2831,7 @@
   function historyRowsKey(entries) {
     const now = new Date();
     return `rows:${entries
-      .map((e) => `${e.key}\0${e.title}\0${chatHistoryGroup(e.updated, now).key}`)
+      .map((e) => `${e.key}\0${e.title}\0${e.starter || ""}\0${chatHistoryGroup(e.updated, now).key}`)
       .join("\n")}`;
   }
 
@@ -2877,7 +2917,7 @@
     btn.dataset.rowKey = entry.key;
     const title = document.createElement("span");
     title.className = "yan-chat-history-title";
-    title.textContent = entry.title || "Chat";
+    paintHistoryTitle(title, entry);
     btn.appendChild(title);
     if (showAge) {
       const age = document.createElement("span");
@@ -2923,8 +2963,7 @@
   /** Reuse a row button for a new section or title. */
   function updateHistoryRow(row, entry, showAge) {
     const title = row.querySelector(".yan-chat-history-title");
-    const text = entry.title || "Chat";
-    if (title && title.textContent !== text) title.textContent = text;
+    if (title) paintHistoryTitle(title, entry);
     let age = row.querySelector(".yan-chat-history-age");
     if (showAge && !age) {
       age = document.createElement("span");

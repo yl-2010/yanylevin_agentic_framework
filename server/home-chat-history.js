@@ -2891,6 +2891,8 @@ export async function listChatHistory(opts) {
           ? false
           : chatHistoryIsUnread(row.updated, lastRead[row.sessionId]),
       };
+      // The apps style a leading "Name: " only when it is this name.
+      if (row.starter) item.starter = row.starter;
       if (row.origin) item.origin = row.origin;
       if (row.writePage) item.writePage = row.writePage;
       if (row.writeBatch) item.writeBatch = row.writeBatch;

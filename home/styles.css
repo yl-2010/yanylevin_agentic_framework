@@ -3051,6 +3051,9 @@ html[data-resolved-theme="light"] .yan-chat-history-row.is-unread {
   font-size: var(--text-body); font-weight: 400; line-height: var(--lh-body);
   transition: opacity 0.3s var(--ease);
 }
+.yan-chat-history-modifier {
+  font-size: 0.85em; font-weight: 600; color: var(--chat-orange);
+}
 .yan-chat-history-age {
   flex: 0 0 auto; font-size: var(--text-caption); font-weight: 400; color: var(--muted);
   font-variant-numeric: tabular-nums;

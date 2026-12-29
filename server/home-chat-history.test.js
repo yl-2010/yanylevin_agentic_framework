@@ -650,6 +650,13 @@ describe("persist/list", () => {
       });
       assert.equal(guest?.title, "Example Friend: Library book renewal");
       assert.equal(guest?.starter, "Example Friend");
+
+      // The apps style a leading "Name: " as a modifier only because the row names the starter.
+      const rows = new Map(
+        (await listChatHistory({ root, email: EMAIL })).map((row) => [row.sessionId, row])
+      );
+      assert.equal(rows.get(guestSid)?.starter, guest?.starter);
+      assert.equal("starter" in rows.get(SID), false);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
