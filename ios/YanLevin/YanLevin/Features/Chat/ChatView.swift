@@ -113,24 +113,16 @@ struct ChatView: View {
     /// and a new chat says "Personal Agent" or "JYPE".
     private var chatNavigationTitle: String {
         if !usesEducation { return "Chat about Yan" }
-        if let title = openChatListTitle { return title }
+        if let title = openChatTitle { return title.spoken }
         return educationFocus.isJype ? "JYPE" : "Personal Agent"
     }
 
     private var modelStore: AgentModelStore { educationStore.thread.modelStore }
 
-    private var openChatListTitle: String? {
+    private var openChatTitle: ChatTitle? {
         guard let row = openChatRow else { return nil }
         let title = (row.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return title.isEmpty ? nil : title
-    }
-
-    /// Set when the title shown in the bar has a modifier to draw.
-    private var openChatTitle: ChatTitle? {
-        guard usesEducation, openChatListTitle != nil, let title = openChatRow?.chatTitle,
-              !title.modifiers.isEmpty
-        else { return nil }
-        return title
+        return title.isEmpty ? nil : row.chatTitle
     }
 
     private var openChatRow: AgentChatListItem? {
@@ -318,11 +310,11 @@ struct ChatView: View {
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { titleSlot = $0 }
                             .accessibilityHidden(true)
                     }
-                } else if let title = openChatTitle {
+                } else if usesEducation, let title = openChatTitle, title.label != nil {
                     ToolbarItem(placement: .principal) {
                         title
                             .styled(
-                                modifierFont: .subheadline.weight(.bold),
+                                labelFont: .subheadline.weight(.bold),
                                 color: YLTheme.chatSend(colorScheme, palette: palette)
                             )
                             .font(.headline)

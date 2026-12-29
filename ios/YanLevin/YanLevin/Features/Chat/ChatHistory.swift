@@ -38,9 +38,7 @@ struct ChatHistoryEntry: Identifiable, Equatable {
 
     let id: String
     let target: Target
-    /// The whole title, for VoiceOver.
-    let title: String
-    let chatTitle: ChatTitle
+    let title: ChatTitle
     let updated: String
     let state: ChatHistoryRowState
 }
@@ -131,8 +129,7 @@ enum ChatHistoryGrouping {
                 ChatHistoryEntry(
                     id: "chat-\(chat.sessionId)",
                     target: .chat(sessionId: chat.sessionId),
-                    title: chat.displayTitle,
-                    chatTitle: chat.chatTitle,
+                    title: chat.chatTitle,
                     updated: chat.updated,
                     state: state
                 )
@@ -149,8 +146,7 @@ enum ChatHistoryGrouping {
                 ChatHistoryEntry(
                     id: "draft-\(draft.id)",
                     target: .draft(id: draft.id),
-                    title: draft.displayTitle,
-                    chatTitle: ChatTitle(plain: draft.displayTitle),
+                    title: ChatTitle(plain: draft.displayTitle),
                     updated: draft.updated,
                     state: send == nil ? .draft : .pending
                 )
@@ -162,8 +158,7 @@ enum ChatHistoryGrouping {
                 ChatHistoryEntry(
                     id: "pending-\(send.id.uuidString)",
                     target: .pending(sessionId: send.sessionId),
-                    title: send.title,
-                    chatTitle: ChatTitle(plain: send.title),
+                    title: ChatTitle(plain: send.title),
                     updated: send.started,
                     state: .pending
                 )
@@ -332,7 +327,7 @@ struct ChatHistoryPanel: View {
                             )
                         }
                         .buttonStyle(ChatHistoryRowButtonStyle(state: entry.state))
-                        .accessibilityLabel(entry.title)
+                        .accessibilityLabel(entry.title.spoken)
                         .accessibilityValue(entry.state.accessibilityValue)
                         .padding(.top, 8)
                     }
@@ -439,9 +434,9 @@ private struct ChatHistoryRowLabel: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            entry.chatTitle
+            entry.title
                 .styled(
-                    modifierFont: .subheadline.weight(.semibold),
+                    labelFont: .subheadline.weight(.semibold),
                     color: YLTheme.chatSend(colorScheme, palette: palette)
                 )
                 .font(.body)

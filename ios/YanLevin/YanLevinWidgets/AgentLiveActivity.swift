@@ -115,18 +115,19 @@ private struct AgentLiveActivityLine: View {
     var showsPip: Bool = true
 
     var body: some View {
+        let title = ChatTitle(saved: row.title, starter: row.starter)
         HStack(spacing: 8) {
             if showsPip {
                 Circle()
                     .fill(labelColor)
                     .frame(width: 5, height: 5)
             }
-            ChatTitle(saved: row.title, starter: row.starter)
-                .styled(modifierFont: .caption2.weight(.bold), color: LiveActivityPalette.orange)
+            title
+                .styled(labelFont: .caption2.weight(.bold), color: LiveActivityPalette.orange)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(titleColor)
                 .lineLimit(1)
-                .accessibilityLabel(row.title)
+                .accessibilityLabel(title.spoken)
             Spacer(minLength: 6)
             LiveActivityWorkingLabel(
                 label: row.workingLabel,

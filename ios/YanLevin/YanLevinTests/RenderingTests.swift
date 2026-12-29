@@ -46,22 +46,35 @@ final class RenderingTests: XCTestCase {
         }
     }
 
-    func testOnlyKnownModifiersLeaveTheTitle() {
-        func split(_ title: String, _ starter: String? = nil) -> [String] {
+    func testTheTitleLabelPutsTheNameFirst() {
+        func split(_ title: String, _ starter: String? = nil) -> [String?] {
             let t = ChatTitle(saved: title, starter: starter)
-            return t.modifiers + [t.text]
+            return [t.label, t.text]
         }
-        XCTAssertEqual(split("iMessage: Cafe hunt"), ["iMessage", "Cafe hunt"])
+        XCTAssertEqual(split("Teams: Alex: Rules: part 2", "Alex"), ["Alex Teams", "Rules: part 2"])
+        XCTAssertEqual(split("Alex: Teams: Rules: part 2", "Alex"), ["Alex Teams", "Rules: part 2"])
+        XCTAssertEqual(split("Voice router: Alex: Rules", " alex "), ["Alex Voice router", "Rules"])
+        XCTAssertEqual(split("Alex: Scheduled: Rules", "Alex"), ["Alex Scheduled", "Rules"])
+        XCTAssertEqual(split("iMessage: Cafe hunt", "Alex"), ["iMessage", "Cafe hunt"])
         XCTAssertEqual(split("Voice router: Cafe hunt"), ["Voice router", "Cafe hunt"])
-        XCTAssertEqual(split("Teams: Alex: Rules: part 2", "Alex"), ["Teams", "Alex", "Rules: part 2"])
         XCTAssertEqual(split("Alex: Rules", "alex"), ["Alex", "Rules"])
-        XCTAssertEqual(split("Teams: Alex: Rules"), ["Teams", "Alex: Rules"])
+        // One kind, and no name but the starter's.
         XCTAssertEqual(split("Teams: Voice: Rules"), ["Teams", "Voice: Rules"])
-        for whole in ["Physics: unit 3 review", "Teams meeting: notes", "imessage: lower", "iMessage:", "Alexander: x", ""] {
-            XCTAssertEqual(split(whole, "Alex"), [whole])
+        XCTAssertEqual(split("Teams: Alex: Voice: Rules", "Alex"), ["Alex Teams", "Voice: Rules"])
+        XCTAssertEqual(split("Teams: Alex: Rules"), ["Teams", "Alex: Rules"])
+        XCTAssertEqual(split("Teams: Alex: Rules", "Jordan"), ["Teams", "Alex: Rules"])
+        XCTAssertEqual(split("Alex: Teams: Rules"), [nil, "Alex: Teams: Rules"])
+        for whole in [
+            "Physics: unit 3 review", "Fictional Poem: Truths About Comfort", "Teams meeting: notes",
+            "imessage: lower", "iMessage:", "Alexander: x", "",
+        ] {
+            XCTAssertEqual(split(whole, "Alex"), [nil, whole])
         }
         XCTAssertEqual(split("Teams: Alex: ", "Alex"), ["Teams", "Alex:"])
-        XCTAssertEqual(ChatTitle(plain: "iMessage: draft words").modifiers, [])
+        XCTAssertEqual(split("Alex: Teams: ", "Alex"), ["Alex", "Teams:"])
+        XCTAssertNil(ChatTitle(plain: "iMessage: draft words").label)
+        XCTAssertEqual(ChatTitle(saved: "Teams: Alex: Rules", starter: "Alex").spoken, "Alex Teams, Rules")
+        XCTAssertEqual(ChatTitle(saved: "Physics: unit 3", starter: "Alex").spoken, "Physics: unit 3")
     }
 
     func testChatRowsReadTheStarter() throws {
@@ -69,10 +82,32 @@ final class RenderingTests: XCTestCase {
             try JSONDecoder().decode(AgentChatListItem.self, from: Data(json.utf8))
         }
         let named = try row(#"{"sessionId":"a","updated":"","title":"Teams: Alex: Rules","starter":"Alex"}"#)
-        XCTAssertEqual(named.chatTitle.modifiers, ["Teams", "Alex"])
+        XCTAssertEqual(named.chatTitle.label, "Alex Teams")
         XCTAssertEqual(named.displayTitle, "Teams: Alex: Rules")
         let untitled = try row(#"{"sessionId":"a","updated":"","preview":"Teams: my words"}"#)
         XCTAssertEqual(untitled.chatTitle, ChatTitle(plain: "Teams: my words"))
+    }
+
+    /// The saved list and a live change both have to keep the name.
+    func testTheStarterSurvivesTheSavedListAndEvents() throws {
+        func reply(_ json: String) throws -> ChatListReply { try XCTUnwrap(ChatListReply.event(json)) }
+        let first = try reply(
+            #"{"cursor":"e.1","chats":[{"sessionId":"a","updated":"1","title":"Teams: Alex: Rules","starter":"Alex"}]}"#
+        )
+        let list = try XCTUnwrap(ChatListCopy.after(first, on: nil))
+        let saved = try JSONDecoder().decode(ChatListCopy.self, from: JSONEncoder().encode(list))
+        XCTAssertEqual(saved.rows.map(\.chatTitle.label), ["Alex Teams"])
+        let event = try reply(
+            #"{"cursor":"e.2","base":"e.1","snapshot":false,"chats":[{"sessionId":"b","updated":"2","title":"Teams: Jordan: Lunch","starter":"Jordan"}]}"#
+        )
+        let next = try XCTUnwrap(ChatListCopy.after(event, on: saved))
+        XCTAssertEqual(next.rows.map(\.chatTitle.label), ["Jordan Teams", "Alex Teams"])
+
+        let running = AgentActivityRow(
+            sessionId: "a", title: "Teams: Alex: Rules", workingLabel: "", startedAt: Date(), starter: "Alex"
+        )
+        let shown = try JSONDecoder().decode(AgentActivityRow.self, from: JSONEncoder().encode(running))
+        XCTAssertEqual(shown.starter, "Alex")
     }
 
     func testFileTagsStillSplit() {
