@@ -40,6 +40,8 @@ const JOB_KINDS = [
 export const CODING = "Coding chats";
 /** Runs no log says the job of. */
 export const OTHER_JOB = "Other";
+/** What t3-runtime.js calls every thread it starts. These say nothing, so /usage shows the agent's name for them. */
+export const GENERIC_TITLES = new Set(["Personal Agent", "Scheduled agent"]);
 
 /** What each kind counts under: its agent in the tree. */
 const treeNames = new Map(agentTree.agents.flatMap(({ name, runs }) => runs.filter((run) => run.job).map((run) => [run.job, name])));

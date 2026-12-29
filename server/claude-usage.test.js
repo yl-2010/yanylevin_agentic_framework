@@ -281,7 +281,7 @@ const NOTE = "[T3 Code: this message came through T3 Code's tools, not from the 
 
 test("every agent is listed before it has run, and nothing sorts use by chat or subagent", async () => {
   const { names } = await createClaudeUsage(dir).index({ now: NOW });
-  assert.deepEqual(Object.keys(names).sort(), ["job", "model", "person", "project", "session"]);
+  assert.deepEqual(Object.keys(names).sort(), ["effort", "job", "model", "person", "project", "session"]);
   for (const label of ["Nightly brain", "Daily briefing", "Chat titles", "Personal chat"]) assert.ok(names.job.includes(label), label);
   assert.equal(new Set(names.job).size, names.job.length);
 });
@@ -309,6 +309,35 @@ test("a run has the job it said when it started, and so does everything it start
   assert.equal(total(byJob(index)), total(byPerson(index)));
   const { prompts } = await usage.sessionPrompts({ session: "child" });
   assert.deepEqual(prompts[0].parts.map((part) => part.job), ["Nightly brain"]);
+});
+
+test("a chat with a title that says nothing has the name of the agent that used the most in it", async () => {
+  const usage = createClaudeUsage(dir);
+  const run = (id, title, job, out) => [
+    thread(id), { ...turn(`t-${id}`, 4, OWNER), ...(job && { job }) }, { t: "session", id, title },
+    call(`m-${id}`, { app: "t3-code", session: id, prompt: `p-${id}`, out, at: ago(3) }),
+  ];
+  await usage.ingest({
+    machine: "studio",
+    rows: [
+      ...run("plain", "Scheduled agent", "chat-title", 1),
+      ...run("mixed", "Personal Agent", "personal-chat", 1), { ...turn("t-mixed", 2, OWNER), job: "future-agent" },
+      call("m-more", { app: "t3-code", session: "mixed", prompt: "later", out: 9 }),
+      ...run("real", "Page fix", "personal-chat", 1),
+      ...run("unknown", "Scheduled agent", "", 1),
+      { t: "session", id: "typed", title: "Personal Agent" }, call("m-typed", { session: "typed", prompt: "t" }),
+    ],
+  });
+  const { titles } = await usage.index({ now: NOW });
+  assert.deepEqual(titles, { plain: "Chat titles", mixed: "Future agent", real: "Page fix", unknown: "Scheduled agent", typed: "Personal Agent" });
+});
+
+test("each effort of a model has its own row, and they add up to the model", async () => {
+  const usage = createClaudeUsage(dir);
+  await usage.ingest({ rows: [call("m1", { out: 1 }), call("m2", { out: 2 }), call("m3", { out: 4, effort: "medium" }), call("m4", { out: 8, effort: undefined })] });
+  const { names, events } = await usage.index({ now: NOW });
+  assert.deepEqual(names.model, ["Opus 5.6"]);
+  assert.deepEqual(events.map((event) => [names.effort[event[13]], event[7]]).sort(), [["", 8], ["high", 3], ["medium", 4]]);
 });
 
 test("one chat's turns can be different jobs", async () => {

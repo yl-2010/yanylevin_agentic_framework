@@ -13,7 +13,7 @@ import { appendFile, mkdir, readdir, readFile, rename, writeFile } from "node:fs
 import { basename, join } from "node:path";
 import { claudeCost, claudeModelName } from "./claude-rates.js";
 import { createJsonlTail } from "./jsonl-tail.js";
-import { JOB_LABELS, JOB_NOTES, jobLabel, kindFromFirstLine, VAGUE_KINDS } from "./usage-jobs.js";
+import { CODING, GENERIC_TITLES, JOB_LABELS, JOB_NOTES, jobLabel, kindFromFirstLine, OTHER_JOB, VAGUE_KINDS } from "./usage-jobs.js";
 import { USAGE_LIVE_DIR } from "./usage-log.js";
 import { claudeUsageDir, createPeople, peopleInOrder } from "./usage-people.js";
 
@@ -273,8 +273,8 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     const usual = defaultFrom(status.reading, now);
     const start = Number.isFinite(wanted) ? Math.max(now - MAX_BACK, Math.min(wanted, usual)) : usual;
     const jobs = [...JOB_LABELS];
-    const names = { session: [], model: [], project: [], job: jobs };
-    const places = { session: new Map(), model: new Map(), project: new Map(), job: new Map(jobs.map((name, i) => [name, i])) };
+    const names = { session: [], model: [], project: [], job: jobs, effort: [] };
+    const places = { session: new Map(), model: new Map(), project: new Map(), effort: new Map(), job: new Map(jobs.map((name, i) => [name, i])) };
     const place = (key, name) => {
       if (!places[key].has(name)) {
         places[key].set(name, names[key].length);
@@ -283,6 +283,8 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
       return places[key].get(name);
     };
     const slots = new Map();
+    /** What each agent used in a chat. @type {Map<string, Map<string, number>>} */
+    const agentsIn = new Map();
     let firstAt = Infinity;
     /** Everyone with any use, not only in this window, so someone without any here can still be picked. */
     const firstUse = new Map();
@@ -300,9 +302,14 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
         person,
         place("job", job),
       ];
-      const key = `${Math.floor(at / SLOT)}|${who.join("|")}`;
-      const slot = slots.get(key) || [at, ...who, 0, 0, 0, 0, 0, 0, 0];
+      const effort = place("effort", row.effort || "");
+      const key = `${Math.floor(at / SLOT)}|${who.join("|")}|${effort}`;
+      const slot = slots.get(key) || [at, ...who, 0, 0, 0, 0, 0, 0, 0, effort];
       const cost = claudeCost(row.model, use(row));
+      if (job !== OTHER_JOB && job !== CODING) {
+        const agents = agentsIn.get(row.session) || new Map();
+        agentsIn.set(row.session, agents.set(job, (agents.get(job) || 0) + (cost.dollars || 0)));
+      }
       slot[0] = Math.max(slot[0], at);
       slot[6] += row.in;
       slot[7] += row.out;
@@ -318,7 +325,11 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     const shown = new Set(names.session);
     /** @type {Record<string, string>} */
     const labels = {};
-    for (const [id, title] of titles) if (shown.has(id)) labels[id] = title;
+    for (const [id, title] of titles) {
+      if (!shown.has(id)) continue;
+      const [agent] = GENERIC_TITLES.has(title) ? [...(agentsIn.get(id) || [])].sort((a, b) => b[1] - a[1]) : [];
+      labels[id] = agent ? agent[0] : title;
+    }
     for (const row of prompts.values()) {
       if (shown.has(row.session) && !labels[row.session]) labels[row.session] = row.text.replace(/\s+/g, " ").slice(0, 80);
     }
