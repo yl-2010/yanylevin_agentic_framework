@@ -70,7 +70,7 @@ function multipartField(body, contentType, field) {
 
 /**
  * The Voice tab's pick, the same `modelChoice` the chat sends, as JSON in a form
- * field. undefined when the form has none, as from an older app or the watch.
+ * field. undefined when the form has none, as from the watch or an older app.
  * @param {{ body: Buffer }|null} part
  */
 function choiceField(part) {
@@ -85,7 +85,7 @@ function choiceField(part) {
 
 /**
  * Audio bytes from a raw body or a multipart form, and the form's
- * `modelChoice`. A `device` field is ignored.
+ * `modelChoice` and `device`, which is phone, pad or watch.
  * @param {Buffer} body
  * @param {string} contentType
  */
@@ -103,6 +103,7 @@ export function recordingPayload(body, contentType) {
       bytes: file.body,
       mime: voiceRecordingType(file.mime) || "application/octet-stream",
       modelChoice: choiceField(multipartField(buf, type, "modelChoice")),
+      device: multipartField(buf, type, "device")?.body.toString("utf8").trim() || "",
     };
   }
   const mime = voiceRecordingType(type);
@@ -368,6 +369,12 @@ export async function transcribeWav(wav) {
   return String(data.text || "").trim();
 }
 
+/**
+ * The watch has no selector. It uses the last pick its person made in the
+ * Voice tab, and this until there is one.
+ */
+const WATCH_START = { model: "opus", effort: "medium" };
+
 /** The router of a recording with no pick, and of a desk from before 2026-12-29. */
 const UNPICKED_MODEL = "sonnet";
 
@@ -417,10 +424,12 @@ export function createVoiceDesk(deps) {
       return {
         /** @type {Record<string, string>} session id by model key */
         routers: { ...(only ? { [UNPICKED_MODEL]: only } : {}), ...raw.routers },
+        /** The last `modelChoice` this person sent. */
+        lastPick: raw.lastPick || null,
         replies: Array.isArray(raw.replies) ? raw.replies : [],
       };
     } catch {
-      return { routers: {}, replies: [] };
+      return { routers: {}, lastPick: null, replies: [] };
     }
   }
 
@@ -566,6 +575,22 @@ export function createVoiceDesk(deps) {
     });
   }
 
+  /** @param {string} email @param {object} choice */
+  function rememberPick(email, choice) {
+    return withDesk(email, async () => {
+      const current = await loadDesk(email);
+      current.lastPick = choice;
+      await saveDesk(email, current);
+    });
+  }
+
+  /** The watch's model. A saved pick can name a model that is gone since. @param {string} email */
+  async function watchChoice(email) {
+    const { lastPick } = await loadDesk(email);
+    const kept = lastPick ? await Promise.resolve(deps.choose(email, lastPick)).catch(() => null) : null;
+    return kept || WATCH_START;
+  }
+
   async function handle(email, id, bytes, mime, sampleRate, choice) {
     const dir = userDir(email);
     await mkdir(dir, { recursive: true });
@@ -630,13 +655,15 @@ export function createVoiceDesk(deps) {
   }
 
   return {
-    async recording({ email, bytes, mime, sampleRate, modelChoice }) {
+    async recording({ email, bytes, mime, sampleRate, modelChoice, device }) {
       const who = String(email || "").trim();
       if (!who) throw httpError(400, "email required");
       if (!Buffer.isBuffer(bytes) || bytes.length < 2) throw httpError(400, "audio required");
       if (bytes.length > VOICE_AUDIO_MAX_BYTES) throw httpError(413, "audio too large");
       // A pick this person may not make is refused here, before anything starts.
-      const choice = modelChoice == null ? null : await deps.choose(who, modelChoice);
+      let choice = modelChoice == null ? null : await deps.choose(who, modelChoice);
+      if (choice) await rememberPick(who, choice);
+      else if (device === "watch") choice = await watchChoice(who);
       const id = randomUUID();
       busy.set(who, (busy.get(who) || 0) + 1);
       deps.warm?.();
@@ -753,8 +780,9 @@ function desk() {
  * @param {string} [mime]
  * @param {unknown} [sampleRate]
  * @param {unknown} [modelChoice]
+ * @param {string} [device] phone, pad or watch
  */
-export async function postVoiceRecording(email, audioBase64, mime, sampleRate, modelChoice) {
+export async function postVoiceRecording(email, audioBase64, mime, sampleRate, modelChoice, device) {
   const bytes = Buffer.from(String(audioBase64 || ""), "base64");
   return desk().recording({
     email,
@@ -762,6 +790,7 @@ export async function postVoiceRecording(email, audioBase64, mime, sampleRate, m
     mime,
     sampleRate: Number(sampleRate) || 0,
     modelChoice,
+    device,
   });
 }
 

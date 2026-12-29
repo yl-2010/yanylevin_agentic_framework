@@ -1128,7 +1128,8 @@ app.post(
         payload.bytes.toString("base64"),
         payload.mime,
         req.headers["x-sample-rate"],
-        payload.modelChoice
+        payload.modelChoice,
+        payload.device
       );
       res.setHeader("Cache-Control", "no-store");
       res.status(202).json(result);

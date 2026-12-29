@@ -65,7 +65,8 @@ Content-Disposition: form-data; name="modelChoice"
 - Each model has its own hidden voice router. It lasts, and it has its own history and threads. A recording goes to the router of its model, so a follow-up finds only threads that model's router started. The session ids are under `routers` in the person's `desk.json` (`server/voice-agent.js`). The reasoning level is not part of the key.
 - The router and the thread it hands the recording to both run on the pick, level included. A follow-up with another level moves its thread to that level. The thread keeps the pick as its `modelChoices`, so the selector shows it when the thread is opened in Chat.
 - The reply cards are one list for all models.
-- Without the field, as from the Watch and older apps, the recording goes to the Sonnet router. That router runs on Sonnet, medium, and starts a thread for hard work on Opus, high. The one router from before 2026-12-29 is now the Sonnet one.
+- The server saves the last pick a person sent, under `lastPick` in the same `desk.json`. The Watch sends `device` as `watch` and no `modelChoice`. Its recording runs on that pick and goes to that model's router. With nothing saved, it runs on Opus, medium. A recording without a pick never changes the saved one.
+- Without the field from any other device, as from an older app, the recording goes to the Sonnet router. That router runs on Sonnet, medium, and starts a thread for hard work on Opus, high. The one router from before 2026-12-29 is now the Sonnet one.
 - A model or level that is not theirs gets the 403 above, and a field that is not JSON gets a 400. The recording is not taken.
 
 ## Speed

@@ -1,6 +1,7 @@
 /**
  * The Voice tab has one hidden router per model. A recording with no pick goes
- * to the Sonnet one, as it did when there was only that.
+ * to the Sonnet one, as it did when there was only that. The watch sends no
+ * pick and follows the last one made in the Voice tab.
  */
 import "./fake-senders.js";
 import assert from "node:assert/strict";
@@ -51,6 +52,7 @@ describe("the pick in a recording's form", () => {
     assert.deepEqual(sent.modelChoice, pick("opus", "high"));
     assert.equal(sent.bytes.toString(), "sound");
     assert.equal(read(["device", "phone"]).modelChoice, undefined);
+    assert.deepEqual([read(["device", "watch"]).device, read().device], ["watch", ""]);
     assert.equal(read(["modelChoice", ""]).modelChoice, undefined);
     assert.throws(() => read(["modelChoice", "{opus"]), { status: 400 });
   });
@@ -71,15 +73,16 @@ describe("the desk", () => {
       speak: async (text) => ({ pcm: Buffer.from(text.padEnd(8)), sampleRate: 24000 }),
     });
   const folder = join(process.env.VOICE_RECORDINGS_DIR, YAN);
-  async function say(desk, modelChoice) {
+  async function say(desk, modelChoice, { device = "phone", email = YAN } = {}) {
     const n = asked.length;
-    await desk.recording({ email: YAN, bytes: wavFromPcm(Buffer.alloc(3200, 1), 16000), mime: "audio/wav", modelChoice });
-    await until(async () => asked.length > n && (await desk.state({ email: YAN })).status === "idle", "a routed recording");
+    await desk.recording({ email, bytes: wavFromPcm(Buffer.alloc(3200, 1), 16000), mime: "audio/wav", modelChoice, device });
+    await until(async () => asked.length > n && (await desk.state({ email })).status === "idle", "a routed recording");
     return asked.at(-1);
   }
+  const watch = async (desk, email = YAN) => (await say(desk, undefined, { device: "watch", email })).choice;
   beforeEach(async () => {
     asked = [];
-    await rm(folder, { recursive: true, force: true });
+    await rm(process.env.VOICE_RECORDINGS_DIR, { recursive: true, force: true });
   });
 
   it("keeps a router for each model, also after a restart", async () => {
@@ -104,6 +107,45 @@ describe("the desk", () => {
     assert.equal((await say(desk, null)).routerId, "the-one");
   });
 
+  it("gives the watch the last pick from the phone, and that model's router", async () => {
+    const desk = newDesk();
+    await say(desk, pick("fable", "low"));
+    assert.deepEqual(await watch(desk), pick("fable", "low"));
+    assert.equal(asked.at(-1).routerId, "router-fable");
+    await say(desk, pick("sonnet", "high"));
+    assert.deepEqual(await watch(desk), pick("sonnet", "high"));
+    // An older phone app sends no pick. It runs as before and changes nothing.
+    assert.equal((await say(desk)).choice, null);
+    assert.deepEqual(await watch(desk), pick("sonnet", "high"));
+    // After a restart.
+    assert.deepEqual(await watch(newDesk()), pick("sonnet", "high"));
+  });
+
+  it("starts the watch on Opus, medium, and does not save that as a pick", async () => {
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, "desk.json"), JSON.stringify({ routerId: "the-one", replies: [] }));
+    assert.deepEqual(await watch(newDesk()), pick("opus", "medium"));
+    assert.equal(asked.at(-1).routerId, "");
+    const saved = JSON.parse(await readFile(join(folder, "desk.json"), "utf8"));
+    assert.deepEqual([saved.lastPick, saved.routers], [null, { sonnet: "the-one", opus: "router-opus" }]);
+    // A saved model that is no longer offered.
+    await writeFile(join(folder, "desk.json"), JSON.stringify({ lastPick: pick("gone", "low"), replies: [] }));
+    assert.deepEqual(await watch(newDesk()), pick("opus", "medium"));
+  });
+
+  it("keeps the pick of each account apart", async () => {
+    const other = "someone@example.com";
+    const desk = createVoiceDesk({
+      choose: async (_, raw) => raw,
+      transcribe: async () => "hi",
+      route: async (info) => (asked.push(info), { spoken: "", summary: "", routerId: "r" }),
+    });
+    await say(desk, pick("fable", "low"));
+    assert.deepEqual(await watch(desk, other), pick("opus", "medium"));
+    await say(desk, pick("sonnet", "low"), { email: other });
+    assert.deepEqual([await watch(desk), await watch(desk, other)], [pick("fable", "low"), pick("sonnet", "low")]);
+  });
+
   it("refuses a pick that is not theirs before it takes the recording", async () => {
     const desk = newDesk();
     for (const bad of [pick("gpt", "high"), pick("opus", "extreme"), "opus"]) {
@@ -114,6 +156,8 @@ describe("the desk", () => {
     }
     assert.equal((await desk.state({ email: YAN })).status, "idle");
     assert.deepEqual(asked, []);
+    // It is not what the watch runs on next either.
+    assert.deepEqual(await watch(desk), pick("opus", "medium"));
   });
 
   it("shows a reply of any model's thread in the same list", async () => {
