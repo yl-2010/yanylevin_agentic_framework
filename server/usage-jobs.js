@@ -28,6 +28,7 @@ const JOB_KINDS = [
   { kind: "daily-briefing-agent-recap" },
   { kind: "daily-briefing-unslop" },
   { kind: "location-compose" },
+  { kind: "usage-range", label: "Usage page dates" },
   { kind: "triage" },
   { kind: "entities" },
   { kind: "synthesis" },

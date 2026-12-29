@@ -11,11 +11,13 @@
 
 import { appendFile, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import usagePace from "../usage/pace.js";
 import { claudeCost, claudeModelName } from "./claude-rates.js";
 import { createJsonlTail } from "./jsonl-tail.js";
 import { CODING, GENERIC_TITLES, JOB_LABELS, JOB_NOTES, jobLabel, kindFromFirstLine, OTHER_JOB, VAGUE_KINDS } from "./usage-jobs.js";
-import { USAGE_LIVE_DIR } from "./usage-log.js";
+import { personFromEmail, USAGE_LIVE_DIR } from "./usage-log.js";
 import { claudeUsageDir, createPeople, peopleInOrder } from "./usage-people.js";
+import { rangeFromWords, UnreadableRange } from "./usage-range.js";
 
 const HOUR = 60 * 60 * 1000;
 const WEEK = 7 * 24 * HOUR;
@@ -387,6 +389,18 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     return { ok: true, total: list.length, prompts: list.slice(0, PROMPTS_MAX) };
   }
 
+  /** What a typed range is read against: the plan's week in progress and the oldest use on file. */
+  async function calendar(now = Date.now()) {
+    await load();
+    const { reading } = await readStatus();
+    let firstAt = null;
+    for (const row of calls.values()) {
+      const at = Date.parse(row.at);
+      if (Number.isFinite(at) && (firstAt === null || at < firstAt)) firstAt = at;
+    }
+    return { now, week: usagePace.weekOf(reading?.limits, now), firstAt };
+  }
+
   /** Chats with use that counts as the owner's only because nothing says whose it was. For usage-defaulted.js, never the page. */
   async function defaulted() {
     await load();
@@ -406,14 +420,14 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     return [...chats.values()].sort((a, b) => a.at.localeCompare(b.at));
   }
 
-  return { ingest, index, sessionPrompts, defaulted };
+  return { ingest, index, sessionPrompts, calendar, defaulted };
 }
 
 /**
  * @param {import("express").Express} app
- * @param {{ reader: import("express").RequestHandler, tokenOk: (header: string) => boolean }} gate
+ * @param {{ reader: import("express").RequestHandler, tokenOk: (header: string) => boolean, readWords?: typeof rangeFromWords }} gate
  */
-export function mountClaudeUsage(app, { reader, tokenOk }) {
+export function mountClaudeUsage(app, { reader, tokenOk, readWords = rangeFromWords }) {
   const usage = createClaudeUsage(claudeUsageDir(), join(USAGE_LIVE_DIR, "rows"));
   const answer = (work) => async (req, res) => {
     try {
@@ -439,4 +453,15 @@ export function mountClaudeUsage(app, { reader, tokenOk }) {
     reader,
     answer((req) => usage.sessionPrompts({ session: String(req.query?.session || ""), from: String(req.query?.from || ""), to: String(req.query?.to || "") }))
   );
+  app.post("/api/usage/claude/range", reader, async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      const range = await readWords({ ...(await usage.calendar()), text: String(req.body?.text || ""), person: personFromEmail(req.user?.email) });
+      res.json({ ok: true, ...range });
+    } catch (err) {
+      const unreadable = err instanceof UnreadableRange;
+      if (!unreadable) console.error(`[${req.path}]`, err);
+      res.status(unreadable ? 422 : 502).json({ ok: false, error: unreadable ? err.message : "Haiku didn't answer" });
+    }
+  });
 }

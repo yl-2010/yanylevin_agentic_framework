@@ -14,7 +14,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-const CLAUDE_BIN = process.env.CLAUDE_BIN || join(homedir(), ".local/bin/claude");
+export const CLAUDE_BIN = process.env.CLAUDE_BIN || join(homedir(), ".local/bin/claude");
 const CLAUDE_CONFIG = join(homedir(), ".claude.json");
 const TIMEOUT_MS = 60_000;
 
@@ -71,14 +71,20 @@ export function withTenths(limits, cached) {
   });
 }
 
+/**
+ * Only what a login shell has. An inherited API key would answer for something else than the
+ * signed-in plan, and the rest of server/.env is none of its business.
+ */
+export function planEnv() {
+  const env = {};
+  for (const key of ["HOME", "USER", "LOGNAME", "SHELL", "PATH", "TMPDIR", "LANG"]) if (process.env[key]) env[key] = process.env[key];
+  return env;
+}
+
 /** @returns {Promise<string>} */
 function runUsage() {
   return new Promise((resolve, reject) => {
-    // Only what a login shell has. An inherited API key would answer for something else than the
-    // signed-in plan, and the rest of server/.env is none of its business.
-    const env = {};
-    for (const key of ["HOME", "USER", "LOGNAME", "SHELL", "PATH", "TMPDIR", "LANG"]) if (process.env[key]) env[key] = process.env[key];
-    const child = spawn(CLAUDE_BIN, ARGS, { cwd: homedir(), env, stdio: ["ignore", "pipe", "pipe"], timeout: TIMEOUT_MS });
+    const child = spawn(CLAUDE_BIN, ARGS, { cwd: homedir(), env: planEnv(), stdio: ["ignore", "pipe", "pipe"], timeout: TIMEOUT_MS });
     let out = "";
     let err = "";
     child.stdout.on("data", (part) => (out += part));
