@@ -13,7 +13,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { formatPacificTime } from "./chat-log.js";
 import { defaultSheet } from "./settings-sheet.js";
-import { vaultCallerProblem } from "./vault-access.js";
+import { vaultAsker, vaultCallerProblem } from "./vault-access.js";
 
 const PASSWORD_SERVICE = "yanylevin.passwords";
 const OTP_SERVICE = "yanylevin.passwords.otp";
@@ -56,18 +56,35 @@ function resolveVault(opts = {}) {
   return { dir, backend };
 }
 
-/** @type {string|null} */
-let callerProblem = null;
+/** @type {Map<boolean, string>} */
+const callerProblems = new Map();
+
+/** Tests may point the check at a folder of their own, and the real vault never takes that from the environment. */
+const accessDir = (vault, env = process.env) => (vault.backend === "file" ? env.VAULT_ACCESS_DIR : undefined);
 
 /**
- * Only the owner's agents. A chat someone else started gets nothing, whatever
- * its prompt says. Tests may point the check at a folder of their own, and the
- * real vault never takes that from the environment.
+ * Any agent may sign in to a site. The rest is for the owner's own requests,
+ * whatever a prompt says.
+ * @param {ReturnType<typeof resolveVault>} vault
+ * @param {boolean} [signIn]
  */
-function requireOwner(vault, env = process.env) {
-  const dir = vault.backend === "file" ? env.VAULT_ACCESS_DIR : undefined;
-  callerProblem ??= vaultCallerProblem({ dir });
-  if (callerProblem) throw new Error(callerProblem);
+function requireCaller(vault, signIn = false) {
+  if (!callerProblems.has(signIn)) callerProblems.set(signIn, vaultCallerProblem({ dir: accessDir(vault), signIn }));
+  const problem = callerProblems.get(signIn);
+  if (problem) throw new Error(problem);
+}
+
+/** Who a delegate works for, from what the worker noted about the turn it comes from. */
+async function delegateAsker(thread) {
+  // Node warns that its SQLite is new, and that would land in the output of a fill.
+  process.removeAllListeners("warning");
+  const [{ askerOfThread }, { askersText, senderRecord }, { senderFromRecord, withWriter }] = await Promise.all([
+    import("./usage-people.js"),
+    import("./message-sender.js"),
+    import("./subagent-rules.js"),
+  ]);
+  const noted = await askerOfThread(thread);
+  return noted ? askersText(senderRecord([noted.asker, ...noted.later].map((one) => senderFromRecord(one)).reduce(withWriter))) : "";
 }
 
 function chomp(text) {
@@ -174,7 +191,7 @@ async function setSecret(vault, service, account, secret, label) {
     await chmod(file, 0o600);
     return;
   }
-  requireOwner(vault);
+  requireCaller(vault);
   const before = longFile(vault, await keychainRead(service, account));
   let stored = value;
   // Arguments show in the process list, so the command goes in on stdin.
@@ -216,7 +233,8 @@ async function keychainRead(service, account) {
   }
 }
 
-async function getSecret(vault, service, account) {
+/** signIn: it goes into a page and nowhere else. */
+async function getSecret(vault, service, account, { signIn = false } = {}) {
   if (vault.backend === "file") {
     try {
       return await readFile(secretFile(vault.dir, service, account), "utf8");
@@ -225,7 +243,7 @@ async function getSecret(vault, service, account) {
       throw err;
     }
   }
-  requireOwner(vault);
+  requireCaller(vault, signIn);
   const value = await keychainRead(service, account);
   const long = longFile(vault, value);
   return long ? unseal(long.key, await readFile(long.file)).toString("utf8") : value;
@@ -238,7 +256,7 @@ async function deleteSecret(vault, service, account) {
     });
     return;
   }
-  requireOwner(vault);
+  requireCaller(vault);
   const long = longFile(vault, await keychainRead(service, account));
   try {
     await run("/usr/bin/security", [
@@ -424,7 +442,7 @@ function requireReason(reason) {
 
 /**
  * One line for the dashboard Actions rail. No secret.
- * @param {{ title?: string, username?: string, reason?: string, kind?: string, command?: string }} entry
+ * @param {{ title?: string, username?: string, reason?: string, kind?: string, command?: string, askedBy?: string }} entry
  */
 export function passwordActionSummary(entry) {
   const title = String(entry?.title || "").trim() || "account";
@@ -441,7 +459,10 @@ export function passwordActionSummary(entry) {
     const command = String(entry?.command || "").replace(/\s+/g, " ").trim();
     verb = `Ran as administrator: ${command.length > 160 ? `${command.slice(0, 159)}…` : command}`;
   }
-  return reason ? `${verb}. ${reason}` : verb;
+  const asked = String(entry?.askedBy || "");
+  // The owner's own is the usual case.
+  const forWhom = asked && !/^Yan\b(?!.*Also part of this work)/.test(asked) ? `. Asked by ${asked}` : "";
+  return `${verb}${reason ? `. ${reason}` : ""}${forWhom}`;
 }
 
 /**
@@ -494,6 +515,7 @@ async function appendAccess(vault, entry, opts = {}) {
     reason: entry.reason,
     kind: entry.kind,
     ...(entry.command ? { command: entry.command } : {}),
+    askedBy: await vaultAsker({ dir: accessDir(vault), asker: delegateAsker }),
   };
   const file = join(vault.dir, "access.jsonl");
   await appendFile(file, JSON.stringify(row) + "\n", { mode: 0o600 });
@@ -1178,7 +1200,7 @@ export async function fillAccount(opts = {}) {
   const target = requireTarget(opts);
   const vault = resolveVault(opts);
   const entry = await mustEntry(vault, opts.id);
-  const secret = await getSecret(vault, PASSWORD_SERVICE, entry.id);
+  const secret = await getSecret(vault, PASSWORD_SERVICE, entry.id, { signIn: !opts.typePassword });
   if (!secret) throw new Error("no password stored for that account");
   await appendAccess(vault, { ...entry, reason, kind: "fill" }, opts);
   const typePassword = opts.typePassword || defaultType;
@@ -1195,7 +1217,7 @@ export async function otpAccount(opts = {}) {
   const target = opts.browser || opts.ref ? requireTarget(opts) : null;
   const vault = resolveVault(opts);
   const entry = await mustEntry(vault, opts.id);
-  const stored = await getSecret(vault, OTP_SERVICE, entry.id);
+  const stored = await getSecret(vault, OTP_SERVICE, entry.id, { signIn: Boolean(target) && !opts.typePassword });
   if (!stored) throw new Error("no one-time code stored for that account");
   const code = totpCode(stored, opts.now);
   await appendAccess(vault, { ...entry, reason, kind: "otp" }, opts);
@@ -1453,6 +1475,7 @@ export async function readPasswordAccess(opts = {}) {
         reason: String(raw.reason || ""),
         kind: String(raw.kind || ""),
         ...(raw.command ? { command: String(raw.command) } : {}),
+        ...(raw.askedBy ? { askedBy: String(raw.askedBy) } : {}),
       });
     } catch {
       /* skip a broken line */
@@ -1515,7 +1538,8 @@ async function main() {
   const argv = process.argv.slice(2);
   const cmd = argv[0] || "";
   try {
-    requireOwner(resolveVault());
+    // Without a page to fill, otp prints the code.
+    requireCaller(resolveVault(), cmd === "list" || cmd === "fill" || (cmd === "otp" && Boolean(flag(argv, "--browser") && flag(argv, "--ref"))));
     if (cmd === "list") {
       const query = flag(argv, "--query");
       const rows = await listAccounts({ query });

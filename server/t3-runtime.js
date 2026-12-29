@@ -31,6 +31,7 @@ import { HAIKU_MEDIUM_SPEC, normalizeClaudeModelSpec } from "./claude-models.js"
 import { isModelRejection, isModelUnavailable, isProviderErrorLine } from "./model-rejection.js";
 import { personFromEmail } from "./usage-log.js";
 import { noteTurn } from "./usage-people.js";
+import { askersText } from "./message-sender.js";
 import { saveVaultAccess } from "./vault-access.js";
 import { IN_TEST } from "./in-test.js";
 
@@ -1520,7 +1521,7 @@ function createHandle(opts) {
      *   a while does not end the turn. It is over when T3 says so. strictModel: a person picked this model. A turn that cannot
      *   be put on it fails and is not tried again. person: whose turn it is, and
      *   job: what kind of run, both for the usage page. ownerTurn: whether this
-     *   turn may use the password vault. Leave it out to go on with the turn before.
+     *   turn may use all of the password vault. Leave it out to go on with the turn before.
      */
     async send(payload, sendOpts = {}) {
       const look = () => threadRead(t3, {
@@ -1588,11 +1589,12 @@ function createHandle(opts) {
       // Subagents already at work keep what they were given.
       const asOfNow = (value) => (typeof value === "function" ? value() : value);
       saveSubagentLimits(threadId, asOfNow(sendOpts.subagentLimits));
-      saveVaultAccess(threadId, asOfNow(sendOpts.ownerTurn));
+      const asker = asOfNow(sendOpts.asker);
+      saveVaultAccess(threadId, asOfNow(sendOpts.ownerTurn), asker?.asker ? askersText(asker.asker) : "");
 
       const role = String(sendOpts.role || "");
       const sentAt = Date.now();
-      await noteTurn({ thread: threadId, person: sendOpts.person, job: sendOpts.job, at: sentAt, ...asOfNow(sendOpts.asker) });
+      await noteTurn({ thread: threadId, person: sendOpts.person, job: sendOpts.job, at: sentAt, ...asker });
       const { unread, before } = steer
         ? await steerOrInterrupt(threadId, t3, text, names, patient ? sendOpts.stopped || (() => false) : null)
         : { unread: text, before: [] };
@@ -2228,7 +2230,7 @@ async function launchOneShot(t3, { projectId, sentAt, text, own }, opts) {
   });
   const threadId = threadIdFromLaunch(launched);
   if (!threadId) throw new Error("t3 launch returned no thread id");
-  if (opts.person) saveVaultAccess(threadId, own);
+  if (opts.person) saveVaultAccess(threadId, own, `${opts.person}, in a job of the server`);
   await noteTurn({ thread: threadId, person: opts.person, job: opts.job, at: sentAt });
   if (opts.onThread) {
     opts.onThread(threadId);

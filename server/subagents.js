@@ -234,7 +234,7 @@ export function nextWake(parentId) {
 function wakeKey(task) {
   // Someone the server could not check is never the same person as another.
   const who = [task.sender, ...(task.sender.alongside || [])].map((one) => personKey(one) || `task:${task.id}`);
-  return JSON.stringify([who, task.ownerWork === true, task.chat, task.owed === true]);
+  return JSON.stringify([who, task.sender.shared === true, task.ownerWork === true, task.chat, task.owed === true]);
 }
 
 const ENDED = { completed: "finished", failed: "failed", cancelled: "stopped" };

@@ -21,10 +21,13 @@ import {
   SUBAGENT_RULE,
   subagentLimitText,
   subagentTurnLine,
+  SECRET_RULE,
+  VAULT_RULE,
 } from "./subagent-rules.js";
 import {
   hasSeveralSenders,
   isMessageRow,
+  messageSender,
   isSubagentRow,
   LEDGER_HEAD,
   opensTurn,
@@ -2725,7 +2728,7 @@ function scheduledBy(sender, chat, workspace) {
     account: guest?.account,
     place,
   });
-  const askedBy = cleanAskedBy({ ...record(sender), alongside: (sender.alongside || []).map(record) });
+  const askedBy = cleanAskedBy({ ...record(sender), alongside: (sender.alongside || []).map(record), shared: sender.shared });
   if (workspace !== "jype") return { askedBy, email: chat.workspace === "jype" ? "" : chat.email };
   // A shared chat keeps the account of whoever started it.
   return { askedBy, email: sender.operator ? YAN_EMAIL : jypeEmailForSlug(sender.guest?.slug) || sender.email || chat.email };
@@ -2757,6 +2760,7 @@ function scheduledRunSender(record, email) {
   const of = (one) => ({
     ...promptSender({ email: one?.owner ? YAN_EMAIL : one?.email || email, guestCaller: askedGuest(one, { ...record, email }) }),
     ...(one?.place ? { place: one.place } : {}),
+    ...(one?.shared ? { shared: true } : {}),
   });
   return (asked?.alongside || []).reduce((now, one) => withWriter(now, of(one)), of(asked));
 }
@@ -4689,6 +4693,7 @@ function subagentTools(sid, session, turn) {
  * @param {TurnOpts} [turn]
  */
 async function subagentReport(task, session, turn) {
+  noteSharedWork(session, task);
   if (task.status === "running") {
     const child = sessions.get(task.childId);
     return JSON.stringify({
@@ -4926,10 +4931,27 @@ function noteWriterOf(task, writer) {
   }
 }
 
+/**
+ * The turn has read what someone else wrote, so it is no longer Yan's alone.
+ * Only the password vault goes by it, also for what the turn starts or schedules.
+ * @param {Session} session
+ * @param {import("./subagents.js").SubagentTask} task whose report it read
+ */
+function noteSharedWork(session, task) {
+  const { sender } = turnWork(session);
+  const others = [task.sender, ...(task.sender?.alongside || []), ...(task.typed || []).map(({ from }) => senderFromRecord(from))];
+  if (!sender?.operator || sender.shared || (!task.sender?.shared && others.every((one) => one?.operator))) return;
+  // The tools and the work of this turn hold the same object.
+  sender.shared = true;
+  if (!session.cursorAgentId) return;
+  saveVaultAccess(session.cursorAgentId, turnMayUseVault(session), askersText(senderRecord(sender)));
+  void noteTurn({ thread: session.cursorAgentId, person: usagePerson(session), ...askerNote(session) });
+}
+
 /** For the password vault and the Agent tool's helpers, which read it outside this process. @param {Session} child */
 function saveAskers(child) {
   if (!child.cursorAgentId || !turnWork(child).sender) return;
-  saveVaultAccess(child.cursorAgentId, turnMayUseVault(child));
+  saveVaultAccess(child.cursorAgentId, turnMayUseVault(child), askersText(senderRecord(turnWork(child).sender)));
   saveSubagentLimits(child.cursorAgentId, limitsNow(child));
   void noteTurn({ thread: child.cursorAgentId, person: usagePerson(child), ...askerNote(child) });
 }
@@ -4937,7 +4959,10 @@ function saveAskers(child) {
 /** What a delegate's shell is told apart by later, see askerOfThread. A router asks for nothing itself. @param {Session} session */
 function askerNote(session) {
   if (session.role === "router") return {};
-  return { asker: senderRecord(turnSender(session)), chat: { email: session.email, workspace: sessionWorkspace(session) } };
+  const sender = turnSender(session);
+  // A delegate can go on long after this turn, so what others wrote here before counts for it.
+  const shared = sender.shared || (session.messages || []).some((row) => isMessageRow(row) && !messageSender(row, senderChat(session))?.owner);
+  return { asker: senderRecord({ ...sender, shared }), chat: { email: session.email, workspace: sessionWorkspace(session) } };
 }
 
 /** @param {Session} child */
@@ -5376,15 +5401,16 @@ function afterTurn(sid, session, status) {
 }
 
 /**
- * vault-access.js holds the password vault to this, and it is the one thing
- * that goes by who asked. The turn has to be Yan's and nobody else's. Someone
- * else's message to the same work closes it, and a router only passes one on.
+ * Whether this turn may do more with the password vault than sign in to a site,
+ * which every turn may (vault-access.js). The turn has to be Yan's and nobody
+ * else's. Someone else's words in the same work close it, and a router only
+ * passes a message on.
  * @param {Session} session
  */
 export function turnMayUseVault(session) {
   if (session.role === "router") return false;
   const { sender } = turnWork(session);
-  if (sender) return sender.operator && !sender.alongside?.length;
+  if (sender) return sender.operator && !sender.alongside?.length && !sender.shared;
   return !session.guestCaller && canonicalizeEmail(session.email) === YAN_EMAIL;
 }
 
@@ -6971,15 +6997,13 @@ const MODEL_HINT =
 const BLENDER_HINT =
   "Blender is on this Mac. Use it whenever it helps, without asking: a video, a picture, a model for a web page, a game. Run it with no window and leave nothing running after. A video, even a photorealistic one, is built in it with code (create-video skill), never made by a video or image model.";
 
-const LOGIN_HINT =
-  "Never put a password in a reply, an update, or any message.";
+const LOGIN_HINT = `${VAULT_RULE} ${SECRET_RULE}`;
 
 const CHROME_HINT =
   "Leave the homepage and the app chrome alone: index.html, liquid-glass.js, theme-orb.js, js/, the home, fitness, dashboard, and debate shells, brand/, privacy/, vercel.json, and api/.";
 
 const BROWSER_HINT =
-  "Pages that need a login or a click: Ardia, with your own tabs in the For agents profile (personal-browser skill). Close them when done, unless one is for the person to see." +
-  "";
+  "Pages that need a login or a click: Ardia, with your own tabs in the For agents profile (personal-browser skill). Close them when done, unless one is for the person to see.";
 
 
 /** What a second account never gets from the operator's Mac. */
@@ -7046,9 +7070,6 @@ export function systemPrompt(email, opts = {}) {
     "Hours of a place: its own website, then Google Maps. Never Apple Maps.",
     BROWSER_HINT,
     "Mac apps: cua_snapshot, cua_click, cua_type, cua_key, and cua_scroll (personal-computer skill). An existing Word, Excel, or PowerPoint file is edited in its app with these, never by rewriting its bytes.",
-    ...(isOwner
-      ? ["A login Ardia does not fill by itself, for something Yan asked for: the passwords skill, without asking first."]
-      : ["Do not read Yan's passwords or run server/passwords.js."]),
     LOGIN_HINT,
     "",
     // How it reads.

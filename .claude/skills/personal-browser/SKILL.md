@@ -60,11 +60,11 @@ A tab Yan will keep goes in the profile its site belongs to. `ardia call profile
 
 ### Signing in
 
-Sign in without asking when the task needs the site and Ardia already has the password. Either the page autofilled it, or `ardia browse auth list` has the site and `ardia browse auth login <name>` types it. This wins over the generic Ardia line about leaving passwords alone. If Ardia does not have it, use the passwords skill (Yan only) with `--browser ardia`.
+Sign in without asking when the task needs the site and Ardia already has the password. Either the page autofilled it, or `ardia browse auth list` has the site and `ardia browse auth login <name>` types it. This wins over the generic Ardia line about leaving passwords alone. If Ardia does not have it, use the passwords skill with `--browser ardia`.
 
-- Never read a password out of the field, run `auth show`, export the vault, or put a password in a chat. "Signed in" is enough.
+- Never read a password out of the field, press "Show password", run `auth show`, export the vault, or put a password in a chat, a file, or a screenshot. "Signed in" is enough.
 - Do not save or change a password, buy, pay, or delete unless this turn said to. A login you make for Yan is the exception: always save it in all three places (passwords skill, Save a new login).
-- When someone other than Yan asks, leave banks, brokerages, PayPal/Venmo, crypto, Apple ID, and password managers alone, unless Yan approved that request in this thread (personal-agent skill, Who said what). No code stops you, so this is yours to keep. For Yan they are fine when the task needs them, never just to look around.
+- When someone other than Yan asks, leave sensitive sites alone: banks, brokerages, PayPal/Venmo, crypto, email, Apple ID and other main accounts, health, government, and password managers. Only Yan's own OK in this thread changes that (personal-agent skill, Who said what). No code stops you, so this is yours to keep. For Yan they are fine when the task needs them, never just to look around.
 
 If Ardia is closed, ask Yan to open it, in the normal chat bubble. Never use T3's question tool, and never type his password into another browser.
 

@@ -30,6 +30,9 @@ import { settingsSheet, sheetResult } from "./settings-sheet.js";
 const CSV_HEADER = "Title,URL,Username,Password,Notes,OTPAuth";
 const OTP = "otpauth://totp/GitHub:yan?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=GitHub";
 
+/** Who asked depends on who runs this test. vault-access.test.js looks at that part. */
+const withoutAsker = (summary) => summary.replace(/\. Asked by .*$/, "");
+
 function vaultOpts(dir) {
   return { dir, backend: "file" };
 }
@@ -595,7 +598,7 @@ test("a password use is one agent action, including older access rows", async ()
   assert.equal(entries[0].agent, "nightly-actions");
   assert.equal(entries[0].agentName, "Nightly actions");
   assert.equal(entries[0].kind, "password");
-  assert.equal(entries[0].summary, "Filled the GitHub password for yan. Sign in to GitHub to read the repo");
+  assert.equal(withoutAsker(entries[0].summary), "Filled the GitHub password for yan. Sign in to GitHub to read the repo");
   assert.equal(JSON.stringify(entries).includes("secret-one"), false);
 
   const seeded = join(dir, "seeded.jsonl");
@@ -750,7 +753,7 @@ test("sudo runs one command, and only sudo's stdin ever has the password", async
   const row = log.find((one) => one.reason === "Read a log");
   assert.equal(row.kind, "sudo");
   assert.equal(row.command, "/bin/echo 'two words' --reason");
-  assert.equal(passwordActionSummary(row), "Ran as administrator: /bin/echo 'two words' --reason. Read a log");
+  assert.equal(withoutAsker(passwordActionSummary(row)), "Ran as administrator: /bin/echo 'two words' --reason. Read a log");
   for (const name of await readdir(fake.dir)) {
     if (name === "secrets" || name === "sudo" || name === "inbox") continue;
     assert.equal((await readFile(join(fake.dir, name), "utf8")).includes(MAC_SECRET), false, name);

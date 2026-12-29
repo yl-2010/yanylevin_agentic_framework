@@ -1,9 +1,13 @@
 /**
- * Who may use the password vault (passwords.js): the owner's own agents. A chat
- * that someone else started, or a turn someone else sent, may not.
+ * Who may use the password vault (passwords.js), and who asked for it.
  *
- * The prompt says so too, but a prompt can be argued with. This is the check in
- * code, and it goes by things a shell command does not choose:
+ * Every agent may sign in to a site: find a login, and have the password or the
+ * one-time code typed into the page. Which site, and for whom, is the agent's
+ * own judgment (passwords skill). The rest is for the owner's own requests: what
+ * prints or exports a secret, changes a saved login, syncs or sets up the vault,
+ * or uses this Mac's own password.
+ *
+ * That part is checked in code, by things a shell command does not choose:
  *   - the processes above it, up to the app or server that started the agent
  *   - whose turn it is, which the agent worker saves here before it sends one
  *
@@ -49,15 +53,16 @@ const fileFor = (dir, thread) => join(dir, createHash("sha256").update(thread).d
  * Save whose turn a thread is about to get. The next turn replaces it, because
  * a group chat can have a different person each time.
  * @param {string} thread
- * @param {boolean|undefined} owner undefined: this send goes on with the turn before it
+ * @param {boolean|undefined} owner whether it is the owner's alone. undefined: this send goes on with the turn before it
+ * @param {string} [who] who asked, for the vault's log
  */
-export function saveVaultAccess(thread, owner) {
+export function saveVaultAccess(thread, owner, who = "") {
   const id = String(thread || "").trim();
   if (!id || typeof owner !== "boolean") return;
   const dir = saveDir();
   const path = fileFor(dir, id);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  writeFileSync(`${path}.new`, owner ? "owner" : "other", { mode: 0o600 });
+  writeFileSync(`${path}.new`, `${owner ? "owner" : "other"}\n${who}`, { mode: 0o600 });
   renameSync(`${path}.new`, path);
   const now = Date.now();
   if (now - sweptAt < SWEEP_MS) return;
@@ -69,10 +74,15 @@ export function saveVaultAccess(thread, owner) {
 
 /** "owner", "other", or "" when the worker saved nothing for this thread. */
 export function readVaultAccess(thread, dir = REAL_DIR) {
+  return readTurn(thread, dir).turn;
+}
+
+function readTurn(thread, dir = REAL_DIR) {
   try {
-    return readFileSync(fileFor(dir, thread), "utf8") === "owner" ? "owner" : "other";
+    const [turn, ...who] = readFileSync(fileFor(dir, thread), "utf8").split("\n");
+    return { turn: turn === "owner" ? "owner" : "other", who: who.join(" ").trim() };
   } catch (err) {
-    return err?.code === "ENOENT" ? "" : "other";
+    return { turn: err?.code === "ENOENT" ? "" : "other", who: "" };
   }
 }
 
@@ -125,21 +135,24 @@ function startedAsSyncJob() {
   }
 }
 
-const ASK = "Do not look for another way in. Tell the person you work for that only the vault's owner can use it.";
+const ASK =
+  "Signing in to a site still works here: list, fill, and otp with --browser, --session and --ref. The rest is only for the owner's own requests, so do not look for another way in. Say in one line that this part needs the owner.";
 
 /**
  * Why this process may not use the vault, or "" when it may. Anything it cannot
  * tell is a no.
- * @param {{ dir?: string, chain?: ReturnType<typeof processChain>, agentHome?: string }} [opts]
+ * @param {{ dir?: string, chain?: ReturnType<typeof processChain>, agentHome?: string, signIn?: boolean }} [opts]
+ *   signIn: it only signs in to a site, which goes for any agent, whoever asked
  */
-export function vaultCallerProblem({ dir, chain, agentHome = AGENT_HOME } = {}) {
+export function vaultCallerProblem({ dir, chain, agentHome = AGENT_HOME, signIn = false } = {}) {
   let above;
   try {
     above = chain || processChain();
   } catch {
     return `The password vault could not check who is asking. ${ASK}`;
   }
-  const said = [...new Set(above.flatMap((row) => row.threads))].map((id) => readVaultAccess(id, dir));
+  if (signIn && above.some((row) => row.command.startsWith(agentHome))) return "";
+  const said = signIn ? [] : [...new Set(above.flatMap((row) => row.threads))].map((id) => readVaultAccess(id, dir));
   if (said.includes("other")) return `This chat turn is not from the password vault's owner. ${ASK}`;
   if (above.some((row) => row.command.startsWith(agentHome))) {
     // A delegate or a launched thread has no turn of its own on file.
@@ -151,14 +164,39 @@ export function vaultCallerProblem({ dir, chain, agentHome = AGENT_HOME } = {}) 
   return "The password vault only works in an agent or a terminal that is still open, not in a detached process.";
 }
 
+/**
+ * Who asked for what this process does, for the vault's log. It is what the
+ * server saved with the turn, never what the command says.
+ * @param {{ dir?: string, chain?: ReturnType<typeof processChain>, agentHome?: string, asker?: (thread: string) => Promise<string> }} [opts]
+ *   asker: looks up a thread with no turn of its own on file, such as a delegate
+ */
+export async function vaultAsker({ dir, chain, agentHome = AGENT_HOME, asker } = {}) {
+  let above;
+  try {
+    above = chain || processChain();
+  } catch {
+    return "not known";
+  }
+  for (const id of new Set(above.flatMap((row) => row.threads))) {
+    const { turn, who } = readTurn(id, dir);
+    if (who) return who;
+    if (turn) return turn === "owner" ? "Yan" : "not only Yan (no name was saved)";
+    const found = await asker?.(id).catch(() => "");
+    if (found) return found;
+  }
+  return above.some((row) => row.command.startsWith(agentHome)) ? "not known" : "Yan's own app or terminal";
+}
+
+/** A sign-in with passwords.js itself, which has its own check. Code that loads the file is not one. */
+const SIGN_IN = /(?<![\w.])(?:[\w./~$"{}-]*\/)?passwords\.js["']?\s+(?:list|fill|otp)\b/g;
 const VAULT_COMMAND =
   /(?:passwords|passwords-sync|settings-sheet)\.js|\.yanylevin\/passwords|yanylevin\.passwords|\bsecurity['"]?\s+(?:-\S+\s+)*(?:-i\b|[a-z-]*(?:generic-password|internet-password|keychain))/;
 const VAULT_FILE = /\.yanylevin\/passwords(?:\/|$)|\/server\/(?:passwords|passwords-sync|settings-sheet|vault-access)\.js$|\/Library\/Keychains(?:\/|$)/;
 
-/** @param {{ tool_input?: Record<string, unknown> }} input */
+/** Whether a tool call reaches the part of the vault that is the owner's. @param {{ tool_input?: Record<string, unknown> }} input */
 export function touchesVault(input) {
   const { command, file_path: file, path } = input?.tool_input || {};
-  return VAULT_COMMAND.test(String(command || "")) || [file, path].some((one) => VAULT_FILE.test(String(one || "")));
+  return VAULT_COMMAND.test(String(command || "").replace(SIGN_IN, "")) || [file, path].some((one) => VAULT_FILE.test(String(one || "")));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

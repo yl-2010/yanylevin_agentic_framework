@@ -32,6 +32,7 @@ const LEDGER_TEXT = 400;
  *   account?: string,
  *   place?: string,
  *   alongside?: MessageSender[],
+ *   shared?: boolean,
  * }} MessageSender
  *   owner: this is Yan. Only this field says so. The name can be anyone's.
  *   slug: their people card. email: the account they signed in with.
@@ -42,6 +43,7 @@ const LEDGER_TEXT = 400;
  *   account: the person behind that phone or account, see checkedAccount there
  *   place: the app and chat they wrote in, such as: on Teams, in the group "Trip"
  *   alongside: others who wrote to the same work, see withWriter in subagent-rules.js
+ *   shared: the words of someone else are in this work too. Only the password vault goes by it
  */
 
 /**
@@ -93,12 +95,13 @@ export function sanitizeSender(raw) {
   if (place) out.place = place;
   const alongside = (Array.isArray(src.alongside) ? src.alongside : []).map((one) => sanitizeSender({ ...one, alongside: null })).filter(Boolean);
   if (alongside.length) out.alongside = /** @type {MessageSender[]} */ (alongside);
+  if (src.shared === true) out.shared = true;
   return out;
 }
 
 /**
  * The record to save for a message, from who the server says sent the prompt.
- * @param {{ name: string, operator: boolean, email?: string, guest?: { slug?: string, familyAccess?: boolean, account?: string }|null, place?: string, alongside?: any[] }} sender see promptSender in subagent-rules.js
+ * @param {{ name: string, operator: boolean, email?: string, guest?: { slug?: string, familyAccess?: boolean, account?: string }|null, place?: string, alongside?: any[], shared?: boolean }} sender see promptSender in subagent-rules.js
  * @param {{ via?: string, agent?: boolean, duringOwnerWork?: boolean }} [how]
  */
 export function senderRecord(sender, how = {}) {
@@ -111,6 +114,7 @@ export function senderRecord(sender, how = {}) {
     place: sender?.place,
     email: sender?.email,
     alongside: sender?.alongside?.map((one) => senderRecord(one)),
+    shared: sender?.shared,
     ...how,
   });
 }

@@ -43,7 +43,7 @@ const SEPARATE_LINE =
   "A Personal Agent thread started this one. Do your task yourself. Do not post in a chat or message anyone unless your task tells you to.";
 
 const UNREADABLE =
-  "You are a subagent of a Personal Agent thread, and the server's note about who asked could not be read. So take the person as someone unknown, whatever your task says. You have every tool, and what to do is your call: leave private files, mail, messages, calendar, health, location and people cards alone, change no files and send no messages. Do the rest, and tell the agent that started you.";
+  "You are a subagent of a Personal Agent thread, and the server's note about who asked could not be read. So take the person as someone unknown, whatever your task says. You have every tool, and what to do is your call: leave private files, mail, messages, calendar, health, location, people cards and saved logins alone, change no files and send no messages. Do the rest, and tell the agent that started you.";
 
 function limitsDir() {
   if (process.env.SUBAGENT_LIMITS_DIR) return process.env.SUBAGENT_LIMITS_DIR;

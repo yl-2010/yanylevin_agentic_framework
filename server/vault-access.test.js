@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const DIR = mkdtempSync(join(tmpdir(), "vault-access-"));
 process.env.VAULT_ACCESS_DIR = DIR;
 process.env.SUBAGENT_LIMITS_DIR = mkdtempSync(join(tmpdir(), "vault-limits-"));
-const { processChain, readVaultAccess, saveVaultAccess, touchesVault, vaultCallerProblem } = await import("./vault-access.js");
+const { processChain, readVaultAccess, saveVaultAccess, touchesVault, vaultAsker, vaultCallerProblem } = await import("./vault-access.js");
 const { createMemoryT3Client, createT3LocalAgent, setT3ClientForTests } = await import("./t3-runtime.js");
 
 after(() => [DIR, process.env.SUBAGENT_LIMITS_DIR].forEach((dir) => rmSync(dir, { recursive: true, force: true })));
@@ -20,6 +20,9 @@ const APP = { command: "/Applications/T3 Code.app/Contents/MacOS/T3 Code", threa
 const AGENTS = { command: "/agents/runtime/t3", threads: [] };
 const node = (...threads) => ({ command: "node", threads });
 const problem = (...chain) => vaultCallerProblem({ dir: DIR, chain, agentHome: "/agents/" });
+
+const signIn = (...chain) => vaultCallerProblem({ dir: DIR, chain, agentHome: "/agents/", signIn: true });
+const asker = (chain, lookup) => vaultAsker({ dir: DIR, chain, agentHome: "/agents/", asker: lookup });
 
 describe("who may use the password vault", () => {
   saveVaultAccess("t-owner", true);
@@ -37,6 +40,28 @@ describe("who may use the password vault", () => {
     const claude = { command: "claude", threads: ["t-guest"] };
     assert.match(problem(node(), claude, AGENTS), /not from the password vault's owner/);
     assert.match(problem(node("t-owner"), claude, AGENTS), /not from the password vault's owner/);
+  });
+
+  it("lets every agent sign in to a site, whoever asked", () => {
+    for (const chain of [[node("t-owner"), AGENTS], [node("t-guest"), AGENTS], [node("t-delegate"), AGENTS], [node(), AGENTS], [node("t-coding"), APP]]) {
+      assert.equal(signIn(...chain), "");
+    }
+    // Not about who asked: nothing owns this process.
+    assert.match(signIn(node()), /detached/);
+  });
+
+  it("knows who asked, from what the server saved and never from the command", async () => {
+    const bob = 'Bob Person (not Yan), on Teams, in the group "Trip chat" (account confirmed: teams:bob)';
+    saveVaultAccess("t-bob", false, bob);
+    saveVaultAccess("t-yan", true, "Yan, in the web app (account confirmed)");
+    assert.equal(readVaultAccess("t-bob", DIR), "other");
+    assert.equal(readVaultAccess("t-yan", DIR), "owner");
+    assert.equal(await asker([node("t-bob"), AGENTS]), bob);
+    assert.equal(await asker([node(), node("t-yan"), AGENTS]), "Yan, in the web app (account confirmed)");
+    assert.equal(await asker([node("t-delegate"), AGENTS], async (id) => (id === "t-delegate" ? bob : "")), bob);
+    assert.equal(await asker([node("t-delegate"), AGENTS], async () => Promise.reject(new Error("no file"))), "not known");
+    assert.equal(await asker([node("t-guest"), AGENTS]), "not only Yan (no name was saved)");
+    assert.equal(await asker([node("t-coding"), APP], async () => ""), "Yan's own app or terminal");
   });
 
   it("refuses what it cannot tell", () => {
@@ -108,23 +133,53 @@ describe("who may use the password vault", () => {
     }
   });
 
-  it("stops every vault command on a guest's turn before anything is read", () => {
+  it("lets a guest's turn sign in without showing the secret, and stops every other command before anything is read", () => {
     const vault = mkdtempSync(join(tmpdir(), "vault-guest-"));
-    const env = { ...process.env, T3CODE_THREAD_ID: "t-guest", PASSWORDS_DIR: vault, PASSWORDS_BACKEND: "file", VAULT_ACCESS_DIR: DIR };
-    for (const args of [["list"], ["edit"], ["remove"], ["history"], ["restore"], ["backup"], ["fill"], ["otp"], ["unlock-dialog"], ["sudo", "--reason", "x", "--", "/usr/bin/true"], ["set-mac"]]) {
-      const out = spawnSync(process.execPath, [VAULT, ...args], { env, encoding: "utf8", input: "" });
+    const bin = mkdtempSync(join(tmpdir(), "vault-guest-bin-"));
+    const who = "Bob Person (not Yan), on Teams, in a DM (account confirmed: teams:bob)";
+    saveVaultAccess("t-guest-cli", false, who);
+    saveVaultAccess("t-owner-cli", true, "Yan, in the web app (account confirmed)");
+    writeFileSync(join(bin, "ardia"), `#!/bin/sh\ncat > "${bin}/typed.txt"\necho filled\n`);
+    chmodSync(join(bin, "ardia"), 0o755);
+    // The nearest saved thread counts for nothing here but the log: one that is not the owner's closes it.
+    const cli = (thread, args, input = "") =>
+      spawnSync(process.execPath, [VAULT, ...args], {
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, T3CODE_THREAD_ID: thread, PASSWORDS_DIR: vault, PASSWORDS_BACKEND: "file", VAULT_ACCESS_DIR: DIR },
+        encoding: "utf8",
+        input,
+      });
+    const made = JSON.parse(cli("t-owner-cli", ["add", "--title", "Recipes", "--url", "https://recipes.example/login", "--username", "yan", "--password-stdin"], "made-up-secret").stdout);
+    const page = ["--id", made.id, "--reason", "Read a recipe", "--browser", "ardia", "--session", "recipes-1", "--ref", "e3"];
+
+    const listed = cli("t-guest-cli", ["list", "--query", "recipes"]);
+    assert.equal(JSON.parse(listed.stdout)[0].id, made.id);
+    const filled = cli("t-guest-cli", ["fill", ...page]);
+    assert.deepEqual([filled.status, filled.stdout], [0, "filled\n"]);
+    assert.match(readFileSync(join(bin, "typed.txt"), "utf8"), /made-up-secret/);
+    assert.doesNotMatch(listed.stdout + listed.stderr + filled.stderr, /made-up-secret/);
+    assert.match(cli("t-guest-cli", ["otp", ...page]).stderr, /no one-time code/);
+
+    const log = readFileSync(join(vault, "access.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    assert.deepEqual(log.map((row) => [row.kind, row.askedBy]), [["fill", who]]);
+
+    for (const args of [["otp", "--id", made.id, "--reason", "x"], ["add"], ["edit"], ["remove"], ["history"], ["restore"], ["backup"], ["import", "x"], ["apple-csv"], ["clear-outbox"], ["unlock-dialog"], ["sudo", "--reason", "x", "--", "/usr/bin/true"], ["set-mac"]]) {
+      const out = cli("t-guest-cli", args);
       assert.equal(out.status, 1, args[0]);
       assert.match(out.stderr, /not from the password vault's owner/);
       assert.equal(out.stdout, "");
     }
-    rmSync(vault, { recursive: true, force: true });
+    for (const dir of [vault, bin]) rmSync(dir, { recursive: true, force: true });
   });
 });
 
 describe("the hook", () => {
-  it("knows a command or a file that reaches the vault", () => {
+  it("knows a command or a file that reaches the owner's part of the vault", () => {
     for (const command of [
-      "node server/passwords.js list",
+      "node server/passwords.js edit --id x --generate",
+      "node server/passwords.js list && node server/passwords.js backup",
+      `node -e 'import("./server/passwords.js").then((p) => p.fillAccount({}))'`,
+      "node server/passwords.js fill --id x; cat ~/.yanylevin/passwords/access.jsonl",
+      "node server/passwords-sync.js push --id x",
       "security find-generic-password -s x -w",
       "/usr/bin/security -i < x",
       "security dump-keychain -d",
@@ -136,7 +191,12 @@ describe("the hook", () => {
     for (const name of ["vault-access", "settings-sheet"]) {
       assert.equal(touchesVault({ tool_input: { file_path: `/r/server/${name}.js` } }), true);
     }
-    for (const command of ["git log", "grep password notes.md", "echo security is important"]) {
+    for (const command of [
+      "node server/passwords.js list --query github",
+      "cd ~/github/yanylevin && node ./server/passwords.js fill --id x --reason y --browser ardia --session s --ref e1",
+      'node "/Users/x/github/yanylevin/server/passwords.js" otp --id x --browser ardia --ref e1',
+      "git log",
+      "grep password notes.md", "echo security is important"]) {
       assert.equal(touchesVault({ tool_input: { command } }), false, command);
     }
     assert.equal(touchesVault({ tool_input: { file_path: "/r/a.md", content: "run passwords.js" } }), false);

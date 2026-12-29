@@ -451,6 +451,7 @@ export function cleanAskedBy(raw) {
     ...(src.account ? { account: String(src.account).trim().slice(0, 200) } : {}),
     ...(src.place ? { place: String(src.place).trim().slice(0, 160) } : {}),
     ...(alongside.length ? { alongside } : {}),
+    ...(src.shared === true ? { shared: true } : {}),
   };
 }
 
