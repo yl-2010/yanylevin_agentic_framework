@@ -13,6 +13,7 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { holdingRestart } from "./restart-hold.js";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const VOICE_AUDIO_MAX_BYTES = 16 * 1024 * 1024;
@@ -680,7 +681,11 @@ export function createVoiceDesk(deps) {
       // route() returns when the clip is handed off, not when the thread
       // finishes, so the next recording is not stuck behind that turn.
       const prev = tails.get(who) || Promise.resolve();
-      const next = prev.then(run, run);
+      // The phone already has its answer, so a restart waits for this one.
+      const next = holdingRestart((hold) => {
+        hold();
+        return prev.then(run, run);
+      });
       tails.set(who, next);
       return { ok: true, id, status: "busy" };
     },

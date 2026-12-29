@@ -13,6 +13,7 @@ import {
   evaluateGuestMention,
   settleCharge,
 } from "./guest-agent.js";
+import { holdingRestart } from "./restart-hold.js";
 import {
   instagramMessageKey,
   shouldTriggerInstagramAgent,
@@ -143,7 +144,12 @@ function messageAtIso(message) {
  *   people?: object[],
  * }} [deps]
  */
-export async function pollInstagramAgentMentions(deps = {}) {
+export function pollInstagramAgentMentions(deps = {}) {
+  return holdingRestart((hold) => pollOnce(deps, hold));
+}
+
+/** @param {NonNullable<Parameters<typeof pollInstagramAgentMentions>[0]>} deps @param {() => void} hold */
+async function pollOnce(deps, hold) {
   const path = deps.statePath || STATE_PATH;
   const nowFn = deps.now || (() => new Date());
   const nowIso = nowFn().toISOString();
@@ -213,6 +219,8 @@ export async function pollInstagramAgentMentions(deps = {}) {
   /** Created time of the oldest start() that threw. The reply is sent only after start() returns. */
   let failedCreatedMs = NaN;
   const nextSeen = [...state.seenIds];
+  // From the first save below, no later poll finds these again.
+  if (hits.length) hold();
   for (const hit of hits) {
     const key = instagramMessageKey(hit);
     nextSeen.push(key);

@@ -7,9 +7,10 @@
  *   POST /rpc     { method, args } -> personal-agent.js export
  *   GET  /events  SSE of every notifyHomeClients call in this process
  *   GET  /health
- *   POST /restart-when-idle  exit once no chat is running or queued; launchd
- *                            (KeepAlive) starts the new code. An agent can ask
- *                            for this mid-turn: its own turn finishes first.
+ *   POST /restart-when-idle  exit once no chat is running, queued, or about to
+ *                            start; launchd (KeepAlive) starts the new code. An
+ *                            agent can ask for this mid-turn: its own turn
+ *                            finishes first.
  *
  * Run: node --env-file=.env agent-worker.js (LaunchAgent com.personalagent.agent-worker).
  */
@@ -23,6 +24,7 @@ import {
   publicErrorFields,
 } from "./agent-worker-protocol.js";
 import { markAgentWorkerProcess } from "./calling-thread.js";
+import { holdingRestart, restartHolds } from "./restart-hold.js";
 
 markAgentWorkerProcess();
 
@@ -57,7 +59,6 @@ async function readJson(req) {
  *   handlers: Record<string, (...args: any[]) => unknown>,
  *   onNotify: (fn: (email: string, event: string, data: object) => void) => () => void,
  *   heartbeatMs?: number,
- *   stats?: () => object,
  *   busy?: () => number,
  *   exit?: () => void,
  *   idlePollMs?: number,
@@ -67,7 +68,6 @@ export function createAgentWorkerServer({
   handlers,
   onNotify,
   heartbeatMs = 15_000,
-  stats,
   busy = () => 0,
   exit = () => process.exit(0),
   idlePollMs = 2000,
@@ -90,13 +90,15 @@ export function createAgentWorkerServer({
   /** @type {ReturnType<typeof setInterval>|null} */
   let restartTimer = null;
   let restartRequestedAt = "";
+  /** What a restart waits for. The exit is in the same tick as this check. */
+  const working = () => busy() + restartHolds();
 
   function requestRestartWhenIdle() {
     if (restartTimer) return;
     restartRequestedAt = new Date().toISOString();
     console.log("[agent-worker] restart requested; exiting once idle");
     const check = () => {
-      if (busy() > 0) return;
+      if (working() > 0) return;
       if (restartTimer) clearInterval(restartTimer);
       restartTimer = null;
       console.log("[agent-worker] idle; exiting for restart");
@@ -118,7 +120,7 @@ export function createAgentWorkerServer({
           streams: streams.size,
           restartPending: Boolean(restartTimer),
           ...(restartRequestedAt ? { restartRequestedAt } : {}),
-          ...(stats ? stats() : {}),
+          busySessions: working(),
         });
       }
       if (req.method === "GET" && path === "/events") {
@@ -143,7 +145,7 @@ export function createAgentWorkerServer({
       }
       if (req.method === "POST" && path === "/restart-when-idle") {
         requestRestartWhenIdle();
-        return sendJson(res, 200, { ok: true, busySessions: busy() });
+        return sendJson(res, 200, { ok: true, busySessions: working() });
       }
       if (req.method === "POST" && path === "/rpc") {
         const body = await readJson(req);
@@ -154,7 +156,10 @@ export function createAgentWorkerServer({
           return sendJson(res, 404, { ok: false, error: `unknown method ${method}` });
         }
         try {
-          const result = await fn(...args);
+          const result = await holdingRestart((hold) => {
+            hold();
+            return fn(...args);
+          });
           return sendJson(res, 200, { ok: true, result: result ?? null });
         } catch (err) {
           const e = /** @type {{ status?: number, message?: string }} */ (err || {});
@@ -190,7 +195,6 @@ async function main() {
   const { server } = createAgentWorkerServer({
     handlers,
     onNotify: onHomeNotify,
-    stats: () => ({ busySessions: agent.busySessionCount() }),
     busy: () => agent.busySessionCount(),
   });
   // AGENT_WORKER_SCHEDULERS=0: test copy, no pollers or future agents.

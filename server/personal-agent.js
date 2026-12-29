@@ -228,6 +228,7 @@ import {
   formatTikTokThreadPreview,
   normalizeTikTokOrigin,
 } from "./tiktok-mention.js";
+import { holdingRestart } from "./restart-hold.js";
 import { runSchoolTeams, sendTeamsMessage } from "./school-teams.js";
 import {
   formatTeamsOriginBlock,
@@ -4405,7 +4406,16 @@ export function applyVoiceRouterHistoryReply(session) {
  * @param {{ create?: boolean, targetId?: string, unsure?: boolean }} choice unsure: it is
  *   about work this person has in another chat, and the router cannot tell which
  */
-async function routeMention(sid, session, choice) {
+function routeMention(sid, session, choice) {
+  // The router's own turn can end first, and the thread is not running yet.
+  return holdingRestart((hold) => {
+    hold();
+    return routeMentionNow(sid, session, choice);
+  });
+}
+
+/** @type {typeof routeMention} */
+async function routeMentionNow(sid, session, choice) {
   if (session.role !== "router") return "only a router can route a mention";
   const mention = String(session.pendingMention || "").trim();
   if (!mention) return "no mention to route";

@@ -15,6 +15,8 @@ import {
   isYanHandle,
   settleCharge,
 } from "./guest-agent.js";
+import { mentionTick } from "./mention-tick.js";
+import { holdingRestart } from "./restart-hold.js";
 import {
   isMutedChatThread,
   messageKey,
@@ -42,7 +44,6 @@ export const FULL_POLL_MS = 30_000;
 
 /** @type {ReturnType<typeof setInterval>|null} */
 let timer = null;
-let ticking = false;
 
 /**
  * @param {unknown} raw
@@ -156,7 +157,12 @@ function startedCopy(seenIds, key) {
  *   people?: object[],
  * }} [deps]
  */
-export async function pollIMessageAgentMentions(deps = {}) {
+export function pollIMessageAgentMentions(deps = {}) {
+  return holdingRestart((hold) => pollOnce(deps, hold));
+}
+
+/** @param {NonNullable<Parameters<typeof pollIMessageAgentMentions>[0]>} deps @param {() => void} hold */
+async function pollOnce(deps, hold) {
   const path = deps.statePath || STATE_PATH;
   const nowFn = deps.now || (() => new Date());
   const nowIso = nowFn().toISOString();
@@ -220,6 +226,8 @@ export async function pollIMessageAgentMentions(deps = {}) {
   /** Created time of the oldest start() that threw. The reply is sent only after start() returns. */
   let failedCreatedMs = NaN;
   const nextSeen = [...state.seenIds];
+  // From the first save below, no later poll finds these again.
+  if (hits.length) hold();
   for (const hit of hits) {
     const key = messageKey(hit);
     nextSeen.push(key);
@@ -396,19 +404,10 @@ export function startIMessageAgentMentionScheduler() {
   const poll = createQuietIMessagePoll({
     poll: () => pollIMessageAgentMentions({ liveCalendar: true }),
   });
-  timer = setInterval(() => {
-    if (ticking) return;
-    ticking = true;
-    poll()
-      .catch((err) => console.error("[imessage-agent] poll", err))
-      .finally(() => {
-        ticking = false;
-      });
-  }, POLL_MS);
+  const tick = mentionTick(poll, "imessage-agent");
+  timer = setInterval(tick, POLL_MS);
   timer.unref?.();
-  pollIMessageAgentMentions({ liveCalendar: true }).catch((err) =>
-    console.error("[imessage-agent] first poll", err)
-  );
+  tick();
 }
 
 export const IMESSAGE_AGENT_EMAIL = YAN_EMAIL;
