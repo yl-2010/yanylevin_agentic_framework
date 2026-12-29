@@ -329,7 +329,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
       limitError: status.limitError || "",
       history: readings
         .filter((row) => Date.parse(row.at) >= start)
-        .flatMap((row) => row.limits.map((limit) => [Date.parse(row.at), limitKey(limit), limit.percent, Date.parse(limit.resetsAt) || 0])),
+        .flatMap((row) => row.limits.map((limit) => [Date.parse(row.at), limitKey(limit), limit.percent, Date.parse(limit.resetsAt) || 0, limit.tenths ? 1 : 0])),
       machines: status.machines || {},
       loadedFrom: new Date(start).toISOString(),
       firstAt: Number.isFinite(firstAt) ? new Date(firstAt).toISOString() : "",

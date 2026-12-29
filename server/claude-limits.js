@@ -4,6 +4,9 @@
  * `usage_report`, whose `limits` are Anthropic's own rows:
  * https://code.claude.com/docs/en/agent-sdk/typescript#sdkusagereport
  * Claude Code signs the request. No token is read here.
+ * The report has whole percents. Claude Code keeps the same answer in its own
+ * config, where each limit also has `percent_precise`, to a tenth. That field
+ * is not documented, so without it the whole number stands.
  */
 
 import { spawn } from "node:child_process";
@@ -20,6 +23,8 @@ const ARGS = [
   // Leave out hooks, MCP servers and tools. This only asks a question.
   "--setting-sources", "", "--strict-mcp-config", "--tools", "",
 ];
+
+const scopeOf = (limit) => String(limit.scope?.model?.display_name || limit.scope?.surface?.display_name || "");
 
 /**
  * @param {string} output the stream-json lines
@@ -41,7 +46,7 @@ export function parseUsageReport(output) {
       limits: limits.filter((limit) => limit?.kind && Number.isFinite(Number(limit.percent))).map((limit) => ({
         kind: String(limit.kind),
         group: String(limit.group || ""),
-        scope: String(limit.scope?.model?.display_name || limit.scope?.surface?.display_name || ""),
+        scope: scopeOf(limit),
         percent: Number(limit.percent),
         resetsAt: Number.isFinite(Date.parse(limit.resets_at || "")) ? new Date(limit.resets_at).toISOString() : "",
       })),
@@ -49,6 +54,21 @@ export function parseUsageReport(output) {
     };
   }
   throw new Error("Claude Code gave no plan limits");
+}
+
+/**
+ * Swaps in the percent to a tenth where Claude Code kept one, and marks it `tenths`. One that
+ * is not the same number before rounding is from another reading, so it is left alone.
+ * @param {object[]} limits from parseUsageReport
+ * @param {object[]} cached Claude Code's own rows
+ */
+export function withTenths(limits, cached) {
+  const rows = Array.isArray(cached) ? cached : [];
+  return limits.map((limit) => {
+    const row = rows.find((each) => each?.kind === limit.kind && scopeOf(each) === limit.scope);
+    const precise = row?.percent_precise;
+    return Number.isFinite(precise) && Math.abs(precise - limit.percent) < 1 ? { ...limit, percent: precise, tenths: true } : limit;
+  });
 }
 
 /** @returns {Promise<string>} */
@@ -72,8 +92,8 @@ function runUsage() {
 }
 
 /**
- * The plan's name and start, the account id used to match sessions, and when
- * Claude Code last fetched the limits. It answers from memory for a little while.
+ * The plan's name and start, the account id used to match sessions, and the
+ * limits Claude Code last fetched and when. It answers from memory for a little while.
  */
 export async function readClaudeAccount(path = CLAUDE_CONFIG) {
   const config = JSON.parse(await readFile(path, "utf8"));
@@ -83,15 +103,16 @@ export async function readClaudeAccount(path = CLAUDE_CONFIG) {
     plan: String(account.planDisplayName || ""),
     startedAt: String(account.subscriptionCreatedAt || ""),
     fetchedAt: Number(config.cachedUsageUtilization?.fetchedAtMs) || 0,
+    cachedLimits: config.cachedUsageUtilization?.utilization?.limits,
   };
 }
 
 /** One reading, stamped with the moment Anthropic was asked, not the moment this ran. */
 export async function readClaudeLimits() {
   const { limits, note } = parseUsageReport(await runUsage());
-  const { plan, startedAt, fetchedAt } = await readClaudeAccount();
+  const { plan, startedAt, fetchedAt, cachedLimits } = await readClaudeAccount();
   const now = Date.now();
   if (note && !fetchedAt) throw new Error(note);
   const at = fetchedAt && fetchedAt <= now ? fetchedAt : now;
-  return { at: new Date(at).toISOString(), plan, startedAt, limits };
+  return { at: new Date(at).toISOString(), plan, startedAt, limits: withTenths(limits, cachedLimits) };
 }
