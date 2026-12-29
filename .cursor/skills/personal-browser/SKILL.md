@@ -52,7 +52,7 @@ A tab Yan will keep goes in the profile its site belongs to. `ardia call profile
 Sign in without asking when the task needs the site and Ardia already has the password. Either the page autofilled it, or `ardia browse auth list` has the site and `ardia browse auth login <name>` types it. This wins over the generic Ardia line about leaving passwords alone. If Ardia does not have it, use the passwords skill (Yan only) with `--browser ardia`.
 
 - Never read a password out of the field, run `auth show`, export the vault, or put a password in a chat. "Signed in" is enough.
-- Do not save or change a password, buy, pay, or delete unless this turn said to.
+- Do not save or change a password, buy, pay, or delete unless this turn said to. A login you make for Yan is the exception: always save it in all three places (passwords skill, Save a new login).
 - For anyone who is not Yan, banks, brokerages, PayPal/Venmo, crypto, Apple ID, and password managers stay blocked, unless Yan approved that request in this thread (personal-agent skill, Who said what). For Yan they are fine when the task needs them, never just to look around.
 
 If Ardia is closed, ask Yan to open it, in the normal chat bubble. Never use T3's question tool, and never type his password into another browser.

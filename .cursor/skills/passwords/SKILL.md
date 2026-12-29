@@ -1,6 +1,6 @@
 ---
 name: passwords
-description: Use Yan's password vault to fill a login or a one-time code, or to enter this Mac's own password for sudo, a macOS password dialog, or a System Settings approval. Use when Ardia does not have the password saved, or when anything on this Mac asks for the administrator password.
+description: Use Yan's password vault to fill a login or a one-time code, to save a login in all three places whenever you create an account or set or change a password, or to enter this Mac's own password for sudo, a macOS password dialog, or a System Settings approval. Use when Ardia does not have the password saved, or when anything on this Mac asks for the administrator password.
 ---
 
 # Passwords
@@ -89,21 +89,57 @@ Take a new snapshot first, because the code page is a new page. Then look in thi
 
 ## Save a new login
 
-When you sign up for a site, put the login in the vault first, then fill the form from it. The password is never printed.
+**Every new account or password you make for Yan is saved in three places: this vault, iCloud Passwords, and Ardia's password manager.** Another person's login does not go into Yan's three places.
+
+**1. The vault.** Do this first, then fill the sign-up form from it. The password is never printed.
 
 ```bash
 node server/passwords.js add --title "GitHub" --url https://github.com/login --username yan@example.com --generate
 ```
 
+- It prints the id. Put the password in the form with `fill`, as in Sign in above, once for each password field.
 - `--length 16` and `--no-symbols` fit a site with stricter rules. `--password-stdin` takes one that already exists.
-- An account with no password gets `--sign-in "Emails a code"` in place of `--generate`. `list` shows it.
+- An account with no password gets `--sign-in "Emails a code"` in place of `--generate`. `list` shows it. The other two places have nothing to save for it.
 - `add` refuses a login that is already there.
 
-To also put logins in the Passwords app, run `apple-csv --ids ID,ID --reason "..."`, import that file with File, Import Passwords, then run `clear-outbox` right away, because the file holds the passwords in plain text.
+**2. Ardia.** It offers to save the login after you submit the form, and the offer waits until the tab is showing.
+
+```bash
+ardia tabs --flat --json                 # the id of your tab, and of the one that is active now
+ardia tabs activate TAB
+ardia call passwords.prompts --json      # the site and the username
+```
+
+`passwords.respond` is refused, so click the button in the window. `W` is the window with your tab's title, and the token is the `snapshot_id`, a colon, and the number in front of `Save`:
+
+```bash
+P=$(pgrep -x Ardia | head -1)
+ardia computer list_windows "{\"pid\":$P}"
+ardia computer get_window_state "{\"pid\":$P,\"window_id\":W,\"session\":\"save-login\",\"include_screenshot\":false,\"query\":\"Save\"}"
+ardia computer click "{\"pid\":$P,\"window_id\":W,\"session\":\"save-login\",\"element_token\":\"SNAPSHOT:N\"}"
+```
+
+- Check that `ardia call passwords.list --json` has the site and the username. It never shows a password. Then activate the tab that was showing before.
+- If no offer comes, sign out and sign in again with `fill`. Never press `Never on This Site`.
+
+**3. iCloud Passwords.** This opens the Passwords app, unlocks it, fills the New Password form, checks it, and saves. It takes about 20 seconds, and the app comes to the front.
+
+```bash
+python3 .cursor/skills/passwords/passwords-app.py new --id ID --reason "Save the new GitHub login"
+```
+
+- It prints `saved in the Passwords app`. On an error nothing was saved, unless it says that the form is still open. `--dry-run` fills the form and cancels.
+- Never take a screenshot or a snapshot while an entry is being edited. The app shows its password in plain text there.
+
+At the end, say that the login is in all three. If one failed after a second try, tell Yan which one and why.
 
 ## Change or remove a login
 
-After you change a password on a site, change it here too. Both commands reach the other Mac by themselves.
+After you change a password on a site, change it in all three places, so they match.
+
+1. The vault, with `edit`. Both commands below reach the other Mac by themselves.
+2. Ardia: sign in on the site with the new password from `fill`, and accept its offer to update, the same way as above.
+3. iCloud Passwords: run `python3 .cursor/skills/passwords/passwords-app.py unlock --reason "..."` and select the entry with this username. Then run `python3 .cursor/skills/passwords/passwords-app.py change --id ID --reason "..."`. It cancels when the username is a different one.
 
 ```bash
 node server/passwords.js edit --id ID --password-stdin < FILE
