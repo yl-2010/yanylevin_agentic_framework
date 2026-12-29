@@ -198,7 +198,7 @@ export function buildChatTitleRefreshPrompt({
     : "Nightly window: listed threads were updated in the last 24 hours.";
   const names = jype
     ? 'Do not write Name: yourself, even when the current title has it. The server puts the starter\'s name back. "Alex: Alex English homework BS" becomes "English Homework Help".'
-    : "Never start with Yan: or any other Name:. The server adds a name only for a guest thread.";
+    : "Never start with Yan: or any other Name:. The server adds a name only to a thread from a mention.";
   return [
     `Retitle ${jype ? "JYPE" : "Personal Agent"} chats from the full transcript.`,
     `Today: ${dateKey} (${timezone}). Batch ${batch} of ${batchCount}.`,

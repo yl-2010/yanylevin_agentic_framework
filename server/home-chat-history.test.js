@@ -662,6 +662,35 @@ describe("persist/list", () => {
     }
   });
 
+  it("keeps the other person's name on the owner's DM thread through a nightly retitle and a move", async () => {
+    const root = await mkdtemp(join(tmpdir(), "home-chat-dm-starter-"));
+    const row = { root, email: EMAIL, sessionId: SID };
+    const load = () => loadChatHistory(row);
+    const save = (starter) =>
+      persistChatHistory({
+        ...row,
+        role: "thread",
+        starter,
+        channelOrigin: { kind: "teams", origin: { chat: "Alex Example", chatId: "19:a_b@unq.gbl.spaces" }, guest: null },
+        messages: [{ role: "user", content: "@agent plan the garden" }],
+      });
+    try {
+      await persistChatHistory({ ...row, title: "Garden Plan", messages: [{ role: "user", content: "@agent plan the garden" }] });
+      await save("Alex");
+      assert.equal((await load())?.title, "Teams: Alex: Garden Plan");
+      // The nightly job writes a title with no name and no prefix.
+      await patchChatHistoryTitle({ ...row, title: "Garden Bed Plan" });
+      assert.equal(await reapplyChatTitleStarters([{ email: EMAIL, sessionId: SID }], root), 1);
+      assert.equal((await load())?.title, "Alex: Garden Bed Plan");
+      const [listed] = await listChatHistory({ root, email: EMAIL });
+      assert.deepEqual([listed.title, listed.starter], ["Teams: Alex: Garden Bed Plan", "Alex"]);
+      await save("Jordan");
+      assert.equal((await load())?.title, "Teams: Jordan: Garden Bed Plan");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("keeps Name: on JYPE persist and nightly reapply", async () => {
     const root = await mkdtemp(join(tmpdir(), "home-chat-jype-starter-"));
     try {

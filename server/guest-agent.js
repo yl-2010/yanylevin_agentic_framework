@@ -57,6 +57,7 @@ import {
   originIsJypeThread,
 } from "./jype.js";
 import { canonicalizeEmail, OWNER_EMAIL as YAN_EMAIL } from "./identity.js";
+import { channelOriginIsGroup } from "./home-chat-history.js";
 
 
 /** node --test sets NODE_TEST_CONTEXT. A test must not count against a real person. */
@@ -632,6 +633,35 @@ export function displayGivenName({ person, contact, fromName }) {
   const contactName = givenNameOf(contact?.name);
   if (contactName) return contactName;
   return "someone";
+}
+
+/**
+ * First name of the other person in a DM, for the titles of its chats. Found
+ * the way a guest's name is, so it is the same whoever wrote the mention.
+ * "" for a group, and when nothing names them.
+ * @param {string} platform
+ * @param {{ chat?: string, chatId?: string, to?: string }|null|undefined} origin
+ * @param {{ people?: object[], contacts?: object[] }} [deps]
+ */
+export async function dmPersonName(platform, origin, deps = {}) {
+  if (channelOriginIsGroup(platform, origin) !== false) return "";
+  const people = getCachedPeople(deps);
+  const chat = String(origin.chat || "").replace(/[\u2066-\u2069]/g, "").trim();
+  // A number, an address or an id is not a name.
+  const fromName = /[@:]|^[+\d\s().-]+$/.test(chat) ? "" : chat;
+  let person = null;
+  let contact = null;
+  if (platform === "tiktok") person = findPersonByTikTok(people, chat);
+  else if (platform === "instagram") person = findPersonByInstagram(people, chat);
+  else if (platform === "teams") person = resolvePerson(people, { name: fromName });
+  else {
+    const handle = String(origin.chatId || origin.to || "").trim();
+    if (isYanHandle(handle) || YAN_EMAILS.has(normalizeEmail(handle))) return "";
+    person = resolvePerson(people, { handle, name: fromName });
+    if (!person) contact = (await getCachedContacts(deps)).find((row) => contactHasHandle(row, handle)) || null;
+  }
+  const name = givenNameOf(displayGivenName({ person, contact, fromName }));
+  return name === "someone" ? "" : name;
 }
 
 /**

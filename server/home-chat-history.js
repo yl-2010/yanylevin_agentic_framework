@@ -608,6 +608,12 @@ export function stripChatTitlePrefix(title, starter) {
   return next;
 }
 
+/** Take the name out of "Teams: Name: Title". */
+function stripChatTitleName(title, starter) {
+  const prefix = TITLE_ROLE_PREFIXES.find((lead) => title.startsWith(lead)) || "";
+  return `${prefix}${stripChatTitlePrefix(title.slice(prefix.length), starter)}`;
+}
+
 export function prefixChatTitle(title, starter) {
   const t = sanitizeChatTitle(title);
   const s = String(starter || "").trim();
@@ -1906,7 +1912,12 @@ async function persistChatHistoryNow(opts) {
     const meta = parseChatHistoryMeta(existing);
     startedAt = meta.started;
     previousUpdated = meta.updated;
-    if (!title) title = meta.title;
+    if (!title) {
+      // A thread moved to someone else's DM takes their name for the old one.
+      title = starter && meta.starter && starter !== meta.starter
+        ? stripChatTitleName(meta.title, meta.starter)
+        : meta.title;
+    }
     if (!visibility) visibility = meta.visibility;
     if (writeVisibility == null) writeVisibility = meta.writeVisibility;
     if (ephemeral == null) ephemeral = meta.ephemeral;

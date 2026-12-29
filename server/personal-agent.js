@@ -205,6 +205,7 @@ import {
   GUEST_HAIKU_SPEC,
   GUEST_SONNET_SPEC,
   mentionModelSpec,
+  dmPersonName,
   getCachedPeople,
   guestRunModels,
   lostMentionCharges,
@@ -3716,7 +3717,10 @@ async function moveThreadToChat(sid, thread, router, from) {
     touchRouterChat(thread);
     await persistSessionHistory(oldRouterId, oldRouter);
   }
+  const kind = originKind(router);
+  const inDm = channelOriginIsGroup(kind, originForChannel(router, kind)) === false;
   Object.assign(thread, chatOfRouter(router), {
+    ...(inDm && router.starter ? { starter: router.starter } : {}),
     routerSessionId: "",
     channelReplyOwed: "",
     guestCaller: from?.guest || null,
@@ -7096,6 +7100,20 @@ function applyStoredChannelOrigin(session, platform, origin) {
 }
 
 /**
+ * In a DM the router's starter is the other person, also when Yan wrote the
+ * mention, and a thread takes it for its title. It is only for titles. A group
+ * keeps the starter it has.
+ * @param {Session} router
+ * @param {string} platform
+ * @param {object} origin
+ * @param {Parameters<typeof dmPersonName>[2]} [deps]
+ */
+export async function nameDmRouter(router, platform, origin, deps) {
+  const name = await dmPersonName(platform, origin, deps);
+  if (name) router.starter = name;
+}
+
+/**
  * One router per chat and kind. A later mention resumes it.
  * @param {'imessage'|'teams'|'tiktok'|'instagram'} platform
  * @param {object} message
@@ -7220,6 +7238,7 @@ async function routeChannelMention(platform, message) {
     kind
   );
   session.forceListTitle = true;
+  await nameDmRouter(session, platform, origin);
 
   if (teams) session.teamsOrigin = origin;
   else if (tiktok) session.tiktokOrigin = origin;
