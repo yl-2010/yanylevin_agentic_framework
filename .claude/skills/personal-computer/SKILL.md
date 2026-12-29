@@ -34,7 +34,7 @@ ardia computer end_session '{"session":"fix-note"}'
 ```
 
 - `launch_app` opens the app in the background and prints `P`. `list_windows` prints `W`.
-- **Close what you opened, also after an error.** If the app was already open, Yan or another agent may be using it. Work in your own window, close only that window with its close button, and never quit the app. If you opened the app, quit it before you end the session: `ardia computer invoke_menu '{"pid":P,"window_id":W,"session":"fix-note","path":["TextEdit","Quit TextEdit"]}'`
+- **Close what you opened, also after an error.** If the app was already open, Yan or another agent may be using it. Work in your own window, close only that window with its close button, and never quit the app. If you opened the app, quit it before you end the session: `ardia computer invoke_menu '{"pid":P,"window_id":W,"session":"fix-note","path":["TextEdit","Quit TextEdit"]}'` Then check with `pgrep` that it is gone, because a question about saving keeps it open.
 - A token is the `snapshot_id`, a colon, and the number in front of the element. Take a new snapshot before you act on a token, because each one you take makes your older tokens for that window stale. `"query":"Save"` prints only the matching rows.
 - To see the window, such as an image in a chat, put `"include_accessibility_tree":false,"screenshot_out_file":"/full/path/window.png"` in `get_window_state` and read that file. Your tokens stay valid.
 - **The session name is required for tokens.** Without it, a snapshot ends with its own call, and the next click fails with `stale_element_token`.
@@ -42,8 +42,11 @@ ardia computer end_session '{"session":"fix-note"}'
 - **The name also gives you your own cursor.** Yan sees it move, in a color that depends on the name, and the name shows under it at first. It stays for about 15 seconds after an action. Without a name, a cursor shows only during the call. The cursors are on by default. Do not turn them off, hide them, or restyle them.
 - `effect: unverifiable` is normal for a click. Take a new snapshot to see what happened before you click again.
 - When you know the next steps, send them in one call. Each step takes a token from your last snapshot, and `observe` prints what changed: `ardia computer run_steps '{"pid":P,"window_id":W,"session":"fix-note","steps":[{"type_text":{"element_token":"SNAPSHOT:N","text":"Hello"}},{"press_key":{"key":"cmd+s"}}],"observe":{}}'`
-- A right click is `click` with `"button":"right"`, and a double click is `click` with `"count":2`. `hover` shows controls that appear only under the pointer.
-- If a command says the driver's daemon is not running, put `call` in front of the command name, which starts it: `ardia computer call list_windows '{"pid":P}'`
+- `press_key` takes one letter, digit, or named key such as `return` or `f5`, with `"modifiers":["cmd","shift"]` or as `cmd+s`. The key for `*` is `"key":"8","modifiers":["shift"]`. To enter a character as text, use `type_text`.
+- A double click is `click` with `"count":2`. `hover` shows controls that appear only under the pointer.
+- A right click is `click` with `"button":"right"`. The driver refuses it in the background when the menu would raise the window. Look for the same command in the menu bar with `invoke_menu` first. `"delivery_mode":"foreground"` brings the window to the front and can move Yan's real mouse, so use it only when nothing else works.
+- Pass `'{}'` to a command that needs no arguments, such as `ardia computer list_apps '{}'`. Without it, the command can wait for stdin forever.
+- The driver is a LaunchAgent, `com.trycua.cua-driver`, that restarts itself. If a command says its daemon is not running, wait 10 seconds and run it again. If it still fails, see that row in `docs/STARTUP.md`.
 - If the shell does not find `ardia`, run `~/.local/bin/ardia`. Use `ardia computer`, not plain `cua-driver`.
 - `ardia computer describe click` prints the arguments of a command. The cua-driver skill has the rest.
 
