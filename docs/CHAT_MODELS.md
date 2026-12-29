@@ -15,6 +15,8 @@ Code: `server/chat-models.js` (who may pick what, limits, refunds), `server/pers
 
 A capped account has its own list, `CAPPED_POLICY` in `server/chat-models.js`, and its messages count against its @agent limits.
 
+The selector has no Max column, on the web or in the app. Yan, 2026-12-28. The server still lists `max` and runs it, for a scheduled agent for example, and each client drops it. A chat, a default or a saved pick on Max shows as xhigh, and the next message from that chat is sent at xhigh.
+
 "Chat about Yan" (`api/chat.js`), Write chats, scheduled agents, and mentions on other platforms do not use the selector.
 
 ## Reading the options

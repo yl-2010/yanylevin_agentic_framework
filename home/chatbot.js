@@ -809,14 +809,46 @@
   /** @typedef {{ model: string, effort: string }} ModelChoice */
   /** @typedef {{ key: string, name: string, version: string, efforts: string[], limited: boolean, resetAt: string }} ModelOption */
 
+  // model-levels-start: server/web-model-levels.test.js runs this block on its own.
   /** Column order and names. A level the server adds later goes at the end. */
   const EFFORTS = [
     { id: "low", name: "Low", short: "Low" },
     { id: "medium", name: "Medium", short: "Med" },
     { id: "high", name: "High", short: "High" },
     { id: "xhigh", name: "Extra high", short: "X-high" },
-    { id: "max", name: "Max", short: "Max" },
   ];
+  /** The server also lists Max, which has no column. A chat or a pick on it shows as Extra high. */
+  const shownEffort = (effort) => (effort === "max" ? "xhigh" : effort);
+
+  /** @returns {ModelChoice|null} */
+  function cleanChoice(raw) {
+    const model = String(raw?.model || "").trim();
+    const effort = shownEffort(String(raw?.effort || "").trim());
+    return model && effort ? { model, effort } : null;
+  }
+
+  /** @returns {ModelOption[]} */
+  function readModelOptions(list) {
+    /** @type {ModelOption[]} */
+    const out = [];
+    for (const row of Array.isArray(list) ? list : []) {
+      const key = String(row?.key || "").trim();
+      const efforts = (Array.isArray(row?.efforts) ? row.efforts : [])
+        .map((e) => String(e || "").trim())
+        .filter((e) => e && shownEffort(e) === e);
+      if (!key || !efforts.length || out.some((m) => m.key === key)) continue;
+      out.push({
+        key,
+        name: String(row.name || key),
+        version: String(row.version || ""),
+        efforts,
+        limited: row.limited === true,
+        resetAt: Number.isFinite(Date.parse(row.resetAt)) ? String(row.resetAt) : "",
+      });
+    }
+    return out;
+  }
+  // model-levels-end
   const MODEL_CHEVRON =
     '<svg class="yan-model-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9.5 12 15l5.5-5.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const MAX_SAVED_PICKS = 40;
@@ -854,13 +886,6 @@
 
   function sameChoice(a, b) {
     return Boolean(a && b && a.model === b.model && a.effort === b.effort);
-  }
-
-  /** @returns {ModelChoice|null} */
-  function cleanChoice(raw) {
-    const model = String(raw?.model || "").trim();
-    const effort = String(raw?.effort || "").trim();
-    return model && effort ? { model, effort } : null;
   }
 
   function pickStoreKey() {
@@ -1025,28 +1050,6 @@
     delete picks.chats[sid];
     if (!picks.fresh) picks.fresh = pick;
     writePicks();
-  }
-
-  /** @returns {ModelOption[]} */
-  function readModelOptions(list) {
-    /** @type {ModelOption[]} */
-    const out = [];
-    for (const row of Array.isArray(list) ? list : []) {
-      const key = String(row?.key || "").trim();
-      const efforts = (Array.isArray(row?.efforts) ? row.efforts : [])
-        .map((e) => String(e || "").trim())
-        .filter(Boolean);
-      if (!key || !efforts.length || out.some((m) => m.key === key)) continue;
-      out.push({
-        key,
-        name: String(row.name || key),
-        version: String(row.version || ""),
-        efforts,
-        limited: row.limited === true,
-        resetAt: Number.isFinite(Date.parse(row.resetAt)) ? String(row.resetAt) : "",
-      });
-    }
-    return out;
   }
 
   const allModels = () => [...modelOptions.values()].flatMap((options) => options.models);
