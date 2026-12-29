@@ -449,18 +449,24 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     });
   }
 
-  /** Adds calls up, a part for each way they differ. */
-  function partsSum() {
+  /**
+   * Adds calls up, a part for each way they differ. A percent is a part of one week's
+   * limit, so each of the plan's weeks has its own part, and `at` is its latest call.
+   * @param {{ from: number }|null} week any of the plan's weeks
+   */
+  function partsSum(week) {
     /** @type {Map<string, object>} */
     const parts = new Map();
     return {
       add(row, { project, person, job }) {
         const model = claudeModelName(row.model);
-        const key = [model, row.effort, project, person, job].join("|");
+        const weekFrom = week ? usagePace.weekAt(week, Date.parse(row.at)).from : 0;
+        const key = [model, row.effort, project, person, job, weekFrom].join("|");
         const part = parts.get(key) || {
-          model, effort: row.effort || "", project, person, job,
+          model, effort: row.effort || "", project, person, job, at: row.at,
           calls: 0, cost: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         };
+        if (Date.parse(row.at) > Date.parse(part.at)) part.at = row.at;
         part.calls += 1;
         part.cost += claudeCost(row.model, use(row)).dollars || 0;
         part.tokens.input += row.in;
@@ -487,12 +493,13 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     const start = Number.isFinite(Date.parse(from || "")) ? Date.parse(from) : -Infinity;
     const end = Number.isFinite(Date.parse(to || "")) ? Date.parse(to) : Infinity;
     const groups = new Map();
-    const unattributed = partsSum();
+    const week = usagePace.weekOf((await readStatus()).reading?.limits, Date.now());
+    const unattributed = partsSum(week);
     const group = (id, row) => {
       if (!groups.has(id)) {
         const { at = row.at, text = "" } = prompts.get(id) || {};
         const thread = row.session === session ? {} : { thread: { id: row.session, title: titles.get(row.session) || "" } };
-        groups.set(id, { id, at, text, app: attribution.appOf(row.session), ...thread, parts: partsSum(), attributed: null });
+        groups.set(id, { id, at, text, app: attribution.appOf(row.session), ...thread, parts: partsSum(week), attributed: null });
       }
       return groups.get(id);
     };
@@ -500,7 +507,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
       const at = Date.parse(ask.at);
       if (!(at >= start && at <= end)) continue;
       const person = attribution.isPerson(ask);
-      if (person || ask.mid) group(ask.id, ask).attributed = person ? partsSum() : null;
+      if (person || ask.mid) group(ask.id, ask).attributed = person ? partsSum(week) : null;
     }
     for (const row of calls.values()) {
       const at = Date.parse(row.at);
@@ -509,7 +516,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
       const { ask, chat } = counts.cause;
       if (chat === session) {
         const caused = ask ? group(ask.id, ask) : null;
-        if (caused) caused.attributed ||= partsSum();
+        if (caused) caused.attributed ||= partsSum(week);
         (caused ? caused.attributed : unattributed).add(row, counts);
       }
       // A subagent's calls are under the chat's prompt then, as Claude Code logs them.

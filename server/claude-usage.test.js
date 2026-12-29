@@ -133,6 +133,37 @@ test("a chat without a title takes its first prompt, and prompts carry what they
   assert.deepEqual(prompts[0].parts.map((part) => [part.calls, part.tokens.output]), [[2, 2e6]]);
 });
 
+test("what a prompt used before and after the weekly reset is in two parts, each with a time in its week", async () => {
+  const usage = createClaudeUsage(dir);
+  const reset = Date.parse(RESET) - 7 * 24 * 3600_000;
+  const at = (minutes) => new Date(reset + minutes * 60_000).toISOString();
+  await usage.ingest({
+    reading: reading(1, 20),
+    rows: [
+      { t: "prompt", id: "p1", at: at(-30), session: "s1", text: "go" },
+      call("m1", { at: at(-20) }), call("m2", { at: at(-10) }), call("m3", { at: at(10) }),
+    ],
+  });
+  const { prompts } = await usage.sessionPrompts({ session: "s1" });
+  const parts = (list) => list.map((part) => [part.at, part.calls]);
+  assert.deepEqual(parts(prompts[0].parts), [[at(-10), 2], [at(10), 1]]);
+  assert.deepEqual(parts(prompts[0].attributed), parts(prompts[0].parts));
+});
+
+test("a chat with more messages than are sent still has every prompt with use", async () => {
+  const usage = createClaudeUsage(dir);
+  const at = (minutes) => new Date(NOW - 5 * 3600_000 + minutes * 60_000).toISOString();
+  const ids = Array.from({ length: 230 }, (_, i) => `p${i}`);
+  await usage.ingest({
+    rows: ids.flatMap((id, i) => [{ t: "prompt", id, at: at(i), session: "s1", text: `message ${i}` }, ...(i % 2 ? [] : [call(`m${i}`, { prompt: id, at: at(i + 0.5) })])]),
+  });
+  const { total, prompts, unattributed } = await usage.sessionPrompts({ session: "s1" });
+  assert.equal(total, 230);
+  const used = prompts.flatMap((prompt) => prompt.attributed || []).concat(unattributed);
+  assert.equal(used.reduce((sum, part) => sum + part.calls, 0), 115);
+  assert.equal(prompts.length, 215); // the latest 200, and the 15 older ones with use
+});
+
 
 const OWNER = personFromEmail("");
 const thread = (id, more = {}) => ({ t: "thread", id, home: "agents", thread: `t-${id}`, at: ago(5), ...more });
