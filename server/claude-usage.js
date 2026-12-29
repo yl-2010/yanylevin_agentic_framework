@@ -1,8 +1,9 @@
 /**
  * Usage of the Claude plan, for /usage. claude-usage-collect.js posts what it
  * reads and this keeps it, because Claude Code deletes its logs after a month:
- *   rows/<day>.jsonl  one row per API message, prompt and chat title, and
- *                     whose thread it was in, see usage-people.js
+ *   rows/<day>.jsonl  one row per API message, prompt and chat title, whose
+ *                     thread it was in, see usage-people.js, and who sent what
+ *                     to which agent, see usage-attribution.js
  *   parts/<day>.jsonl who wrote each prompt and what, by the day it was sent, see
  *                     prompt-parts.js. Only read when a chat is opened
  *   limits.jsonl      the plan's limits, a line when a number moves
@@ -18,6 +19,7 @@ import { claudeCost, claudeModelName } from "./claude-rates.js";
 import { createJsonlTail } from "./jsonl-tail.js";
 import { beats, promptParts } from "./prompt-parts.js";
 import { CODING, GENERIC_TITLES, JOB_LABELS, JOB_NOTES, jobLabel, kindFromFirstLine, OTHER_JOB, VAGUE_KINDS } from "./usage-jobs.js";
+import { askOf, createAttribution } from "./usage-attribution.js";
 import { personFromEmail, USAGE_LIVE_DIR } from "./usage-log.js";
 import { claudeUsageDir, createPeople, peopleInOrder } from "./usage-people.js";
 import { rangeFromWords, UnreadableRange } from "./usage-range.js";
@@ -65,7 +67,7 @@ const NO_REPO = /^(|Other|temp|Home folder|\d{4}-\d\d-\d\d.*|[A-F]|(agentsmd|cla
 /** The same limit in every reading. Model limits also carry the model's name. */
 export const limitKey = (limit) => (limit.scope ? `${limit.kind}:${limit.scope}` : limit.kind);
 const signature = (row) => JSON.stringify(Object.entries({ ...row, machine: undefined }).filter(([, value]) => value !== undefined).sort());
-const ROW_KINDS = ["call", "prompt", "session", "thread", "turn", "first", "start", "from"];
+const ROW_KINDS = ["call", "prompt", "session", "thread", "turn", "first", "start", "from", "ask", "sent", "router"];
 
 /**
  * @param {string} [dir]
@@ -85,6 +87,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
   /** When each prompt was sent, as far as its rows say. @type {Map<string, number>} */
   let sentAt = new Map();
   const people = createPeople();
+  const attribution = createAttribution(people);
   /**
    * The job of runs from before a run said its job when it started, by prompt.
    * The agents' log has the job and the whole prompt, but not the thread. Null
@@ -115,7 +118,11 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
   }
 
   function keep(row) {
-    if (row?.t === "session") titles.set(row.id, row.title);
+    if (["thread", "turn", "first", "start", "from"].includes(row?.t)) attribution.changed(row);
+    if (row?.t === "ask") attribution.addAsk(row);
+    else if (row?.t === "sent") attribution.addSent(row);
+    else if (row?.t === "router") attribution.addRouter(row);
+    else if (row?.t === "session") titles.set(row.id, row.title);
     else if (row?.t === "thread") people.addThread(row);
     else if (row?.t === "turn") people.addTurnRow(row);
     else if (row?.t === "first") people.addFirst(row);
@@ -129,15 +136,21 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
       // A resumed chat copies old messages into a new log. They belong to the first one.
       const first = calls.get(row.id);
       calls.set(row.id, first ? merged(first, row) : row);
+      attribution.addCall(row);
       if (!first && row.prompt) sent(row.prompt, row.at);
     }
   }
 
   /** The first log a message was in says where and for whom it was made. */
-  const merged = (first, row) => ({
-    ...row, session: first.session, prompt: first.prompt, at: first.at, project: first.project,
-    by: row.session === first.session ? row.by : first.by,
-  });
+  const merged = (first, row) => {
+    const same = row.session === first.session;
+    return {
+      ...row, session: first.session, prompt: first.prompt, at: first.at, project: first.project,
+      by: same ? row.by : first.by,
+      // A collector from before December 29, 2026 does not send these.
+      ask: (same && row.ask) || first.ask, agent: (same && row.agent) || first.agent,
+    };
+  };
 
   function sent(prompt, at) {
     const time = Date.parse(at);
@@ -152,6 +165,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
         prompts = new Map();
         titles = new Map();
         sentAt = new Map();
+        attribution.reset();
       },
       onLine: (line) => keep(parse(line)),
     });
@@ -166,6 +180,11 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
         if (key) jobByPrompt.set(key, jobByPrompt.has(key) && jobByPrompt.get(key) !== row.kind ? null : row.kind);
       },
     });
+    for (const row of prompts.values()) {
+      if (attribution.knows(row.id)) continue;
+      const parts = promptParts(row.text, { app: attribution.appOf(row.session), whole: row.text.length < ROW_TEXT });
+      attribution.addGuess({ t: "ask", id: row.id, at: row.at, session: row.session, ...askOf(row.text, parts) });
+    }
     await limitsTail.read({
       onReset: () => (readings = []),
       onLine: (line) => {
@@ -191,15 +210,16 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     }
   }
 
-  /** What a call counts under. A subagent's counts under the agent that started it. */
+  /** What a call counts under. A subagent's job is that of the agent that started it, and its person sent the prompt behind it. */
   function countsUnder(row) {
     const project = people.homeOf(row.session) === "agents" ? AGENTS_PROJECT : NO_REPO.test(row.project || "") ? HOME_PROJECT : row.project;
     const job = jobLabel(people.jobOf(row, promptTime(row)));
-    const { person } = people.whose(row);
+    const cause = attribution.causeOf(row);
+    const person = cause.person || people.whose(row).person;
     const text = prompts.get(row.prompt)?.text || "";
     // A chat that quotes the prompt can have a subagent on that model.
     const named = !row.sub && JOBS.find((job) => job.model.test(row.model) && text.includes(job.text));
-    return named ? { project, person: people.owner(), job: jobLabel(named.kind) } : { project, person, job };
+    return { cause, project, ...(named ? { person: people.owner(), job: jobLabel(named.kind) } : { person, job }) };
   }
 
   async function readStatus() {
@@ -218,6 +238,9 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     if (row.t === "first") return people.hasFirst(row);
     if (row.t === "start") return people.hasStart(row);
     if (row.t === "from") return people.hasLink(row);
+    if (row.t === "ask") return attribution.hasAsk(row);
+    if (row.t === "sent") return attribution.hasSent(row);
+    if (row.t === "router") return attribution.hasRouter(row);
     const have = calls.get(row.id);
     return !!have && signature(merged(have, row)) === signature(have);
   }
@@ -349,11 +372,11 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
       const at = Date.parse(row.at);
       if (!Number.isFinite(at)) continue;
       if (at < firstAt) firstAt = at;
-      const { project, person, job } = countsUnder(row);
+      const { cause, project, person, job } = countsUnder(row);
       if (!(firstUse.get(person) <= at)) firstUse.set(person, at);
       if (at < start || at > now + HOUR) continue;
       const who = [
-        place("session", row.session),
+        place("session", cause.chat),
         place("model", claudeModelName(row.model)),
         place("project", project),
         person,
@@ -415,51 +438,91 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
    */
   async function addMessages(groups) {
     // A notice has no prompt row, so its time here is its first answer's.
-    const days = groups.flatMap(({ id, at }) => (prompts.has(id) ? [dayOf(at)] : [dayOf(at), dayOf(Date.parse(at) - DAY)]));
+    const days = groups.flatMap(({ id, at }) => (attribution.knows(id) || prompts.has(id) ? [dayOf(at)] : [dayOf(at), dayOf(Date.parse(at) - DAY)]));
     const found = await readParts(days, new Set(groups.map((group) => group.id)));
     return groups.map(({ app, ...group }) => {
       const { id, at, ...kept } = found.get(group.id) || {};
-      if (id) return { ...group, message: kept };
+      // A message that came in during a run has no prompt row, so its text is only here.
+      if (id) return { ...group, text: group.text || (kept.said || kept.before || "").slice(0, ROW_TEXT), message: kept };
       const whole = group.text.length < ROW_TEXT;
       return { ...group, message: group.text ? { ...promptParts(group.text, { app, whole }), ...(whole ? {} : { incomplete: true }) } : null };
     });
   }
 
-  /** One chat's prompts in a window, newest first, each with what it used. */
-  async function sessionPrompts({ session, from, to }) {
+  /** Adds calls up, a part for each way they differ. */
+  function partsSum() {
+    /** @type {Map<string, object>} */
+    const parts = new Map();
+    return {
+      add(row, { project, person, job }) {
+        const model = claudeModelName(row.model);
+        const key = [model, row.effort, project, person, job].join("|");
+        const part = parts.get(key) || {
+          model, effort: row.effort || "", project, person, job,
+          calls: 0, cost: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        };
+        part.calls += 1;
+        part.cost += claudeCost(row.model, use(row)).dollars || 0;
+        part.tokens.input += row.in;
+        part.tokens.output += row.out;
+        part.tokens.cacheRead += row.read;
+        part.tokens.cacheWrite += row.w5 + row.w1;
+        parts.set(key, part);
+      },
+      list: () => [...parts.values()],
+    };
+  }
+
+  /**
+   * One chat's messages in a window, newest first. `parts` is what the agent used
+   * on each. `attributed` is all that a person's prompt caused, by the rule in
+   * usage-attribution.js, and null for any other message. With `unattributed`,
+   * which no person's prompt caused, it adds up to the chat's total in `index`.
+   * A person's message to an agent the chat started is here too, with `thread`.
+   */
+  async function sessionPrompts({ session: asked, from, to }) {
     await load();
     nameOldRuns();
+    const session = attribution.chatOf(asked);
     const start = Number.isFinite(Date.parse(from || "")) ? Date.parse(from) : -Infinity;
     const end = Number.isFinite(Date.parse(to || "")) ? Date.parse(to) : Infinity;
     const groups = new Map();
+    const unattributed = partsSum();
+    const group = (id, row) => {
+      if (!groups.has(id)) {
+        const { at = row.at, text = "" } = prompts.get(id) || {};
+        const thread = row.session === session ? {} : { thread: { id: row.session, title: titles.get(row.session) || "" } };
+        groups.set(id, { id, at, text, app: attribution.appOf(row.session), ...thread, parts: partsSum(), attributed: null });
+      }
+      return groups.get(id);
+    };
+    for (const ask of attribution.asksIn(session)) {
+      const at = Date.parse(ask.at);
+      if (!(at >= start && at <= end)) continue;
+      const person = attribution.isPerson(ask);
+      if (person || ask.mid) group(ask.id, ask).attributed = person ? partsSum() : null;
+    }
     for (const row of calls.values()) {
       const at = Date.parse(row.at);
-      if (row.session !== session || !(at >= start && at <= end)) continue;
-      let group = groups.get(row.prompt);
-      if (!group) {
-        group = { id: row.prompt, at: prompts.get(row.prompt)?.at || row.at, text: prompts.get(row.prompt)?.text || "", app: row.app || "", parts: new Map() };
-        groups.set(row.prompt, group);
+      if (!(at >= start && at <= end)) continue;
+      const counts = countsUnder(row);
+      const { ask, chat } = counts.cause;
+      if (chat === session) {
+        const caused = ask ? group(ask.id, ask) : null;
+        if (caused) caused.attributed ||= partsSum();
+        (caused ? caused.attributed : unattributed).add(row, counts);
       }
-      const model = claudeModelName(row.model);
-      const { project, person, job } = countsUnder(row);
-      const key = [model, row.effort, project, person, job].join("|");
-      const part = group.parts.get(key) || {
-        model, effort: row.effort || "", project, person, job,
-        calls: 0, cost: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      };
-      part.calls += 1;
-      part.cost += claudeCost(row.model, use(row)).dollars || 0;
-      part.tokens.input += row.in;
-      part.tokens.output += row.out;
-      part.tokens.cacheRead += row.read;
-      part.tokens.cacheWrite += row.w5 + row.w1;
-      group.parts.set(key, part);
+      // A subagent's calls are under the chat's prompt then, as Claude Code logs them.
+      const id = (!row.agent && row.ask) || row.prompt;
+      if (row.session === session || groups.get(id)?.thread?.id === row.session) group(id, { ...row, ...attribution.askFor(id) }).parts.add(row, counts);
     }
     const list = [...groups.values()]
-      .map((group) => ({ ...group, parts: [...group.parts.values()] }))
+      .map((one) => ({ ...one, parts: one.parts.list(), attributed: one.attributed && one.attributed.list() }))
       .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-    const shown = await addMessages(list.slice(0, PROMPTS_MAX));
-    return { ok: true, total: list.length, prompts: shown };
+    // Every prompt with use attached is sent, or the chat would not add up.
+    const latest = new Set(list.slice(0, PROMPTS_MAX));
+    const shown = await addMessages(list.filter((one) => latest.has(one) || one.attributed?.length));
+    return { ok: true, total: list.length, prompts: shown, unattributed: unattributed.list() };
   }
 
   /** What a typed range is read against: the plan's week in progress and the oldest use on file. */
@@ -493,7 +556,23 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     return [...chats.values()].sort((a, b) => a.at.localeCompare(b.at));
   }
 
-  return { ingest, index, sessionPrompts, calendar, defaulted };
+  /** Use whose cause was not fully on file, by what was missing. For usage-defaulted.js, never the page. */
+  async function guessed() {
+    await load();
+    const sums = new Map();
+    for (const row of calls.values()) {
+      const { why, chat } = attribution.causeOf(row);
+      if (!why) continue;
+      const sum = sums.get(why) || { why, calls: 0, dollars: 0, chats: new Set() };
+      sum.calls += 1;
+      sum.dollars += claudeCost(row.model, use(row)).dollars || 0;
+      sum.chats.add(chat);
+      sums.set(why, sum);
+    }
+    return [...sums.values()].map((sum) => ({ ...sum, chats: sum.chats.size }));
+  }
+
+  return { ingest, index, sessionPrompts, calendar, defaulted, guessed };
 }
 
 /**

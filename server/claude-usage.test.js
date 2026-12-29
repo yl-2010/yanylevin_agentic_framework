@@ -64,6 +64,21 @@ test("a later count for a message replaces the first, and a resumed chat's copy 
   assert.equal(index.events.reduce((sum, event) => sum + event[7], 0), 9);
 });
 
+test("the message a call was for can be added later, and an older collector does not take it away", async () => {
+  const usage = createClaudeUsage(dir);
+  const old = call("m1");
+  const stored = async (row) => (await usage.ingest({ rows: [row] })).stored;
+  assert.equal(await stored(old), 1);
+  assert.equal(await stored({ ...old, ask: "a1" }), 1);
+  assert.equal(await stored(old), 0);
+  assert.equal(await stored({ ...old, ask: "a1" }), 0);
+  // A new count from it is kept, and so is the message.
+  assert.equal(await stored({ ...old, out: 2_000_000 }), 1);
+  assert.equal(await stored({ ...old, out: 2_000_000, ask: "a1" }), 0);
+  const { events } = await usage.index({ now: NOW });
+  assert.deepEqual(events.map((event) => [event[7], event[12]]), [[2_000_000, 1]]);
+});
+
 test("a limit gets a line when it moves, or after half an hour", async () => {
   const usage = createClaudeUsage(dir);
   await usage.ingest({ reading: reading(3, 10) });

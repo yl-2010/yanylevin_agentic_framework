@@ -184,6 +184,8 @@ export function createPeople() {
   const sessions = new Map();
   /** @type {Map<string, object>} by thread */
   const threads = new Map();
+  /** Every session a thread had, oldest on file first. @type {Map<string, Set<string>>} */
+  const sessionsByThread = new Map();
   /** The oldest turn of each thread. @type {Map<string, { at: number, person: string }>} */
   const turns = new Map();
   /** @type {Map<string, string>} by thread, whose it is */
@@ -202,6 +204,7 @@ export function createPeople() {
   function addThread(row) {
     sessions.set(row.id, row);
     threads.set(row.thread, row);
+    sessionsByThread.set(row.thread, (sessionsByThread.get(row.thread) || new Set()).add(row.id));
   }
 
   function addTurn(thread, at, person) {
@@ -345,6 +348,26 @@ export function createPeople() {
     whose,
     jobOf,
     owner,
+    // For usage-attribution.js.
+    parentOf: (session) => sessions.get(session)?.parent || "",
+    startedAt: (session) => sessions.get(session)?.at || "",
+    sessionsOf: (thread) => [...(sessionsByThread.get(thread) || [])],
+    startOf: (session) => starts.get(session) || "",
+    /** The calls that started or prompted a thread, oldest first. */
+    linksTo: (thread) => (links.get(thread) || []).map((link) => ({ session: link.session, at: link.at, call: link.id.slice(thread.length + 1) })),
+    /** Whether the server noted this session's thread as one of its own. */
+    isNoted: (session) => turns.has(sessions.get(session)?.thread) || firsts.has(sessions.get(session)?.thread),
+    /** Whether a session has no T3 thread and nobody sat at the Mac to run it. */
+    isScript: (row) => !sessions.has(row.session) && !byHand(row),
+    /**
+     * The name a sender counts under. `guest`: only the first name is the owner's.
+     * The note of whose the thread is can tell more about them. "" when it does not.
+     */
+    named(sender, guest, session) {
+      if (!guest || sender !== owner()) return countedName(sender);
+      const noted = personOfSession(session);
+      return noted.startsWith(`${owner()} (`) ? countedName(noted) : "";
+    },
     homeOf: (session) => homeOf(session),
     /** The thread of a session on the agents' own T3 home, or "". */
     agentThread: (session) => (sessions.get(session)?.home === "agents" ? sessions.get(session).thread : ""),

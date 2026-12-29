@@ -143,6 +143,9 @@ function agentParts(text, whole) {
   return { by: "person", source: bubble ? bubble[2].toLowerCase() : "personal-agent", said, before, after, sender: oneLine(bubble?.[1]) || sender || undefined };
 }
 
+/** Whether the server said that this sender only has the owner's first name, see senderLabel in message-sender.js. */
+export const senderIsNotOwner = (text) => /^another person named /.test(text.match(SENDER)?.[1] || "");
+
 /** What T3 Code and Claude Code send by themselves. */
 function noticeParts(text) {
   if (text.startsWith("<task-notification>")) {
@@ -184,6 +187,9 @@ function split(raw, app, whole) {
     const args = text.match(/<command-args>([\s\S]*)<\/command-args>/)?.[1] || "";
     if (name) return { by: "person", source: app === "t3-code" ? "t3" : "terminal", said: `${name} ${args.trim()}`.trim(), before: "", after: "" };
   }
+
+  // SendMessage from another agent on this Mac.
+  if (text.startsWith("<cross-session-message ")) return automatic("agent", "unknown", text, "Message from another agent");
 
   const note = text.match(T3_NOTE);
   const body = note ? text.slice(note[0].length) : text;
