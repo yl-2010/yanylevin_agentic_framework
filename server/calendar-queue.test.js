@@ -13,6 +13,8 @@ import {
   resumeCalendarJobs,
 } from "./calendar-on-demand.js";
 import { openCalendarQueue } from "./calendar-queue.js";
+import { dispatchAgentTool } from "./t3-agent-tools.js";
+import { personFromEmail } from "./usage-log.js";
 import { createMemoryT3Client, setT3ClientForTests, t3OneShotPrompt, t3OneShotResume } from "./t3-runtime.js";
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -433,6 +435,20 @@ describe("a one-shot T3 run that outlives its caller", () => {
     assert.deepEqual(sentBefore, [["thread-1", false]]);
     assert.equal(fake.calls.find((call) => call.name === "t3_thread_launch").args.message, undefined);
     assert.equal(fake.threads.get("thread-1").lastMessage, "add it");
+  });
+
+  it("gives the owner's job the Mac app tools until it ends, and nobody else's", async () => {
+    const lastMessage = async (person) => {
+      const fake = createMemoryT3Client({ cwd: "/tmp" });
+      setT3ClientForTests(fake);
+      await t3OneShotPrompt("add it", { model: MODEL, cwd: "/tmp", person, onThread: () => {} });
+      return fake.threads.get("thread-1").lastMessage;
+    };
+    const own = await lastMessage(personFromEmail(""));
+    assert.match(own, /^add it\n\nCustom tool ticket \S+\.\n.*cua_snapshot/);
+    const [, ticket] = own.match(/ticket ([0-9a-f-]+)/);
+    assert.match((await dispatchAgentTool("cua_snapshot", { ticket })).error, /wrong ticket/);
+    assert.equal(await lastMessage("Someone else"), "add it");
   });
 
   it("is waited for, and is null when it is gone or never got a prompt", async () => {

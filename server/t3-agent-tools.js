@@ -3,7 +3,8 @@
  * Registered on the agent-home project only (127.0.0.1:4773, ~/.t3-agent).
  * Each call must carry the per-turn ticket injected into that prompt.
  * A missing ticket, a stale ticket, or a tool outside that turn's allowlist
- * is rejected. Nightlies and one-shots never open a ticket, so they get nothing.
+ * is rejected. A nightly or a one-shot of the owner's opens one for the Mac app
+ * tools only.
  */
 
 import { randomBytes, randomUUID } from "node:crypto";
@@ -34,6 +35,11 @@ const CUA_TARGET = {
   window_id: { type: "integer" },
   x: { type: "number", description: "Screenshot pixel, for what has no row. Needs y, pid and window_id." },
   y: { type: "number" },
+  delivery_mode: {
+    type: "string",
+    enum: ["background", "foreground"],
+    description: "Background by default. Use foreground, which brings the window to the front for a moment, only when the driver asks for it.",
+  },
 };
 
 const CUA_SCHEMAS = {
@@ -54,7 +60,7 @@ const CUA_SCHEMAS = {
     properties: {
       ...CUA_TARGET,
       button: { type: "string", enum: ["left", "right", "middle"] },
-      count: { type: "integer", description: "2 for a double-click. Only with x and y." },
+      count: { type: "integer", description: "2 for a double-click." },
     },
   },
   cua_type: {
@@ -67,7 +73,7 @@ const CUA_SCHEMAS = {
     description:
       "Press a key or a shortcut in a Mac app. Command-S is key s with modifiers [cmd]. Pass pid and window_id, or an element_token. Yan's turns only.",
     properties: {
-      key: { type: "string", description: "return, tab, escape, up, down, left, right, space, delete, home, end, pageup, pagedown, f1 to f12, or one character." },
+      key: { type: "string", description: "return, tab, escape, up, down, left, right, space, delete, home, end, pageup, pagedown, f1 to f12, or one letter or digit. For * use key 8 with shift, or cua_type in a text field." },
       modifiers: { type: "array", items: { type: "string", enum: ["cmd", "shift", "option", "ctrl", "fn"] } },
       ...CUA_TARGET,
     },
@@ -272,7 +278,7 @@ export async function dispatchAgentTool(asked, args) {
 }
 
 const CUA_APP = "/Applications/CuaDriver.app";
-/** The app's own binary. ~/.local/bin/cua-driver is an old Ardia wrapper that prints a version warning first. */
+/** The app's own binary, so a PATH without ~/.local/bin does not matter. */
 const CUA_APP_BIN = `${CUA_APP}/Contents/MacOS/cua-driver`;
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -410,15 +416,7 @@ async function cuaSnapshot({ app, ...args }) {
 async function runCua(name, args) {
   try {
     if (name === "cua_snapshot") return await cuaSnapshot(args);
-    let driverTool = CUA_DRIVER_TOOL[name];
-    let payload = args;
-    if (name === "cua_key" && Array.isArray(args.modifiers) && args.modifiers.length) {
-      // press_key never reaches the menus of an app in the background. hotkey does.
-      const { key, modifiers, ...rest } = args;
-      driverTool = "hotkey";
-      payload = { ...rest, keys: [...modifiers, key] };
-    }
-    const result = await callCua(["--text", driverTool, JSON.stringify(payload)]);
+    const result = await callCua(["--text", CUA_DRIVER_TOOL[name], JSON.stringify(args)]);
     return result.ok ? { ok: true, result: result.out || "ok" } : { ok: false, error: result.error };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Cua's own label. Its installer stops and starts this job around an update. -->
+  <key>Label</key>
+  <string>com.trycua.cua-driver</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Applications/CuaDriver.app/Contents/MacOS/cua-driver</string>
+    <string>serve</string>
+  </array>
+  <!-- A desktop job, so its cursor and clicks are not slowed down like a background job's. -->
+  <key>ProcessType</key>
+  <string>Interactive</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>5</integer>
+  <key>StandardOutPath</key>
+  <string>/Users/you/Library/Logs/personal-agent/yanylevin-cua-driver.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/you/Library/Logs/personal-agent/yanylevin-cua-driver.log</string>
+</dict>
+</plist>

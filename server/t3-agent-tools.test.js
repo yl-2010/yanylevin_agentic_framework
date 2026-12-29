@@ -111,11 +111,17 @@ describe("the Mac app tools", () => {
     assert.equal(outcome.ok, true);
   });
 
-  it("sends a shortcut as a hotkey and a plain key as a key, in the chat's own session", async () => {
+  it("sends a shortcut and a plain key as press_key, in the chat's own session", async () => {
     const save = await drive("cua_key", { key: "s", modifiers: ["cmd"], pid: 4 });
-    assert.deepEqual(save.calls, [{ tool: "hotkey", args: { pid: 4, session: "agent-test", keys: ["cmd", "s"] } }]);
+    assert.deepEqual(save.calls, [{ tool: "press_key", args: { key: "s", modifiers: ["cmd"], pid: 4, session: "agent-test" } }]);
     const enter = await drive("cua_key", { key: "return", pid: 4 });
     assert.deepEqual(enter.calls, [{ tool: "press_key", args: { key: "return", pid: 4, session: "agent-test" } }]);
+  });
+
+  it("can ask for the foreground, which the driver wants for a context menu", async () => {
+    const args = { element_token: "s00000001:1", button: "right", delivery_mode: "foreground" };
+    const { calls } = await drive("cua_click", args);
+    assert.deepEqual(calls, [{ tool: "click", args: { ...args, session: "agent-test" } }]);
   });
 
   it("starts the driver when it is not running, and tries again", async () => {

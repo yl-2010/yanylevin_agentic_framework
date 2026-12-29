@@ -1543,10 +1543,8 @@ function createHandle(opts) {
         text = ensureReplyStyle(text, { role: sendOpts.role, known: sendOpts.styleKnown === true });
       }
       if (ticket) {
-        const names = toolNamesForTicket(ticket);
         text = [
-          `Custom tool ticket ${ticket}.`,
-          `Pass ticket on every custom tool call. This turn may call: ${names.join(", ") || "none"}.`,
+          ticketText(ticket),
           "Ask in the normal chat bubble. Do not raise a T3 question.",
           "",
           text,
@@ -2147,8 +2145,16 @@ export async function followT3Message({ threadId, since, model, cwd, releaseWhen
   return null;
 }
 
+/** What a turn needs to call its custom tools. */
+function ticketText(ticket) {
+  return [
+    `Custom tool ticket ${ticket}.`,
+    `Pass ticket on every custom tool call. This turn may call: ${toolNamesForTicket(ticket).join(", ") || "none"}.`,
+  ].join("\n");
+}
+
 /**
- * One-shot prompt. No custom tools. Archive when the turn ends.
+ * One-shot prompt. The owner's gets the Mac app tools and no others. Archive when the turn ends.
  * @param {string} prompt
  * @param {{ model: { id: string, params?: { id: string, value: string }[] }, cwd?: string, person?: string, job?: string, strictModel?: boolean, onThread?: (threadId: string) => void }} opts
  *   strictModel: name a usage limit or a refused model. Otherwise each is only "failed".
@@ -2160,10 +2166,23 @@ export async function t3OneShotPrompt(prompt, opts) {
   const cwd = opts.cwd || process.cwd();
   const projectId = await ensureProject(t3, cwd);
   const sentAt = Date.now();
+  // A job of the owner's gets the Mac app tools, as the owner's chats do. Last,
+  // because usage-jobs.js can tell a job by its first line.
+  const own = Boolean(opts.person) && opts.person === personFromEmail("");
+  const ticket = own ? openToolTurn({ allowCua: true, session: `job-${randomUUID().slice(0, 8)}` }) : "";
+  const text = ticket ? `${String(prompt || "")}\n\n${ticketText(ticket)}` : String(prompt || "");
+  try {
+    return await launchOneShot(t3, { projectId, sentAt, text, own }, opts);
+  } finally {
+    if (ticket) closeToolTurn(ticket);
+  }
+}
+
+async function launchOneShot(t3, { projectId, sentAt, text, own }, opts) {
   const launched = await t3.call("t3_thread_launch", {
     projectId,
     title: "Scheduled agent",
-    ...(opts.onThread ? {} : { message: String(prompt || "") }),
+    ...(opts.onThread ? {} : { message: text }),
     modelSelection: t3ModelSelection(opts.model),
     runtimeMode: "full-access",
     workspaceStrategy: { type: "root" },
@@ -2171,13 +2190,13 @@ export async function t3OneShotPrompt(prompt, opts) {
   });
   const threadId = threadIdFromLaunch(launched);
   if (!threadId) throw new Error("t3 launch returned no thread id");
-  if (opts.person) saveVaultAccess(threadId, opts.person === personFromEmail(""));
+  if (opts.person) saveVaultAccess(threadId, own);
   await noteTurn({ thread: threadId, person: opts.person, job: opts.job, at: sentAt });
   if (opts.onThread) {
     opts.onThread(threadId);
     await t3.call("t3_thread_send", {
       threadId,
-      message: String(prompt || ""),
+      message: text,
       mode: "auto",
       clientRequestId: randomUUID(),
     });
