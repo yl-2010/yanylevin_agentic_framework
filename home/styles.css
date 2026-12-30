@@ -825,6 +825,7 @@ html[data-resolved-theme="dark"] .home-check.lg-refraction::after {
   font-weight: 700;
   margin: 0;
   line-height: 1.21;
+  overflow-wrap: break-word;
 }
 
 .home-hero-title--class {
@@ -901,7 +902,7 @@ html[data-resolved-theme="dark"] .home-check.lg-refraction::after {
 }
 
 .home-grid--detail {
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .home-panel {
@@ -1822,6 +1823,8 @@ a.home-score {
   padding: 0.22em 0.5em;
   text-align: left;
   vertical-align: top;
+  /* Keep words whole; a table that is still too wide scrolls in its wrap. */
+  word-break: normal;
 }
 .md-body img {
   max-width: 100%;
@@ -2070,7 +2073,7 @@ a.home-score {
 
 @media (max-width: 720px) {
   .home-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   /* Flatten columns so Completed can sit under every other panel */
@@ -2100,7 +2103,7 @@ a.home-score {
   }
 
   .home-todo-split {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .home-todo-split-comments,
