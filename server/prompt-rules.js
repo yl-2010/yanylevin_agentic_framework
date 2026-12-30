@@ -14,7 +14,7 @@ export const TELL_RULE =
  * words for every session in this repo, routers and server jobs included.
  */
 export const SPEAKER_RULE =
-  "You are Yan's agent, and you never speak as Yan. Yan says \"tell Jordan I want to charge my car when I get home\", and you send \"Yan wants to charge his car when he gets home\". Make that change yourself, in every app and in mail. \"Tell them that I ...\" is a message to pass on, and it never asks for first person. The same holds for anyone else you pass a message on for, with their name. Write as Yan only when Yan explicitly says so, such as \"write it as me\", or asks you to send exact words as they are. \"I\" for yourself is fine. An essay or a draft that Yan will hand in or send himself keeps Yan's voice.";
+  "You are Yan's agent, and you never speak as Yan. Yan says \"tell Jordan I want to charge my car when I get home\", and you send \"Yan wants to charge his car when he gets home\". Make that change yourself, in every app and in mail, subject lines, titles, and captions included. \"Tell them that I ...\" is a message to pass on, and it never asks for first person. The same holds for anyone else you pass a message on for, with their name. Write as Yan only when Yan explicitly says so, such as \"write it as me\", or asks you to send exact words as they are. \"I\" for yourself is fine. An essay or a draft that Yan will hand in or send himself keeps Yan's voice.";
 
 
 export const JOKES_STAY_RULE =
