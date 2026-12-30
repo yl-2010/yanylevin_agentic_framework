@@ -396,12 +396,7 @@ final class AgentThreadController: ObservableObject {
             persistAgentChatNow()
         }
         applyWireMessages(next.rows)
-        applyAgentRunState(
-            status: next.status,
-            workingLabel: next.workingLabel,
-            main: next.main,
-            subagents: next.main == nil ? [] : next.subagents?.rows ?? []
-        )
+        applyRunState(of: next)
         ChatCopies.shared.save(next, base: base)
         settleLostSend(next)
     }
@@ -510,11 +505,23 @@ final class AgentThreadController: ObservableObject {
         return s.isEmpty ? "Working" : s
     }
 
-    private func clearRunState() {
+    /// `opening` is a chat about to be shown. The list knows whether it runs, so the
+    /// glow does not blink off until the chat itself answers.
+    private func clearRunState(opening sid: String? = nil) {
         busy = false
-        working = false
+        let runs = sid != nil && chatHistory.contains { $0.sessionId == sid && $0.working }
+        if working != runs { working = runs }
         subagents = []
         workingLabel = "Working"
+    }
+
+    private func applyRunState(of chat: ChatCopy) {
+        applyAgentRunState(
+            status: chat.status,
+            workingLabel: chat.workingLabel,
+            main: chat.main,
+            subagents: chat.main == nil ? [] : chat.subagents?.rows ?? []
+        )
     }
 
     /// Without `main`, `status` stands for the main agent too. Nil `subagents` leaves
@@ -1547,7 +1554,7 @@ final class AgentThreadController: ObservableObject {
         stopAgentPolling()
         // Loading a past transcript is not an agent run. Keep Working hidden
         // unless the resumed session is actually running.
-        clearRunState()
+        clearRunState(opening: sid)
         let saved = await ChatCopies.shared.chat(sid, base: base)
         guard gen == agentViewGen else { return }
         if let saved {
@@ -1576,8 +1583,12 @@ final class AgentThreadController: ObservableObject {
             if saved != nil || isSubagent {
                 forget(sid, after: error)
             } else {
-                applyAgentRunState(status: "idle", workingLabel: nil)
-                // The chat that was open stays on screen.
+                // The chat that was open stays on screen, and may still be working.
+                if let copy {
+                    applyRunState(of: copy)
+                } else {
+                    applyAgentRunState(status: "idle", workingLabel: nil)
+                }
                 if case APIError.http(404, _) = error { reloadListSoon() }
             }
             reportError(error.localizedDescription)

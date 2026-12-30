@@ -518,6 +518,53 @@ final class LostSendTests: FakeServerCase {
         XCTAssertEqual(thread.stageAgentSend("for t")?.sessionId, "t")
     }
 
+    /// The list already knows which chats run, so the glow does not wait for the answer.
+    func testTheGlowFollowsTheChatThatIsOpening() async throws {
+        let token = signIn("a")
+        let running = #"{"status":"running","main":{"status":"running"},"subagents":[]}"#
+        func row(_ sid: String, _ working: Bool) -> String {
+            #"{"sessionId":"\#(sid)","title":"t","updated":"2026-12-29T00:00:00.000Z","working":\#(working),"unread":false}"#
+        }
+        let list = [row("s", true), row("t", true), row("done", true), row("idle", false)].joined(separator: ",")
+        server.page = { path, _ in
+            path.hasSuffix("/agent/chats") ? #"{"cursor":"aaaaaaaaaa.1","snapshot":true,"chats":[\#(list)],"drafts":[]}"# : nil
+        }
+        for sid in ["s", "t", "done", "idle"] { server.add("hello", to: sid) }
+        for sid in ["s", "t"] { server.set(running, of: sid) }
+        let thread = await open("s", token: token)
+        await thread.loadChatList(token: token)
+        XCTAssertTrue(thread.working)
+
+        var seen: [Bool] = []
+        let sink = thread.$working.dropFirst().sink { seen.append($0) }
+        for sid in ["t", "s", "t"] {
+            await thread.resumePersistedChat(sessionId: sid, token: token)
+            XCTAssertEqual(thread.sessionId, sid)
+            XCTAssertTrue(thread.busy)
+        }
+        XCTAssertFalse(seen.contains(false), "the glow went off between two working chats")
+        await thread.resumePersistedChat(sessionId: "idle", token: token)
+        XCTAssertFalse(thread.working)
+        // It ended while another chat was open, and the list has not heard yet.
+        await thread.resumePersistedChat(sessionId: "done", token: token)
+        XCTAssertFalse(thread.working)
+        sink.cancel()
+    }
+
+    /// The chat that did not open leaves the old one on screen, still at work.
+    func testAChatThatDoesNotOpenLeavesTheWorkingOneOn() async throws {
+        let token = signIn("a")
+        server.add("hello", to: "s")
+        server.set(#"{"status":"running","main":{"status":"running","workingLabel":"Reading"},"subagents":[]}"#, of: "s")
+        let thread = await open("s", token: token)
+        server.missing = ["gone"]
+        await thread.resumePersistedChat(sessionId: "gone", token: token)
+        XCTAssertEqual(thread.sessionId, "s")
+        XCTAssertTrue(thread.working)
+        XCTAssertTrue(thread.busy)
+        XCTAssertEqual(thread.workingLabel, "Reading")
+    }
+
     /// The send failed. Later someone else says the same words in this chat.
     func testLaterWordsOfSomeoneElseDoNotSettleAFailedSend() async throws {
         let tap = try XCTUnwrap(ChatISODate.parse("2026-01-02T12:00:00.000Z"))

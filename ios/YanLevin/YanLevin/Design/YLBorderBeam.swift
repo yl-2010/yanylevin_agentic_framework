@@ -52,6 +52,8 @@ struct YLBorderBeam: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var fade: Double = 0
     @State private var mounted = false
+    /// Counts the turns on and off, so a fade-out that ends late leaves a beam that is on again.
+    @State private var turn = 0
 
     var body: some View {
         ZStack {
@@ -75,6 +77,8 @@ struct YLBorderBeam: View {
             fade = active ? 1 : 0
         }
         .onChange(of: active) { _, isActive in
+            turn += 1
+            let ending = turn
             if isActive {
                 mounted = true
                 withAnimation(.easeInOut(duration: YLBeamTiming.fadeIn)) { fade = 1 }
@@ -82,7 +86,8 @@ struct YLBorderBeam: View {
                 withAnimation(.easeOut(duration: YLBeamTiming.fadeOut)) {
                     fade = 0
                 } completion: {
-                    if !active { mounted = false }
+                    // `active` in here is the value from when the fade began.
+                    if turn == ending { mounted = false }
                 }
             }
         }

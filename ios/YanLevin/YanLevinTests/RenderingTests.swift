@@ -435,3 +435,69 @@ private enum OldMarkdown {
         return run
     }
 }
+
+/// The glow around the screen edge, as it is drawn.
+@MainActor
+final class BorderBeamTests: XCTestCase {
+    private final class Switch: ObservableObject { @Published var on = true }
+    private struct Host: View {
+        @ObservedObject var beam: Switch
+        var body: some View { Color.black.ylBorderBeam(cornerRadius: 20, active: beam.on, lineWidth: 4) }
+    }
+
+    private let beam = Switch()
+    private var window: UIWindow!
+
+    override func setUp() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert
+        window.frame = CGRect(x: 0, y: 0, width: 200, height: 200)
+        window.rootViewController = UIHostingController(rootView: Host(beam: beam).ignoresSafeArea())
+        window.isHidden = false
+        try await wait(0.3)
+    }
+
+    override func tearDown() async throws {
+        window.isHidden = true
+        window = nil
+    }
+
+    private func wait(_ seconds: Double) async throws { try await Task.sleep(for: .seconds(seconds)) }
+
+    /// Anything brighter than the black behind the beam.
+    private var isLit: Bool {
+        let side = 200
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+        }
+        CGContext(
+            data: &pixels, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )?.draw(image.cgImage!, in: window.bounds)
+        return stride(from: 0, to: pixels.count, by: 4).contains { pixels[$0] > 60 || pixels[$0 + 1] > 60 || pixels[$0 + 2] > 60 }
+    }
+
+    /// From one working chat to another. The second one answers before the glow of
+    /// the first has faded out.
+    func testABeamThatComesBackDuringItsFadeStaysOn() async throws {
+        XCTAssertTrue(isLit)
+        for _ in 0..<3 {
+            beam.on = false
+            try await wait(0.15)
+            beam.on = true
+            try await wait(1)
+            XCTAssertTrue(isLit, "the old fade-out took the new beam away")
+        }
+        beam.on = false
+        try await wait(0.15)
+        beam.on = true
+        try await wait(0.1)
+        beam.on = false
+        try await wait(1)
+        XCTAssertFalse(isLit)
+    }
+}
