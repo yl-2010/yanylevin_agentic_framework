@@ -254,6 +254,11 @@ export function formatScheduledSystemBlock(record, opts = {}) {
       "",
       `You are a hidden scheduled agent. Your thread is never in the web and app chat list or the phone's Live Activity, not even while you run. Leave that as it is unless the person asks. What you send still goes out as usual. If you schedule another future agent that carries on this task, hide it too: pass history hidden to schedule_future_agent, or --history hidden to future-agents.js. It is then told the same.${repeatMinutes ? " The runs that the server schedules for this repeat stay hidden by themselves." : ""}`
     );
+  } else if (repeatMinutes && repeatMinutes < DAY_MINUTES) {
+    lines.push(
+      "",
+      "This check repeats more than once a day, so its threads are never in the web and app chat list or the phone's Live Activity. What you send still goes out as usual."
+    );
   } else if (record?.listHidden === true) {
     lines.push(
       "",
@@ -761,6 +766,96 @@ export async function sharedFutureAgentRecords(opts = {}) {
     }
   }
   return rows;
+}
+
+const DAY_MINUTES = 24 * 60;
+/** Runs further apart than this can be a daily job whose clock time moved. */
+const CHAIN_GAP_MS = 20 * 60 * 60 * 1000;
+/** A run that schedules the next one does it while it works. */
+const CHAIN_MADE_MS = 30 * 60 * 1000;
+/** Two can be one task that was put off once. */
+const CHAIN_RUNS = 3;
+
+/** The same task in the same chat, as one string per record. @type {WeakMap<object, string>} */
+const taskKeys = new WeakMap();
+
+/** @param {object} record */
+function taskKey(record) {
+  let key = taskKeys.get(record);
+  if (key == null) {
+    const { workspace, email, prompt, origin } = record;
+    key = JSON.stringify([workspace, email, prompt, origin?.kind, origin?.chatId || origin?.threadId || origin?.to]);
+    taskKeys.set(record, key);
+  }
+  return key;
+}
+
+/** @param {object} record */
+const repeatsOften = (record) => record.repeatMinutes > 0 && record.repeatMinutes < DAY_MINUTES;
+
+/**
+ * The runs of every check that repeats more than once a day. No chat list has
+ * them, see chatIsListed. A record says so with its repeatMinutes. A one-time
+ * run counts when it is a link in a chain of the same task in the same chat:
+ * each run was scheduled while the one before it worked, less than a day apart.
+ * The chain needs three runs, or one with a repeat like that.
+ * @param {object[]} records
+ * @returns {Set<string>} session ids
+ */
+export function frequentCheckRuns(records) {
+  const ids = new Set();
+  /** @type {Map<string, object[]>} */
+  const tasks = new Map();
+  for (const record of records) {
+    if (repeatsOften(record)) ids.add(record.sessionId);
+    // A daily or slower repeat is never part of a chain.
+    else if (record.repeatMinutes) continue;
+    const key = taskKey(record);
+    const runs = tasks.get(key);
+    if (runs) runs.push(record);
+    else tasks.set(key, [record]);
+  }
+  for (const runs of tasks.values()) {
+    if (runs.length < 2 || runs.every(repeatsOften)) continue;
+    const rows = runs
+      .map((record) => ({ record, at: Date.parse(record.runAt), made: Date.parse(record.createdAt) }))
+      .sort((a, b) => a.at - b.at);
+    /** @type {Map<object, object[]>} the chain that each run is in */
+    const chains = new Map();
+    for (const [i, row] of rows.entries()) {
+      let before = i - 1;
+      while (before >= 0 && !(rows[before].at <= row.made && rows[before].at < row.at)) before -= 1;
+      const prev = rows[before];
+      const linked = prev && row.made - prev.at <= CHAIN_MADE_MS && row.at - prev.at <= CHAIN_GAP_MS;
+      const chain = linked ? chains.get(prev) : [];
+      chain.push(row.record);
+      chains.set(row, chain);
+    }
+    for (const chain of new Set(chains.values())) {
+      if (chain.length < CHAIN_RUNS && !(chain.length > 1 && chain.some(repeatsOften))) continue;
+      for (const record of chain) ids.add(record.sessionId);
+    }
+  }
+  return ids;
+}
+
+/** The last good answer of each folder. @type {Map<string, Set<string>>} */
+const lastFrequent = new Map();
+
+/**
+ * frequentCheckRuns for the saved records. When the folder cannot be read, the
+ * last answer stands, so a list never fails or fills up because of it.
+ * @param {{ root?: string }} [opts]
+ * @returns {Promise<Set<string>>}
+ */
+export async function frequentCheckIds(opts = {}) {
+  const dir = futureAgentsDir(opts.root);
+  try {
+    lastFrequent.set(dir, frequentCheckRuns(await sharedFutureAgentRecords(opts)));
+  } catch (err) {
+    console.error("[future-agents] frequent checks", err instanceof Error ? err.message : err);
+  }
+  return lastFrequent.get(dir) || new Set();
 }
 
 /**

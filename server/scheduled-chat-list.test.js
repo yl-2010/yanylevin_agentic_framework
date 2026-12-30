@@ -59,13 +59,15 @@ describe("a scheduled chat and the chat list", () => {
     await rm(ROOT, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
+  let forms = 0;
   async function scheduled(workspace, input = {}) {
     const { sessionId, record } = await scheduleFutureAgent({
       root: ROOT,
       email: YAN,
       workspace,
       runAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
-      prompt: "Check the form.",
+      // Each its own task. The same one again and again is a check that repeats.
+      prompt: `Check form ${++forms}.`,
       origin: { kind: "imessage", to: "+15551212" },
       ...input,
     });
@@ -349,5 +351,127 @@ describe("a scheduled chat and the chat list", () => {
     await messageAgent(hidden.sid, YAN, "How did it go?", [], { client: "web", workspace: "jype" }, false);
     await hidden.session.runPromise;
     assert.equal(await listed(hidden.sid, "jype"), false);
+  });
+
+  describe("a check that repeats more than once a day", () => {
+    const MIN = 60_000;
+    let task = 0;
+    /**
+     * Records of one task, with their finished chats.
+     * @param {string} workspace
+     * @param {{ at: number, made: number, repeat?: number, prompt?: string }[]} runs minutes from now
+     */
+    async function ran(workspace, runs, input = {}) {
+      const prompt = `Check the shop ${++task}.`;
+      const ids = [];
+      for (const { at, made, repeat = 0, prompt: own } of runs) {
+        const { sessionId } = await scheduleFutureAgent({
+          root: ROOT, email: YAN, workspace, prompt: own || prompt, origin: { kind: "teams", chatId: "19:example@thread.v2" },
+          runAt: new Date(Date.now() + 60 * MIN).toISOString(), history: "shown", ...(repeat ? { repeatMinutes: repeat } : {}), ...input,
+        });
+        const file = join(futureAgentsDir(ROOT), `${sessionId}.json`);
+        const record = JSON.parse(await readFile(file, "utf8"));
+        const iso = (minutes) => new Date(Date.now() + minutes * MIN).toISOString();
+        await writeFile(file, JSON.stringify({ ...record, runAt: iso(at), createdAt: iso(made), repeatFrom: repeat ? iso(at) : "" }));
+        await markFutureAgentStatus(sessionId, "done", { root: ROOT });
+        ids.push(sessionId);
+      }
+      return ids;
+    }
+    const shown = async (ids, workspace) => {
+      const rows = new Set();
+      for (const row of (await listAgentChats(YAN, { workspace, root: ROOT })).chats) rows.add(row.sessionId);
+      return ids.map((id) => rows.has(id));
+    };
+
+    for (const workspace of ["", "jype"]) {
+      const name = workspace || "personal";
+
+      it(`${name}: is never listed, whatever its header says`, async () => {
+        for (const repeat of [5, 60, 720]) {
+          const ids = await ran(workspace, [{ at: -2 * repeat, made: -3 * repeat, repeat }, { at: -repeat, made: -2 * repeat + 1, repeat }]);
+          assert.deepEqual(await shown(ids, workspace), [false, false], `${repeat}`);
+          for (const list of ["main", "write"]) await patchChatHistoryVisibility({ email: YAN, sessionId: ids[0], workspace, root: ROOT, list, visibility: "showing" });
+          assert.deepEqual(await shown(ids, workspace), [false, false], `${repeat}`);
+          // Its chat still opens.
+          assert.equal((await loadChatHistory({ email: YAN, sessionId: ids[0], workspace, root: ROOT }))?.sessionId, ids[0]);
+        }
+      });
+
+      it(`${name}: is recognized as a chain of one-time runs`, async () => {
+        const chain = [{ at: -40, made: -50 }, { at: -30, made: -38 }, { at: -20, made: -28 }, { at: -10, made: -18 }];
+        assert.deepEqual(await shown(await ran(workspace, chain), workspace), [false, false, false, false]);
+        // Two can be one task that was put off.
+        assert.deepEqual(await shown(await ran(workspace, chain.slice(0, 2)), workspace), [true, true]);
+        // One that got its repeat later.
+        assert.deepEqual(await shown(await ran(workspace, [{ at: -40, made: -50 }, { at: -30, made: -38, repeat: 5 }]), workspace), [false, false]);
+      });
+
+      it(`${name}: a daily job and one-time reminders stay listed`, async () => {
+        const day = 24 * 60;
+        assert.deepEqual(await shown(await ran(workspace, [{ at: -2 * day, made: -3 * day, repeat: day }, { at: -day, made: -2 * day + 2, repeat: day }]), workspace), [true, true]);
+        // A daily chain, also over the hour the clocks change.
+        assert.deepEqual(await shown(await ran(workspace, [-3, -2, -1].map((n) => ({ at: n * (day - 60), made: (n - 1) * (day - 60) + 3 }))), workspace), [true, true, true]);
+        assert.deepEqual(await shown(await ran(workspace, [{ at: -5, made: -60 }]), workspace), [true]);
+        // Reminders with the same words that one message asked for up front.
+        assert.deepEqual(await shown(await ran(workspace, [-30, -20, -10].map((at) => ({ at, made: -60 }))), workspace), [true, true, true]);
+        // A run that schedules other tasks.
+        assert.deepEqual(await shown(await ran(workspace, [-30, -20, -10].map((at) => ({ at, made: at - 8, prompt: `Set ${at}` }))), workspace), [true, true, true]);
+      });
+
+      it(`${name}: comes back once a person types in it, and stays out for a mail`, async () => {
+        const [id, other] = await ran(workspace, [{ at: -20, made: -30, repeat: 10 }, { at: -10, made: -19, repeat: 10 }]);
+        const open2 = async (sid) => {
+          const { messages } = await loadChatHistory({ email: YAN, sessionId: sid, workspace, root: ROOT });
+          const session = {
+            agent: agent(), email: YAN, workspace, status: "idle", createdAt: Date.now(), lastUsedAt: Date.now(), guestCaller: null, messages,
+            turnQueue: [], uploads: [], uploadDirRel: join(ROOT, "uploads", sid), historyRoot: ROOT, ephemeralPinned: true, scheduled: true, scheduledStatus: "done",
+          };
+          installAgentSessionForTests(sid, session);
+          open.push(sid);
+          return session;
+        };
+        const typed = await open2(id);
+        const mailed = await open2(other);
+        await messageAgent(id, YAN, "why so late", [], { client: "web", ...(workspace ? { workspace } : {}) }, false);
+        await messageAgent(other, YAN, "note", [], { client: "web", ...(workspace ? { workspace } : {}) }, false, { mail: { fromSessionId: id } });
+        await Promise.all([typed.runPromise, mailed.runPromise]);
+        for (const sid of open.splice(0)) discardAgentSessionForTests(sid);
+        assert.deepEqual(await shown([id, other], workspace), [true, false]);
+      });
+
+      it(`${name}: a person's thread that set one up stays listed, and so does everything older than 500 checks`, async () => {
+        const sid = `a-person-asked-${name}`;
+        await persistChatHistory({
+          root: ROOT, email: YAN, workspace, sessionId: sid, title: "Watch the shop",
+          messages: [{ role: "user", content: "check the shop every 5 minutes" }, { role: "assistant", content: "On it." }],
+        });
+        const checks = Array.from({ length: 510 }, (_, i) => `check-run-${name}-${String(i).padStart(4, "0")}`);
+        const dir = futureAgentsDir(ROOT);
+        const base = JSON.parse(await readFile(join(dir, `${(await ran(workspace, [{ at: -5, made: -10, repeat: 5 }]))[0]}.json`), "utf8"));
+        await Promise.all(checks.map(async (id) => {
+          await persistChatHistory({
+            root: ROOT, email: YAN, workspace, sessionId: id, title: "Shop", scheduled: true, scheduledStatus: "done", visibility: "showing",
+            messages: [{ role: "user", content: "Agent scheduled for now:\n\nCheck the shop." }],
+          });
+          await writeFile(join(dir, `${id}.json`), JSON.stringify({ ...base, sessionId: id }));
+        }));
+        const { chats } = await listAgentChats(YAN, { workspace, root: ROOT });
+        assert.ok(chats.some((row) => row.sessionId === sid));
+        assert.equal(chats.some((row) => checks.includes(row.sessionId)), false);
+        // Without the filter they are the whole list.
+        assert.equal((await listChatHistory({ email: YAN, workspace, root: ROOT })).some((row) => row.sessionId === sid), false);
+        await Promise.all(checks.map((id) => rm(join(dir, `${id}.json`))));
+      });
+    }
+
+    it("is not in the Live Activity while it runs", async () => {
+      const chat = await scheduled("jype", { history: "shown", repeatMinutes: 5 });
+      await begin(chat);
+      Object.assign(chat.session, { status: "running", scheduledKickoff: true });
+      await persistSessionHistoryForTests(chat.sid);
+      const { agents } = await getRunningAgents(YAN, { workspace: "jype", root: ROOT });
+      assert.equal(agents.some((row) => row.sessionId === chat.sid), false);
+    });
   });
 });

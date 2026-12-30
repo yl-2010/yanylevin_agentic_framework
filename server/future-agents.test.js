@@ -308,7 +308,8 @@ describe("future agent schedule", () => {
         false
       );
       const block = formatScheduledSystemBlock(hiddenStored, { kickoff: true });
-      assert.match(block, /chat list only during its run and for 10 minutes after/);
+      assert.match(block, /repeats more than once a day, so its threads are never in the web and app chat list/);
+      assert.match(formatScheduledSystemBlock({ ...hiddenStored, repeatMinutes: 1440 }, { kickoff: true }), /chat list only during its run and for 10 minutes after/);
       assert.doesNotMatch(block, /history hidden/);
       assert.equal(hiddenMeta.keepHidden, false);
       assert.doesNotMatch(

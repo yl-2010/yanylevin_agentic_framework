@@ -138,7 +138,7 @@ Changes:
 - `snapshot: true` means replace the whole list and all drafts. The server sends it when it cannot answer from that cursor: none, an unknown one, one from before an API restart, or one too old. It is not an error.
 - `snapshot: false` means put each row in `chats` in place of the row with the same `sessionId`, or add it. Then delete the ids in `removed`. Rows are whole, and have the same fields as before.
 - `drafts` is there only when a draft changed. It is always the full set.
-- `removed` covers a deleted chat, a hidden one, and one that fell off the end of the 500 newest. A personal scheduled chat is hidden, but it is a row during its run and for 10 minutes after, and then comes in `removed`. One that was scheduled as hidden, or that someone hid, is never a row. `GET /api/home/agent/running`, which the Live Activity shows, goes by the same rule.
+- `removed` covers a deleted chat, a hidden one, and one that fell off the end of the 500 newest. A personal scheduled chat is hidden, but it is a row during its run and for 10 minutes after, and then comes in `removed`. One that was scheduled as hidden, or that someone hid, is never a row. Neither is a run of a check that repeats more than once a day, in any account or in JYPE, until someone types in it on the web or iOS (`frequentCheckRuns` in `server/future-agents.js`). These are left out before the 500 are counted. `GET /api/home/agent/running`, which the Live Activity shows, goes by the same rule.
 - Sort by `updated`, newest first, then by `sessionId`.
 - Store the new `cursor` after applying the reply.
 

@@ -1342,13 +1342,17 @@ function scheduledShownUntil(row, now, scheduledIds) {
  * so does everything else that names running chats, such as the Live Activity.
  * A new kind of hidden thread belongs here. A scheduled chat that never ran is
  * hidden even when its visibility says showing. The hidden ones that
- * scheduledShownUntil lets in are never in the Write list.
+ * scheduledShownUntil lets in are never in the Write list. A run of a check
+ * that repeats more than once a day is hidden whatever its header says, until
+ * someone types in it in the web or iOS app.
  * @param {object|null|undefined} row a chat list row
- * @param {{ list?: "main"|"write"|"any", now?: Date, workingIds?: Iterable<string>|Set<string>, scheduledIds?: Set<string> }} [opts]
+ * @param {{ list?: "main"|"write"|"any", now?: Date, workingIds?: Iterable<string>|Set<string>, scheduledIds?: Set<string>, frequentIds?: Set<string> }} [opts]
  *   list any: seen in the Chat tab or in Write
+ *   frequentIds: see frequentCheckIds in future-agents.js
  */
-export function chatIsListed(row, { list = "main", now = new Date(), workingIds, scheduledIds } = {}) {
+export function chatIsListed(row, { list = "main", now = new Date(), workingIds, scheduledIds, frequentIds } = {}) {
   if (!row || row.neverRan || isSubagentId(row.sessionId) || historyHidesRouterThread(row)) return false;
+  if (frequentIds?.has(row.sessionId) && !row.appSpoke) return false;
   if (list !== "write" && scheduledShownUntil(row, now, scheduledIds)) return true;
   const shown =
     (list !== "write" && chatShownInMain(row)) || (list !== "main" && chatShownInWrite(row));
@@ -3071,6 +3075,7 @@ export async function listRecentChatHistory(opts) {
  *   now?: Date,
  *   workingIds?: Iterable<string>|Set<string>,
  *   scheduledIds?: Set<string>,
+ *   frequentIds?: Set<string>,
  *   onLeaves?: (sessionId: string, at: number) => void,
  *   anyList?: boolean,
  * }} opts
@@ -3087,9 +3092,9 @@ export async function listChatHistory(opts) {
       ? opts.workingIds
       : new Set(opts?.workingIds || []);
   const list = opts?.anyList === true ? "any" : originFilter === "write" ? "write" : "main";
-  const { scheduledIds } = opts;
+  const { scheduledIds, frequentIds } = opts;
   return rows
-    .filter((row) => chatIsListed(row, { list, now, workingIds, scheduledIds }))
+    .filter((row) => chatIsListed(row, { list, now, workingIds, scheduledIds, frequentIds }))
     .slice(0, limit)
     .map((row) => {
       const until = scheduledShownUntil(row, now, scheduledIds);

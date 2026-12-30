@@ -187,6 +187,7 @@ import {
 import {
   cleanAskedBy,
   formatScheduledSystemBlock,
+  frequentCheckIds,
   isQuietScheduledReply,
   nextRepeatRun,
   deliverScheduledInstagram,
@@ -2785,7 +2786,7 @@ function futureAgentTools(sid, session) {
         [
           "Run an agent later in this chat: a reminder, a message after something finishes, or anything that has to wait. A hint is enough. Do what can be done now yourself, and schedule only the rest.",
           "It answers in the Teams, iMessage, TikTok, or Instagram chat that mentioned you, a private DM included. The JYPE group gets it only when the mention was in that group. Do not run future-agents.js, and do not schedule a second copy into another chat.",
-          "For one that runs really often, such as every 5 minutes, also pass history hidden, or it fills the chat list and the phone's Live Activity.",
+          "The threads of one that repeats more than once a day are never in the chat list or the phone's Live Activity, whatever history says. Always use repeatMinutes for that, not a run that schedules the next one.",
           "For a repeat, pass repeatMinutes. The server schedules the next run after each good one. It counts from runAt, not from when a run ends, so a daily or weekly one keeps its Pacific clock time. A run calls cancel_future_agent when the updates should stop.",
           "When it should message only if something changed, say so in the prompt, and tell it to reply with exactly (no update) when nothing did. The server does not post a reply that ends with that line.",
         ].join(" "),
@@ -2817,7 +2818,7 @@ function futureAgentTools(sid, session) {
             type: "string",
             enum: ["shown", "hidden"],
             description:
-              "Whether its thread is in the web and app chat list. No thread is there before its first run starts. Leave this out for most agents: a personal thread is then listed during its run and for 10 minutes after, and a JYPE thread stays listed. hidden keeps the thread out of the list and the Live Activity for good, also while it runs, and its messages still go out. You decide that. Pass it for an agent that runs really often, such as one that repeats every 5 minutes, or when they asked for it. Every run of a repeat keeps it. shown keeps a personal thread listed after the 10 minutes, only when they asked for that. Do not mention the list unless they asked.",
+              "Whether its thread is in the web and app chat list. No thread is there before its first run starts. Leave this out for most agents: a personal thread is then listed during its run and for 10 minutes after, and a JYPE thread stays listed. hidden keeps the thread out of the list and the Live Activity for good, also while it runs, and its messages still go out. Pass it when they asked for it. Every run of a repeat keeps it. One that repeats more than once a day is always hidden. shown keeps a personal thread listed after the 10 minutes, only when they asked for that. Do not mention the list unless they asked.",
           },
         },
         required: ["runAt", "prompt"],
@@ -6571,15 +6572,15 @@ export function isUiChatClient(uiContext) {
 }
 
 /**
- * A web or app send in a router, or in a thread it started. Mail and
- * channel mentions do not count. Sticky for the life of the thread.
+ * A web or app send in a router, in a thread it started, or in a scheduled
+ * chat. Mail and channel mentions do not count. Sticky for the life of the thread.
  * @param {Session|undefined|null} session
  * @param {Record<string, unknown>|null|undefined} uiContext
  * @param {object|null|undefined} mail
  */
 export function noteDelegatedAppMessage(session, uiContext, mail) {
   if (!session) return false;
-  if (session.role !== "router" && session.role !== "thread") return false;
+  if (session.role !== "router" && session.role !== "thread" && !session.scheduled) return false;
   if (mail) return false;
   if (!isUiChatClient(uiContext)) return false;
   session.appSpoke = true;
@@ -8736,6 +8737,7 @@ export async function listAgentChats(email, opts = {}) {
     email: normalized,
     workingIds,
     scheduledIds: scheduledRunIds(normalized),
+    frequentIds: await frequentCheckIds({ root: opts.root }),
     onLeaves: (sid, at) => armScheduledLeave(normalized, sid, at),
     workspace,
     origin,
@@ -11361,6 +11363,7 @@ export async function getRunningAgents(email, opts = {}) {
         email: normalized,
         workingIds,
         scheduledIds: scheduledRunIds(normalized),
+        frequentIds: await frequentCheckIds({ root: opts.root }),
         workspace,
         anyList: true,
         root: opts.root,
