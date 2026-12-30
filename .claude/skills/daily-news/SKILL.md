@@ -20,6 +20,14 @@ These rules hold for the briefing and for every news question in a chat.
 - **Use** wires and outlets with their own reporting, such as AP, Reuters, and the BBC.
 - List here the outlets the operator wants, and the ones to leave out.
 
+## Say what was said
+
+Yan reads the news as an adult, and he asked for this on 2026-12-30. It holds for the briefing and for every news question in a chat.
+
+- Quote people and name things as they were actually said. A swear word, a slur, or a blunt term that is part of the story goes in, spelled out. When the word is the news, it belongs in the `quote` or the `lead`.
+- Never mask a word, drop it, start or end a quote around it, or hint at it with "used a slur" or "an expletive". That day's story did both: it cut the first sentence off a quote, then said the man "used a slur".
+- If a source masked the word, find it in another source. Never guess it. If no source prints it, say that.
+
 ## News draft
 
 1. Read the three files above and the `dailyBriefing` todos of the last 7 days: titles, bodies, and votes. A vote of `up` means more of this, `down` means less, and `null` is neutral, which is a real rating.

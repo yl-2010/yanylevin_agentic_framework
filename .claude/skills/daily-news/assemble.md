@@ -3,7 +3,7 @@
 The last phase. The prompt gives the news draft, the recap draft, the unslop skill, the todo to write, and the date and due time. Only for Yan.
 
 1. If the news draft is missing, stop and say so. Never fill in with yesterday's news.
-2. Apply the unslop skill to the news titles, to the text inside each story's `parts`, and to the recap body. The writer chose the parts and the `**` marks so Yan can read a story at a glance. Keep every part with its `kind`, in its order, with every number, name, and mark. Keep a word that limits a claim, such as "about", "reportedly", or "does not really check". The colon and boldface rules of unslop are not about them. Keep every URGENT bullet, and do not make one longer. When the draft has none, add no URGENT heading.
+2. Apply the unslop skill to the news titles, to the text inside each story's `parts`, and to the recap body. The writer chose the parts and the `**` marks so Yan can read a story at a glance. Keep every part with its `kind`, in its order, with every number, name, and mark. Keep every quote word for word, and keep swear words, slurs, and blunt terms as the draft spells them. Keep a word that limits a claim, such as "about", "reportedly", or "does not really check". The colon and boldface rules of unslop are not about them. Keep every URGENT bullet, and do not make one longer. When the draft has none, add no URGENT heading.
 3. Write the todo:
 
 ```json
