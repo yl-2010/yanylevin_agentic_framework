@@ -14,7 +14,8 @@
  *   claimed       a wake is being prepared
  *   delivered     the parent's model has it
  *   acknowledged  the parent read it with subagent_status first, so no wake
- *   none          cancelled, so no wake. One a chat's reply waited for is pending
+ *   none          cancelled, so no wake. One a chat's reply, or a subagent's
+ *                 report, waited for is pending
  *   dropped       the wake failed several times. The next turn is told
  */
 
@@ -65,6 +66,8 @@ export const WAKE_BYTES = 16_000;
  * typed: what a person wrote to the subagent, oldest first.
  * cut: result has only the start of the report. The subagent's chat has the rest.
  * leftIn: the place its chat file still has to be moved out of, see moveSubagent.
+ * under: it had ended, and went back to work because someone wrote to a subagent
+ * under it, see reopenAbove.
  * told: false until the parent's model knows that this one was stopped.
  * wakeId, tries: the wake that has it. saved: its row is in the parent's file.
  * @typedef {{
@@ -94,6 +97,7 @@ export const WAKE_BYTES = 16_000;
  *   cut?: boolean,
  *   typed?: { from: import("./message-sender.js").MessageSender, text: string }[],
  *   leftIn?: { email: string, workspace: string, root?: string },
+ *   under?: boolean,
  *   told?: boolean,
  *   wakeId?: string,
  *   tries?: number,
@@ -265,6 +269,7 @@ function resultText(task, bytes = Infinity) {
     ...(task.typed?.length && all().some((row) => row.childId === task.childId && row.startedAt < task.startedAt)
       ? ["It had ended before, and this is new work, after the report you know."]
       : []),
+    ...(task.under ? ["It had ended before. Then someone wrote to a subagent under it, and this is what came of that."] : []),
     "Its report:",
     text,
     ...(cut || task.cut ? [`[cut. subagent_status with taskId ${task.childId} has all of it]`] : []),
@@ -277,14 +282,24 @@ export function wakeText(done) {
   return done.map((task) => resultText(task, each)).join("\n\n");
 }
 
-/** The server's lines above it. @param {SubagentTask[]} done @param {SubagentTask[]} running */
-export function wakeNote(done, running) {
+/**
+ * The server's lines above it.
+ * @param {SubagentTask[]} done
+ * @param {SubagentTask[]} running
+ * @param {{ nested?: boolean }} [to] nested: the chat that is woken is a subagent too
+ */
+export function wakeNote(done, running, { nested = false } = {}) {
   const typed = done.some((task) => task.typed?.length);
+  const under = !typed && done.some((task) => task.under);
   const stopped = done.filter((task) => task.status === "cancelled").map((task) => `"${task.title}" (${task.childId})`);
   return [
-    "Nobody typed this message. The server started this turn because the work of a subagent has ended. Its report is below. Go on with the job: check the report, use it, start more work if the job needs it, and give the person the answer when you have all of it. The chat shows only that the subagent ended, so say what matters from the report yourself.",
+    "Nobody typed this message. The server started this turn because the work of a subagent has ended. Its report is below. Go on with the job: check the report, use it, start more work if the job needs it, and " +
+      (nested
+        ? "close with your own report when you have all of it. The thread that started you sees only your report, so put what matters from this one in it."
+        : "give the person the answer when you have all of it. The chat shows only that the subagent ended, so say what matters from the report yourself."),
     typed ? "A person wrote to a subagent directly and asked for work there. Their words are above its report, which answers them, and they can read it in the subagent's own chat. Take both into account for the job. Say here in a line what came of it, and do not repeat an earlier line of yours." : "",
-    stopped.length ? `Stopped before it was done: ${stopped.join(", ")}. Leave that work stopped. The chat still waits for its reply, so give it what you have and say what was stopped.` : "",
+    under ? "Someone wrote to a subagent further down and asked for work there, and they can read the answer in its chat. Say here in a line what came of it, and do not repeat an earlier line of yours." : "",
+    stopped.length ? `Stopped before it was done: ${stopped.join(", ")}. Leave that work stopped. ${nested ? "The thread that started you still waits for your report" : "The chat still waits for its reply"}, so give it what you have and say what was stopped.` : "",
     running.length
       ? `Still running: ${running.map((task) => `"${task.title}" (${task.childId})`).join(", ")}. You are woken again when each one ends, so do not wait for them or ask how they are doing.`
       : "",
@@ -313,7 +328,8 @@ export function replayedResult(childId, at, title) {
 
 /** Instead of the rules about starting subagents and mail, in the prompt of a subagent. */
 export const SUBAGENT_SELF_RULE = [
-  "You are a subagent. A Personal Agent thread gave you one task, and it wakes up with your report when you are done. Do the task yourself. Start a subagent of your own only when your task tells you to.",
+  "You are a subagent. A Personal Agent thread gave you one task, and it wakes up with your report when you are done. Do the task yourself, or split it: run_subagent works here as it does in a thread, at any depth. Use one when parts can run side by side, or a search would fill this chat. Start independent ones in the same message, and give each the goal, the paths, who asked for what, and what to report. Never pass your whole task on.",
+  "While yours work, say in one line what is under way and end your turn. That line is not your report. Each of theirs wakes you, so never poll or sleep, and the thread hears from you only when all of them are done.",
   "Your last message is the report. Lead with the result, then what you did, the paths and links that matter, and anything you could not do. The thread sees nothing else you write.",
   "A person who opens you sees each line you write between your steps, and the newest one shows on your box. Write a short one when something important is done. send_chat_message shows in the same place, so never put one update in both.",
   "You have the tools the thread has, also to schedule, to send, and to write to other threads. Use those three only when your task calls for it. The thread sends the reply.",

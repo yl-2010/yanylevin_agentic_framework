@@ -490,6 +490,218 @@ describe("a thread and its subagents", () => {
   });
 });
 
+describe("subagents of subagents", () => {
+  const NAMES = ["Level one", "Level two", "Level three", "Level four", "Level five"];
+  /** Each one starts the next, says that it waits, and ends its turn. */
+  async function tower(depth = NAMES.length, opts = {}) {
+    const { sid, session } = chat();
+    await say(sid, "Plan the trip", opts);
+    const main = await turn("Plan the trip");
+    const levels = [{ id: sid, row: main }];
+    for (const name of NAMES.slice(0, depth)) {
+      const above = levels.at(-1);
+      const id = await start(above.row, name);
+      levels.push({ id, row: await turn(`Do: ${name}`) });
+      above.row.done(`Waiting for ${name}`);
+      await mainIs(above.id, "idle");
+    }
+    return { sid, session, levels, ids: levels.slice(1).map((one) => one.id), deepest: levels.at(-1).row };
+  }
+  /** Each level hears from the one below, and only then reports to the one above. */
+  async function climb(ids, report) {
+    for (let i = ids.length - 2; i >= 0; i -= 1) {
+      const wake = await turn(report);
+      for (const id of ids.slice(0, i + 1)) assert.equal(latestTask(id).status, "running", "not over before its own report");
+      report = `${NAMES[i]} heard: ${report.length}`;
+      wake.done(report);
+    }
+    return turn(report);
+  }
+
+  it("shows a box on each level, and wakes one level after the other", async () => {
+    const { sid, ids, levels, deepest } = await tower();
+    for (const [i, { id }] of levels.entries()) {
+      const now = await state(id);
+      assert.deepEqual([now.status, now.main.status, now.subagents.map((row) => row.sessionId)],
+        ["running", i === ids.length ? "running" : "idle", ids.slice(i, i + 1)]);
+      if (!i) continue;
+      assert.equal(now.parent.sessionId, levels[i - 1].id);
+      assert.deepEqual(now.subagent, { title: NAMES[i - 1], status: "running" });
+      assert.deepEqual(levels[i].row.model, levels[0].row.model);
+    }
+    assert.match(deepest.text, /run_subagent works here as it does in a thread, at any depth/);
+    const lists = JSON.stringify([await listAgentChats(OWNER, WHERE), await getRunningAgents(OWNER, WHERE)]);
+    for (const id of ids) assert.ok(!lists.includes(id));
+    deepest.done("The Grand");
+    const wake = await climb(ids, "The Grand");
+    assert.equal(turns.length, 11);
+    assert.match(wake.text, /give the person the answer/);
+    wake.done("Booked");
+    await quiet(sid);
+    for (const [i, { id }] of levels.slice(0, -1).entries()) {
+      assert.deepEqual((await results(id)).map((row) => [row.sessionId, row.status]), [[ids[i], "completed"]]);
+      assert.deepEqual(await boxes(id), []);
+    }
+    assert.ok(ids.every((id) => subagentTasks((task) => task.childId === id).length === 1));
+  });
+
+  it("tells a subagent that is woken to report to its thread", async () => {
+    const { sid, ids, deepest } = await tower(2);
+    deepest.done("The Grand");
+    const wake = await turn("The Grand");
+    assert.match(wake.text, /close with your own report when you have all of it/);
+    assert.doesNotMatch(wake.text, /give the person the answer/);
+    wake.done("First done");
+    (await turn("First done")).done("ok");
+    await quiet(sid);
+    assert.equal(latestTask(ids[0]).result, "First done");
+  });
+
+  it("puts every level back to work when a person writes to the lowest one after all are done", async () => {
+    const { sid, ids, deepest } = await tower(3);
+    deepest.done("The Grand");
+    (await climb(ids, "The Grand")).done("Booked");
+    await quiet(sid);
+    // Only its own chat is loaded, as after a restart.
+    for (const id of ids) discardAgentSessionForTests(id);
+    await state(ids[2]);
+    await say(ids[2], "Any pool?", { email: FRIEND, app: true });
+    const answer = await turn("Any pool?");
+    for (const [i, id] of [sid, ids[0], ids[1]].entries()) {
+      const now = await state(id);
+      assert.deepEqual([now.status, now.main.status, now.subagents.map((row) => row.sessionId)], ["running", "idle", [ids[i]]]);
+    }
+    for (const id of ids) assert.equal(latestTask(id).sender.email, FRIEND);
+    answer.done("Yes, on the roof");
+    const wake = await climb(ids, "Yes, on the roof");
+    assert.match(wake.text, /Then someone wrote to a subagent under it/);
+    assert.match(wake.text, /Someone wrote to a subagent further down/);
+    wake.done("It has a pool");
+    await quiet(sid);
+    assert.equal((await results(sid)).length, 2);
+  });
+
+  it("puts only the levels that had ended back to work, and the one still at work hears who wrote", async () => {
+    const { sid, ids, levels, deepest } = await tower(3);
+    const other = await start(levels[1].row, "Side job");
+    const side = await turn("Do: Side job");
+    deepest.done("The Grand");
+    (await turn("The Grand")).done("Second done");
+    (await turn("Second done")).done("Waiting for the side job");
+    await until(() => latestTask(ids[1]).status === "completed");
+    await say(ids[2], "Any pool?", { email: FRIEND, app: true });
+    assert.deepEqual(ids.map((id) => subagentTasks((task) => task.childId === id).length), [1, 2, 2]);
+    assert.deepEqual(latestTask(ids[0]).sender.alongside.map((one) => one.email), [FRIEND]);
+    assert.equal(latestTask(other).status, "running");
+    side.done("Side done");
+    (await turn("Side done")).done("Still waiting");
+    (await turn("Any pool?")).done("Yes, on the roof");
+    (await climb(ids, "Yes, on the roof")).done("ok");
+    await quiet(sid);
+  });
+
+  it("stops everything below, from any level, also what a person started again", async () => {
+    const { sid, ids, deepest } = await tower(4);
+    await stopAgent(ids[1], OWNER, WHERE);
+    await until(() => deepest.over);
+    assert.deepEqual(ids.map((id) => latestTask(id).status), ["running", "cancelled", "cancelled", "cancelled"]);
+    // The first one waited for that and nothing else, and its thread waits for a report.
+    const left = await turn("Stopped before it was done");
+    assert.match(left.text, /The thread that started you still waits for your report/);
+    left.done("Only half of it");
+    (await turn("Only half of it")).done("ok");
+    await quiet(sid);
+    await say(ids[3], "Go on");
+    const again = await turn("Go on");
+    assert.deepEqual(ids.map((id) => latestTask(id).status), ["running", "running", "running", "running"]);
+    await stopAgent(sid, OWNER, WHERE);
+    await until(() => again.over);
+    assert.deepEqual(ids.map((id) => latestTask(id).status), ["cancelled", "cancelled", "cancelled", "cancelled"]);
+  });
+
+  it("does not wake a subagent for one it stopped itself, and a stopped one starts nothing", async () => {
+    const { sid } = chat();
+    await say(sid, "Plan the trip");
+    const main = await turn("Plan the trip");
+    const id = await start(main, "Find hotels");
+    const kid = await turn("Do: Find hotels");
+    const under = await start(kid, "Read reviews");
+    await turn("Do: Read reviews");
+    assert.equal(await kid.tools.stop_subagent({ taskId: under }), "stopped");
+    kid.done("Without reviews");
+    await until(() => latestTask(id).status === "completed");
+    assert.equal(latestTask(id).result, "Without reviews");
+    await main.tools.message_subagent({ taskId: id, text: "Now the prices" });
+    const more = await turn("Now the prices");
+    await stopAgent(id, OWNER, WHERE);
+    assert.match(await more.tools.run_subagent({ task: "Do: Late one", title: "Late one" }), /^not started/);
+    assert.match(await more.tools.message_subagent({ taskId: under, text: "Go on" }), /^not sent/);
+    main.done("ok");
+    // The report from before the stop.
+    (await turn("Without reviews")).done("ok");
+    await quiet(sid);
+    assert.equal(subagentTasks((task) => task.title === "Late one").length, 0);
+  });
+
+  it("goes on at every level after a restart", async () => {
+    const { sid, ids, deepest } = await tower(3);
+    await until(() => load(sid), "never saved");
+    await wait(20);
+    for (const id of [sid, ...ids]) discardAgentSessionForTests(id);
+    reloadSubagentTasksForTests();
+    t3AfterRestart();
+    try {
+      await recoverOpenTurns();
+      assert.deepEqual([await boxes(sid), await boxes(ids[0]), await boxes(ids[1])], [[NAMES[0]], [NAMES[1]], [NAMES[2]]]);
+      deepest.done("The Grand");
+      (await climb(ids, "The Grand")).done("Booked");
+      await quiet(sid);
+      assert.equal((await shown(sid)).at(-1), "Booked");
+    } finally {
+      setT3ClientForTests(null);
+    }
+  });
+
+  it("keeps the model someone picked for a level when that level is woken", async () => {
+    const { sid, ids, deepest } = await tower(2, { app: true, modelChoice: { model: "sonnet", effort: "medium" } });
+    await say(ids[0], "Be quick", { app: true, modelChoice: { model: "haiku", effort: "low" } });
+    (await turn("Be quick")).done("Still waiting");
+    await mainIs(ids[0], "idle");
+    deepest.done("The Grand");
+    const wake = await turn("The Grand");
+    assert.equal(wake.model.id, "claude-haiku-5-5");
+    wake.done("First done");
+    const top = await turn("First done");
+    assert.equal(top.model.id, "claude-sonnet-5-6");
+    top.done("ok");
+    await quiet(sid);
+  });
+
+  it("reports a failure when the wake of a subagent never works", async () => {
+    const { sid, ids, deepest } = await tower(2);
+    refuse = (text) => text.includes("close with your own report");
+    changeSubagentTasks([latestTask(ids[1])], { tries: MAX_WAKE_TRIES - 1 });
+    deepest.done("The Grand");
+    const wake = await turn("What went wrong");
+    assert.match(wake.text, /\[failed\]/);
+    wake.done("ok");
+    await quiet(sid);
+    assert.equal(latestTask(ids[1]).delivery, "dropped");
+  });
+
+  it("lists every one at work, however many there are", async () => {
+    const { sid } = chat();
+    await say(sid, "Plan the trip");
+    const main = await turn("Plan the trip");
+    for (let i = 0; i < 25; i += 1) await start(main, `Job ${i}`);
+    const { subagents } = JSON.parse(await main.tools.subagent_status());
+    assert.equal(subagents.length, 25);
+    await stopAgent(sid, OWNER, WHERE);
+    await until(() => turns.every((row) => row.over));
+    await wait(100);
+  });
+});
+
 describe("the subagent as a chat", () => {
   it("opens with its prompt, names its parent, and leaves the active chat alone", async () => {
     const { sid, ids, kids } = await launched(["Find hotels"]);
@@ -1479,6 +1691,7 @@ describe("a worker that dies", () => {
       // Saved says that the row is in the file, so it is not added again.
       assert.equal((await results(sid)).length, change.saved ? 0 : 1);
       const [after] = subagentTasks((t) => t.childId === ids[0]);
+      await until(() => after.saved, "its row was never saved");
       assert.deepEqual([after.delivery, after.saved], [wakes ? "delivered" : "acknowledged", true]);
     });
   }

@@ -88,6 +88,14 @@ A thread starts subagents with `run_subagent`. Each one is a chat of its own tha
 - It is in no chat list, not in `/agent/running`, and never unread. Its file is in `subagents/` inside `.chat-history`.
 - `POST /agent/stop` on one stops its work and what it started. The chat stays.
 
+**Nesting.** A subagent can start subagents of its own, and so can those, to any depth. There is no limit in the code. Every level has the fields above and below, with no extra field or endpoint, so a client needs no special case: a subagent's own state has `main` and `subagents` for what it started, and `parent` is the chat one level up, which can be a subagent. To go back, open `parent.sessionId`.
+
+- Only a subagent's direct children are in its `subagents`, and their rows are in its chat. The thread at the top shows only its own.
+- A subagent is `running` in its parent until its own turn and everything under it are done. Then its report goes up one level. So results come from the bottom up, one wake for each level.
+- When a person writes to one that had ended, every ended level above it goes back to work too: each box works again, each report wakes the next level, and each parent gets a new row. `under` on the record marks those.
+- A stop on any level ends everything under it.
+- Use at every depth counts for the prompt of the person at the top, or for whoever wrote to a subagent on the way, in the same usage windows as the thread's own turns. Each call is counted once (`server/usage-attribution.js`).
+
 When one ends, one revision takes it out of `subagents` and adds a row to the parent:
 
 ```json
@@ -101,8 +109,8 @@ When one ends, one revision takes it out of `subagents` and adds a row to the pa
 - Everyone's turn has the same tools. What differs is who asked, and that is on the record of a subagent's work: `sender` is the first person, and `alongside` in it is everyone else who wrote to it, or to a subagent under it (`noteWriter` in `server/subagents.js`). Its turns, its wake, what it starts and what it schedules read it from there (`turnWork`, `askersOf`). A later message never makes the work someone else's.
 - Every turn may sign in to a site with the password vault. The rest of the vault alone goes by who asked: it is open to a turn that is for Yan and nobody else (`turnMayUseVault`). A turn that read a report someone else wrote into, or that a chat with other people in it started or scheduled, is not Yan's alone.
 - `message_subagent` puts the thread's words in the subagent's live run. It reads them after the step it is on, and no step is cut off.
-- A wake runs on the model of the turn that started the work, and costs the person no second message of their limit.
-- A stop wakes nobody, with one exception. When a chat app still waits for the reply and the last work for it is stopped, the thread is woken once to answer with what it has.
+- A wake runs on the model of the turn that started the work, or in a subagent on that subagent's one model, and costs the person no second message of their limit.
+- A stop wakes nobody, except when something still waits. When a chat app still waits for the reply and the last work for it is stopped, the thread is woken once to answer with what it has. The same goes for a subagent whose last running child a person stops, because its own parent still waits for its report.
 - `answered` on a record says that a turn already sent the person their answer, so a stop does not ask for a second one and a wake is not reminded. Each turn marks only its own work, from its own sends. A line sent with `--starting` is not an answer.
 - When a thread leaves a shared workspace, the records of its subagents move first, and nobody can open them in the old place from then on. A file that cannot be moved yet is tried again, also after a restart (`leftIn` on the record).
 - Something scheduled says who asked for it, also from a shell in that turn. `askedBy` on its record has the person as the server saw them, `owner` for Yan, and `alongside` for everyone else who wrote to that work. No `askedBy`, on an older record, means it runs for the account in `email`. A delegate's shell has no chat here. `noteTurn` saves who directed each turn of a T3 thread, and `askerOfThread` reads whose turn was on when the delegate was made, and who wrote there since. Yan's own terminal and T3 threads schedule as Yan. A thread with nothing on file is for someone unknown.

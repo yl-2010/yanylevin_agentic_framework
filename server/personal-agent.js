@@ -4667,6 +4667,8 @@ function subagentTools(sid, session, turn) {
   const specs = subagentToolSpecs(SCHEDULE_MODELS, SCHEDULE_EFFORTS);
   // A newer message can take this turn's place while its helpers still call these.
   const asked = turnWork(session);
+  /** A stopped subagent keeps its chat, so a call that was on its way can still come. */
+  const stopped = () => isSubagentId(sid) && asked.status === "cancelled";
   /** @param {(task: import("./subagents.js").SubagentTask, input: any) => any} run */
   const onTask = (run) => async (input = {}) => {
     const task = latestTask(String(input.taskId || "").trim());
@@ -4676,6 +4678,7 @@ function subagentTools(sid, session, turn) {
   const tools = {
     run_subagent: async ({ task, title, model, effort } = {}) => {
       if (sessions.get(sid) !== session) return "session gone";
+      if (stopped()) return "not started. You were stopped.";
       const text = String(task || "").trim();
       if (!text) return "not started. task is empty.";
       const own = choiceFromSpec(turn?.model) || choiceFromSpec(guestTurnModelSpec(session, false));
@@ -4686,12 +4689,16 @@ function subagentTools(sid, session, turn) {
     subagent_status: async (input = {}) => {
       if (input.taskId) return onTask((task) => subagentReport(task, session, turn))(input);
       const ids = new Set(subagentTasks((task) => task.parentId === sid).map((task) => task.childId));
-      const rows = [...ids].slice(-20).map(latestTask);
+      const all = [...ids].map(latestTask);
+      // Every one at work, however many, and the newest of the rest.
+      const recent = new Set(all.slice(-20));
+      const rows = all.filter((task) => task.status === "running" || recent.has(task));
       return JSON.stringify({ subagents: rows.map((task) => ({ taskId: task.childId, title: task.title, status: task.status })) });
     },
     message_subagent: onTask(async (task, { text }) => {
       const said = String(text || "").trim();
       if (!said) return "ignored empty";
+      if (stopped()) return "not sent. You were stopped.";
       return messageSubagent(sid, session, turn, asked, task, said);
     }),
     stop_subagent: onTask(async (task) => ((await cancelSubagent(task.childId, { told: true, wake: !turnOwes(session, turn, task) })) ? "stopped" : `it had already ended: ${task.status}`)),
@@ -4921,8 +4928,8 @@ async function messageSubagent(sid, session, turn, asked, task, text) {
 
 /**
  * Who asked for what this chat's turn does. For a subagent that is on the record
- * of its work, and the record hears of everyone who writes to it. A subagent
- * that is only woken by one of its own has no such record.
+ * of its work, and the record hears of everyone who writes to it. One that had
+ * ended and is woken by a subagent under it has a new record, see reopenAbove.
  * @param {Session} session
  * @returns {TurnWork}
  */
@@ -5041,8 +5048,54 @@ function noteTypedToSubagent(id, child, { sentBy, from, text, person, model, liv
   }, live);
   // Its parent can read this report before it is woken for it.
   noteWriterOf(next, sentBy);
-  const parent = sessions.get(parentId);
-  if (parent) notifyAgentClients(parent, parent.email, { source: "agent", sessionId: parentId, status: "running" });
+  for (const row of [next, ...reopenAbove(next, model)]) {
+    const parent = sessions.get(row.parentId);
+    if (parent) notifyAgentClients(parent, parent.email, { source: "agent", sessionId: row.parentId, status: "running" });
+  }
+}
+
+/**
+ * A subagent is at work while anything under it is. When one that had ended has
+ * work under it again, it goes back to work too, up to the thread at the top. So
+ * its box shows it, a stop reaches it, and its next report wakes the one above.
+ * @param {import("./subagents.js").SubagentTask} task
+ * @param {ModelSelection} [picked] what that person picked. The thread at the top wakes on it, as it
+ *   does for a message to a subagent of its own.
+ * @returns {import("./subagents.js").SubagentTask[]} the new work, from the bottom up
+ */
+function reopenAbove(task, picked) {
+  const opened = [];
+  for (let row = task; isSubagentId(row.parentId); ) {
+    const id = row.parentId;
+    const last = latestTask(id);
+    if (last?.status === "running") break;
+    const chat = sessions.get(id);
+    const parentId = chat?.parentSessionId || last?.parentId || "";
+    if (!parentId) break;
+    const { email, workspace, sender, guest, ownerWork, person, kind, place, root } = task;
+    row = addSubagentTask({
+      childId: id,
+      parentId,
+      email,
+      workspace,
+      title: chat?.listTitle || last?.title || "Subagent",
+      sender: { ...sender },
+      guest,
+      ownerWork,
+      person,
+      kind,
+      place,
+      chat: "",
+      owed: false,
+      model: (last && samePerson(last.sender, sender) && last.model) || (picked ? modelSelection(picked) : null),
+      under: true,
+      ...(root ? { root } : {}),
+    });
+    opened.push(row);
+  }
+  // Above these, something can be at work already, and this person joins it.
+  if (opened.length) for (const one of [task.sender, ...(task.sender.alongside || [])]) noteWriterOf(task, one);
+  return opened;
 }
 
 /**
@@ -5171,6 +5224,8 @@ function startWake(sid, session) {
   const id = randomUUID();
   for (const task of tasks) task.tries = (task.tries || 0) + 1;
   changeSubagentTasks(tasks, { delivery: "claimed", wakeId: id });
+  // Its own record can be too old to be on file when someone writes further down.
+  reopenAbove(tasks[0]);
   Object.assign(session, { status: "running", workingLabel: WORKING_LABEL_DEFAULT, claim: id, lastUsedAt: Date.now() });
   notifyTurnFinished(session, sid, { status: "running" });
   void sendWake(sid, session, tasks, id);
@@ -5198,7 +5253,8 @@ function wakeWork(session, tasks, id) {
     serverSends: owed && first.serverSends === true,
     since: owed ? since : 0,
     answered: owed && tasks.every((task) => task.answered === true),
-    model,
+    // A subagent has one model, and someone can have picked another since.
+    model: isSubagentId(session.sid) ? null : model,
   };
 }
 
@@ -5219,7 +5275,7 @@ async function sendWake(sid, session, tasks, id) {
   try {
     await acceptMessage(sid, session.email, wakeText(tasks), [], { client: "agent", workspace: session.workspace }, false, {
       claim: id,
-      note: wakeNote(tasks, runningSubagents(sid)),
+      note: wakeNote(tasks, runningSubagents(sid), { nested: isSubagentId(sid) }),
       from: first.sender,
       person: first.person,
       charges,
@@ -5229,10 +5285,13 @@ async function sendWake(sid, session, tasks, id) {
     if (charges.length) (session.wakeCharges ||= []).push({ key, charges, answered: work.answered });
     const lost = session.claim !== id || sessions.get(sid) !== session;
     if (!lost) console.error("[personal-agent] wake", sid, err);
-    dropWake(session, id, { failed: !lost });
+    const again = dropWake(session, id, { failed: !lost });
     if (lost) return;
     session.workingLabel = null;
-    afterTurn(sid, session, "idle");
+    if (again || !isSubagentId(sid)) return afterTurn(sid, session, "idle");
+    // Its last line only said that it waits, and that is no report.
+    session.lastResult = { content: "", error: "It could not go on with the reports of its own subagents." };
+    afterTurn(sid, session, "error");
   }
 }
 
@@ -5295,7 +5354,8 @@ async function settleWakeCharges(sid, session) {
 
 /**
  * Stop a subagent and what it started. Its chat stays, and it can be given
- * work again.
+ * work again. A subagent that waited for this one and nothing else is woken, so
+ * its report says what it has.
  * @param {string} id
  * @param {{ told?: boolean, wake?: boolean }} [how] told: its parent asked for this.
  *   wake: false when nobody is left to answer, or the turn that stops it will
@@ -5308,7 +5368,10 @@ async function cancelSubagent(id, { told = false, wake = true } = {}) {
   const under = runningSubagents(id).map((row) => cancelSubagent(row.childId, { told: true, wake: false }));
   // A chat that waits for the reply gets it from the last wake. Without this
   // one there would be none.
-  const last = wake && task.owed && !task.answered && !unsettledSubagents(task.parentId).some((row) => row !== task && row.owed && owedKey(row) === owedKey(task));
+  const others = unsettledSubagents(task.parentId).filter((row) => row !== task);
+  const owes = task.owed && !task.answered && !others.some((row) => row.owed && owedKey(row) === owedKey(task));
+  const reports = !told && !others.length && isSubagentId(task.parentId) && latestTask(task.parentId)?.status === "running";
+  const last = wake && (owes || reports);
   endSubagent(task, "cancelled", child ? sentSince(child, task.startedAt).join("\n\n") : "", { told, wakes: last });
   if (child) await endWork(id, child);
   await Promise.all(under);

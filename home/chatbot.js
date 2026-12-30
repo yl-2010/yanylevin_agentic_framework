@@ -348,7 +348,11 @@
   /** The listed chat at the top. A subagent can have subagents of its own. */
   function rootOf(sid) {
     let id = sid;
-    for (let up = parentOf(id), n = 0; up && n < 20; up = parentOf(id), n += 1) id = up;
+    const seen = new Set();
+    for (let up = parentOf(id); up && !seen.has(up); up = parentOf(id)) {
+      seen.add(up);
+      id = up;
+    }
     return id;
   }
 
@@ -3558,7 +3562,8 @@
 
   /** In a subagent's thread the X is an arrow back to the chat it works for. */
   function syncBack() {
-    const inside = Boolean(parentOf(sessionId));
+    const above = parentOf(sessionId);
+    const inside = Boolean(above);
     root.classList.toggle("is-subagent", inside);
     closeThreadBtns.forEach((btn) => {
       if (inside && !btn.querySelector(".yan-chat-back")) {
@@ -3569,7 +3574,7 @@
       }
       btn.setAttribute(
         "aria-label",
-        inside ? "Back to main chat" : layoutDual ? "Hide this chat" : "Close this chat"
+        inside ? (parentOf(above) ? "Back to the subagent above" : "Back to main chat") : layoutDual ? "Hide this chat" : "Close this chat"
       );
     });
     const title = inside ? chatCopies.get(sessionId)?.title || "" : "";

@@ -434,6 +434,33 @@ for (const [when, chats] of [["while its first turn runs", []], ["once its turns
   });
 }
 
+for (const [when, logged] of [["while its first turn runs", false], ["once its turns are logged", true]]) {
+  test(`four levels of subagents and every wake on the way up count once, for the prompt at the top, ${when}`, async () => {
+    const depth = 4;
+    if (logged) await finished(...Array.from({ length: depth }, (_, i) => [`subagent-${i + 1}`, `T-l${i + 1}`]));
+    const names = ["main"];
+    for (let i = 0; i <= depth; i += 1) {
+      const name = i ? `l${i}` : "main";
+      if (i) names.push(name);
+      await log(name, [
+        i ? typed(`p-l${i}`, 1 + i * 3, mailed(`Level ${i}`)) : typed("p-ana", 1, wrote("Ana", "find it")),
+        says(`${name}-1`, 2 + i * 3, i < depth ? [run(`go-${i}`, `Level ${i + 1}`)] : []),
+        ...(i < depth ? [ran(i ? `p-l${i}` : "p-ana", 3 + i * 3, `go-${i}`, `subagent-${i + 1}`)] : []),
+        // Ben writes in the main chat while they work.
+        ...(i ? [] : [typed("p-ben", 20, wrote("Ben", "something else")), says("ben-1", 21)]),
+        ...(i < depth ? [typed(`p-wake-${i}`, 60 - i * 5, report(`subagent-${i + 1}`)), says(`${name}-2`, 61 - i * 5)] : []),
+      ]);
+    }
+    const usage = store();
+    await collect(usage, { rows: names.flatMap((name) => [thread(name, `T-${name}`, 0), turn(`T-${name}`, 0, "Ana")]) });
+    const used = await attached(usage, "main");
+    assert.deepEqual(used["p-ana"], ["l1-1", "l1-2", "l2-1", "l2-2", "l3-1", "l3-2", "l4-1", "main-1", "main-2"]);
+    assert.deepEqual(used["p-ben"], ["ben-1"]);
+    assert.deepEqual((await addsUp(usage, 10)).session, ["main"]);
+    assert.deepEqual(await attached(usage, "l4"), used);
+  });
+}
+
 test("the wake after a subagent was stopped goes to the prompt that wrote to it last", async () => {
   const usage = store();
   await collect(usage, { rows: await subagentChat("cancelled") });
