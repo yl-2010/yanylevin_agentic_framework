@@ -3,6 +3,7 @@
   "files": [
     ".claude/rules/agent-sends.md",
     ".claude/rules/office-files.md",
+    ".claude/rules/speaking-for-yan.md",
     ".claude/skills/agent-recap/SKILL.md",
     ".claude/skills/brain-apple-mail/SKILL.md",
     ".claude/skills/brain-person-imessage/SKILL.md",

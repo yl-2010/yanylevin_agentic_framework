@@ -50,6 +50,7 @@ If to, subject, and body are clear, send. If one is missing, ask. Reply `Sent to
 
 - Send from Exchange `you@example.com` unless Yan names Gmail or iCloud.
 - Take the address from the person's people card or Contacts.
+- **Never write as Yan.** "Tell them I want ..." goes out as "Yan wants ...". Write in first person as Yan only when Yan explicitly asks for that.
 - End the body with `Sent by Yan's Personal Agent`, with no slashes, unless Yan says not to. Never put that line in an app or website reply.
 - Keep `visible:false` so no window flashes on the Studio. Exchange then leaves a copy in Drafts, so always run the cleanup in the script. For another account, use that account's Drafts.
 
