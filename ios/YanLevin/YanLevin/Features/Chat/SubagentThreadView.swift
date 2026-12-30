@@ -14,13 +14,9 @@ struct SubagentThreadView: View {
     var isOnScreen = true
     let uiContext: () -> AgentUiContext
     let onOpenSubagent: (SubagentRef) -> Void
-    /// The server does not have it any more.
-    let onGone: () -> Void
-    /// The owner draws the button over its navigation bar.
-    let onModelStore: (AgentModelStore) -> Void
+    /// Tells the stack that loads and follows the thread.
+    let onAppeared: () -> Void
 
-    @EnvironmentObject private var auth: AuthStore
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.ylPalette) private var palette
     @Environment(\.colorScheme) private var colorScheme
     @StateObject private var thread: AgentThreadController
@@ -29,7 +25,7 @@ struct SubagentThreadView: View {
 
     init(
         ref: SubagentRef,
-        base: String,
+        stack: SubagentStack,
         isWide: Bool = false,
         headerTop: CGFloat? = nil,
         columnWidth: CGFloat = .infinity,
@@ -37,9 +33,7 @@ struct SubagentThreadView: View {
         composerOpacity: Double = 1,
         isOnScreen: Bool = true,
         uiContext: @escaping () -> AgentUiContext,
-        onOpenSubagent: @escaping (SubagentRef) -> Void,
-        onGone: @escaping () -> Void,
-        onModelStore: @escaping (AgentModelStore) -> Void = { _ in }
+        onOpenSubagent: @escaping (SubagentRef) -> Void
     ) {
         self.ref = ref
         self.isWide = isWide
@@ -50,9 +44,8 @@ struct SubagentThreadView: View {
         self.isOnScreen = isOnScreen
         self.uiContext = uiContext
         self.onOpenSubagent = onOpenSubagent
-        self.onGone = onGone
-        self.onModelStore = onModelStore
-        _thread = StateObject(wrappedValue: AgentThreadController(base: base, isSubagent: true))
+        onAppeared = { stack.appeared(ref) }
+        _thread = StateObject(wrappedValue: stack.thread(ref) ?? AgentThreadController(isSubagent: true))
         _draft = State(initialValue: SubagentDrafts[ref.sessionId])
     }
 
@@ -89,27 +82,13 @@ struct SubagentThreadView: View {
                     .opacity(composerOpacity)
             }
         }
-        .onAppear { onModelStore(thread.modelStore) }
+        .onAppear(perform: onAppeared)
         .onReceive(thread.modelStore.$trayOpen.removeDuplicates()) { open in
             // A limit can start or end while the chat sits open.
             if open { thread.reloadModelOptions() }
         }
         .overlay {
             if thread.sessionId == nil, !thread.isGone { ProgressView() }
-        }
-        .task(id: "\(auth.session?.token ?? "")-\(scenePhase == .background)") {
-            guard scenePhase != .background, let token = auth.session?.token else { return }
-            thread.setAccountEmail(auth.session?.email)
-            while !Task.isCancelled, !thread.isGone {
-                await thread.resumePersistedChat(sessionId: ref.sessionId, token: token)
-                if thread.sessionId != nil { break }
-                try? await Task.sleep(for: .seconds(2))
-            }
-            guard !Task.isCancelled, !thread.isGone else { return }
-            await thread.runLiveUpdates(token: token)
-        }
-        .onChange(of: thread.isGone) { _, gone in
-            if gone { onGone() }
         }
         .onChange(of: isOnScreen) { _, shown in
             guard !shown else { return }
@@ -132,6 +111,8 @@ struct SubagentThreadView: View {
             .frame(maxWidth: .infinity)
             .opacity(composerOpacity)
             .accessibilityAddTraits(.isHeader)
+            // The bar does not pass on that its page is hidden.
+            .accessibilityHidden(composerOpacity < 0.5)
     }
 
     private func closeModelTray() {

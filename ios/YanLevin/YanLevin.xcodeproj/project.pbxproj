@@ -91,6 +91,7 @@
 		6530B1B04F6935154D6B0C6F /* MacSSEClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FABE02122636C2A1A016FBC /* MacSSEClient.swift */; };
 		A1D0C4E5B7F24C0E9A6D1504 /* ChatCopies.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D0C4E5B7F24C0E9A6D1503 /* ChatCopies.swift */; };
 		A1D0C4E5B7F24C0E9A6D1502 /* ChatSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D0C4E5B7F24C0E9A6D1501 /* ChatSync.swift */; };
+		5A7C1E90D24B4F6E8A31C705 /* SubagentStack.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91D3B6F2480E4C5AB7E6120D /* SubagentStack.swift */; };
 		2933C9A6A767FC4070F43AA2 /* Subagents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B07C4EC509E71898FA44C67 /* Subagents.swift */; };
 		A1D0C4E5B7F24C0E9A6D1102 /* HomeTreeCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D0C4E5B7F24C0E9A6D1101 /* HomeTreeCenter.swift */; };
 		66D958DD7099B691F375F046 /* WriteDrawerGesture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09CC2B5E27487D8D7C351671 /* WriteDrawerGesture.swift */; };
@@ -280,6 +281,7 @@
 		0FABE02122636C2A1A016FBC /* MacSSEClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSSEClient.swift; sourceTree = "<group>"; };
 		A1D0C4E5B7F24C0E9A6D1503 /* ChatCopies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatCopies.swift; sourceTree = "<group>"; };
 		A1D0C4E5B7F24C0E9A6D1501 /* ChatSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatSync.swift; sourceTree = "<group>"; };
+		91D3B6F2480E4C5AB7E6120D /* SubagentStack.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubagentStack.swift; sourceTree = "<group>"; };
 		3B07C4EC509E71898FA44C67 /* Subagents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Subagents.swift; sourceTree = "<group>"; };
 		A1D0C4E5B7F24C0E9A6D1101 /* HomeTreeCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeTreeCenter.swift; sourceTree = "<group>"; };
 		13E6C6E576FBB4F67B006FB4 /* YLHostedFocus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YLHostedFocus.swift; sourceTree = "<group>"; };
@@ -579,6 +581,7 @@
 				0FABE02122636C2A1A016FBC /* MacSSEClient.swift */,
 				A1D0C4E5B7F24C0E9A6D1503 /* ChatCopies.swift */,
 				A1D0C4E5B7F24C0E9A6D1501 /* ChatSync.swift */,
+				91D3B6F2480E4C5AB7E6120D /* SubagentStack.swift */,
 				3B07C4EC509E71898FA44C67 /* Subagents.swift */,
 				A1D0C4E5B7F24C0E9A6D1101 /* HomeTreeCenter.swift */,
 				F8A1B2C3D4E5F60718293A01 /* AppBuildReporter.swift */,
@@ -1132,6 +1135,7 @@
 				6530B1B04F6935154D6B0C6F /* MacSSEClient.swift in Sources */,
 				A1D0C4E5B7F24C0E9A6D1504 /* ChatCopies.swift in Sources */,
 				A1D0C4E5B7F24C0E9A6D1502 /* ChatSync.swift in Sources */,
+				5A7C1E90D24B4F6E8A31C705 /* SubagentStack.swift in Sources */,
 				2933C9A6A767FC4070F43AA2 /* Subagents.swift in Sources */,
 				A1D0C4E5B7F24C0E9A6D1102 /* HomeTreeCenter.swift in Sources */,
 				7851F71BDF6DF7BFF0D7E8B2 /* NaturalWhen.swift in Sources */,

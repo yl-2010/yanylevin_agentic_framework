@@ -80,10 +80,8 @@ struct ChatView: View {
     /// The title slot in window space. The model button is drawn over it.
     @State private var titleSlots: [String: CGRect] = [:]
     @State private var historyMemo = ChatHistoryMemo()
-    /// Subagents pushed over the chat, the one on screen last.
-    @State private var subagentPath: [SubagentRef] = []
-    /// The model of each opened subagent.
-    @State private var subagentModels: [String: AgentModelStore] = [:]
+    /// Subagents pushed over the chat.
+    @StateObject private var opened = SubagentStack()
 
     private static let historyHideExtra: CGFloat = 64
     /// Matches the history panel's leading inset.
@@ -210,7 +208,7 @@ struct ChatView: View {
     }
 
     var body: some View {
-        NavigationStack(path: $subagentPath) {
+        NavigationStack(path: $opened.path) {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 0) {
@@ -287,7 +285,7 @@ struct ChatView: View {
                 .onChange(of: isBusy) { wasBusy, busy in
                     scrollChatToEnd(proxy: proxy)
                     guard usesEducation, wasBusy, !busy else { return }
-                    guard padLandscape || historyReveal < 0.5, subagentPath.isEmpty else { return }
+                    guard padLandscape || historyReveal < 0.5, opened.path.isEmpty else { return }
                     guard let sid = educationStore.agentSessionId,
                           let token = auth.session?.token else { return }
                     Task { await educationStore.markChatRead(sessionId: sid, token: token) }
@@ -303,7 +301,7 @@ struct ChatView: View {
                 }
             }
             .ylPageBackground()
-            .ylBusyHaptics(isBusy && subagentPath.isEmpty)
+            .ylBusyHaptics(isBusy && opened.path.isEmpty)
             .navigationTitle(chatNavigationTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -362,7 +360,7 @@ struct ChatView: View {
             }
             .onChange(of: usesEducation) { _, edu in
                 closeModelTray()
-                subagentPath = []
+                opened.closeAll()
                 if !edu {
                     pendingAttachments = []
                     closeChatHistory(animated: false)
@@ -429,15 +427,13 @@ struct ChatView: View {
             .navigationDestination(for: SubagentRef.self) { ref in
                 SubagentThreadView(
                     ref: ref,
-                    base: educationStore.thread.base,
+                    stack: opened,
                     isWide: isWide,
                     columnWidth: chatColumnWidth,
                     contentShift: historyContentShift,
-                    isOnScreen: subagentPath.last == ref,
+                    isOnScreen: opened.path.last == ref,
                     uiContext: agentUiContext,
-                    onOpenSubagent: openSubagent,
-                    onGone: { subagentPath.removeAll { $0 == ref } },
-                    onModelStore: { subagentModels[ref.sessionId] = $0 }
+                    onOpenSubagent: { openSubagent($0, from: ref) }
                 )
                 .toolbar {
                     // Keeps the title out of the bar, where the model button goes.
@@ -456,13 +452,12 @@ struct ChatView: View {
             }
         }
         .onChange(of: educationStore.agentSessionId) { _, _ in
-            subagentPath = []
+            opened.closeAll()
         }
-        .onChange(of: subagentPath.isEmpty) { _, back in
-            guard back else { return }
-            subagentModels = [:]
-            markVisibleChatReadIfIdle()
+        .onChange(of: opened.path.isEmpty) { _, back in
+            if back { markVisibleChatReadIfIdle() }
         }
+        .followsSubagents(opened)
         .task(id: liveTaskID) {
             guard scenePhase != .background, usesEducation, let token = auth.session?.token else { return }
             educationStore.workspace = educationFocus.workspace
@@ -514,7 +509,7 @@ struct ChatView: View {
         }
         // Outside NavigationStack so Liquid Glass finger-stretch on attach/send
         // isn’t clipped under the page / nav content slab.
-        .ylKeyboardAccessory(isActive: subagentPath.isEmpty) {
+        .ylKeyboardAccessory(isActive: opened.path.isEmpty) {
             YLHostedFocus(isFocused: $composerFocused) { focus in
                 composer(focus: focus)
             }
@@ -547,7 +542,7 @@ struct ChatView: View {
                 if let flight = sendFlight {
                     ChatSendFlightOverlay(flight: flight, colorScheme: colorScheme)
                 }
-                if usesEducation, !padLandscape, subagentPath.isEmpty {
+                if usesEducation, !padLandscape, opened.path.isEmpty {
                     chatHistoryOverlay
                 }
             }
@@ -618,16 +613,16 @@ struct ChatView: View {
             mainLabel: mainLabel,
             subagents: subagents,
             pagePadding: chatPagePadding,
-            onOpen: openSubagent
+            onOpen: { openSubagent($0, from: nil) }
         )
         .equatable()
     }
 
-    private func openSubagent(_ ref: SubagentRef) {
+    private func openSubagent(_ ref: SubagentRef, from parent: SubagentRef?) {
         closeModelTray()
         composerFocused = false
+        guard opened.open(ref, from: parent, base: educationStore.thread.base) else { return }
         titleSlots[ref.sessionId] = nil
-        subagentPath.append(ref)
     }
 
     private func resumeReply(_ id: String) async {
@@ -676,7 +671,7 @@ struct ChatView: View {
 
     /// The title's place in the bar of the page on screen.
     private var titleSlot: CGRect {
-        titleSlots[subagentPath.last?.sessionId ?? ""] ?? titleSlots[""] ?? .zero
+        titleSlots[opened.path.last?.sessionId ?? ""] ?? titleSlots[""] ?? .zero
     }
 
     /// Each page has its own. One that slides away reports a wrong place last.
@@ -689,8 +684,8 @@ struct ChatView: View {
 
     /// The one of the thread on screen.
     private var shownModelStore: AgentModelStore? {
-        guard let open = subagentPath.last else { return modelStore }
-        return subagentModels[open.sessionId]
+        guard let open = opened.path.last else { return modelStore }
+        return opened.thread(open)?.modelStore
     }
 
     private func closeModelTray() {
@@ -709,8 +704,8 @@ struct ChatView: View {
             closeChatHistory()
             return
         }
-        if !subagentPath.isEmpty {
-            subagentPath = []
+        if !opened.path.isEmpty {
+            opened.closeAll()
             return
         }
         scrollChatToEnd(proxy: proxy)
@@ -1116,7 +1111,7 @@ struct ChatView: View {
 
     private func selectHistoryChat(_ entry: ChatHistoryEntry) {
         closeModelTray()
-        subagentPath = []
+        opened.closeAll()
         switch entry.target {
         case .chat(let sessionId):
             selectHistorySession(sessionId)
@@ -1402,8 +1397,8 @@ struct ChatView: View {
         .animation(historyDragging ? nil : YLEdgeDrawer.spring, value: historyContentShift)
         .modifier(LandscapeHistoryDragModifier(enabled: padLandscape, gesture: historyOpenDragGesture))
         // An opened subagent has a composer of its own. This one keeps its draft.
-        .opacity(subagentPath.isEmpty ? 1 : 0)
-        .animation(.easeOut(duration: 0.2), value: subagentPath.isEmpty)
+        .opacity(opened.path.isEmpty ? 1 : 0)
+        .animation(.easeOut(duration: 0.2), value: opened.path.isEmpty)
     }
 
     private func submitComposer(interrupt: Bool = false) {
@@ -1601,7 +1596,7 @@ struct ChatView: View {
         let resumeSid = nav.chatHandoffSessionId
         let openExisting = nav.chatHandoffOpenExisting
         guard preferPersonal || startNew || openExisting || resumeSid != nil || !files.isEmpty else { return }
-        subagentPath = []
+        opened.closeAll()
         if preferPersonal {
             didChooseBackend = true
             if backend != .educationAgent {

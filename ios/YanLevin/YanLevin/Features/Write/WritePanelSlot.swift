@@ -19,8 +19,8 @@ struct WritePanelSlot: View {
     @State private var historyMemo = ChatHistoryMemo()
     @State private var draft = ""
     @State private var composerFocused = false
-    /// Subagents opened over the chat, the one on screen last.
-    @State private var subagentPath: [SubagentRef] = []
+    /// Subagents opened over the chat.
+    @StateObject private var opened = SubagentStack()
 
     private static let palette: YLPalette = .standard
     private static let drawerInset: CGFloat = 8
@@ -40,19 +40,21 @@ struct WritePanelSlot: View {
                 draft: $draft,
                 composerFocused: $composerFocused,
                 topPadding: context.headerRowTop,
-                composerOpacity: subagentPath.isEmpty ? composerOpacity : 0,
+                composerOpacity: opened.path.isEmpty ? composerOpacity : 0,
                 uiContext: writeUiContext,
-                onOpenSubagent: openSubagent,
+                onOpenSubagent: { openSubagent($0, from: nil) },
                 onTurnEnded: turnEnded
             )
             .writePaneSafeArea(context)
-            .opacity(subagentPath.isEmpty ? 1 : 0)
-            .allowsHitTesting(subagentPath.isEmpty)
-            .accessibilityHidden(!subagentPath.isEmpty)
+            .opacity(opened.path.isEmpty ? 1 : 0)
+            .allowsHitTesting(opened.path.isEmpty)
+            .accessibilityHidden(!opened.path.isEmpty)
 
-            if let ref = subagentPath.last {
-                subagentPane(ref)
-                    .id(ref)
+            // A covered one stays, so it is as it was when the one over it closes.
+            ForEach(opened.path) { ref in
+                subagentPane(ref, onTop: ref == opened.path.last)
+                    // One that is opened again while it still slides away is a new page.
+                    .id(opened.thread(ref).map(ObjectIdentifier.init))
                     .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
             }
 
@@ -60,7 +62,7 @@ struct WritePanelSlot: View {
         }
         .frame(width: context.size.width, height: context.size.height, alignment: .topLeading)
         .environment(\.ylPalette, Self.palette)
-        .ylBusyHaptics(thread.busy && subagentPath.isEmpty)
+        .ylBusyHaptics(thread.busy && opened.path.isEmpty)
         .task(id: auth.session?.token) {
             guard let token = auth.session?.token else { return }
             thread.setAccountEmail(auth.session?.email)
@@ -88,6 +90,7 @@ struct WritePanelSlot: View {
                 await thread.loadChatList(token: token)
             }
         }
+        .followsSubagents(opened)
         .onChange(of: context.historyProgress > 0.001) { _, showing in
             guard showing, let token = auth.session?.token else { return }
             composerFocused = false
@@ -98,12 +101,12 @@ struct WritePanelSlot: View {
             agentHandoff.noteVisibleChat(panelOpen: open, sessionId: thread.sessionId)
         }
         .onChange(of: thread.sessionId) { _, _ in
-            subagentPath = []
+            opened.closeAll()
             publishVisibleChat()
         }
         .onChange(of: agentHandoff.ticket) { _, ticket in
             guard let ticket, let token = auth.session?.token else { return }
-            subagentPath = []
+            opened.closeAll()
             Task { await thread.resumePersistedChat(sessionId: ticket.sessionId, token: token) }
         }
     }
@@ -116,22 +119,21 @@ struct WritePanelSlot: View {
         1 - min(1, max(0, context.historyProgress))
     }
 
-    private func subagentPane(_ ref: SubagentRef) -> some View {
+    private func subagentPane(_ ref: SubagentRef, onTop: Bool) -> some View {
         SubagentThreadView(
             ref: ref,
-            base: thread.base,
+            stack: opened,
             headerTop: context.headerRowTop,
-            composerOpacity: composerOpacity,
-            isOnScreen: context.isPanelOpen && !context.isHistoryOpen,
+            composerOpacity: onTop ? composerOpacity : 0,
+            isOnScreen: onTop && context.isPanelOpen && !context.isHistoryOpen,
             uiContext: writeUiContext,
-            onOpenSubagent: openSubagent,
-            onGone: closeSubagent
+            onOpenSubagent: { openSubagent($0, from: ref) }
         )
         .writePaneSafeArea(context)
         .overlay(alignment: .topLeading) {
             Button {
                 YLHaptics.medium()
-                closeSubagent()
+                closeSubagent(ref)
             } label: {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 17, weight: .semibold))
@@ -143,19 +145,25 @@ struct WritePanelSlot: View {
             .padding(.top, context.headerRowTop)
             .opacity(composerOpacity)
         }
+        .opacity(onTop ? 1 : 0)
+        .allowsHitTesting(onTop)
+        .accessibilityHidden(!onTop)
     }
 
-    private func openSubagent(_ ref: SubagentRef) {
-        withAnimation(.spring(response: 0.38, dampingFraction: 0.9)) { subagentPath.append(ref) }
+    private func openSubagent(_ ref: SubagentRef, from parent: SubagentRef?) {
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.9)) {
+            _ = opened.open(ref, from: parent, base: thread.base)
+        }
     }
 
-    private func closeSubagent() {
-        withAnimation(.spring(response: 0.38, dampingFraction: 0.9)) { _ = subagentPath.popLast() }
+    private func closeSubagent(_ ref: SubagentRef) {
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.9)) { opened.close(ref) }
     }
+
 
     private func turnEnded(_ sid: String) {
         context.agentTurnEnded(sid)
-        guard !context.isHistoryOpen, subagentPath.isEmpty, let token = auth.session?.token else { return }
+        guard !context.isHistoryOpen, opened.path.isEmpty, let token = auth.session?.token else { return }
         Task { await thread.markChatRead(sessionId: sid, token: token) }
     }
 
@@ -200,7 +208,7 @@ struct WritePanelSlot: View {
     private func selectHistoryEntry(_ entry: ChatHistoryEntry) {
         YLHaptics.tap()
         context.closeHistory()
-        if !subagentPath.isEmpty { withAnimation(.spring(response: 0.38, dampingFraction: 0.9)) { subagentPath = [] } }
+        if !opened.path.isEmpty { withAnimation(.spring(response: 0.38, dampingFraction: 0.9)) { opened.closeAll() } }
         let sessionId: String?
         switch entry.target {
         case .chat(let sid): sessionId = sid

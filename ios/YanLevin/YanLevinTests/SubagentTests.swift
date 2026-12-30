@@ -327,6 +327,117 @@ final class SubagentThreadTests: FakeServerCase {
     }
 }
 
+/// Subagents of subagents, opened over each other.
+@MainActor
+final class SubagentStackTests: FakeServerCase {
+    private let depth = 6
+    private func ref(_ level: Int) -> SubagentRef { SubagentRef(sessionId: "L\(level)", title: "Level \(level)") }
+
+    /// Each level is idle and has the next one at work.
+    private func nest() {
+        for level in 1...depth {
+            server.add("Task \(level)", to: "L\(level)")
+            let child = level < depth ? #"{"sessionId":"L\#(level + 1)","title":"Level \#(level + 1)"}"# : ""
+            let main = level < depth ? "idle" : "running"
+            server.set(#"{"status":"running","main":{"status":"\#(main)"},"subagents":[\#(child)],"parent":{"sessionId":"L\#(level - 1)"}}"#, of: "L\(level)")
+        }
+    }
+
+    private func wait(_ what: String, until done: () -> Bool) async throws {
+        for _ in 0..<200 where !done() { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(done(), what)
+    }
+
+    private func opened(token: String) async throws -> SubagentStack {
+        let stack = SubagentStack()
+        stack.account = .init(token: token, email: nil)
+        for level in 1...depth {
+            let from = stack.path.last
+            // The box to tap comes from the page it is on.
+            if let from { XCTAssertEqual(stack.thread(from)?.subagents.map { SubagentBoxItem($0).ref }, [ref(level)]) }
+            XCTAssertTrue(stack.open(ref(level), from: from, base: "api/home"))
+            stack.appeared(ref(level))
+            try await wait("level \(level) loads") { stack.thread(ref(level))?.working == true }
+        }
+        return stack
+    }
+
+    func testEveryLevelHasTheBoxOfTheNext() async throws {
+        nest()
+        let stack = try await opened(token: signIn("a"))
+        XCTAssertEqual(stack.path, (1...depth).map(ref))
+        for level in 1..<depth {
+            XCTAssertEqual(stack.thread(ref(level))?.busy, false, "only its subagent works")
+        }
+        XCTAssertEqual(stack.thread(ref(depth))?.busy, true)
+        stack.closeAll()
+    }
+
+    func testBackGoesOneLevelAtATime() async throws {
+        nest()
+        let stack = try await opened(token: signIn("a"))
+        for level in (1...depth).reversed() {
+            let under = level > 1 ? stack.thread(ref(level - 1)) : nil
+            stack.path.removeLast()
+            XCTAssertNil(stack.thread(ref(level)))
+            XCTAssertEqual(stack.path, (1..<level).map(ref))
+            if let under { XCTAssertTrue(stack.thread(ref(level - 1)) === under, "the page is as it was left") }
+        }
+    }
+
+    func testACoveredLevelKeepsUp() async throws {
+        nest()
+        let stack = try await opened(token: signIn("a"))
+        server.add("All done", to: "L2", role: "assistant")
+        server.set(#"{"status":"idle","main":{"status":"idle"},"subagents":[]}"#, of: "L2")
+        let event = try XCTUnwrap(ChatSyncReply.event(#"{"sessionId":"L2","rev":"aaaaaaaaaa.999.0-h","keep":0,"messages":[{"role":"user","content":"Subagent finished","mailFrom":"L3","subagentResults":[{"sessionId":"L3","status":"completed"}]}],"status":"idle","main":{"status":"idle"},"subagents":[]}"#))
+        let thread = try XCTUnwrap(stack.thread(ref(2)))
+        thread.handle(event)
+        XCTAssertFalse(thread.working)
+        let rows = ChatRowsMemo().rows(messages: thread.messages, isBusy: thread.busy, usesEducation: true, workingLabel: "", subagents: thread.subagents)
+        guard case .working(nil, let boxes) = rows.last else { return XCTFail("\(rows)") }
+        XCTAssertEqual(boxes.map(\.phase), [.finished])
+        XCTAssertEqual(stack.path.count, depth, "nothing on screen moves")
+        stack.closeAll()
+    }
+
+    func testTheForegroundBringsEveryLevelUpToDate() async throws {
+        nest()
+        let token = signIn("a")
+        let stack = try await opened(token: token)
+        stack.account = nil
+        for level in 1...depth { server.set(#"{"status":"idle","main":{"status":"idle"},"subagents":[]}"#, of: "L\(level)") }
+        stack.account = .init(token: token, email: nil)
+        try await wait("all are done") { (1...depth).allSatisfy { stack.thread(ref($0))?.working == false } }
+        XCTAssertEqual(stack.path.count, depth)
+        stack.closeAll()
+    }
+
+    func testOnlyTheLevelThatIsGoneCloses() async throws {
+        nest()
+        let token = signIn("a")
+        let stack = try await opened(token: token)
+        server.missing = ["L3"]
+        stack.account = nil
+        stack.account = .init(token: token, email: nil)
+        try await wait("it closes") { !stack.path.contains(ref(3)) }
+        XCTAssertEqual(stack.path, [1, 2, 4, 5, 6].map(ref))
+        stack.closeAll()
+    }
+
+    func testASecondTapOpensNothing() {
+        let stack = SubagentStack()
+        let sibling = SubagentRef(sessionId: "S", title: nil)
+        XCTAssertTrue(stack.open(ref(1), from: nil, base: "api/home"))
+        XCTAssertFalse(stack.open(ref(1), from: nil, base: "api/home"))
+        XCTAssertFalse(stack.open(sibling, from: nil, base: "api/home"))
+        XCTAssertFalse(stack.open(ref(1), from: ref(1), base: "api/home"))
+        XCTAssertEqual(stack.path, [ref(1)])
+        stack.closeAll()
+        XCTAssertTrue(stack.open(sibling, from: nil, base: "api/home"))
+    }
+}
+
 @MainActor
 final class SubagentBoxTests: XCTestCase {
     private func image(_ state: SubagentBoxItem.Phase, _ scheme: ColorScheme) throws -> CGImage {
