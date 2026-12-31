@@ -1,6 +1,6 @@
 ---
 name: create-video
-description: Make a video, animation, or 3D render, with narration, music, and sound. Use for any request for a video, a clip, or a film.
+description: Make a video, animation, or 3D render, with narration, music, and sound. Use for any request for a video, a clip, or a film, except a TikTok.
 ---
 
 # Create a video
