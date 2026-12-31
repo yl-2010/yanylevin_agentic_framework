@@ -111,7 +111,7 @@
   }
   function debateCaseHref(id, side) {
     const s = String(side || "aff").toLowerCase() === "neg" ? "neg" : "aff";
-    return `/debate/case/${encodeRouteId(id)}/${s}`;
+    return `/home/case/${encodeRouteId(id)}/${s}`;
   }
   function homeScopeProjectId() {
     return String(CFG.homeProjectId || "").trim() || "";
@@ -146,9 +146,6 @@
     }
     if (!CFG.workspace && String(p?.id || "").toLowerCase() === "jype") {
       return "/jype/";
-    }
-    if (!CFG.workspace && String(p?.id || "").toLowerCase() === "debate") {
-      return "/debate/";
     }
     return "";
   }
@@ -673,9 +670,6 @@
         ? `?class=${encodeURIComponent(classId)}`
         : "";
     if (view === "home") {
-      if (String(src.site || "").toLowerCase() === "debate" && BASE !== "/debate") {
-        return "/debate/";
-      }
       return spaHome();
     }
     if (view === "class" && classId) {

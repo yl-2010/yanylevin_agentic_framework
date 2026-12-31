@@ -42,7 +42,7 @@ APPLESCRIPT
 
 **Links.** `content` drops them. To get a Zoom, Meet, Teams, or booking URL, read `source` of the message and take the `https://` link from the HTML. Quoted-printable mail splits a URL over lines (`href=3D"https://...` ending in `=`), so join those first.
 
-**Ride receipts.** Subjects are `Robotaxi Ride Receipt on <date>` from `tesla.com`, and `Your … trip with Uber` from `uber.com`, often with `[Family]`. Take the pickup, dropoff, and times, not the fare. `.claude/skills/location-enrichment/SKILL.md` has the trip matching.
+**Ride receipts.** Subjects are `Robotaxi Ride Receipt on <date>` from `tesla.com`, and `Your … trip with Uber` from `uber.com`, often with `[Family]`. Take the pickup, dropoff, and times, not the fare.
 
 ## Send
 

@@ -84,8 +84,8 @@ web.export("gear.glb")       # run with: blender -b --factory-startup --python-e
 
 ```js
 import * as THREE from "three";
-import { GLTFLoader } from "/2026-wrapped/vendor/jsm/loaders/GLTFLoader.js";
-import { MeshoptDecoder } from "/2026-wrapped/vendor/jsm/libs/meshopt_decoder.module.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync("gear.glb");
 scene.add(gltf.scene);
 const mixer = new THREE.AnimationMixer(gltf.scene);

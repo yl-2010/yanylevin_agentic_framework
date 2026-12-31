@@ -18,7 +18,6 @@ export const SERVICE_LOG_FILES = {
   voiceSpeech: "yanylevin-voice-speech.log",
   cloudflared: "cloudflared-personal-agent.log",
   computerUse: "personal-agent-computer-use.log",
-  sarGame: "personal-agent-sar-game.log",
 };
 
 /** @type {Record<keyof typeof SERVICE_LOG_FILES, string>} */
@@ -33,7 +32,6 @@ export const LMSTUDIO_LOG_PATH = SERVICE_LOGS.lmstudio;
 export const VOICE_SPEECH_LOG_PATH = SERVICE_LOGS.voiceSpeech;
 export const CLOUDFLARED_LOG_PATH = SERVICE_LOGS.cloudflared;
 export const COMPUTER_USE_LOG_PATH = SERVICE_LOGS.computerUse;
-export const SAR_GAME_LOG_PATH = SERVICE_LOGS.sarGame;
 
 export function ensureServiceLogDir() {
   mkdirSync(SERVICE_LOG_DIR, { recursive: true });

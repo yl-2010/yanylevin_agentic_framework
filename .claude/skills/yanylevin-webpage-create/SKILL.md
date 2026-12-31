@@ -9,7 +9,7 @@ A public page for a serious, professional, or important topic, in the house look
 
 - A joke or a page for fun is the create-fun-site skill. HTML on a todo, date, project, or class is the object-html skill.
 - If they named the look, follow that. "Make it look like nothing else" on a study guide uses the fun skill. "Make it a normal page" on a joke uses this one.
-- This skill makes a new folder. Do not edit the homepage, the root `index.html`, or home, fitness, dashboard, or debate chrome unless Yan asked. A guest `@agent` never gets those files.
+- This skill makes a new folder. Do not edit the homepage, the root `index.html`, or home, fitness, or dashboard chrome unless Yan asked. A guest `@agent` never gets those files.
 
 Copy the look from these. Do not invent one: no Inter, no purple gradient, no new display font.
 

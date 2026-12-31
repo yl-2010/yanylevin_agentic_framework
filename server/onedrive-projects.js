@@ -62,7 +62,6 @@ export const SCHOOL_ONEDRIVE_ROOT =
 export const SCHOOL_GRADE_DIR = join(SCHOOL_ONEDRIVE_ROOT, "School Year");
 export const COLLEGE_PREP_DIR = join(PERSONAL_PROJECTS, "College Prep");
 export const INDEPENDENT_STUDY_DIR = join(PERSONAL_PROJECTS, "Independent Study");
-export const SOCKETHR_DIR = join(PERSONAL_PROJECTS, "sockethr");
 
 /** Whole trees copied hourly: backend, both home trees, and fitness. */
 export const BACKUP_FULL_DIRS = [
@@ -79,7 +78,6 @@ export const BACKUP_PROJECT_DIRS = [
   JYPE_DIR,
   COLLEGE_PREP_DIR,
   INDEPENDENT_STUDY_DIR,
-  SOCKETHR_DIR,
   join(PERSONAL_PROJECTS, ".YanYLevin"),
   join(PERSONAL_PROJECTS, ".eStore"),
   SCHOOL_PROJECTS,

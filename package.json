@@ -16,6 +16,7 @@
     "daily-briefing": "npm run daily-briefing --prefix server",
     "location-history": "npm run location-history --prefix server",
     "apple-mail": "npm run apple-mail --prefix server",
+    "health-shortcut": "npm run health-shortcut --prefix server",
     "context-synthesis": "npm run context-synthesis --prefix server",
     "chat-title-refresh": "npm run chat-title-refresh --prefix server",
     "typesafe": "npm run typesafe --prefix server",

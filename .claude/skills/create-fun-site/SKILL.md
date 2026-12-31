@@ -63,7 +63,7 @@ Every page has real copy about this specific thing (names, the joke, what happen
 Leave these off every page:
 
 - `/home/styles.css`, `/jype/styles.css`, `liquid-glass.js`, `theme-orb.js`, `yl-home-link.js`, `/favicon.svg`
-- Karla, the YL squircle, the theme orb, the bottom dock, the chat circle, lake teal, the JYPE red wash, `.sheet` glass cards, and dashboard, electives, privacy, or estore chrome
+- Karla, the YL squircle, the theme orb, the bottom dock, the chat circle, lake teal, the JYPE red wash, `.sheet` glass cards, and dashboard or privacy chrome
 - Breadcrumbs to Home, Notes, or a class
 - Inter on white, or a purple gradient, as the default look
 - `--yl-*` tokens and `brand/palette.mjs`. Use literal hex in the page's own CSS

@@ -8,7 +8,7 @@ Say the site is ready, and either the clock time the link will show up or that t
 
 Schedule a future agent only when a record gives you one clock time. Send 5 minutes before the end.
 
-- **An assessment todo** with `dueDate` and `dueTime`. Check whether that time is the start or the end, because in-class work often stores the period start. Get the end from the class-schedule skill and that person's `home/<email>/schedule.json`, including `dayOverrides`.
+- **An assessment todo** with `dueDate` and `dueTime`. Check whether that time is the start or the end, because in-class work often stores the period start. Get the end from that person's `home/<email>/schedule.json`, including `dayOverrides`.
 - **A calendar event** with a real end, or a bell you resolved for a named class on a named date.
 - **A timed exam** whose end you calculated from a known length.
 

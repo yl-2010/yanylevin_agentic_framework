@@ -78,13 +78,5 @@ describe("usage files outside OneDrive", () => {
     assert.equal(after.stdout, before.stdout);
     assert.deepEqual(await readdir(live), ["rows"]);
 
-    const copied = await inHome(
-      home,
-      `import { copyUsageLive } from "../scripts/onedrive-backend-backup.mjs";
-       await copyUsageLive();
-       console.log("true");`
-    );
-    assert.equal(copied, true);
-    assert.deepEqual(await readdir(join(drive, "live-copy")), ["rows"]);
   });
 });

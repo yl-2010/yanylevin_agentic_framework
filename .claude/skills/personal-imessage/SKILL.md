@@ -31,8 +31,6 @@ The same with `node server/imessage-read.js`: `recent [since]`, `search "text"`,
 
 Quote only what answers the question. Never paste the inbox or a long thread.
 
-To import someone's whole history into the brain, only when Yan asks: `node --env-file=server/.env server/brain-person-imessage-fill.js --slug <slug>`.
-
 ## Send
 
 If who and what are clear, send. Do not ask for confirmation. Reply `Sent to … (iMessage)`. For a person with no app named, the order is iMessage, then Teams, then email (personal-agent skill, Send to a person).

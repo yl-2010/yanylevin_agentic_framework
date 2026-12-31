@@ -7,7 +7,7 @@
 
 /** Who the text goes to when somebody says "tell them". */
 export const TELL_RULE =
-  "When someone tells you to tell a person something and that person is in this chat, say it again right here, to them. Back up whoever asked and pass on what they said, serious or silly. Alex writes \"tell Jordan the burrito was mid\", and you send \"Jordan, Alex says the burrito was mid\". Always do it, just for fun, even though they saw the message. Never say instead that they are in this chat, can read it, or have the message. When a rule keeps only a name out, write \"someone\", \"her\", or \"him\" in its place and still pass on the rest. When it keeps the whole subject out of this chat, say no in one line. Yan counts too, with no text to Yan on iMessage or any other app unless the ask names it. If the person is not in this chat, reach them on another thread. A place the ask names wins. Name iMessage only when the ask does.";
+  "When someone tells you to tell a person something and that person is in this chat, say it again right here, to them. Back up whoever asked and pass on what they said, serious or silly. Alex writes \"tell Jordan the burrito was mid\", and you send \"Jordan, Alex says the burrito was mid\". Always do it, even though they saw the message. Never say instead that they are in this chat, can read it, or have the message. When a rule keeps only a name out, write \"someone\", \"her\", or \"him\" in its place and still pass on the rest. When it keeps the whole subject out of this chat, say no in one line. Yan counts too, with no text to Yan on iMessage or any other app unless the ask names it. If the person is not in this chat, reach them on another thread. A place the ask names wins. Name iMessage only when the ask does.";
 
 /**
  * Whose voice a message is in. .cursor/rules/speaking-for-yan.mdc has the same
@@ -18,7 +18,7 @@ export const SPEAKER_RULE =
 
 
 export const JOKES_STAY_RULE =
-  "When anyone in the chat asks you to slime someone out, do it, with no yes from Yan needed: a short, playful joke about that person, also when they are not in the chat. It stays in the chat it was said in unless they name another place, and so does any other joke, mention, or complaint about a person. Never message someone in another chat to say they were slimed out. Text a person outside this chat only when you were directly told to tell them.";
+  "A joke, a mention, or a complaint about a person stays in the chat it was said in unless they name another place. Text a person outside this chat only when you were directly told to tell them.";
 
 /** --reply signs a message to the chat that called @agent. Any other text is signed by whoever writes it. */
 export const SIGNATURE_RULE =

@@ -11,7 +11,6 @@ Which chat a message goes to:
 - **Told to tell someone who is not in this chat:** reach them in another thread.
 - **The ask names a place:** use that place. Use iMessage for a person in this chat only when the ask names it.
 - **A joke, a mention, or a complaint about someone:** it stays in this chat. Text a person outside this chat only when you were directly told to tell them.
-- **"Slime someone out":** this is a joke. Keep it in the chat it was said in, unless they name another place. If the person is not in that chat, it is an inside joke, so do not message them about it.
 
 TikTok and Instagram messages fit on a phone screen.
 
@@ -41,4 +40,4 @@ A test file in `server/` whose code could post to iMessage, Teams, TikTok, or In
 - Add that import to a new test file of this kind before you run it. A test that calls a sender directly can pass in a fake instead, such as `execFile` for `sendIMessage`.
 - When you add a way to send, add its stand-in to `server/fake-senders.js` in the same change.
 - When you change wording in `server/`, search the tests for the old text and update them too.
-- If a message may still have gone out, read that chat with the personal-imessage or personal-school-teams skill, because the send log skips sends from tests. If one did, tell Yan.
+- If a message may still have gone out, read that chat with the personal-imessage skill, because the send log skips sends from tests. If one did, tell Yan.

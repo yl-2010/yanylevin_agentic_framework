@@ -9,7 +9,7 @@ A future agent is a full Personal Agent or JYPE agent that runs once, later, wit
 
 Schedule one in the same turn whenever part of the ask has to wait. A hint is enough: "remind me", "send it later", "once we're done", "when class ends", "tomorrow morning". Do the part you can do now, such as the page, the draft, or looking up the time, and schedule the rest. Do not just say you will remember. If you did not schedule it, nothing will run.
 
-To be told when a Canvas assignment is graded, use `start_grade_watch` (grade-watch skill) instead.
+
 
 ## In a chat
 
@@ -51,7 +51,7 @@ node server/future-agents.js cancel --session <id>
 
 ## What time
 
-For a period, a bell, or "the end of class", use the class-schedule skill and that person's `home/<email>/schedule.json`, including `dayOverrides` for the date. `/Users/you/Library/CloudStorage/OneDrive-Personal/Projects/JYPE/schedule.json` has trimester dates, not bells.
+For a period, a bell, or "the end of class", use that person's `home/<email>/schedule.json`, including `dayOverrides` for the date. `/Users/you/Library/CloudStorage/OneDrive-Personal/Projects/JYPE/schedule.json` has trimester dates, not bells.
 
 To have something ready at the bell, schedule it 5 minutes before the period ends.
 

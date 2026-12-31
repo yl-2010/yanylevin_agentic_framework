@@ -32,10 +32,6 @@ import {
 import { createHomeTreeCache } from "./home-tree-cache.js";
 import { compressResponses, sendPackedJson } from "./http-compress.js";
 import {
-  readCelebrationState,
-  toggleCelebrationSign,
-} from "./jype-celebration-state.js";
-import {
   ingestTokenMatches,
   isYanLocationUser,
   writePhoneLocation,
@@ -54,7 +50,6 @@ import { writeLifeStateIntent } from "./life-state-intent.js";
 import { startDailyBriefingScheduler } from "./daily-briefing-agent.js";
 import { startUrgentFixScheduler } from "./urgent-fix-agent.js";
 import { agentClocks } from "./agent-clocks.js";
-import { startApStudyScheduler } from "./ap-study.js";
 import { startLocationHistoryScheduler } from "./location-history-agent.js";
 import { startLocationEnrichmentScheduler } from "./location-enrichment-agent.js";
 import { startContextSynthesisScheduler } from "./context-synthesis-agent.js";
@@ -132,10 +127,8 @@ import {
   messageFitnessAgent,
   stopFitnessAgent,
 } from "./fitness-agent.js";
-import { attachStudyRoutes } from "./study.js";
 import { attachWriteRoutes } from "./notebooks/routes.js";
 import { attachTrackpadRelay } from "./trackpad-relay.js";
-import { readQuizAttempt, saveQuizAttempt } from "./quiz-attempts.js";
 import {
   attachChatDraftRoutes,
   chatDraftsRoot,
@@ -357,46 +350,6 @@ app.post("/api/login-log", requireAuth, async (req, res) => {
   }
 });
 
-/**
- * Quiz answers for the signed-in Google account.
- * Email is the JWT. The body cannot name a different account.
- */
-app.post("/api/home/quiz-attempt", requireAuth, async (req, res) => {
-  try {
-    const doc = await saveQuizAttempt(req.user?.email, req.body || {});
-    res.setHeader("Cache-Control", "no-store");
-    res.json({
-      ok: true,
-      quizId: doc.quizId,
-      score: doc.score,
-      total: doc.total,
-      updatedAt: doc.updatedAt,
-    });
-  } catch (err) {
-    const status = err.status || 500;
-    if (status >= 500) console.error("[/api/home/quiz-attempt POST]", err);
-    res.status(status).json({
-      ok: false,
-      error: err.message || "quiz save failed",
-    });
-  }
-});
-
-app.get("/api/home/quiz-attempt", requireAuth, async (req, res) => {
-  try {
-    const quiz = String(req.query?.quiz || "");
-    const doc = await readQuizAttempt(req.user?.email, quiz);
-    res.setHeader("Cache-Control", "no-store");
-    res.json({ ok: true, attempt: doc });
-  } catch (err) {
-    const status = err.status || 500;
-    if (status >= 500) console.error("[/api/home/quiz-attempt GET]", err);
-    res.status(status).json({
-      ok: false,
-      error: err.message || "quiz read failed",
-    });
-  }
-});
 
 /**
  * App Store account-deletion request (iOS). JWT email must match body email.
@@ -1384,33 +1337,6 @@ app.get("/api/jype/data", requireJypeUser, async (req, res) => {
   }
 });
 
-app.get("/api/jype/celebration/:siteId", async (req, res) => {
-  try {
-    const state = await readCelebrationState(req.params.siteId);
-    res.setHeader("Cache-Control", "no-store");
-    res.json({ ok: true, siteId: req.params.siteId, ...state });
-  } catch (err) {
-    console.error("[/api/jype/celebration GET]", err);
-    res.status(err.status || 500).json({
-      ok: false,
-      error: err.message || "celebration read failed",
-    });
-  }
-});
-
-app.post("/api/jype/celebration/:siteId/sign", requireJypeUser, async (req, res) => {
-  try {
-    const result = await toggleCelebrationSign(req.params.siteId, req.user.email);
-    res.setHeader("Cache-Control", "no-store");
-    res.json({ ok: true, siteId: req.params.siteId, ...result });
-  } catch (err) {
-    console.error("[/api/jype/celebration sign]", err);
-    res.status(err.status || 500).json({
-      ok: false,
-      error: err.message || "celebration sign failed",
-    });
-  }
-});
 
 app.get("/api/jype/file", requireJypeUser, async (req, res) => {
   try {
@@ -1879,7 +1805,6 @@ app.post("/api/fitness/agent/stop", requireFitnessUser, async (req, res) => {
   }
 });
 
-attachStudyRoutes(app);
 attachWriteRoutes(app, { startAgent, messageAgent });
 
 app.use((_req, res) => {
@@ -1933,7 +1858,6 @@ const httpServer = app.listen(PORT, HOST, () => {
     startStudioSourceLoop();
     startDailyBriefingScheduler();
     startUrgentFixScheduler();
-    startApStudyScheduler();
     startLocationHistoryScheduler();
     startLocationEnrichmentScheduler();
     startHealthTakeawaysScheduler();

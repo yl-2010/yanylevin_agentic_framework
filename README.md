@@ -10,7 +10,6 @@ Yan Levin in this repo is a **placeholder** for the person who built the referen
 - `/home`, `/fitness`, `/dashboard` static UIs
 - File-tree brain (`home/<email>/brain/`) plus nightly jobs
 - Optional Apple Mail, Messages, Calendar, Contacts, Screen Time, Health, location
-- Optional Canvas LMS sync
 - iOS SwiftUI app as a reference (rename before you sign it)
 
 Mac-first. Messages, Mail, and TCC do not pretend to be Linux-portable.

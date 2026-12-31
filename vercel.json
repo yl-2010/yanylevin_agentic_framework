@@ -23,11 +23,6 @@
       "source": "/dashboard",
       "destination": "/dashboard/",
       "permanent": true
-    },
-    {
-      "source": "/debate",
-      "destination": "/debate/",
-      "permanent": true
     }
   ],
   "rewrites": [
@@ -52,28 +47,8 @@
       "destination": "/home/index.html"
     },
     {
-      "source": "/debate/class/:classId",
-      "destination": "/debate/index.html"
-    },
-    {
-      "source": "/debate/project/:projectId",
-      "destination": "/debate/index.html"
-    },
-    {
-      "source": "/debate/todo/:todoId/capsule/:capsuleId",
-      "destination": "/debate/index.html"
-    },
-    {
-      "source": "/debate/todo/:todoId",
-      "destination": "/debate/index.html"
-    },
-    {
-      "source": "/debate/date/:dateId",
-      "destination": "/debate/index.html"
-    },
-    {
-      "source": "/debate/case/:caseId/:side",
-      "destination": "/debate/index.html"
+      "source": "/home/case/:caseId/:side",
+      "destination": "/home/index.html"
     },
     {
       "source": "/api/home/:path*",
@@ -96,7 +71,10 @@
     {
       "source": "/runtime-config.json",
       "headers": [
-        { "key": "Cache-Control", "value": "public, max-age=60" }
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=60"
+        }
       ]
     }
   ]

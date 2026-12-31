@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <circle cx="12" cy="12" r="8.05" stroke="#000" stroke-width="1.85"/>
+  <g clip-path="url(#home-file-globe)">
+    <ellipse cx="12" cy="12" rx="3.35" ry="8.05" stroke="#000" stroke-width="1.7"/>
+    <path d="M4.2 12h15.6M5.15 8.25h13.7M5.15 15.75h13.7" stroke="#000" stroke-width="1.7" stroke-linecap="round"/>
+  </g>
+  <defs>
+    <clipPath id="home-file-globe">
+      <circle cx="12" cy="12" r="7.15"/>
+    </clipPath>
+  </defs>
+</svg>

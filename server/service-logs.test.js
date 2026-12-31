@@ -51,7 +51,7 @@ describe("rotate-service-logs.sh", () => {
     });
     assert.equal(result.status, 0, result.stderr || result.stdout);
     assert.equal(readFileSync(live, "utf8"), "");
-    const gz = join(archive, "yanylevin-server-2026-11-11.log.gz");
+    const gz = join(archive, "personal-agent-server-2026-11-11.log.gz");
     assert.equal(existsSync(gz), true, result.stdout);
     assert.equal(gunzipSync(readFileSync(gz)).toString(), "yesterday-line\n");
   });
@@ -72,7 +72,7 @@ describe("rotate-service-logs.sh", () => {
     writeFileSync(live, "second\n");
     result = spawnSync("bash", [ROTATE_SCRIPT], { env, encoding: "utf8" });
     assert.equal(result.status, 0, result.stderr || result.stdout);
-    const gz = join(archive, "yanylevin-server-2026-11-11.log.gz");
+    const gz = join(archive, "personal-agent-server-2026-11-11.log.gz");
     assert.equal(gunzipSync(readFileSync(gz)).toString(), "first\nsecond\n");
     assert.equal(readFileSync(live, "utf8"), "");
   });
@@ -91,6 +91,6 @@ describe("rotate-service-logs.sh", () => {
       encoding: "utf8",
     });
     assert.equal(result.status, 0, result.stderr || result.stdout);
-    assert.equal(existsSync(join(archive, "yanylevin-server-2026-11-11.log.gz")), false);
+    assert.equal(existsSync(join(archive, "personal-agent-server-2026-11-11.log.gz")), false);
   });
 });

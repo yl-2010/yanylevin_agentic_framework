@@ -1435,53 +1435,6 @@ describe("publicDebateCase", () => {
     assert.match(card.quote, /\*\*the point\*\*/);
   });
 
-  it("loads the open borders case with a direct link on every card", async () => {
-    const { readFile } = await import("node:fs/promises");
-    const raw = JSON.parse(
-      await readFile(
-        new URL(
-          "$HOME/Documents/Projects/Debate/cases/justice-requires-open-borders/case.json",
-          import.meta.url
-        ),
-        "utf8"
-      )
-    );
-    const out = publicDebateCase(raw);
-    for (const side of ["aff", "neg"]) {
-      const cards = out[side].contentions.flatMap((c) => c.cards);
-      assert.ok(cards.length >= 4);
-      for (const card of cards) {
-        assert.match(card.url, /^https:\/\//);
-        assert.ok(card.quote.length > 40);
-        assert.ok(card.tag.includes(":"));
-      }
-    }
-    assert.equal(out.aff.framework.value, "Justice");
-    assert.equal(out.neg.framework.value, "Justice");
-    assert.ok(out.aff.contentions[0].chain.length > 8);
-    assert.ok(out.aff.definitions[0].points.length >= 2);
-    assert.equal(out.aff.definitions[0].text, undefined);
-    assert.equal(out.aff.blockfile, undefined);
-    assert.ok(out.neg.blockfile.length >= 5);
-    for (const block of out.neg.blockfile) {
-      assert.equal(block.label, "A2");
-      assert.ok(block.title.length > 4);
-      assert.ok((block.cards || []).length >= 1);
-      for (const card of block.cards) {
-        assert.match(card.url, /^https:\/\//);
-        assert.ok(card.quote.length > 40);
-      }
-    }
-    for (const side of ["aff", "neg"]) {
-      assert.ok(out[side].framework.cards.length >= 1);
-      const defCards = out[side].definitions.flatMap((def) => def.cards || []);
-      assert.ok(defCards.length >= 4);
-      for (const card of defCards) {
-        assert.match(card.url, /^https:\/\//);
-        assert.ok(card.quote.length > 40);
-      }
-    }
-  });
 });
 
 describe("sendContextFile", () => {

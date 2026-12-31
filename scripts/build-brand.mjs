@@ -28,7 +28,6 @@ const CHECK = process.argv.includes("--check");
 
 const CSS_TARGETS = [
   { file: "home/styles.css", brands: ["personal", "agent", "jype", "debate"] },
-  { file: "2026-27-electives/styles.css", brands: ["personal"] },
 ];
 const SWIFT_FILE = "ios/YanLevin/YanLevin/Design/BrandPalette.generated.swift";
 const SKILL_FILE = ".cursor/skills/object-html/SKILL.md";

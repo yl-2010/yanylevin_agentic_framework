@@ -201,7 +201,7 @@ describe("generateAndStoreChatTitle", () => {
         role: "router",
         title: "Router: JYPE (iMessage)",
         messages: [
-          { role: "user", content: "@agent slime Riley out for scrolling" },
+          { role: "user", content: "@agent tell Riley to stop scrolling" },
           { role: "assistant", content: "Building it" },
         ],
       });

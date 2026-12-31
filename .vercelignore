@@ -1,5 +1,6 @@
 # Public pages stay. Email folders, Mac API, and agent trees do not.
 # Anything uploaded here is public at the same path, so private data must be listed.
+/brain/
 /*/*@*/
 education/*/
 fitness/*/
@@ -28,26 +29,9 @@ tmp/
 **/.venv/
 **/venv/
 **/__pycache__/
-brain/data/
-brain/scripts/
-brain/briefs/
-brain/**/_shots/
-brain/check-report.json
-brain/concepts/000/
-/brain/vendor/lib/globe.gl.min.js
-/brain/vendor/lib/echarts.min.js
-/brain/vendor/lib/pixi.min.js
-/brain/vendor/lib/cytoscape.min.js
-/brain/vendor/lib/ScrollTrigger.min.js
-/brain/vendor/lib/Draggable.min.js
-/brain/vendor/package-lock.json
-/2026-wrapped/vendor/three.module.js
-/snap/
 /brand/
 /script.js
 /styles.css
-/merry-holidays-*/build/
-/merry-holidays-*/README.md
 **/gen.py
 **/NOTES.md
 **/*.wav

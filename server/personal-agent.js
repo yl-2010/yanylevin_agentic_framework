@@ -2046,7 +2046,7 @@ export function homeNavigateHref(raw) {
       )}${q}`;
     case "case": {
       const side = n.caseSide === "neg" ? "neg" : "aff";
-      return `/debate/case/${encodeHomeRouteId(n.caseId || "")}/${side}`;
+      return `/home/case/${encodeHomeRouteId(n.caseId || "")}/${side}`;
     }
     default:
       return null;
@@ -2955,89 +2955,6 @@ function futureAgentTools(sid, session) {
  * @param {string} sid
  * @param {Session} session
  */
-/**
- * @param {string} sid
- * @param {Session} session
- */
-function gradeWatchTools(sid, session) {
-  return {
-    start_grade_watch: {
-      description:
-        "Send messages the moment a grade is posted on one Canvas assignment in a class Yan is taking. Read the grade-watch skill first. It says who may start one. Write the messages in this call, each with the signature at the end. {grade}, {score}, {points}, {percent}, {assignment}, and {course} are filled in when they go out. Do not schedule a future agent for this.",
-      inputSchema: {
-        type: "object",
-        properties: {
-          assignment: {
-            type: "string",
-            description: "Assignment name, Canvas URL, or numeric id.",
-          },
-          course: {
-            type: "string",
-            description: "Class name when the assignment name matches more than one course.",
-          },
-          messages: {
-            type: "array",
-            description:
-              "Texts to send when the grade posts. channel is imessage or teams. imessage uses to (name, phone, email, or chat). teams uses chat (name or id).",
-            items: {
-              type: "object",
-              properties: {
-                channel: { type: "string" },
-                to: { type: "string" },
-                chat: { type: "string" },
-                chatGuid: { type: "string" },
-                text: { type: "string" },
-              },
-              required: ["channel", "text"],
-            },
-          },
-        },
-        required: ["assignment", "messages"],
-      },
-      async execute({ assignment, course, messages }) {
-        if (!sessions.has(sid) || sessions.get(sid) !== session) {
-          return "session gone";
-        }
-        try {
-          const { createGradeWatch } = await import("./grade-watch.js");
-          const result = await createGradeWatch({
-            assignment,
-            course,
-            messages,
-            requestedBy: session.promptSender?.guest?.displayName || session.promptSender?.email || session.email || "",
-          });
-          return JSON.stringify(result);
-        } catch (err) {
-          return err instanceof Error ? err.message : String(err);
-        }
-      },
-    },
-    cancel_grade_watch: {
-      description:
-        "Cancel a grade watch that is still waiting. Pass the id from start_grade_watch, or the assignment name. Read the grade-watch skill first. Does nothing once the messages have been sent.",
-      inputSchema: {
-        type: "object",
-        properties: {
-          id: { type: "string" },
-          assignment: { type: "string" },
-          course: { type: "string" },
-        },
-      },
-      async execute({ id, assignment, course }) {
-        if (!sessions.has(sid) || sessions.get(sid) !== session) {
-          return "session gone";
-        }
-        try {
-          const { cancelGradeWatch } = await import("./grade-watch.js");
-          const result = await cancelGradeWatch({ id, assignment, course });
-          return JSON.stringify(result);
-        } catch (err) {
-          return err instanceof Error ? err.message : String(err);
-        }
-      },
-    },
-  };
-}
 
 /**
  * History files plus live sessions in this workspace.
@@ -4646,7 +4563,6 @@ function sessionCustomTools(sid, session, turn) {
     ...mail,
     ...futureAgentTools(sid, session),
     ...usageCreditTools({ sender: turn?.sender, turn }),
-    ...gradeWatchTools(sid, session),
     ...(session.origin === "write" || (isSubagentId(sid) && session.writePage) ? writeCanvasTools(sid, session) : {}),
     ...browserCustomTools(),
   };
@@ -6922,8 +6838,7 @@ export const PERSONAL_SKILL_PATHS = {
   agent: ".cursor/skills/personal-agent/SKILL.md",
   soul: "SOUL.md",
   homeDashboard: ".cursor/skills/personal-agent/home-dashboard.md",
-  debate: ".cursor/skills/debate-cases/SKILL.md",
-  schedule: ".cursor/skills/class-schedule/SKILL.md",
+  schedule: "home/you@example.com/schedule.json",
   widgets: ".cursor/skills/chat-widgets/SKILL.md",
   mail: ".cursor/skills/personal-mail/SKILL.md",
   schoolMail: ".cursor/skills/personal-school-mail/SKILL.md",
@@ -6933,7 +6848,6 @@ export const PERSONAL_SKILL_PATHS = {
   lifeState: ".cursor/skills/life-state/SKILL.md",
   calendar: ".cursor/skills/personal-calendar/SKILL.md",
   home: ".cursor/skills/personal-home/SKILL.md",
-  canvas: ".cursor/skills/personal-canvas/SKILL.md",
   imessage: ".cursor/skills/personal-imessage/SKILL.md",
   screentime: ".cursor/skills/personal-screentime/SKILL.md",
   contacts: ".cursor/skills/personal-contacts/SKILL.md",
@@ -6946,17 +6860,10 @@ export const PERSONAL_SKILL_PATHS = {
   computer: ".cursor/skills/personal-computer/SKILL.md",
   brain: "/Users/you/Library/CloudStorage/OneDrive-Personal/Projects/.backend/brain/schema.md",
   synthesis: ".cursor/skills/context-synthesis/SKILL.md",
-  locationEnrichment: ".cursor/skills/location-enrichment/SKILL.md",
-  locationBrain: ".cursor/skills/location-brain/SKILL.md",
-  healthBrain: ".cursor/skills/health-brain/SKILL.md",
   factCheck: ".cursor/skills/nightly-fact-check/SKILL.md",
-  jypeAgent: ".cursor/skills/jype-agent/SKILL.md",
   futureAgents: ".cursor/skills/future-agents/SKILL.md",
-  gradeWatch: ".cursor/skills/grade-watch/SKILL.md",
   webpage: ".cursor/skills/yanylevin-webpage-create/SKILL.md",
   funSite: ".cursor/skills/create-fun-site/SKILL.md",
-  yearWrapped: ".cursor/skills/year-wrapped/SKILL.md",
-  flightTrack: ".cursor/skills/personal-agent/flight-track.md",
   write: ".cursor/skills/write-notebooks/SKILL.md",
 };
 
@@ -7095,7 +7002,7 @@ export async function resolveChatUploadFile(email, workspace, sessionId, nameRaw
 }
 
 const FUTURE_AGENT_HINT =
-  "Anything that has to wait (a reminder, once we're done, end of the period, send it later): do the part you can do now, and call schedule_future_agent this turn for the rest (future-agents skill). Never say you will remember. A Canvas grade is start_grade_watch instead (grade-watch skill).";
+  "Anything that has to wait (a reminder, once we're done, end of the period, send it later): do the part you can do now, and call schedule_future_agent this turn for the rest (future-agents skill). Never say you will remember.";
 
 const MODEL_HINT =
   "The mention command or the app already picked your model. Do not refuse a turn because of which model you are. A model other than Haiku, Sonnet, Opus, or Fable needs Yan's own yes in this chat. Do not name the model unless they ask how you did it.";
@@ -7210,7 +7117,6 @@ export function systemPrompt(email, opts = {}) {
 function skillFilesLine(isOwner, isJype, channel) {
   const files = [
     `${PERSONAL_SKILL_PATHS.homeDashboard} (classes, todos, dates, projects, chat attachments)`,
-    isJype ? "" : `${PERSONAL_SKILL_PATHS.flightTrack} (live flights)`,
     isOwner && !isJype ? `${PERSONAL_SKILL_PATHS.brain} (how the brain is laid out)` : "",
   ];
   return ` These files are not in that list: ${files.filter(Boolean).join(", ")}.`;

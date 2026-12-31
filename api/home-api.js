@@ -502,38 +502,6 @@ module.exports = async function handler(req, res) {
       return;
     }
 
-    if (route === "quiz-attempt") {
-      if (method !== "GET" && method !== "POST") {
-        res.setHeader("Allow", "GET, POST");
-        res.status(405).json({ ok: false, error: "method not allowed" });
-        return;
-      }
-      if (method === "GET") {
-        const raw = req.query?.quiz;
-        const quiz = Array.isArray(raw) ? raw[0] : raw;
-        const id = String(quiz || "");
-        await forwardHome(req, res, {
-          method: "GET",
-          path: `/api/home/quiz-attempt?quiz=${encodeURIComponent(id)}`,
-          timeoutMs: 15_000,
-          allowAnySession: true,
-        });
-        return;
-      }
-      const body = await readJsonBody(req);
-      await forwardHome(req, res, {
-        method: "POST",
-        path: "/api/home/quiz-attempt",
-        body: {
-          quizId: body?.quizId,
-          answers: body?.answers,
-          done: body?.done,
-        },
-        timeoutMs: 15_000,
-        allowAnySession: true,
-      });
-      return;
-    }
 
     if (route === "agent/stop") {
       if (method !== "POST") {
