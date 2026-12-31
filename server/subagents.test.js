@@ -335,6 +335,25 @@ describe("a thread and its subagents", () => {
     await quiet(sid);
   });
 
+  it("keeps one copy when a wake closes with the line the chat already ends on", async () => {
+    const { sid, kids } = await launched(["Find hotels", "Find flights"]);
+    kids[0].done("The Grand");
+    const first = await turn("The Grand");
+    await first.tools.send_chat_message({ text: "The film is rendering", to: "chat" });
+    first.done("The film is rendering");
+    await mainIs(sid, "idle");
+    kids[1].done("KLM at nine");
+    (await turn("KLM at nine")).done("The film is rendering");
+    await quiet(sid);
+    const once = ["Plan the trip", "On it", "Subagent finished: Find hotels", "The film is rendering", "Subagent finished: Find flights"];
+    assert.deepEqual(await shown(sid), once);
+    // Someone asked, so the same words are an answer.
+    await say(sid, "How is it going?");
+    (await turn("How is it going?")).done("The film is rendering");
+    await quiet(sid);
+    assert.deepEqual(await shown(sid), [...once, "How is it going?", "The film is rendering"]);
+  });
+
   it("puts a result that ends during a main turn in the chat at once, and wakes after that turn", async () => {
     const { sid, session } = chat();
     await say(sid, "Plan the trip");

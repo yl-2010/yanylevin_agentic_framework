@@ -1677,7 +1677,9 @@ function websiteBubbleTimesClose(existingAt, incomingAt) {
  * Store one website bubble for this reply.
  * Only the turn the line was sent in is compared. `at` names that turn, and
  * without it the line belongs to the current one. Text already in the turn is
- * skipped. A later turn may say the same thing again.
+ * skipped. A later turn may say the same thing again. A turn that a subagent
+ * woke has no message in the chat, so it does not repeat the line the chat
+ * already ends on.
  * A near-duplicate of the latest assistant bubble in that turn, a few
  * seconds apart, replaces that bubble. A shorter prefix does not replace
  * a longer copy. Latest wording wins when neither is a prefix.
@@ -1699,7 +1701,10 @@ export function placeWebsiteAssistantBubble(messages, content, opts = {}) {
   const at = opts.at ? String(opts.at) : "";
   const { start, end } = turnSpanAt(list, at);
   if (text) {
-    for (let i = end - 1; i >= start; i -= 1) {
+    const newest = list[start - 1]?.wake
+      ? list.slice(0, end).findLastIndex((row) => row.role === "assistant" || isMessageRow(row))
+      : start;
+    for (let i = end - 1; i >= Math.min(start, newest); i -= 1) {
       const row = list[i];
       if (!row || row.role !== "assistant") continue;
       if (visibleAssistantReply(row.content || "").content !== text) continue;
