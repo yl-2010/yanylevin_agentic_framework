@@ -53,7 +53,9 @@ export async function migrateAllStudyTodoYoutubeLinks(...args) { return args[0];
 export async function attachYoutubeLearn(...args) { return args[0]; }
 export async function attachStudyVideo(...args) { return args[0]; }
 export async function ensureStudyTodo(...args) { return args[0]; }
+export async function putLinksInArdia(...args) { return args[0]; }
 export async function publishDay(...args) { return args[0]; }
+export async function addReferenceSheets(...args) { return args[0]; }
 export async function gradeDay(...args) { return args[0]; }
 export async function markDay(...args) { return args[0]; }
 export async function publishPace(...args) { return args[0]; }
