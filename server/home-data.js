@@ -481,6 +481,8 @@ async function dirIsNestedObject(abs) {
  *   depth: number,
  *   onedriveRoot?: string,
  *   onedriveWebRoot?: string,
+ *   onedrivePersonalRoot?: string,
+ *   onedrivePersonalWebRoot?: string,
  * }} opts
  */
 async function listContextTree(dir, opts) {
@@ -582,6 +584,8 @@ async function listContextTree(dir, opts) {
  *   skipPin?: boolean,
  *   onedriveRoot?: string,
  *   onedriveWebRoot?: string,
+ *   onedrivePersonalRoot?: string,
+ *   onedrivePersonalWebRoot?: string,
  * }} [opts]
  * @returns {Promise<object[]>}
  */
@@ -599,6 +603,8 @@ export async function listContextFiles(dir, opts = {}) {
     depth: 0,
     onedriveRoot: opts?.onedriveRoot,
     onedriveWebRoot: opts?.onedriveWebRoot,
+    onedrivePersonalRoot: opts?.onedrivePersonalRoot,
+    onedrivePersonalWebRoot: opts?.onedrivePersonalWebRoot,
   });
   if (opts?.skipPin) return visible;
   return pinContextFileOrder(visible, opts?.topNames, opts?.bottomNames);

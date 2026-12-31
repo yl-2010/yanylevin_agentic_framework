@@ -470,6 +470,38 @@ describe("office open URLs", () => {
     assert.deepEqual(officeOpenOptsFromMeta({ onedriveRoot: root }), {});
   });
 
+  it("opens personal OneDrive files in the app, with no browser link", async () => {
+    const dir = join(tmpdir(), `home-office-personal-${Date.now()}`);
+    await mkdir(join(dir, "drafts"), { recursive: true });
+    await writeFile(join(dir, "My exam.docx"), "doc");
+    await writeFile(join(dir, "notes.pdf"), "pdf");
+    await writeFile(join(dir, "drafts", "old.docx"), "doc");
+    const personal = "https://d.docs.live.net/0123456789abcdef";
+    const opts = officeOpenOptsFromMeta({
+      onedriveRoot: "/elsewhere/school",
+      onedriveWebRoot: web,
+      onedrivePersonalRoot: dir,
+      onedrivePersonalWebRoot: `${personal}/`,
+    });
+    assert.equal(opts.onedriveWebRoot, web);
+    const rows = await listOnedriveTree(dir, opts);
+    const docx = rows.find((r) => r.name === "My exam.docx");
+    const nested = rows.find((r) => r.name === "drafts")?.files?.[0];
+    assert.equal(docx.officeUri, `ms-word:ofe|u|${personal}/My%20exam.docx`);
+    assert.equal(docx.webUrl, undefined);
+    assert.equal(docx.webViewUrl, undefined);
+    assert.equal(nested?.officeUri, `ms-word:ofe|u|${personal}/drafts/old.docx`);
+    assert.equal(rows.find((r) => r.name === "notes.pdf").officeUri, undefined);
+    assert.deepEqual(
+      officeOpenOptsFromMeta({
+        onedrivePersonalRoot: dir,
+        onedrivePersonalWebRoot: "https://evil.example/0123456789abcdef",
+      }),
+      {}
+    );
+    await rm(dir, { recursive: true, force: true });
+  });
+
   it("attaches office fields only to Office files in listOnedriveTree", async () => {
     const dir = join(tmpdir(), `home-office-${Date.now()}`);
     await mkdir(dir, { recursive: true });

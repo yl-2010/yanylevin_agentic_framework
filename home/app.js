@@ -2631,9 +2631,10 @@
             name
           )}</span></a>`;
         }
-        if (officeUri && webViewUrl) {
+        if (officeUri) {
+          // Personal OneDrive has no browser link, so Cmd-click gets the file.
           return `<a class="home-file-tile" href="${escapeHtml(
-            webViewUrl
+            webViewUrl || `${API}/file?${qs}`
           )}" target="_blank" rel="noopener noreferrer" data-liquid-glass="rounded" data-filter-id="${escapeHtml(
             filterId
           )}" data-home-office="${escapeHtml(officeUri)}" title="${escapeHtml(

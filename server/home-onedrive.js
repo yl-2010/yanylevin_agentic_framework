@@ -230,14 +230,32 @@ export function onedriveWebRootFromMeta(meta) {
 }
 
 /**
+ * Personal OneDrive root from meta.json, `https://d.docs.live.net/<cid>`.
+ * Office opens it as the cloud item. A browser cannot, so it never gets a webUrl.
  * @param {object|null|undefined} meta
- * @returns {{ onedriveRoot?: string, onedriveWebRoot?: string }}
+ * @returns {string|null}
+ */
+export function onedrivePersonalWebRootFromMeta(meta) {
+  const raw = String(meta?.onedrivePersonalWebRoot || "").trim().replace(/\/+$/, "");
+  return /^https:\/\/d\.docs\.live\.net\/[0-9a-f]{16}$/i.test(raw) ? raw : null;
+}
+
+/**
+ * School and personal OneDrive are separate pairs. Each needs both halves.
+ * @param {object|null|undefined} meta
+ * @returns {{ onedriveRoot?: string, onedriveWebRoot?: string, onedrivePersonalRoot?: string, onedrivePersonalWebRoot?: string }}
  */
 export function officeOpenOptsFromMeta(meta) {
   const onedriveRoot = String(meta?.onedriveRoot || "").trim();
   const onedriveWebRoot = onedriveWebRootFromMeta(meta);
-  if (!onedriveRoot || !onedriveWebRoot) return {};
-  return { onedriveRoot, onedriveWebRoot };
+  const onedrivePersonalRoot = String(meta?.onedrivePersonalRoot || "").trim();
+  const onedrivePersonalWebRoot = onedrivePersonalWebRootFromMeta(meta);
+  return {
+    ...(onedriveRoot && onedriveWebRoot ? { onedriveRoot, onedriveWebRoot } : {}),
+    ...(onedrivePersonalRoot && onedrivePersonalWebRoot
+      ? { onedrivePersonalRoot, onedrivePersonalWebRoot }
+      : {}),
+  };
 }
 
 /**
@@ -289,13 +307,26 @@ export function officeWebViewUrl(webUrl) {
 
 /**
  * Attach webUrl + officeUri when this is an Office file on OneDrive.
+ * Personal OneDrive gets officeUri only.
  * HTML / PDF / other types stay untouched so clients keep copy-open.
  * @param {object} row
  * @param {string} absPath
- * @param {{ onedriveRoot?: string, onedriveWebRoot?: string }} [opts]
+ * @param {{ onedriveRoot?: string, onedriveWebRoot?: string, onedrivePersonalRoot?: string, onedrivePersonalWebRoot?: string }} [opts]
  */
 export function attachOfficeOpenFields(row, absPath, opts = {}) {
   if (!row || String(row.kind || "file") === "folder") return row;
+  const personalUri = officeOpenUri(
+    onedriveWebUrlForAbs(
+      absPath,
+      opts.onedrivePersonalRoot,
+      opts.onedrivePersonalWebRoot
+    ),
+    row.name
+  );
+  if (personalUri) {
+    row.officeUri = personalUri;
+    return row;
+  }
   const webUrl = onedriveWebUrlForAbs(
     absPath,
     opts.onedriveRoot,
@@ -672,6 +703,8 @@ function isHiddenName(name, hiddenSet, visibleSet) {
  *   visibleNames?: Set<string>|string[],
  *   onedriveRoot?: string,
  *   onedriveWebRoot?: string,
+ *   onedrivePersonalRoot?: string,
+ *   onedrivePersonalWebRoot?: string,
  * }} [opts]
  * @returns {Promise<object[]>}
  */
@@ -737,6 +770,8 @@ export async function listOnedriveTree(dir, opts = {}) {
           visibleNames: visibleSet,
           onedriveRoot: opts.onedriveRoot,
           onedriveWebRoot: opts.onedriveWebRoot,
+          onedrivePersonalRoot: opts.onedrivePersonalRoot,
+          onedrivePersonalWebRoot: opts.onedrivePersonalWebRoot,
         });
         out.push({
           name: entry.name,
