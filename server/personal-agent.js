@@ -700,6 +700,15 @@ function mainWorks(session) {
   return session.status === "running" || waitingResults(session.sid).length > 0;
 }
 
+/**
+ * The agent waits for a command that only the person can end, such as a
+ * sign-in. The turn is still open, but no client shows it as working.
+ * @param {Session} session
+ */
+function waitsOnPerson(session) {
+  return session.status === "running" && session.activeRun?.needsPerson?.() === true && !waitingResults(session.sid).length;
+}
+
 /** Its main agent, a message in its queue, or a subagent of it. @param {Session} session */
 function ownWork(session) {
   return mainWorks(session) || queuedTurnCount(session) > 0 || runningSubagents(session.sid).length > 0;
@@ -708,18 +717,25 @@ function ownWork(session) {
 /**
  * The status every client is shown. A chat is running until its main agent and
  * every subagent under it are done. session.status is only the main agent, and
- * it stays "running" while T3 has helpers of the Agent tool on the chat's own
- * thread. For a router this adds the threads it started.
+ * it stays "running" while T3 has helpers of the Agent tool, or commands the
+ * agent waits for, on the chat's own thread. For a router this adds the threads
+ * it started.
  * @param {Session} session
  */
 function shownStatus(session) {
-  if (mainWorks(session) || runningSubagents(session.sid).length || threadsWorking(session)) return "running";
-  return session.status || "idle";
+  const main = mainWorks(session) && !waitsOnPerson(session);
+  if (main || runningSubagents(session.sid).length || threadsWorking(session)) return "running";
+  return restStatus(session);
+}
+
+/** The status of a main agent that is not at work. @param {Session} session */
+function restStatus(session) {
+  return waitsOnPerson(session) ? "idle" : session.status || "idle";
 }
 
 /** @param {Session} session */
 function shownWorkingLabel(session) {
-  if (session.status === "running") return session.workingLabel || null;
+  if (session.status === "running" && !waitsOnPerson(session)) return session.workingLabel || null;
   return shownStatus(session) === "running" ? WORKING_LABEL_DEFAULT : null;
 }
 
@@ -754,11 +770,11 @@ function saidSince(child, since) {
  * @param {Session} session
  */
 function subagentState(session) {
-  const busy = mainWorks(session) || threadsWorking(session);
+  const busy = (mainWorks(session) && !waitsOnPerson(session)) || threadsWorking(session);
   /** @type {Record<string, unknown>} */
   const out = {
     main: {
-      status: busy ? "running" : session.status || "idle",
+      status: busy ? "running" : restStatus(session),
       workingLabel: busy ? shownWorkingLabel(session) : null,
     },
     subagents: runningSubagents(session.sid).map((task) => {
@@ -6578,8 +6594,14 @@ export function sessionHasBackgroundWork(session) {
   return ownWork(session) || threadsWorking(session);
 }
 
+/** The same for a list of chats, without one that only waits for the person. @param {Session} session */
+function showsWork(session) {
+  return sessionHasBackgroundWork(session) && (shownStatus(session) === "running" || queuedTurnCount(session) > 0);
+}
+
 /**
- * The main agent has replied, and only subagents on its thread are left.
+ * The main agent has replied, and only subagents on its thread, or commands it
+ * waits for, are left.
  * @param {Session} session
  */
 function onlySubagentsLeft(session) {
@@ -8789,7 +8811,7 @@ export async function listAgentChats(email, opts = {}) {
   }
   const workingIds = new Set();
   for (const [sid, session] of sessions) {
-    if (!sessionHasBackgroundWork(session)) continue;
+    if (!showsWork(session)) continue;
     if (workspace === "jype") {
       if (sessionWorkspace(session) === "jype") workingIds.add(sid);
       continue;
@@ -11409,7 +11431,7 @@ export async function getRunningAgents(email, opts = {}) {
     } else if (session?.email !== normalized || sessionWorkspace(session) === "jype") {
       continue;
     }
-    if (!sessionHasBackgroundWork(session)) continue;
+    if (!showsWork(session)) continue;
     live.push({
       sessionId: sid,
       status: shownStatus(session),
@@ -12301,6 +12323,8 @@ setT3DelegateHoldHook((threadId) => {
       String(session?.agent?.agentId || "") === id
     ) {
       rememberDelegateWatch({ sessionId: sid, email: session.email || "" });
+      // It may wait for the person now, or no longer.
+      notifyAgentClients(session, session.email, { source: "agent", sessionId: sid, status: shownStatus(session) });
     }
   }
 });

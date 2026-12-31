@@ -18,6 +18,7 @@ const {
   resumeT3LocalAgent,
   setT3ChatSendEventsForTests,
   setT3AtWorkForTests,
+  setT3AwaitedForTests,
   setT3ClientForTests,
   setT3DelegatePollForTests,
   setT3LostForTests,
@@ -94,6 +95,10 @@ function fakeT3() {
     subagent(id, kind = "subagent", native = true) {
       t3.tasks.set(id, { taskId: id, kind, native });
     },
+    /** A background command the agent gave to t3_background_wait. */
+    command(id, extra = {}) {
+      t3.tasks.set(id, { taskId: id, kind: "command", native: true, description: id, awaited: true, ...extra });
+    },
     /** A subagent ends. T3 gives the main agent its report. */
     report(id, reply) {
       t3.tasks.delete(id);
@@ -144,7 +149,8 @@ function fakeT3() {
             threadId: args.threadId,
             pendingRequestCount: 0,
             providerInstanceId: "claudeAgent",
-            pendingBackgroundTasks: [...t3.tasks.values()],
+            // As in T3, a read says nothing about needsUserAction.
+            pendingBackgroundTasks: [...t3.tasks.values()].map(({ needsUserAction, ...task }) => task),
           },
           recentRuns: [...recent].reverse().map((run) => ({ ...run })),
           items: t3.items.filter((item) => ids.has(item.runId)).map((item) => ({ ...item })),
@@ -178,7 +184,7 @@ function fakeT3() {
       throw new Error(`unexpected t3 call ${name}`);
     },
     kill() {
-      for (const [id, task] of t3.tasks) if (task.kind === "subagent") t3.killed.push(id);
+      for (const [id, task] of t3.tasks) if (task.kind === "subagent" || task.awaited) t3.killed.push(id);
       t3.tasks.clear();
     },
   };
@@ -192,6 +198,7 @@ beforeEach(() => {
   setT3DelegatePollForTests(10);
   setT3ChatSendEventsForTests(() => []);
   setT3SteerReadForTests(200);
+  setT3AwaitedForTests(() => [...t3.tasks.values()].filter((task) => task.awaited));
   setT3AtWorkForTests(() => [...t3.tasks.values()].filter((task) => task.kind === "subagent").map((task) => task.taskId));
 });
 afterEach(() => {
@@ -200,8 +207,18 @@ afterEach(() => {
   setT3ChatSendEventsForTests(null);
   setT3LostForTests(null);
   setT3AtWorkForTests(null);
+  setT3AwaitedForTests(null);
   setT3SteerReadForTests(null);
 });
+
+/** The main agent starts these commands, waits for them, and ends its turn. */
+function rendersAndReplies(ids, extra) {
+  t3.onSend = (run) => {
+    for (const id of ids) t3.command(id, extra);
+    t3.say(run, "Rendering");
+    run.status = "completed";
+  };
+}
 
 /** The main agent starts these and replies at once. */
 function startsAndReplies(ids, text = "Started") {
@@ -318,6 +335,97 @@ describe("a T3 turn with subagents", () => {
     const state = await turn();
     await state.done;
     assert.equal(state.result.result, "It is up");
+  });
+
+  it("waits for a command the agent waits for, and gives the reply after it", async () => {
+    rendersAndReplies(["render"]);
+    const state = await turn();
+    await until(() => state.run.held());
+    await wait(60);
+    assert.equal(state.result, null);
+    assert.equal(state.run.needsPerson(), false);
+    assert.deepEqual([t3.archived, t3.killed], [0, []]);
+    t3.report("render", "The video is done");
+    await state.done;
+    assert.equal(state.result.result, "The video is done");
+    assert.deepEqual(state.said, ["Rendering", "The video is done"]);
+    assert.deepEqual([t3.archived, t3.killed], [1, []]);
+  });
+
+  it("waits for the last of several commands, next to a dev server nobody waits for", async () => {
+    rendersAndReplies(["one", "two"]);
+    const state = await turn();
+    t3.subagent("dev-server", "command");
+    await until(() => state.run.held());
+    t3.report("one", "One is in");
+    await until(() => state.said.includes("One is in"));
+    await wait(40);
+    assert.equal(state.result, null);
+    t3.report("two", "Both are in");
+    await state.done;
+    assert.equal(state.result.result, "Both are in");
+    assert.deepEqual([t3.archived, t3.killed], [1, []]);
+  });
+
+  it("ends when such a command is killed and nothing reports, or the agent no longer waits for it", async () => {
+    rendersAndReplies(["render"]);
+    const killed = await turn();
+    await until(() => killed.run.held());
+    t3.tasks.clear();
+    await killed.done;
+    assert.equal(killed.result.status, "finished");
+    assert.equal(t3.archived, 1);
+
+    rendersAndReplies(["server"]);
+    const cleared = await turn();
+    await until(() => cleared.run.held());
+    // waiting=false
+    delete t3.tasks.get("server").awaited;
+    await cleared.done;
+    assert.equal(cleared.result.status, "finished");
+    assert.equal(t3.archived, 2);
+  });
+
+  it("says when only the person can end the command, and only then", async () => {
+    rendersAndReplies(["sign-in"], { needsUserAction: true });
+    const state = await turn();
+    await until(() => state.run.held());
+    assert.equal(state.run.needsPerson(), true);
+    t3.command("render");
+    await until(() => !state.run.needsPerson());
+    t3.tasks.delete("render");
+    await until(() => state.run.needsPerson());
+    assert.equal(t3.archived, 0);
+    const run = t3.report("sign-in");
+    await until(() => !state.run.held());
+    assert.equal(state.run.needsPerson(), false);
+    t3.say(run, "Signed in");
+    run.status = "completed";
+    await state.done;
+    assert.equal(state.result.result, "Signed in");
+  });
+
+  it("stops such a command with the turn", async () => {
+    rendersAndReplies(["render"]);
+    const state = await turn();
+    await until(() => state.run.held());
+    await state.run.cancel();
+    await state.done;
+    assert.equal(state.result.t3Status, "cancelled");
+    assert.deepEqual(t3.killed, ["render"]);
+  });
+
+  it("keeps a scheduled job's awaited command alive too", async () => {
+    rendersAndReplies(["render"]);
+    let result = null;
+    const job = t3OneShotPrompt("job", { model: MODEL, cwd: "/tmp" }).then((r) => (result = r));
+    await wait(60);
+    assert.equal(result, null);
+    assert.deepEqual([t3.archived, t3.killed], [0, []]);
+    t3.report("render", "Job done");
+    await job;
+    assert.equal(result.result, "Job done");
+    assert.equal(t3.archived, 1);
   });
 
   it("stops the subagents with the main agent, before and after its reply", async () => {
@@ -888,6 +996,102 @@ describe("a chat with subagents", { skip: MEMBER ? false : "needs a second accou
     t3.report("a", "All done");
     await idle(session);
     assert.deepEqual(shown(session), ["u:go", "a:Started", "a:All done"]);
+    discardAgentSessionForTests(sid);
+  });
+
+  it("is running until a command the agent waits for is done, also after a worker restart", async () => {
+    const sid = "wait-restart";
+    const first = openChat(sid);
+    rendersAndReplies(["render"]);
+    await send(sid, "go");
+    await held(first);
+    assert.equal(await status(sid), "running");
+    assert.equal(listDelegateWatches().some((row) => row.sessionId === sid), true);
+    discardAgentSessionForTests(sid);
+    const session = openChat(sid, { messages: first.messages, cursorAgentId: "thread" });
+    assert.equal(await startDelegatedWatch(sid, MEMBER), true);
+    await held(session);
+    const state = await getAgentState(sid, MEMBER, WHERE);
+    assert.deepEqual([state.status, state.main.status, state.subagents], ["running", "running", []]);
+    t3.report("render", "The video is done");
+    await idle(session);
+    assert.equal(await status(sid), "idle");
+    assert.deepEqual(await runningIds(), []);
+    assert.deepEqual(shown(session), ["u:go", "a:Rendering", "a:The video is done"]);
+    assert.equal(listDelegateWatches().some((row) => row.sessionId === sid), false);
+    discardAgentSessionForTests(sid);
+  });
+
+  it("answers a message while a command runs, and the command goes on", async () => {
+    const sid = "wait-message";
+    const session = openChat(sid);
+    rendersAndReplies(["render"]);
+    await send(sid, "go");
+    await held(session);
+    t3.onSend = (run) => {
+      t3.say(run, "Half way");
+      run.status = "completed";
+    };
+    await send(sid, "how far?", true);
+    await until(() => shown(session).includes("a:Half way"));
+    await held(session);
+    assert.deepEqual([t3.stops, t3.killed, t3.archived], [0, [], 0]);
+    t3.report("render", "The video is done");
+    await idle(session);
+    assert.equal(shown(session).at(-1), "a:The video is done");
+    discardAgentSessionForTests(sid);
+  });
+
+  it("puts an interrupting message in the live run when a command would die with it", async () => {
+    const sid = "wait-steer";
+    const session = openChat(sid);
+    t3.onSend = () => t3.command("render");
+    await send(sid, "go");
+    await until(() => t3.tasks.size && session.activeRun);
+    t3.onSteer = (run, text) => {
+      t3.say(run, "Read it");
+      run.status = "completed";
+    };
+    await send(sid, "one more thing", true);
+    await held(session);
+    assert.deepEqual([t3.stops, t3.killed], [0, []]);
+    t3.report("render", "The video is done");
+    await idle(session);
+    discardAgentSessionForTests(sid);
+  });
+
+  it("stops a command the agent waits for, and ends for every client", async () => {
+    const sid = "wait-stop";
+    const session = openChat(sid);
+    rendersAndReplies(["render"]);
+    await send(sid, "go");
+    await held(session);
+    await stopAgent(sid, MEMBER, WHERE);
+    assert.deepEqual(t3.killed, ["render"]);
+    assert.deepEqual(events.at(-1), [sid, "stopped"]);
+    assert.deepEqual(await runningIds(), []);
+  });
+
+  it("does not show working while only the person can end the command", async () => {
+    const sid = "wait-person";
+    const session = openChat(sid);
+    rendersAndReplies(["sign-in"], { needsUserAction: true });
+    await send(sid, "go");
+    await held(session);
+    const state = await getAgentState(sid, MEMBER, WHERE);
+    assert.deepEqual([state.status, state.workingLabel, state.main.status], ["idle", null, "idle"]);
+    assert.deepEqual(await runningIds(), []);
+    assert.deepEqual(events.at(-1), [sid, "idle"]);
+    assert.deepEqual([t3.archived, t3.killed], [0, []]);
+    const run = t3.report("sign-in");
+    await until(() => !session.activeRun.held());
+    assert.equal(await status(sid), "running");
+    assert.deepEqual(events.at(-1), [sid, "running"]);
+    t3.say(run, "Signed in");
+    run.status = "completed";
+    await idle(session);
+    assert.equal(shown(session).at(-1), "a:Signed in");
+    assert.equal(t3.archived, 1);
     discardAgentSessionForTests(sid);
   });
 

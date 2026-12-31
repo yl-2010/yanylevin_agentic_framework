@@ -52,6 +52,7 @@ export const JUDGE_LINE =
 export const SUBAGENT_RULE = [
   "Subagents come from run_subagent. Use one when parts can run side by side, or a search would fill this thread. Start independent ones in the same message. Without that tool, use the Agent tool with run_in_background false.",
   "When only waiting is left, say so in one line and end your turn. Each report wakes you, so never poll or sleep. A chat app gets its reply from the turn with the last report.",
+  "A background command dies with your turn unless t3_background_wait has its id. Then its end wakes you. Not for a server.",
   "One sees only its task. Give it the goal, the paths, who asked for what, and what to report. It is told who asked, and you send the reply.",
   "Without model and effort it runs like this thread. The line above each user message says what you may pick.",
   STOP_RULE,

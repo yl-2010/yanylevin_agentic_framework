@@ -56,6 +56,8 @@ let testClient = null;
 let sendEventsForTests = null;
 /** @type {((threadId: string) => string[])|null} */
 let atWorkForTests = null;
+/** @type {((threadId: string) => any[])|null} */
+let awaitedForTests = null;
 /** How long to wait before asking again whether delegated tasks are still running. */
 let delegatePollMs = 2000;
 /** T3 out of reach for this long while only subagents are left. They run inside T3. */
@@ -112,14 +114,20 @@ export function setT3AtWorkForTests(fn) {
   atWorkForTests = fn;
 }
 
+/** @param {((threadId: string) => any[])|null} fn */
+export function setT3AwaitedForTests(fn) {
+  awaitedForTests = fn;
+}
+
 /** @param {number|null|undefined} ms */
 export function setT3SteerReadForTests(ms) {
   steerReadMs = ms == null ? STEER_READ_MS : ms;
 }
 
 /**
- * Fired when a turn is still holding because a subagent has not finished.
- * The worker uses it to remember the session across a restart.
+ * Fired when a turn is still holding because a subagent or an awaited command
+ * has not finished, and when needsPerson() of such a turn changes. The worker
+ * uses it to remember the session across a restart, and to tell its clients.
  * @param {((threadId: string) => void)|null} fn
  */
 export function setT3DelegateHoldHook(fn) {
@@ -546,14 +554,51 @@ function runIsLive(read) {
 const LIVE_RUN = new Set(["queued", "preparing", "starting", "running", "in_progress"]);
 
 /**
- * Subagents T3 still has at work on this thread: its delegates, Claude's own
- * background ones, and the ones those started. A background shell command is
- * not one, because a dev server never ends.
+ * What T3 still has at work on this thread whose end wakes the main agent. That
+ * is each subagent: T3's delegates, Claude's own background ones, and the ones
+ * those started. It is also each command the agent waits for. T3 marks those as
+ * awaited when the agent calls t3_background_wait, and takes the mark off with
+ * waiting=false. Any other command does not count, because a dev server never
+ * ends.
  * @param {any} read
+ * @returns {any[]}
  */
-function subagentsRunning(read) {
+function awaitedWork(read) {
   const tasks = read?.thread?.pendingBackgroundTasks || read?.pendingBackgroundTasks || [];
-  return tasks.some((task) => task?.kind === "subagent");
+  return tasks.filter((task) => task?.kind === "subagent" || task?.awaited === true);
+}
+
+/** @param {any} read */
+function workLeft(read) {
+  return awaitedWork(read).length > 0;
+}
+
+/**
+ * The commands this thread's agent waits for, from T3's own table. A read
+ * leaves out needsUserAction, and has no commands at all during a run.
+ * @param {string} threadId
+ * @returns {{ taskId: string, description?: string, needsUserAction?: boolean }[]}
+ */
+function awaitedCommands(threadId) {
+  if (awaitedForTests) return awaitedForTests(threadId);
+  /** @type {DatabaseSync|null} */
+  let db = null;
+  try {
+    db = new DatabaseSync(join(T3_AGENT_HOME, "userdata", "statev2.sqlite"), { readOnly: true });
+    return db
+      .prepare(
+        `SELECT json_extract(payload_json, '$.pendingBackgroundTasks') AS tasks
+         FROM orchestration_v2_projection_provider_threads WHERE thread_id = ?`
+      )
+      .all(threadId)
+      .flatMap((row) => JSON.parse(String(row.tasks || "[]")))
+      .filter((task) => task?.awaited === true && task.kind !== "subagent");
+  } catch (err) {
+    console.warn("[t3] awaited commands", err instanceof Error ? err.message : err);
+    return [];
+  } finally {
+    db?.close();
+  }
 }
 
 /** @param {any} run @param {number} since */
@@ -618,9 +663,15 @@ function subagentsAtWork(threadId) {
   }
 }
 
+/** What an interrupt of the live run would end with it. @param {string} threadId */
+function workAlongside(threadId) {
+  const commands = awaitedCommands(threadId).map((task) => String(task.description || "").trim() || "a background command");
+  return [...subagentsAtWork(threadId), ...commands];
+}
+
 /**
- * The live run is T3 handing a subagent's result to the main agent. Nobody
- * sent a message for it.
+ * The live run is T3 handing the result of a subagent or a command to the main
+ * agent. Nobody sent a message for it.
  * @param {any} read
  */
 function liveRunIsWake(read) {
@@ -1107,12 +1158,12 @@ async function interruptAndWait(threadId, t3) {
       runLimit: 1,
     });
     if (!runIsLive(read)) {
-      if (!subagentsRunning(read)) return 1;
+      if (!workLeft(read)) return 1;
       await new Promise((resolve) => setTimeout(resolve, 500));
       continue;
     }
     const waited = await t3.call("t3_thread_wait", { threadId, timeoutMs: 1000 });
-    if (!waited?.timedOut && !runIsLive({ recentRuns: [waited] }) && !subagentsRunning(read)) return 1;
+    if (!waited?.timedOut && !runIsLive({ recentRuns: [waited] }) && !workLeft(read)) return 1;
   }
   if (!runIsLive(read)) {
     console.warn("[t3] subagents still running after a stop", threadId);
@@ -1121,9 +1172,9 @@ async function interruptAndWait(threadId, t3) {
   throw new Error(`thread ${threadId} still running after interrupt`);
 }
 
-/** Said when a message could only get through by ending the subagents. */
+/** Said when a message could only get through by ending the subagents, and the commands the agent waits for. */
 export function endedSubagentsNote(names) {
-  return `You were busy, so this message had to interrupt you, and that also ended the subagents that were running: ${names.join("; ")}. None of them is running now, even if a line below says so. If the message does not ask to stop one of them and its work is still needed, start it again. Say so only if it matters to the person.`;
+  return `You were busy, so this message had to interrupt you, and that also ended the subagents and background commands that were running: ${names.join("; ")}. None of them is running now, even if a line below says so. If the message does not ask to stop one of them and its work is still needed, start it again. Say so only if it matters to the person.`;
 }
 
 /**
@@ -1156,7 +1207,7 @@ async function askAgain(ask, { stopped = () => false, refusals = true } = {}) {
  * @param {string} threadId
  * @param {T3Client} t3
  * @param {string} message
- * @param {string[]} names the subagents at work
+ * @param {string[]} names the subagents and awaited commands at work
  * @param {(() => boolean)|null} [stopped] set for a message that only adds to
  *   the work. It waits for the step to end, unless this says to stop waiting
  * @returns {Promise<{ unread: string, before: string[] }>} unread: the text still
@@ -1453,8 +1504,8 @@ async function archiveWhenIdle(threadId, t3, hooks = {}) {
     }
     const promptedKind = await promptForDelegate(threadId, t3, read, prompted);
     if (promptedKind === "prompted" || promptedKind === "live") continue;
-    // Archiving kills Claude's own background subagents without a word.
-    const working = subagentsRunning(read);
+    // Archiving kills Claude's own background subagents and commands without a word.
+    const working = workLeft(read);
     if (!working && !quiet) {
       quiet = true;
       await new Promise((resolve) => setTimeout(resolve, delegatePollMs));
@@ -1473,7 +1524,7 @@ async function archiveWhenIdle(threadId, t3, hooks = {}) {
     quiet = false;
     noteDelegateHold(threadId);
     if (!announced) {
-      console.warn("[t3] subagents still running", threadId);
+      console.warn("[t3] subagents or awaited commands still running", threadId);
       announced = true;
     }
     await new Promise((resolve) => setTimeout(resolve, delegatePollMs));
@@ -1545,7 +1596,7 @@ function createHandle(opts) {
       // goes in behind it.
       const wake = runIsLive(read) && liveRunIsWake(read);
       const goesOn = aside.on && runIsLive(read) && !wake;
-      const names = goesOn ? subagentsAtWork(threadId) : [];
+      const names = goesOn ? workAlongside(threadId) : [];
       const patient = goesOn && aside.always;
       aside.on = aside.always = false;
       const steer = names.length > 0 || patient;
@@ -1694,10 +1745,10 @@ function createHandle(opts) {
 const FOLLOW_RUNS = 3;
 
 /**
- * One turn. It is over when the main agent and every subagent under the thread
- * are done. When only subagents are left it is "held": the caller can end it
- * early with release(), or with releaseWhen, to send the next message. The
- * subagents go on, and the next turn on this thread waits for them.
+ * One turn. It is over when the main agent, every subagent under the thread, and
+ * every command it waits for are done. When only those are left it is "held":
+ * the caller can end it early with release(), or with releaseWhen, to send the
+ * next message. They go on, and the next turn on this thread waits for them.
  * @param {{
  *   threadId: string,
  *   client: T3Client,
@@ -1731,10 +1782,12 @@ function createRun(opts) {
   /** An error line in the chat's own voice. Shown only if the run goes on. @type {any} */
   let heldLine = null;
   const seen = new Set(priorIds);
-  /** Only subagents are left. */
+  /** Only subagents, or commands the agent waits for, are left. */
   let held = false;
-  /** This turn has waited for a subagent. */
+  /** This turn has waited for one of those. */
   let everHeld = false;
+  /** Held, and only for commands that end once the person does something, such as a sign-in. */
+  let needsPerson = false;
   /** Nothing was running on the last read either. */
   let quiet = false;
   /** The run was cut off, and T3 had a moment to go on with it by itself. */
@@ -1857,9 +1910,9 @@ function createRun(opts) {
   }
 
   /**
-   * After the parent run returns, stay until no subagent is still active.
-   * T3 starts a run by itself when one reports. An unanswered delegate result
-   * starts another model turn on this thread.
+   * After the parent run returns, stay until no subagent and no awaited command
+   * is still active. T3 starts a run by itself when one ends. An unanswered
+   * delegate result starts another model turn on this thread.
    * @returns {Promise<"stop"|"done"|"live"|"prompted"|"children">}
    */
   async function considerDelegates() {
@@ -1871,18 +1924,18 @@ function createRun(opts) {
       return "done";
     }
     if (runIsLive(read)) {
-      held = false;
+      endHold();
       return "live";
     }
     if (closed) return "done";
     const promptedKind = await promptForDelegate(threadId, t3, read, prompted);
     if (promptedKind === "prompted" || promptedKind === "live") {
-      held = false;
+      endHold();
       return promptedKind;
     }
-    // Archiving kills Claude's own background subagents without a word. T3
-    // only refuses for its delegates.
-    if (subagentsRunning(read)) return hold();
+    // Archiving kills Claude's own background subagents and commands without a
+    // word. T3 only refuses for its delegates.
+    if (workLeft(read)) return hold(read);
     // The run that carries a subagent's report starts just after the subagent
     // is gone from the list, so look once more.
     if (held && !quiet) {
@@ -1895,7 +1948,7 @@ function createRun(opts) {
     if (closed) return "done";
     // Archiving ends a run that began since the read above.
     if (!latest) {
-      held = false;
+      endHold();
       return "live";
     }
     // T3 goes on with a run that its own restart cut off, a moment after it is
@@ -1909,12 +1962,27 @@ function createRun(opts) {
     return "done";
   }
 
-  function hold() {
-    if (!held) noteDelegateHold(threadId);
+  /** @param {any} [read] none when T3 refused the archive */
+  function hold(read) {
+    const was = held;
+    const asked = needsPerson;
     quiet = false;
     held = true;
     everHeld = true;
+    const left = awaitedWork(read);
+    const commands = left.length ? awaitedCommands(threadId) : [];
+    needsPerson =
+      left.length > 0 && left.every((task) => commands.some((row) => row.taskId === task.taskId && row.needsUserAction === true));
+    if (!was || asked !== needsPerson) noteDelegateHold(threadId);
     return "children";
+  }
+
+  /** The main agent is at work again. */
+  function endHold() {
+    held = false;
+    if (!needsPerson) return;
+    needsPerson = false;
+    noteDelegateHold(threadId);
   }
 
   /**
@@ -2050,7 +2118,7 @@ function createRun(opts) {
     async stepAside({ always = false } = {}) {
       if (closed || role === "router" || !opts.aside) return false;
       const read = await (always ? askAgain(readActivity, { stopped: () => closed }) : readActivity()).catch(() => null);
-      if (closed || !runIsLive(read) || !(always || subagentsAtWork(threadId).length)) return false;
+      if (closed || !runIsLive(read) || !(always || workAlongside(threadId).length)) return false;
       Object.assign(opts.aside, { on: true, always });
       closed = true;
       if (ticket) heldTickets.add(ticket);
@@ -2068,8 +2136,10 @@ function createRun(opts) {
       closeTickets();
       await archiveOrWarn(threadId, t3);
     },
-    /** True while only subagents are left, and once such a turn is let go. */
+    /** True while only subagents and awaited commands are left, and once such a turn is let go. */
     held: () => held || released,
+    /** True while held for commands that only the person can end. */
+    needsPerson: () => needsPerson && !released && !closed,
     /** True once a held turn was ended early. Its subagents may still answer. */
     released: () => released,
     /** End a held turn now. Its subagents go on. False when it is not held. */
@@ -2468,7 +2538,7 @@ export async function t3ThreadIsWorking(threadId) {
       limit: 5,
       runLimit: 1,
     });
-    return runIsLive(read) || subagentsRunning(read);
+    return runIsLive(read) || workLeft(read);
   } catch {
     return false;
   }
