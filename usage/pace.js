@@ -72,6 +72,18 @@
   }
 
   /**
+   * Where the fill of a limit's card changes color, in percent of its width. It is one color to `near` and another
+   * to `far`, and `over` says that the second part is use past pace. The card is the whole limit, or all of the use
+   * when that is more, so both parts keep their true size next to each other.
+   */
+  function barOf(used, pace) {
+    const use = Math.max(0, used || 0);
+    const goal = pace == null ? use : Math.min(100, Math.max(0, pace));
+    const share = 100 / Math.max(100, use);
+    return { near: Math.min(use, goal) * share, far: Math.max(use, goal) * share, over: use > goal };
+  }
+
+  /**
    * Readings of one limit inside a window, as [time, percent, tenths]. Each row is
    * [time, key, percent, reset, tenths].
    * A row for another window can land a little inside this one, so its reset has to match too.
@@ -180,6 +192,7 @@
     nameOf: nameOf,
     weekOf: weekOf,
     paceOf: paceOf,
+    barOf: barOf,
     runsOutAt: runsOutAt,
     readingsIn: readingsIn,
     keyOf: keyOf,
