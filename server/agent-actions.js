@@ -178,18 +178,6 @@ async function readJson(path) {
 /**
  * @param {object|null} state
  */
-export function lightsActionSummary(state) {
-  const names = (Array.isArray(state?.turnedOff) ? state.turnedOff : [])
-    .map((row) => String(row?.name || "").trim())
-    .filter(Boolean);
-  if (names.length === 1) return `Turned off ${names[0]}`;
-  if (names.length > 1) return `Turned off ${names.join(", ")}`;
-  return "Turned off Yan's room lights";
-}
-
-/**
- * @param {object|null} state
- */
 export function vacuumSeedRows(state) {
   /** @type {{ zone: string, at: string, scene: string }[]} */
   const rows = [];
@@ -214,30 +202,11 @@ export function vacuumSeedRows(state) {
 }
 
 /**
- * One card for the latest light-off and each recorded vacuum start.
- * @param {{ path?: string, lightsPath?: string, vacuumPath?: string, lights?: object|null, vacuum?: object|null }} [opts]
+ * One card for each recorded vacuum start.
+ * @param {{ path?: string, vacuumPath?: string, vacuum?: object|null }} [opts]
  */
 export async function ensureHomeSeeds(opts = {}) {
   const path = opts.path || AGENT_ACTIONS_PATH;
-  const lights =
-    opts.lights !== undefined
-      ? opts.lights
-      : opts.lightsPath
-        ? await readJson(opts.lightsPath)
-        : null;
-  const offAt = String(lights?.lastTurnedOffAt || "").trim();
-  if (offAt && !Number.isNaN(Date.parse(offAt))) {
-    await appendAgentAction(
-      {
-        at: offAt,
-        agent: "home-agent",
-        kind: "lights",
-        summary: lightsActionSummary(lights),
-        id: `home-agent:lights:${offAt}`,
-      },
-      { path }
-    );
-  }
   const vacuum =
     opts.vacuum !== undefined
       ? opts.vacuum
@@ -259,7 +228,7 @@ export async function ensureHomeSeeds(opts = {}) {
 }
 
 /**
- * @param {{ path?: string, seed?: boolean, lightsPath?: string, vacuumPath?: string, lights?: object|null, vacuum?: object|null }} [opts]
+ * @param {{ path?: string, seed?: boolean, vacuumPath?: string, vacuum?: object|null }} [opts]
  */
 export async function readAgentActions(opts = {}) {
   const path = opts.path || AGENT_ACTIONS_PATH;

@@ -8,7 +8,6 @@ import {
   ensureHomeSeeds,
   isDashboardAction,
   isFolderChange,
-  lightsActionSummary,
   readAgentActions,
   vacuumSeedRows,
 } from "./agent-actions.js";
@@ -59,27 +58,20 @@ describe("agent action log", () => {
     }
   });
 
-  it("seeds the latest light-off and vacuum start once", async () => {
+  it("seeds a vacuum start once", async () => {
     const dir = await mkdtemp(join(tmpdir(), "agent-actions-seed-"));
     const path = join(dir, "actions.jsonl");
-    const lights = {
-      lastTurnedOffAt: "2026-09-29T15:00:00.020Z",
-      turnedOff: [],
-    };
     const vacuum = {
       lastStartedAt: "2026-09-29T16:00:17.936Z",
       scene: "Vacuum Yan",
     };
     try {
-      assert.equal(lightsActionSummary(lights), "Turned off Yan's room lights");
-      assert.equal(lightsActionSummary({ turnedOff: [{ name: "Desk Lamp" }] }), "Turned off Desk Lamp");
       assert.equal(vacuumSeedRows(vacuum)[0].scene, "Vacuum Yan");
-      await ensureHomeSeeds({ path, lights, vacuum });
-      await ensureHomeSeeds({ path, lights, vacuum });
+      await ensureHomeSeeds({ path, vacuum });
+      await ensureHomeSeeds({ path, vacuum });
       const { entries } = await readAgentActions({ path, seed: false });
-      assert.equal(entries.length, 2);
+      assert.equal(entries.length, 1);
       assert.equal(entries[0].summary, "Started Vacuum Yan");
-      assert.equal(entries[1].summary, "Turned off Yan's room lights");
       assert.equal(entries[0].agent, "home-agent");
     } finally {
       await rm(dir, { recursive: true, force: true });

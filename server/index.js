@@ -72,7 +72,7 @@ import { startLocationBrainScheduler } from "./location-brain-agent.js";
 import { startHealthBrainScheduler } from "./health-brain-agent.js";
 import { startFactCheckScheduler } from "./fact-check-agent.js";
 import { startLifeStateScheduler } from "./life-state-agent.js";
-import { lightsStatePath, startHomeAgentScheduler, vacuumStatePath } from "./home-agent.js";
+import { startHomeAgentScheduler, vacuumStatePath } from "./home-agent.js";
 import { readAgentActions } from "./agent-actions.js";
 import { attachHomeEvents, notifyHomeResync } from "./home-events.js";
 import {
@@ -473,7 +473,6 @@ app.get("/api/agent-actions", requireAuth, async (req, res) => {
     }
 
     const read = await readAgentActions({
-      lightsPath: lightsStatePath(),
       vacuumPath: vacuumStatePath(),
     });
     const yan = canonicalizeEmail(req.user?.email) === YAN_EMAIL;
