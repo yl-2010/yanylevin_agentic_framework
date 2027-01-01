@@ -1,6 +1,6 @@
 /**
  * Nightly Sonnet 5.6 medium: fact-check overnight agent writes against
- * source dumps. Starts as soon as both 03:00 agents (location-brain
+ * source dumps. Starts as soon as both 04:05 agents (location-brain
  * and health-brain) finish, before the briefing. Yan only.
  */
 
@@ -97,7 +97,7 @@ export function factCheckModelSpec() {
 }
 
 /**
- * Gate for the chained start: both 03:00 projections must have
+ * Gate for the chained start: both 04:05 projections must have
  * written today's cursor, and fact-check must not have already run.
  * @param {{ locationBrainRan: boolean, healthBrainRan: boolean, factCheckRan: boolean }} flags
  */
@@ -114,7 +114,7 @@ export function shouldStartFactCheck({
 }
 
 /**
- * Start fact-check once both 03:00 agents have finished for `dateKey`.
+ * Start fact-check once both 04:05 agents have finished for `dateKey`.
  * No-ops if either projection is still outstanding or today's run exists.
  * @param {{ dateKey?: string }} [opts]
  */
@@ -133,12 +133,12 @@ export async function maybeKickFactCheck({ dateKey: dateKeyOpt } = {}) {
   if (!gate.start) {
     if (gate.reason === "waiting-for-brain" && (locationBrainRan || healthBrainRan)) {
       console.log(
-        `[fact-check] waiting for 03:00 agents location=${locationBrainRan} health=${healthBrainRan} ${dateKey}`
+        `[fact-check] waiting for 04:05 agents location=${locationBrainRan} health=${healthBrainRan} ${dateKey}`
       );
     }
     return { ok: true, skipped: true, reason: gate.reason, dateKey };
   }
-  console.log(`[fact-check] both 03:00 agents done; starting ${dateKey}`);
+  console.log(`[fact-check] both 04:05 agents done; starting ${dateKey}`);
   return runFactCheck({ dateKey });
 }
 

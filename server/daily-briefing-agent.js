@@ -114,7 +114,7 @@ export const DEFAULT_CHAT_TITLE_REFRESH_HM = "01:30";
 export const DEFAULT_LIFE_STATE_CLEANUP_HM = "01:30";
 export const DEFAULT_CALENDAR_SORT_HM = "01:15";
 export const DEFAULT_SYNTHESIS_HM = "02:30";
-export const DEFAULT_BRAIN_PROJECTION_HM = "03:00";
+export const DEFAULT_BRAIN_PROJECTION_HM = "04:05";
 export const DEFAULT_COMPILE_HM = "06:00";
 export const DEFAULT_DUE_HM = "07:00";
 

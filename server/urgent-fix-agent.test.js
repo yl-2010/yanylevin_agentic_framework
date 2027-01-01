@@ -15,8 +15,8 @@ const day = { dateKey: "2026-01-30", timezone: "America/Los_Angeles" };
 const at = (hm) => Date.parse(`2026-01-30T${hm}:00-08:00`);
 
 describe("urgent fix", () => {
-  it("runs after the 03:00 jobs and before the briefing", () => {
-    assert.equal(DEFAULT_URGENT_FIX_HM, "03:15");
+  it("runs after the 04:05 jobs and before the briefing", () => {
+    assert.equal(DEFAULT_URGENT_FIX_HM, "04:15");
     assert.equal(urgentFixHm({ urgentFixLocalTime: "03:20" }), "03:20");
   });
 

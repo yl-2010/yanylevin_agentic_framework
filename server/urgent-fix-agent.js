@@ -36,7 +36,7 @@ import { nextLocalHmAt } from "./location-history-agent.js";
 
 export const URGENT_FIX_MODEL_SPEC = jobModelSpec(process.env.URGENT_FIX_MODEL, OPUS_56_HIGH_SPEC);
 
-export const DEFAULT_URGENT_FIX_HM = "03:15";
+export const DEFAULT_URGENT_FIX_HM = "04:15";
 const MINUTE = 60_000;
 /** It stops this long before the briefing starts, so the report is final. */
 const DONE_BEFORE_BRIEFING_MS = 5 * MINUTE;

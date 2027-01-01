@@ -28,7 +28,7 @@ Cover every overnight job except the briefing itself:
 - 01:00: location compose, location enrichment, health takeaways, Canvas sync
 - 01:30: chat titles, life-state cleanup
 - 02:30: triage, entities, synthesis, actions, lint
-- 03:00: location brain, health brain, then the fact-check
+- 04:05: location brain, health brain, then the fact-check
 
 ## Body
 

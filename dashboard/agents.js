@@ -25,9 +25,9 @@
     titles: "01:30",
     cleanup: "01:30",
     synthesis: "02:30",
-    brain: "03:00",
-    apStudy: "03:00",
-    urgentFix: "03:15",
+    brain: "04:05",
+    apStudy: "04:00",
+    urgentFix: "04:15",
     briefing: "05:30",
   };
 

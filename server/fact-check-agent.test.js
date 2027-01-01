@@ -56,7 +56,7 @@ describe("fact-check prompt", () => {
 });
 
 describe("fact-check start gate", () => {
-  it("waits until both 03:00 agents have run", () => {
+  it("waits until both 04:05 agents have run", () => {
     assert.deepEqual(
       shouldStartFactCheck({
         locationBrainRan: false,

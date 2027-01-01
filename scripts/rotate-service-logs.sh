@@ -25,6 +25,7 @@ LOGS=(
   yanylevin-onedrive-backup.log
   yanylevin-onedrive-guard.log
   yanylevin-leftover-cleanup.log
+  yanylevin-home-comparison.log
   yanylevin-app-updates.log
   personal-agent-lmstudio.log
   yanylevin-voice-speech.log
