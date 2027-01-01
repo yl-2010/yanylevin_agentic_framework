@@ -94,6 +94,7 @@ export function parseDeviceReport(raw) {
     version: clip(body.version, 32),
     build: clip(body.build, 32),
     deviceName: clip(body.deviceName, 80),
+    expiresAt: parseTime(body.expiresAt),
   };
 }
 
@@ -201,6 +202,7 @@ function blankReport(report) {
     build: report.build,
     deviceName: report.deviceName,
     at: new Date().toISOString(),
+    ...(report.expiresAt && { expiresAt: report.expiresAt }),
   };
 }
 
@@ -242,6 +244,7 @@ function cleanSaved(row) {
     build: clip(row.build, 32),
     deviceName: clip(row.deviceName, 80),
     at: new Date(at).toISOString(),
+    ...(parseTime(row.expiresAt) && { expiresAt: parseTime(row.expiresAt) }),
   };
 }
 
@@ -335,6 +338,11 @@ async function writeStore(file, store) {
   });
 }
 
+/** @param {{ path?: string }} [opts] */
+export async function readAppDevices(opts = {}) {
+  return readStore(appDevicesPath(opts.path));
+}
+
 /**
  * @param {"built"|"opened"} kind
  * @param {unknown} raw
@@ -350,6 +358,9 @@ export async function recordAppEvent(kind, raw, opts = {}) {
   const file = appDevicesPath(opts.path);
   return enqueue(async () => {
     const store = await readStore(file);
+    const last = store[report.slot][kind];
+    // Apps built before January 2027 do not say when their signing ends.
+    if (!report.expiresAt && last?.hash === report.hash) report.expiresAt = last.expiresAt;
     store[report.slot][kind] = blankReport(report);
     await writeStore(file, store);
     return store[report.slot][kind];

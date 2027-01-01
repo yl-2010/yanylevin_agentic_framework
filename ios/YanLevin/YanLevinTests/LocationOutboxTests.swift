@@ -98,6 +98,13 @@ final class LocationOutboxTests: XCTestCase {
         XCTAssertEqual(got, ["with address"])
     }
 
+    func testReadsWhenTheSigningEnds() {
+        let plist = #"<?xml version="1.0"?><plist version="1.0"><dict><key>ExpirationDate</key><date>2030-01-15T10:20:30Z</date></dict></plist>"#
+        let profile = Data([0x30, 0x82, 0xFF]) + Data(plist.utf8) + Data([0xA0, 0x00])
+        XCTAssertEqual(AppBuildReporter.signingEnd(in: profile)?.ISO8601Format(), "2030-01-15T10:20:30Z")
+        XCTAssertNil(AppBuildReporter.signingEnd(in: Data("nothing".utf8)))
+    }
+
     func testSignOutEmptiesIt() async {
         let box = outbox()
         await box.add(fix("1"))

@@ -72,6 +72,24 @@ enum AppBuildReporter {
         var version: String
         var build: String
         var deviceName: String
+        var expiresAt: String?
+    }
+
+    /// When iOS stops opening this install. A free Apple team signs for 7 days at most.
+    nonisolated static func signingEnd(in profile: Data?) -> Date? {
+        guard let profile,
+              let start = profile.range(of: Data("<?xml".utf8)),
+              let end = profile.range(of: Data("</plist>".utf8), in: start.lowerBound..<profile.endIndex),
+              let plist = try? PropertyListSerialization.propertyList(
+                  from: profile[start.lowerBound..<end.upperBound], format: nil
+              ) as? [String: Any]
+        else { return nil }
+        return plist["ExpirationDate"] as? Date
+    }
+
+    private static func signingEnd() -> String? {
+        let file = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision")
+        return signingEnd(in: file.flatMap { try? Data(contentsOf: $0) })?.ISO8601Format()
     }
 
     private struct Ack: Decodable {
@@ -95,7 +113,8 @@ enum AppBuildReporter {
                     hash: hash,
                     version: version,
                     build: build,
-                    deviceName: deviceName
+                    deviceName: deviceName,
+                    expiresAt: signingEnd()
                 ),
                 bearer: token
             )

@@ -314,6 +314,15 @@ final class PhoneLocationReporter: NSObject, CLLocationManagerDelegate, @uncheck
         manager.startMonitoring(for: region)
     }
 
+    /// What iOS allows, so the Mac can tell a wrong setting from a quiet phone.
+    private var locationAccess: String {
+        switch manager.authorizationStatus {
+        case .authorizedAlways: manager.accuracyAuthorization == .fullAccuracy ? "always" : "imprecise"
+        case .authorizedWhenInUse: "whenInUse"
+        default: "none"
+        }
+    }
+
     private var homeRegion: CLCircularRegion? {
         manager.monitoredRegions.first { $0.identifier == Self.homeRegionID } as? CLCircularRegion
     }
@@ -496,7 +505,10 @@ final class PhoneLocationReporter: NSObject, CLLocationManagerDelegate, @uncheck
             lastPostAt = nil
             return true
         }
-        lastPostAt = Date()
+        // iOS first gives the last fix it had, which can be hours old. The fresh one must not wait for it.
+        let measured = try? Date(fix.fixAt ?? "", strategy: .iso8601)
+        let isOld = fix.source != "periodic" && (measured?.timeIntervalSinceNow ?? 0) < -60
+        lastPostAt = isOld ? nil : Date()
         lastPostedCoordinate = CLLocationCoordinate2D(latitude: fix.latitude, longitude: fix.longitude)
         return true
     }
@@ -564,6 +576,8 @@ final class PhoneLocationReporter: NSObject, CLLocationManagerDelegate, @uncheck
             network: network,
             ssid: ssid,
             audio: Self.currentAudioRoute(),
+            locationAccess: locationAccess,
+            watchesHome: homeRegion != nil,
             postedAt: Self.iso8601String(from: Date())
         )
     }
@@ -653,5 +667,7 @@ struct AgentPhoneDevice: Codable, Equatable {
     var network: String?
     var ssid: String?
     var audio: String?
+    var locationAccess: String?
+    var watchesHome: Bool?
     var postedAt: String?
 }

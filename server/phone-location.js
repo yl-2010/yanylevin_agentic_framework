@@ -36,6 +36,8 @@ const STALE_AFTER_MS = 6 * 60 * 60 * 1000;
 /** Without `fixAt`, only a report this late is surely older than a newer pin. */
 const LATE_REPORT_MS = 5 * 60_000;
 const AUDIO_SET = new Set(["speaker", "headphones", "bluetooth", "car"]);
+/** What the iPhone's settings allow. "imprecise" is Always without Precise Location. */
+const ACCESS_SET = new Set(["always", "imprecise", "whenInUse", "none"]);
 const NETWORK_SET = new Set(["wifi", "cellular", "none"]);
 
 /** @param {string|null|undefined} email */
@@ -229,6 +231,9 @@ export function parseDeviceContext(raw) {
   if (typeof nested.lowPowerMode === "boolean") out.lowPowerMode = nested.lowPowerMode;
   const network = clipStr(nested.network, 16).toLowerCase();
   if (NETWORK_SET.has(network)) out.network = network;
+  const access = clipStr(nested.locationAccess, 16);
+  if (ACCESS_SET.has(access)) out.locationAccess = access;
+  if (typeof nested.watchesHome === "boolean") out.watchesHome = nested.watchesHome;
   const ssid = clipStr(nested.ssid, 64);
   if (ssid) out.ssid = ssid;
   const audio = clipStr(nested.audio, 16).toLowerCase();
@@ -290,10 +295,18 @@ export function isNearDuplicateLocation(a, b, windowMs = HISTORY_DEDUPE_MS) {
   if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
   if (a.latitude !== b.latitude || a.longitude !== b.longitude) return false;
   if ((a.visitKind || "") !== (b.visitKind || "")) return false;
-  const ta = Date.parse(String(a.timestamp || a.receivedAt || ""));
-  const tb = Date.parse(String(b.timestamp || b.receivedAt || ""));
+  const ta = reportedAt(a);
+  const tb = reportedAt(b);
   if (!Number.isFinite(ta) || !Number.isFinite(tb)) return false;
   return Math.abs(ta - tb) < windowMs;
+}
+
+/**
+ * With `fixAt`, `timestamp` can be hours old: the app sends its last fix again when it opens.
+ * @param {Record<string, any>} loc
+ */
+function reportedAt(loc) {
+  return Date.parse(String((loc.fixAt && loc.device?.postedAt) || loc.timestamp || loc.receivedAt || ""));
 }
 
 /** @param {string} dir */

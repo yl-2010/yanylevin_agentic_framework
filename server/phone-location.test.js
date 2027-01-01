@@ -248,6 +248,21 @@ describe("reports that waited on the phone", () => {
     }
   });
 
+  it("log the old fix again when the app opens hours later, with its permission", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "old-fix-"));
+    const path = join(dir, ".location.json");
+    const old = { latitude: 47.1, longitude: -122.1, timestamp: at(-600), fixAt: at(-600) };
+    try {
+      await writePhoneLocation({ ...old, device: { postedAt: at(-600) } }, { path });
+      await writePhoneLocation({ ...old, device: { postedAt: at(0), locationAccess: "always", watchesHome: true } }, { path });
+      const last = await readLastHistoryEntry(join(dir, "location"));
+      assert.equal(last.device.locationAccess, "always");
+      assert.equal(last.device.watchesHome, true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("are two events when he leaves and is back within a minute", () => {
     const event = { latitude: 47.1, longitude: -122.1, timestamp: at(0) };
     assert.equal(
