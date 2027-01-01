@@ -12,11 +12,13 @@ import UIKit
 /// the 5-minute timer, and never send a `device` bundle. Size-class `.regular` on
 /// iPhone Max is still a phone.
 ///
-/// Always: significant-change (~500m) + visits + a 5-minute heartbeat (`periodic`).
+/// Always: significant-change (~500m) + visits + a circle around home
+/// (`geofence`) + a 5-minute heartbeat (`periodic`).
 /// Heartbeats do not start agents; they only write the live fix, device context,
-/// and JSONL history. Force-quit stops the 5-minute timer. Significant-change
-/// and visits stay registered with iOS and can relaunch this process;
+/// and JSONL history. Force-quit stops the 5-minute timer. Significant-change,
+/// visits and the geofence stay registered with iOS and can relaunch this process;
 /// `restoreFromAppGroup()` restarts monitoring so those posts still land.
+/// Every report goes through `LocationOutbox`, which keeps it until the Mac has it.
 final class PhoneLocationReporter: NSObject, CLLocationManagerDelegate, @unchecked Sendable {
     static let shared = PhoneLocationReporter()
 
@@ -26,6 +28,7 @@ final class PhoneLocationReporter: NSObject, CLLocationManagerDelegate, @uncheck
     private static let heartbeatInterval: TimeInterval = 5 * 60
     private static let foregroundMinInterval: TimeInterval = 25
     private static let movementMeters: CLLocationDistance = 500
+    private static let homeRegionID = "home"
 
     private lazy var manager: CLLocationManager = {
         let m = CLLocationManager()
@@ -55,10 +58,11 @@ final class PhoneLocationReporter: NSObject, CLLocationManagerDelegate, @uncheck
     private var lastFixNumber = 0
     private var lastPostAt: Date?
     private var lastPostedCoordinate: CLLocationCoordinate2D?
-    private var posting = false
+    private var outbox: LocationOutbox!
     private let pathMonitor = NWPathMonitor()
     private let pathQueue = DispatchQueue(label: "yl.phone-location.path")
-    private var networkKind: String = "none"
+    /// Nil until iOS gives the first answer, a moment after launch.
+    private var networkKind: String?
     private static let iso8601 = ISO8601DateFormatter()
     private static let iso8601Lock = NSLock()
 
@@ -69,6 +73,9 @@ final class PhoneLocationReporter: NSObject, CLLocationManagerDelegate, @uncheck
 
     private override init() {
         super.init()
+        outbox = LocationOutbox { [weak self] fix in
+            await self?.send(fix) ?? .failed
+        }
         guard Self.postsToMac else { return }
         pathMonitor.pathUpdateHandler = { [weak self] path in
             guard let self else { return }
@@ -83,8 +90,10 @@ final class PhoneLocationReporter: NSObject, CLLocationManagerDelegate, @uncheck
                 kind = "none"
             }
             self.lock.lock()
+            let wasOffline = self.networkKind == "none"
             self.networkKind = kind
             self.lock.unlock()
+            if wasOffline, kind != "none" { Task { await self.flush() } }
         }
         pathMonitor.start(queue: pathQueue)
     }
@@ -152,6 +161,7 @@ final class PhoneLocationReporter: NSObject, CLLocationManagerDelegate, @uncheck
             self.token = nil
             enabled = false
             stopBackgroundTracking()
+            stopWatchingHome()
             return
         }
         let allowed =
@@ -162,11 +172,14 @@ final class PhoneLocationReporter: NSObject, CLLocationManagerDelegate, @uncheck
         if next {
             enabled = true
             startIfPossible()
+            Task { await flush() }
         } else {
             if enabled {
                 stopBackgroundTracking()
             }
             enabled = false
+            stopWatchingHome()
+            Task { await outbox.clear() }
         }
     }
 
@@ -176,6 +189,7 @@ final class PhoneLocationReporter: NSObject, CLLocationManagerDelegate, @uncheck
         guard enabled else { return }
         if phase == .active {
             refresh()
+            Task { await flush() }
         }
     }
 
@@ -265,9 +279,10 @@ final class PhoneLocationReporter: NSObject, CLLocationManagerDelegate, @uncheck
     }
 
     /// `requestLocation()` is a no-op while `startUpdatingLocation()` is running, so
-    /// re-post the last fix every 5 minutes while sitting still.
+    /// re-post the last fix every 5 minutes while sitting still. `timestamp` is the
+    /// time of the heartbeat, and `fixAt` still says when the GPS measured the fix.
     private func postPeriodicHeartbeat() async {
-        guard Self.postsToMac, enabled, let token, !token.isEmpty else { return }
+        guard Self.postsToMac, enabled, token?.isEmpty == false else { return }
         let unplaced = unplacedLocation
         guard var fix = snapshot else { return }
         if let unplaced {
@@ -278,8 +293,33 @@ final class PhoneLocationReporter: NSObject, CLLocationManagerDelegate, @uncheck
         fix.visitKind = nil
         fix.timestamp = Self.iso8601String(from: Date())
         fix.idiom = "phone"
-        fix.device = await Self.collectDevice(network: currentNetworkKind())
-        await post(fix, token: token)
+        fix.device = await collectDevice()
+        if claimPost(fix) { await outbox.add(fix) }
+        await flush()
+    }
+
+    /// The Mac knows where home is and says so in its answer to a post. iOS keeps
+    /// the region itself, across launches and restarts, so the app stores no copy.
+    @MainActor
+    private func watchHome(_ home: HomeArea) {
+        guard enabled, manager.authorizationStatus == .authorizedAlways,
+              CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self)
+        else { return }
+        let center = CLLocationCoordinate2D(latitude: home.latitude, longitude: home.longitude)
+        guard CLLocationCoordinate2DIsValid(center), home.radiusMeters >= 50 else { return }
+        let region = CLCircularRegion(center: center, radius: home.radiusMeters, identifier: Self.homeRegionID)
+        if let old = homeRegion, old.radius == region.radius,
+           abs(old.center.latitude - center.latitude) < 0.000_01,
+           abs(old.center.longitude - center.longitude) < 0.000_01 { return }
+        manager.startMonitoring(for: region)
+    }
+
+    private var homeRegion: CLCircularRegion? {
+        manager.monitoredRegions.first { $0.identifier == Self.homeRegionID } as? CLCircularRegion
+    }
+
+    private func stopWatchingHome() {
+        if let homeRegion { manager.stopMonitoring(for: homeRegion) }
     }
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
@@ -297,6 +337,27 @@ final class PhoneLocationReporter: NSObject, CLLocationManagerDelegate, @uncheck
 
     nonisolated func locationManager(_ manager: CLLocationManager, didVisit visit: CLVisit) {
         Task { await self.handle(visit: visit) }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) {
+        crossedHome(region, kind: "arrival")
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) {
+        crossedHome(region, kind: "departure")
+    }
+
+    nonisolated func locationManager(
+        _ manager: CLLocationManager, monitoringDidFailFor region: CLRegion?, withError error: Error
+    ) {
+        NSLog("PhoneLocationReporter geofence: %@", error.localizedDescription)
+    }
+
+    private nonisolated func crossedHome(_ region: CLRegion, kind: String) {
+        guard region.identifier == Self.homeRegionID, let region = region as? CLCircularRegion else { return }
+        let when = Date()
+        let center = CLLocation(latitude: region.center.latitude, longitude: region.center.longitude)
+        Task { await self.handle(location: center, visitKind: kind, at: when, source: "geofence") }
     }
 
     private func handle(visit: CLVisit) async {
@@ -318,22 +379,24 @@ final class PhoneLocationReporter: NSObject, CLLocationManagerDelegate, @uncheck
         at: Date? = nil,
         source: String = "ios"
     ) async {
-        guard Self.postsToMac, enabled, let token, !token.isEmpty else { return }
+        guard Self.postsToMac, enabled, token?.isEmpty == false else { return }
         let number = nextFixNumber()
         let tagged: String
         if visitKind != nil {
-            tagged = "visit"
+            tagged = source
         } else if nextFixIsPeriodic {
             nextFixIsPeriodic = false
             tagged = "periodic"
         } else {
             tagged = source
         }
+        let when = Self.iso8601String(from: at ?? location.timestamp)
         var fix = AgentPhoneLocation(
             latitude: location.coordinate.latitude,
             longitude: location.coordinate.longitude,
             accuracyMeters: location.horizontalAccuracy > 0 ? location.horizontalAccuracy : nil,
-            timestamp: Self.iso8601String(from: at ?? location.timestamp),
+            timestamp: when,
+            fixAt: when,
             source: tagged,
             speedMps: location.speed >= 0 ? location.speed : nil,
             courseDegrees: location.course >= 0 ? location.course : nil,
@@ -341,45 +404,101 @@ final class PhoneLocationReporter: NSObject, CLLocationManagerDelegate, @uncheck
             visitKind: visitKind
         )
         fix.idiom = "phone"
+        // A heartbeat must not repeat the place of a departure, where he no longer is,
+        // or an arrival that iOS reported after a newer fix. ISO dates sort as text.
+        let isNewest = visitKind == nil || (visitKind == "arrival" && (snapshot?.fixAt ?? "") < when)
+        if isNewest { setLastFix(fix, number: number, needsPlace: location) }
         // A background fix that moved too little to post only updates the coordinates.
         // Its address and Wi-Fi name are looked up if the 5-minute heartbeat sends it.
-        guard sceneActive || shouldPost(fix) else {
-            setLastFix(fix, number: number, needsPlace: location)
+        let posts = claimPost(fix)
+        guard posts || sceneActive else {
             await LiveActivityCoordinator.shared.scheduleSync()
             return
         }
-        await addPlace(to: &fix, at: location)
-        fix.device = await Self.collectDevice(network: currentNetworkKind())
-        setLastFix(fix, number: number)
-        await post(fix, token: token)
+        // An event can wake the app for a few seconds, so ask for time right away.
+        let time = posts ? await BackgroundTime.begin() : nil
+        fix.device = await collectDevice()
+        // On disk first. The address takes a network call, and iOS may stop the app before it ends.
+        // Crossing the edge of home needs no address, and has to be fast.
+        let needsAddress = source != "geofence"
+        let id = posts ? await outbox.add(fix, needsAddress: needsAddress) : nil
+        if needsAddress {
+            if posts { flushWithoutAddress() }
+            await addPlace(to: &fix, at: location)
+            finishLastFix(fix, at: location)
+            if let id { await outbox.update(id, fix) }
+        }
+        if posts { await flush() }
+        await time?.end()
         await MainActor.run {
             LiveActivityCoordinator.shared.scheduleSync()
         }
     }
 
-    private func post(_ fix: AgentPhoneLocation, token: String) async {
-        if posting { return }
-        guard shouldPost(fix) else { return }
-        posting = true
-        defer { posting = false }
-        do {
-            _ = try await APIClient.shared.requestRaw(
-                "api/home/location",
-                method: "POST",
-                body: fix,
-                bearer: token
-            )
-            lastPostAt = Date()
-            lastPostedCoordinate = CLLocationCoordinate2D(latitude: fix.latitude, longitude: fix.longitude)
-        } catch {
-            NSLog("PhoneLocationReporter post: %@", error.localizedDescription)
+    /// Apple's address lookup can hang for most of a minute. The report goes without it then.
+    private func flushWithoutAddress() {
+        Task {
+            try? await Task.sleep(for: .seconds(LocationOutbox.addressWait + 0.5))
+            await flush()
         }
     }
 
-    /// The timer ticks every 5 minutes, and a post is noted when its answer arrives.
-    /// Without the slack the next tick comes a moment too early and is lost.
+    private func flush() async {
+        guard token?.isEmpty == false else { return }
+        let time = await BackgroundTime.begin()
+        await outbox.flush()
+        await time.end()
+    }
+
+    private func send(_ fix: AgentPhoneLocation) async -> LocationOutbox.Answer {
+        guard enabled, let token, !token.isEmpty else { return .failed }
+        do {
+            let (data, http) = try await APIClient.shared.requestRaw(
+                "api/home/location",
+                method: "POST",
+                body: fix,
+                bearer: token,
+                timeout: 20
+            )
+            switch http.statusCode {
+            case 200..<300:
+                if let home = (try? APIClient.decoder.decode(LocationAnswer.self, from: data))?.home {
+                    await watchHome(home)
+                }
+                return .taken
+            case 400, 403, 413:
+                // The same report would get the same answer again.
+                NSLog("PhoneLocationReporter post refused: %d", http.statusCode)
+                return .refused
+            default:
+                NSLog("PhoneLocationReporter post: HTTP %d", http.statusCode)
+                return .failed
+            }
+        } catch {
+            NSLog("PhoneLocationReporter post: %@", error.localizedDescription)
+            return .failed
+        }
+    }
+
+    /// The timer ticks every 5 minutes, and a post is noted a moment after its tick.
+    /// Without the slack the next tick comes too early and is lost.
     static func heartbeatDue(lastPost: Date, now: Date) -> Bool {
         now.timeIntervalSince(lastPost) >= heartbeatInterval - 30
+    }
+
+    /// True when this fix is due, and then it counts as posted. The outbox has it from here.
+    private func claimPost(_ fix: AgentPhoneLocation) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard shouldPost(fix) else { return false }
+        guard fix.visitKind == nil else {
+            // An event has the middle of a place. The next real fix follows it at once.
+            lastPostAt = nil
+            return true
+        }
+        lastPostAt = Date()
+        lastPostedCoordinate = CLLocationCoordinate2D(latitude: fix.latitude, longitude: fix.longitude)
+        return true
     }
 
     private func shouldPost(_ fix: AgentPhoneLocation) -> Bool {
@@ -400,13 +519,24 @@ final class PhoneLocationReporter: NSObject, CLLocationManagerDelegate, @uncheck
         return false
     }
 
-    private func currentNetworkKind() -> String {
+    /// The Mac uses this to tell leaving from a GPS jump, so an event that
+    /// launched the app waits up to a second for the first answer from iOS.
+    private func currentNetworkKind() async -> String {
+        for _ in 0..<10 {
+            if let kind = knownNetworkKind { return kind }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return knownNetworkKind ?? "none"
+    }
+
+    private var knownNetworkKind: String? {
         lock.lock()
         defer { lock.unlock() }
         return networkKind
     }
 
-    private static func collectDevice(network: String) async -> AgentPhoneDevice {
+    private func collectDevice() async -> AgentPhoneDevice {
+        let network = await currentNetworkKind()
         let battery = await MainActor.run { () -> (Int?, Bool?) in
             let device = UIDevice.current
             device.isBatteryMonitoringEnabled = true
@@ -420,6 +550,8 @@ final class PhoneLocationReporter: NSObject, CLLocationManagerDelegate, @uncheck
             }
             return (level, charging)
         }
+        // Always nil without the Access Wi-Fi Information entitlement, which the
+        // free Apple team cannot have.
         var ssid: String?
         if let current = await NEHotspotNetwork.fetchCurrent() {
             let name = current.ssid.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -431,8 +563,8 @@ final class PhoneLocationReporter: NSObject, CLLocationManagerDelegate, @uncheck
             lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
             network: network,
             ssid: ssid,
-            audio: currentAudioRoute(),
-            postedAt: iso8601String(from: Date())
+            audio: Self.currentAudioRoute(),
+            postedAt: Self.iso8601String(from: Date())
         )
     }
 
@@ -459,11 +591,44 @@ final class PhoneLocationReporter: NSObject, CLLocationManagerDelegate, @uncheck
     }
 }
 
+/// The circle to watch, from the Mac's answer. An older Mac sends none.
+private struct LocationAnswer: Decodable {
+    let home: HomeArea?
+}
+
+private struct HomeArea: Decodable {
+    let latitude: Double
+    let longitude: Double
+    let radiusMeters: Double
+}
+
+/// One stretch of background time. iOS ends the app if an expired one stays open.
+@MainActor
+private final class BackgroundTime {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    static func begin() -> BackgroundTime {
+        let time = BackgroundTime()
+        time.id = UIApplication.shared.beginBackgroundTask(withName: "location-post") {
+            MainActor.assumeIsolated { time.end() }
+        }
+        return time
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
+    }
+}
+
 struct AgentPhoneLocation: Codable, Equatable {
     var latitude: Double
     var longitude: Double
     var accuracyMeters: Double?
     var timestamp: String?
+    /// When the GPS measured this, or when the event happened.
+    var fixAt: String?
     var source: String?
     var speedMps: Double?
     var courseDegrees: Double?

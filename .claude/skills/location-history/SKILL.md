@@ -17,7 +17,7 @@ Do not use the live `.location.json` as history.
 
 ## Steps
 
-1. Read the points with `receivedAt` (or `timestamp`) after `lastProcessedReceivedAt` in `state.json`. Check last month's file too, because a late evening can be in either. If there are none, stop and write nothing. If there is no cursor, read everything, and still merge.
+1. Read the points with `receivedAt` (or `timestamp`) after `lastProcessedReceivedAt` in `state.json`. Check last month's file too, because a late evening can be in either. If there are none, stop and write nothing. If there is no cursor, read everything, and still merge. When a point has `fixAt`, he was there at that time, and the point may have arrived much later or out of order.
 2. Group nearby points into **stays**: one named place, or a few hundred meters. A `visitKind` arrival or departure beats the grouping. Name a stay from `placeName`, `areasOfInterest`, or `locality`, or give the campus, airport, or neighborhood. A single ping is a short stay, not a trip. A quiet night at home is one stay. Do not invent a stay for missing hours.
 3. Run `node server/life-state.js day <yesterday>` and use it to tell places apart, such as home or still at school. Do not rewrite that log.
 4. Work out the **trips** between stays:

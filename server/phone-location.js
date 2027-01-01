@@ -33,6 +33,8 @@ export function locationIdiomAllowed(raw) {
 
 const MAX_PLACE = 120;
 const STALE_AFTER_MS = 6 * 60 * 60 * 1000;
+/** Without `fixAt`, only a report this late is surely older than a newer pin. */
+const LATE_REPORT_MS = 5 * 60_000;
 const AUDIO_SET = new Set(["speaker", "headphones", "bluetooth", "car"]);
 const NETWORK_SET = new Set(["wifi", "cellular", "none"]);
 
@@ -135,6 +137,11 @@ export function parseLocationPayload(raw) {
   const ts = clipStr(src.timestamp, 40);
   if (ts && !Number.isNaN(Date.parse(ts))) out.timestamp = new Date(ts).toISOString();
 
+  // When the GPS measured this. A heartbeat sends the last fix again with the
+  // time of the heartbeat in `timestamp`. Older app versions send no `fixAt`.
+  const fixAt = clipStr(src.fixAt, 40);
+  if (fixAt && !Number.isNaN(Date.parse(fixAt))) out.fixAt = new Date(fixAt).toISOString();
+
   const receivedAt = clipStr(src.receivedAt, 40);
   if (receivedAt && !Number.isNaN(Date.parse(receivedAt))) {
     out.receivedAt = new Date(receivedAt).toISOString();
@@ -146,6 +153,7 @@ export function parseLocationPayload(raw) {
     source === "shortcut" ||
     source === "ui" ||
     source === "visit" ||
+    source === "geofence" ||
     source === "periodic"
   ) {
     out.source = source;
@@ -232,6 +240,11 @@ export function parseDeviceContext(raw) {
   return Object.keys(out).length ? out : null;
 }
 
+/** @param {Record<string, unknown>|null} loc */
+function measuredAt(loc) {
+  return Date.parse(String(loc?.fixAt || loc?.timestamp || loc?.receivedAt || ""));
+}
+
 /**
  * @param {unknown} raw
  * @param {{ source?: string, path?: string, historyDir?: string }} [opts]
@@ -251,7 +264,13 @@ export async function writePhoneLocation(raw, opts = {}) {
   if (opts.source && !parsed.source) parsed.source = opts.source;
   parsed.receivedAt = new Date().toISOString();
   const file = phoneLocationPath(opts.path);
-  await writeFile(file, `${JSON.stringify(parsed, null, 2)}\n`, "utf8");
+  // A late report goes in the history, and must not move the pin back in time.
+  const late =
+    Boolean(parsed.fixAt) ||
+    Date.parse(String(parsed.receivedAt)) - measuredAt(parsed) > LATE_REPORT_MS;
+  if (!late || !(measuredAt(await readPhoneLocation(file)) > measuredAt(parsed))) {
+    await writeFile(file, `${JSON.stringify(parsed, null, 2)}\n`, "utf8");
+  }
   try {
     await appendLocationHistory(parsed, { historyDir: historyDirForWrite(opts) });
   } catch (err) {
@@ -261,7 +280,8 @@ export async function writePhoneLocation(raw, opts = {}) {
 }
 
 /**
- * Same rounded lat/lng and GPS timestamp within ~60s.
+ * Same rounded lat/lng and GPS timestamp within ~60s. Arriving and leaving
+ * again within a minute are two events.
  * @param {Record<string, unknown>|null|undefined} a
  * @param {Record<string, unknown>|null|undefined} b
  * @param {number} [windowMs]
@@ -269,6 +289,7 @@ export async function writePhoneLocation(raw, opts = {}) {
 export function isNearDuplicateLocation(a, b, windowMs = HISTORY_DEDUPE_MS) {
   if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
   if (a.latitude !== b.latitude || a.longitude !== b.longitude) return false;
+  if ((a.visitKind || "") !== (b.visitKind || "")) return false;
   const ta = Date.parse(String(a.timestamp || a.receivedAt || ""));
   const tb = Date.parse(String(b.timestamp || b.receivedAt || ""));
   if (!Number.isFinite(ta) || !Number.isFinite(tb)) return false;

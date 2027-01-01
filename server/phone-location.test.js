@@ -220,6 +220,43 @@ describe("write/readPhoneLocation", () => {
   });
 });
 
+describe("reports that waited on the phone", () => {
+  const at = (min) => new Date(Date.now() + min * 60_000).toISOString();
+
+  it("keeps when the GPS measured the fix", () => {
+    const loc = parseLocationPayload({
+      latitude: 47.1234, longitude: -122.1234, source: "geofence", visitKind: "departure", fixAt: "2026-11-10T16:00:00Z",
+    });
+    assert.equal(loc.fixAt, "2026-11-10T16:00:00.000Z");
+    assert.equal(loc.source, "geofence");
+    assert.equal(parseLocationPayload({ latitude: 47, longitude: -122, fixAt: "soon" }).fixAt, undefined);
+  });
+
+  it("go in the history and do not move the pin back", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "late-location-"));
+    const path = join(dir, ".location.json");
+    try {
+      await writePhoneLocation({ latitude: 47.2, longitude: -122.2, timestamp: at(-1), fixAt: at(-1) }, { path });
+      await writePhoneLocation({ latitude: 47.1, longitude: -122.1, timestamp: at(-60), fixAt: at(-60) }, { path });
+      assert.equal((await readPhoneLocation(path)).latitude, 47.2);
+      assert.equal((await readLastHistoryEntry(join(dir, "location"))).latitude, 47.1);
+      // An older app version sends the same pin again with the time of the post.
+      await writePhoneLocation({ latitude: 47.1, longitude: -122.1, timestamp: at(0) }, { path });
+      assert.equal((await readPhoneLocation(path)).latitude, 47.1);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("are two events when he leaves and is back within a minute", () => {
+    const event = { latitude: 47.1, longitude: -122.1, timestamp: at(0) };
+    assert.equal(
+      isNearDuplicateLocation({ ...event, visitKind: "departure" }, { ...event, visitKind: "arrival" }),
+      false
+    );
+  });
+});
+
 describe("isNearDuplicateLocation", () => {
   it("requires same coords and close timestamps", () => {
     const a = {
