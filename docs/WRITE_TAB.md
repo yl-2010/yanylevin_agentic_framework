@@ -113,6 +113,8 @@ Agent tools use `Authorization: Bearer <loopback token>` and `X-Write-By: agent:
 
 `POST /agent/start` renders two PNGs. One is the agentic batch bbox plus 200 pt of padding at scale 2. The other is the viewport at scale 1. The first message carries both, named `batch.png` and `viewport.png`, plus the page, section, and notebook names, the stroke ids, the batch bbox, the viewport, and any typed note. The session starts with `workspace: "write"`, `origin: "write"`, and `model: "write"`. That model is Opus 5.6 high, and it stays on that model when the turn has images. The worker logs one line with the model id, the context size, and the file count.
 
+By default the agent teaches back and forth, and it gives the direct answer when Yan writes or types that he wants it. The system prompt, this message, and the write-notebooks skill, Teaching, all say so. Change them together.
+
 A circled math expression with an equals sign and no request is only calculated, never checked. The message says so, and the rule is in the write-notebooks skill, A circled calculation. Change both together.
 
 `files=2` is those two PNGs. The log file on the Studio is `~/Library/Logs/personal-agent/personal-agent-worker.log`.

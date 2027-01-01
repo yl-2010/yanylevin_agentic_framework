@@ -1049,7 +1049,7 @@ export function attachWriteRoutes(app, deps = {}) {
       `Batch bbox: [${batch.bbox.join(", ")}]`,
       `Viewport: [${viewport.map(Number).join(", ")}]`,
       note ? `Note: ${note}` : "",
-      "You can read the whole page with your write tools. The strokes are what he is asking. Answer that in the chat. When they only circle a math expression with an equals sign, and he added no request, just calculate it and reply with the expression and its value, nothing else. Do not check it, its setup, or any other work, and do not mention a mistake you see (write-notebooks skill, A circled calculation). Do not type that answer on the canvas. Mark the page only when he asked you to write or draw there, or when a mark on his work shows something the chat cannot, such as circling or highlighting the step that is wrong.",
+      "You can read the whole page with your write tools. The strokes are what he is asking. Answer that in the chat. By default, teach him back and forth: ask one question that gets him to the next step, and let him find the answer. When the strokes or the note show that he wants the direct answer, give it (write-notebooks skill, Teaching). When they only circle a math expression with an equals sign, and he added no request, just calculate it and reply with the expression and its value, nothing else. Do not check it, its setup, or any other work, and do not mention a mistake you see (write-notebooks skill, A circled calculation). Do not type that answer on the canvas. Mark the page only when he asked you to write or draw there, or when a mark on his work shows something the chat cannot, such as circling or highlighting the step that is wrong.",
     ]
       .filter(Boolean)
       .join("\n");

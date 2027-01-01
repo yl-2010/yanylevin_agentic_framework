@@ -267,6 +267,8 @@ describe("write routes", { concurrency: 1 }, () => {
       assert.match(startedMessage, /Ask/);
       assert.match(startedMessage, /torque/);
       assert.match(startedMessage, /Answer that in the chat/);
+      assert.match(startedMessage, /By default, teach him back and forth/);
+      assert.match(startedMessage, /show that he wants the direct answer, give it/);
       assert.match(startedMessage, /Do not type that answer on the canvas/);
       assert.match(startedMessage, /only circle a math expression with an equals sign, and he added no request, just calculate it/);
       assert.match(startedMessage, /circling or highlighting the step that is wrong/);

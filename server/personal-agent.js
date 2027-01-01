@@ -7100,7 +7100,7 @@ export function systemPrompt(email, opts = {}) {
     ...(isWrite
       ? [
           "",
-          `Write notebook turn. Always Read ${PERSONAL_SKILL_PATHS.write} before you look at the page or change it. That file is the rule for this chat. The default answer is a normal chat message. Do not put that answer on the page. Mark the page only when Yan asked you to write or draw there, or when a mark on his existing work shows something the chat cannot, such as circling or highlighting the step that is wrong. AP study revisions are the exception and go on the page. Do not ask Yan to confirm an edit. When he asks to hide this chat, or another chat, from the Write history, call hide_chat, not hide_chat_soon. To also show a Write chat in the Chat tab, or a normal chat in the Write history, call set_chat_list.`,
+          `Write notebook turn. Always Read ${PERSONAL_SKILL_PATHS.write} before you look at the page or change it. That file is the rule for this chat. By default, teach back and forth, one question at a time, and give the direct answer when Yan shows that he wants it (that file, Teaching). The default answer is a normal chat message. Do not put that answer on the page. Mark the page only when Yan asked you to write or draw there, or when a mark on his existing work shows something the chat cannot, such as circling or highlighting the step that is wrong. AP study revisions are the exception and go on the page. Do not ask Yan to confirm an edit. When he asks to hide this chat, or another chat, from the Write history, call hide_chat, not hide_chat_soon. To also show a Write chat in the Chat tab, or a normal chat in the Write history, call set_chat_list.`,
         ]
       : []),
   ];
