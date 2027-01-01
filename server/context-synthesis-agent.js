@@ -87,7 +87,9 @@ export const CHAT_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 export const SCREENTIME_LOOKBACK_DAYS = 7;
 const META_PATH = join(YAN_HOME_DIR, "daily-briefing", "meta.json");
 export const SYNTHESIS_LOCK_STALE_MS = 90 * 60 * 1000;
-const LOCK_STALE_MS = SYNTHESIS_LOCK_STALE_MS;
+/** After an API restart, the phase agent can still be writing. Wait this long from the phase start. */
+export const SYNTHESIS_DEAD_LOCK_STALE_MS = 20 * 60 * 1000;
+const MISSED_RETRY_MS = 5 * 60 * 1000;
 
 export const PIPELINE_PHASES = [
   "triage",
@@ -239,11 +241,30 @@ export function lockMtimeIsFresh(
   return nowMs - mtimeMs <= staleMs;
 }
 
+function pidIsAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === "EPERM";
+  }
+}
+
+/** A lock whose process is gone stays fresh for a much shorter time. */
+export async function synthesisLockIsFresh(path = LOCK_PATH, nowMs = Date.now()) {
+  const st = await stat(path);
+  const alive = pidIsAlive(Number(await readFile(path, "utf8")));
+  return lockMtimeIsFresh(
+    st.mtimeMs,
+    nowMs,
+    alive ? SYNTHESIS_LOCK_STALE_MS : SYNTHESIS_DEAD_LOCK_STALE_MS
+  );
+}
+
 export async function isContextSynthesisBusy() {
   if (inFlight) return true;
   try {
-    const st = await stat(LOCK_PATH);
-    return lockMtimeIsFresh(st.mtimeMs);
+    return await synthesisLockIsFresh();
   } catch {
     return false;
   }
@@ -471,8 +492,7 @@ async function acquireLock() {
   } catch (err) {
     if (!err || err.code !== "EEXIST") throw err;
     try {
-      const st = await stat(LOCK_PATH);
-      if (Date.now() - st.mtimeMs > LOCK_STALE_MS) {
+      if (!(await synthesisLockIsFresh())) {
         await rm(LOCK_PATH, { force: true });
         const handle = await open(LOCK_PATH, "wx");
         await handle.writeFile(String(process.pid));
@@ -1181,7 +1201,7 @@ async function runContextSynthesisOnce({
       let lastStatus = "finished";
       for (let i = 0; i < batches.length; i++) {
         try {
-          await handle.writeFile(String(process.pid));
+          await handle.utimes(new Date(), new Date());
         } catch {
           /* lock still held */
         }
@@ -1308,7 +1328,7 @@ async function runContextSynthesisOnce({
      */
     const runPhase = async (name, prompt, phaseModel) => {
       try {
-        await handle.writeFile(String(process.pid));
+        await handle.utimes(new Date(), new Date());
       } catch {
         /* lock still held */
       }
@@ -1467,7 +1487,10 @@ async function maybeRunMissed() {
     if (now.minutes < hmToMinutes(contextSynthesisHm(meta))) return;
     if (await pipelineFinishedOn(now.dateKey)) return;
     console.log(`[context-synthesis] missed-job recovery for ${now.dateKey}`);
-    await runContextSynthesis();
+    const result = await runContextSynthesis();
+    if (result?.reason === "in-flight") {
+      setTimeout(maybeRunMissed, MISSED_RETRY_MS);
+    }
   } catch (err) {
     console.error("[context-synthesis] missed-job recovery failed", err);
   }

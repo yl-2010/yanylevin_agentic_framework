@@ -49,7 +49,9 @@ import {
   prefetchTikTok,
   tiktokNightlyChats,
   resumePhaseFromState,
+  SYNTHESIS_DEAD_LOCK_STALE_MS,
   SYNTHESIS_LOCK_STALE_MS,
+  synthesisLockIsFresh,
 } from "./context-synthesis-agent.js";
 
 const META = {
@@ -584,6 +586,21 @@ describe("stale synthesis lock", () => {
       lockMtimeIsFresh(now - SYNTHESIS_LOCK_STALE_MS - 1, now, SYNTHESIS_LOCK_STALE_MS),
       false
     );
+  });
+
+  it("gives up a lock sooner when its process is gone", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "synthesis-lock-"));
+    try {
+      const path = join(dir, "lock");
+      const later = Date.now() + SYNTHESIS_DEAD_LOCK_STALE_MS + 1000;
+      await writeFile(path, String(process.pid));
+      assert.equal(await synthesisLockIsFresh(path, later), true);
+      await writeFile(path, "99999999");
+      assert.equal(await synthesisLockIsFresh(path), true);
+      assert.equal(await synthesisLockIsFresh(path, later), false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 
