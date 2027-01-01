@@ -268,6 +268,7 @@ describe("write routes", { concurrency: 1 }, () => {
       assert.match(startedMessage, /torque/);
       assert.match(startedMessage, /Answer that in the chat/);
       assert.match(startedMessage, /Do not type that answer on the canvas/);
+      assert.match(startedMessage, /only circle a math expression with an equals sign, and he added no request, just calculate it/);
       assert.match(startedMessage, /circling or highlighting the step that is wrong/);
       assert.doesNotMatch(startedMessage, /Type on the canvas when the answer belongs there/);
       const tagged = await call(server.base, "GET", `/api/home/write/pages/${agentPage.json.id}`, { token: yan });
