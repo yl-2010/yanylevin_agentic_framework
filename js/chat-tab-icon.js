@@ -1,10 +1,12 @@
 /**
  * Browser-tab icon for the agent chats. Dots go around the logo while a chat
  * runs, and the logo takes the chat accent while one is unread. With neither,
- * the page's own icon links are back as they were. home/chatbot.js calls
- * YLTabIcon.set with what its chat list shows.
+ * the page's own icon links are back as they were. home/chatbot.js loads this
+ * and calls YLTabIcon.set with what its chat list shows.
  */
 (() => {
+  // A second copy would take the first one's icon for the page's own.
+  if (window.YLTabIcon) return;
   /** One lap is DOTS.length steps. */
   const STEP_MS = 250;
   // tab-icon-start: server/chat-tab-icon.test.js runs this block on its own.
@@ -26,9 +28,10 @@
     if (step < 0) return svg;
     const dots = DOTS.map(([x, y], i) => {
       const behind = (step - i + DOTS.length) % DOTS.length;
-      return `<circle class="cls-1" cx="${x}" cy="${y}" r="16" opacity="${FADE[behind] ?? FADE_REST}"/>`;
+      return `<circle class="cls-1" cx="${x}" cy="${y}" r="16" fill="#999" opacity="${FADE[behind] ?? FADE_REST}"/>`;
     });
-    return svg.replace("</svg>", `${dots.join("")}</svg>`);
+    // The inner svg fits the dots to an icon of any size. An icon without cls-1 gets gray ones.
+    return svg.replace("</svg>", `<svg viewBox="0 0 252 252">${dots.join("")}</svg></svg>`);
   }
   // tab-icon-end
 

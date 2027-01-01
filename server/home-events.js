@@ -183,7 +183,7 @@ export function createPathBurst() {
  * @param {import('express').Request} req
  * @param {import('express').Response} res
  * @param {string} email
- * @param {{ workspace?: string, sync?: boolean, onChatFile?: () => void }} [opts]
+ * @param {{ workspace?: string, sync?: boolean, files?: boolean, onChatFile?: () => void }} [opts] files false: no folder watches
  */
 export function attachHomeEvents(req, res, email, opts = {}) {
   const workspace = String(opts.workspace || "").trim().toLowerCase();
@@ -235,11 +235,14 @@ export function attachHomeEvents(req, res, email, opts = {}) {
     }, 200);
   };
 
+  const files = opts.files !== false;
   let watcher;
   try {
-    watcher = watch(root, { recursive: true }, (_event, filename) => {
-      bump(filename ? String(filename) : "");
-    });
+    if (files) {
+      watcher = watch(root, { recursive: true }, (_event, filename) => {
+        bump(filename ? String(filename) : "");
+      });
+    }
   } catch (err) {
     send("error", {
       error: err instanceof Error ? err.message : "watch failed",
@@ -251,7 +254,7 @@ export function attachHomeEvents(req, res, email, opts = {}) {
   let closed = false;
   readFile(join(root, "meta.json"), "utf8")
     .then((raw) => {
-      if (closed) return;
+      if (closed || !files) return;
       let meta = {};
       try {
         meta = JSON.parse(raw);

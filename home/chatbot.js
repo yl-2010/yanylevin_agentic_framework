@@ -179,7 +179,7 @@
   /** The list changed while its panel was hidden. Painted when it shows. */
   let historyDirty = false;
 
-  /** app.js owns the event stream. Unknown counts as down, so polls stay fast. */
+  /** The page's event stream, from home/app.js or openOwnStream. Unknown counts as down, so polls stay fast. */
   function streamHealthy() {
     try {
       return window.__homeStreamHealthy?.() === true;
@@ -310,7 +310,7 @@
   let workerSyncs = null;
   /** The current stream said it sends `chat` and `chats`. */
   let streamSyncs = false;
-  /** This page's app.js passes stream events on, so `ready` follows every connect. */
+  /** The page passes stream events on, so `ready` follows every connect. */
   let streamForwards = false;
   /** Connects so far. A read that began before the last one may have missed an event. */
   let streamReadies = 0;
@@ -485,7 +485,7 @@
     if (historyLoaded || chatsInflight) refreshChats().catch(() => {});
   }
 
-  /** app.js owns the page's event stream and hands every event to this. */
+  /** home/app.js or openOwnStream hands every event of the stream to this. */
   window.__homeChatSync = {
     /** Which stream to open. */
     wanted: () => workerSyncs !== false,
@@ -510,6 +510,42 @@
       syncTabIcon();
     },
   };
+
+  let ownStream = false;
+  /**
+   * A page without home/app.js has no event stream, so the chat opens one. It
+   * asks for no file events, which would cost the Mac a folder watch per page.
+   */
+  function openOwnStream() {
+    if (ownStream || window.__homeRefresh) return;
+    ownStream = true;
+    const chat = window.__homeChatSync;
+    let stream = null;
+    let opened = 0;
+    const open = () => {
+      stream?.close();
+      const mine = (opened += 1);
+      stream = window.YanMacApi.subscribeEvents(`${API}/events?files=0${chat.wanted() ? "&sync=1" : ""}`, {
+        onEvent: (name, data) => {
+          if (mine !== opened) return;
+          try {
+            chat.event(name, JSON.parse(data || "{}"));
+          } catch (err) {
+            console.warn("[chat event]", err);
+          }
+        },
+        onChange: (payload) => {
+          if (mine === opened) window.__homeChatRefresh?.(payload);
+        },
+        onError: (err) => {
+          if (err?.status === 401) chat.signedOut();
+        },
+      });
+    };
+    open();
+    window.__homeStreamRestart = open;
+    window.__homeStreamHealthy = () => Boolean(stream?.healthy());
+  }
 
   /*
    * The last few chats and the chat list, kept in this browser. They live in
@@ -3136,6 +3172,12 @@
     });
   }
 
+  // Loaded here, so every page with the chat has the icon.
+  const tabIcon = document.createElement("script");
+  tabIcon.src = "/js/chat-tab-icon.js?v=3";
+  tabIcon.onload = syncTabIcon;
+  document.head.append(tabIcon);
+
   /** Thread panel beams while the viewed chat runs; the closed circle beams for any run. */
   function syncBeams() {
     syncTabIcon();
@@ -3255,6 +3297,7 @@
     lastDrafts = listCopy.drafts.filter((d) => validDraft(d) && !draftIsBlocked(d.id));
     syncComposersFromDrafts(startedAt);
     historyLoaded = true;
+    openOwnStream();
     prunePendingRows();
     renderHistoryList();
     syncBeams();

@@ -27,9 +27,19 @@ describe("the browser-tab icon", () => {
     });
   }
 
-  it("loads on the chat page before the chat script", async () => {
-    const html = await read("home/index.html");
-    const icon = html.indexOf("/js/chat-tab-icon.js");
-    assert.ok(icon > 0 && icon < html.indexOf("/home/chatbot.js"));
+  it("fits the dots to an icon with another viewBox", () => {
+    const own = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32'/></svg>`;
+    const dotted = drawIcon(own, "", 0);
+    assert.ok(dotted.startsWith(own.replace("</svg>", '<svg viewBox="0 0 252 252"><circle')));
+    assert.ok(dotted.endsWith("</svg></svg>"));
+  });
+
+  it("comes with the chat script, so no page needs its own tag", async () => {
+    assert.match(await read("home/chatbot.js"), /tabIcon\.src = "\/js\/chat-tab-icon\.js/);
+    for (const page of ["home", "dashboard"]) {
+      const html = await read(`${page}/index.html`);
+      assert.ok(html.includes("/home/chatbot.js"));
+      assert.ok(!html.includes("chat-tab-icon.js"));
+    }
   });
 });

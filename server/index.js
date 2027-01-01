@@ -100,7 +100,7 @@ import {
   startInProcessAgentSchedulers,
 } from "./agent-worker-client.js";
 import { agentWorkerInProcess, publicErrorFields } from "./agent-worker-protocol.js";
-import { createAgentListApi, syncOpts, wantsSyncStream } from "./agent-sync-api.js";
+import { createAgentListApi, syncOpts, wantsFileEvents, wantsSyncStream } from "./agent-sync-api.js";
 import { recordingPayload } from "./voice-agent.js";
 import {
   listUpcomingFutureAgents,
@@ -1001,8 +1001,10 @@ app.get("/api/home/events", requireHomeUser, (req, res) => {
   try {
     attachHomeEvents(req, res, req.user.email, {
       sync: wantsSyncStream(req.query),
+      files: wantsFileEvents(req.query),
       onChatFile: () => agentLists.poke({ email: req.user.email, workspace: "" }),
     });
+    if (!wantsFileEvents(req.query)) return;
     homeTrees.noteWatchReset();
     res.on("close", homeTrees.noteWatchReset);
   } catch (err) {
@@ -1466,8 +1468,10 @@ app.get("/api/jype/events", requireJypeUser, (req, res) => {
     attachHomeEvents(req, res, req.user.email, {
       ...JYPE_WS,
       sync: wantsSyncStream(req.query),
+      files: wantsFileEvents(req.query),
       onChatFile: () => agentLists.poke(JYPE_WS),
     });
+    if (!wantsFileEvents(req.query)) return;
     homeTrees.noteWatchReset();
     res.on("close", homeTrees.noteWatchReset);
   } catch (err) {

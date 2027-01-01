@@ -54,6 +54,13 @@ afterEach(() => {
 });
 
 describe("sync event streams", () => {
+  it("still sends chat events to a stream without file events", () => {
+    const light = stream(ONE, { sync: true, files: false });
+    assert.equal(light.ready().sync, 1);
+    notifyHomeClients(ONE, "chat", { sessionId: "s1", status: "running" });
+    assert.deepEqual(light.events().map((e) => e.event), ["chat"]);
+  });
+
   it("keeps an older stream exactly as it was", () => {
     const old = stream(ONE);
     assert.equal(old.ready().sync, undefined);

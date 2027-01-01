@@ -157,6 +157,8 @@ Changes:
 
 A sync stream does not get the old `change` events about chats and drafts (`source` of `agent` or `drafts`, or a path in `.chat-history` or `.chat-drafts`). It still gets every other `change`, and `write`.
 
+Add `files=0` on a page that only has the chat. It leaves out the `change` events for files, so the Mac opens no folder watches for that page. `home/chatbot.js` uses it where `home/app.js` is not loaded.
+
 Events are sent once per change. Several changes within a moment arrive as one event.
 
 ### `chat`

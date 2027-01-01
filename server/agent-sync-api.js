@@ -23,6 +23,11 @@ export function wantsSyncStream(query) {
   return String(query?.sync || "") === "1";
 }
 
+/** False for a page that has the chat and no files of its own to follow. */
+export function wantsFileEvents(query) {
+  return String(query?.files || "") !== "0";
+}
+
 /**
  * @param {(email: string, opts: { workspace?: string, origin?: string }) => Promise<any>} listChats
  */
