@@ -7021,7 +7021,7 @@ const BROWSER_HINT =
 
 /** What a second account never gets from the operator's Mac. */
 const OWNER_DATA_LINE =
-  "Never use or read Yan's Mail.app, school Outlook, Calendar, Apple Home, Contacts, Messages (chat.db), Screen Time (knowledgeC.db), Canvas, OneNote, Teams, phone location, activity log, health, chats, people files, or brain. Do not write to that brain.";
+  "Never use or read Yan's Mail.app, school Outlook, Calendar, Apple Home, Home Assistant, Contacts, Messages (chat.db), Screen Time (knowledgeC.db), Canvas, OneNote, Teams, phone location, activity log, health, chats, people files, or brain. Do not write to that brain.";
 
 const HOME_VIEWS = new Set([
   "home",
