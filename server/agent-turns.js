@@ -582,7 +582,7 @@ export async function runWithModelFallback({
  * @param {(model: { id: string, params?: { id: string, value: string }[] }) => Promise<any>} [opts.promptFn] runs the prompt in place of T3, for a test
  * @param {boolean} [opts.strictModel] say when a run failed on a usage limit, so capacityFailed is set
  * @param {(threadId: string) => void} [opts.onThread] called with each attempt's thread before its prompt is sent
- * @param {false|{ person?: string, kind?: string, threadId?: string, prompt?: string }} [opts.usage]
+ * @param {false|{ person?: string, kind?: string, threadId?: string, prompt?: string, chat?: { id: string } }} [opts.usage]
  * @returns {Promise<{
  *   result: any,
  *   authFailed: boolean,
@@ -621,6 +621,7 @@ export async function promptWithAuthRetry({
         cwd,
         person: (usage && usage.person) || "Yan",
         job: kind,
+        chat: (usage && usage.chat) || undefined,
         strictModel,
         onThread,
       }));

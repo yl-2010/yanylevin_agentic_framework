@@ -2266,7 +2266,8 @@ const JOB_ACCESS =
 /**
  * One-shot prompt. It gets the Mac app and Chrome tools, whoever it is for. Archive when the turn ends.
  * @param {string} prompt
- * @param {{ model: { id: string, params?: { id: string, value: string }[] }, cwd?: string, person?: string, job?: string, strictModel?: boolean, onThread?: (threadId: string) => void }} opts
+ * @param {{ model: { id: string, params?: { id: string, value: string }[] }, cwd?: string, person?: string, job?: string, chat?: { id: string }, strictModel?: boolean, onThread?: (threadId: string) => void }} opts
+ *   chat: the saved chat it works for, for the usage page
  *   strictModel: name a usage limit or a refused model. Otherwise each is only "failed".
  *   onThread: gets the thread's id before the prompt is sent to it, so a caller
  *   that saves it can find the run after a restart. See t3OneShotResume.
@@ -2301,7 +2302,7 @@ async function launchOneShot(t3, { projectId, sentAt, text, own }, opts) {
   const threadId = threadIdFromLaunch(launched);
   if (!threadId) throw new Error("t3 launch returned no thread id");
   if (opts.person) saveVaultAccess(threadId, own, `${opts.person}, in a job of the server`);
-  await noteTurn({ thread: threadId, person: opts.person, job: opts.job, at: sentAt });
+  await noteTurn({ thread: threadId, person: opts.person, job: opts.job, chat: opts.chat, at: sentAt });
   if (opts.onThread) {
     opts.onThread(threadId);
     await t3.call("t3_thread_send", {
@@ -2400,7 +2401,7 @@ export function setT3OneShotForTests(fn) {
 /**
  * Short product jobs: Haiku 5.5 medium on the T3 Claude provider.
  * @param {string} prompt
- * @param {{ model?: { id: string, params?: { id: string, value: string }[] }, cwd?: string, person?: string, job?: string }} [opts]
+ * @param {{ model?: { id: string, params?: { id: string, value: string }[] }, cwd?: string, person?: string, job?: string, chat?: { id: string } }} [opts]
  */
 export async function t3ClaudeText(prompt, opts = {}) {
   const model = opts.model || HAIKU_MEDIUM_SPEC;
@@ -2410,6 +2411,7 @@ export async function t3ClaudeText(prompt, opts = {}) {
     cwd: opts.cwd || join(dirname(fileURLToPath(import.meta.url)), ".."),
     ...(opts.person ? { person: opts.person } : {}),
     ...(opts.job ? { job: opts.job } : {}),
+    ...(opts.chat ? { chat: opts.chat } : {}),
   });
   if (String(outcome?.status || "") !== "finished") {
     throw new Error(outcome?.result || "T3 Claude turn failed");

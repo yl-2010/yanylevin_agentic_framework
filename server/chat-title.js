@@ -268,7 +268,7 @@ export async function generateAndStoreChatTitle(opts) {
   const seed = titleSeedFromUserMessage(firstUser);
   let title = "";
   try {
-    title = await generateTitleWithAgent(seed, personOfChat({ ...loaded, email: opts.email }));
+    title = await generateTitleWithAgent(seed, personOfChat({ ...loaded, email: opts.email }), opts.sessionId);
     if (title && isStubChatTitle(title, firstUser)) title = "";
   } catch (err) {
     console.warn(
@@ -314,13 +314,14 @@ export async function generateAndStoreChatTitle(opts) {
 /**
  * @param {string} firstPrompt
  * @param {string} person whose chat it is, for the usage page
+ * @param {string} id the chat, for the same
  * @returns {Promise<string>}
  */
-async function generateTitleWithAgent(firstPrompt, person) {
+async function generateTitleWithAgent(firstPrompt, person, id) {
   const seed = String(firstPrompt || "").trim();
   if (!seed) return "";
   const text = await Promise.race([
-    t3ClaudeText(`${TITLE_PROMPT}${seed.slice(0, 800)}`, { person, job: "chat-title" }),
+    t3ClaudeText(`${TITLE_PROMPT}${seed.slice(0, 800)}`, { person, job: "chat-title", chat: { id } }),
     new Promise((_, reject) => {
       setTimeout(() => reject(new Error("title timed out")), TITLE_TIMEOUT_MS);
     }),

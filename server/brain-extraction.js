@@ -168,14 +168,14 @@ export function buildExtractionPrompt({ speaker, userText, assistantText, dateKe
 }
 
 /** The run, as promptWithAuthRetry takes it. It counts as the use of the person it is given. */
-export function extractionRun({ speaker, userText, assistantText, person }) {
+export function extractionRun({ speaker, userText, assistantText, person, sessionId }) {
   return {
     prefix: "brain-extraction",
     prompt: buildExtractionPrompt({ speaker, userText, assistantText }),
     model: EXTRACTION_MODEL,
     cwd: REPO_ROOT,
     laterDelaysMs: [],
-    usage: { person },
+    usage: { person, ...(sessionId ? { chat: { id: sessionId } } : {}) },
   };
 }
 
@@ -249,7 +249,7 @@ export function writeGuestClaims({ speaker, claims, dateKey = todayKey() }) {
 
 /**
  * One pass over one finished turn.
- * @param {{ speaker: Speaker, userText: string, assistantText: string, person?: string }} turn
+ * @param {{ speaker: Speaker, userText: string, assistantText: string, person?: string, sessionId?: string }} turn
  */
 export async function extractTurn(turn) {
   const { result, transientFailed } = await promptWithAuthRetry(extractionRun(turn));
@@ -282,7 +282,7 @@ export function enqueueBrainExtraction({ email, sessionId, userText, assistantTe
     .then(async () => {
       if (!wantsExtraction({ email, userText, speaker })) return;
       const t0 = Date.now();
-      const { result, transientFailed, wrote } = await extractTurn({ speaker, userText, assistantText, person });
+      const { result, transientFailed, wrote } = await extractTurn({ speaker, userText, assistantText, person, sessionId });
       const secs = Math.round((Date.now() - t0) / 1000);
       if (transientFailed) {
         console.warn(`[brain-extraction] ${sessionId} failed in ${secs}s (skipped; nightly covers it)`);

@@ -54,8 +54,8 @@ function countedName(person) {
 /**
  * Say whose a thread is and which job it is about to do. Call it before the
  * prompt goes out, so a turn that is still running, or dies, already has both.
- * @param {{ thread: string, person?: string, job?: string, at?: number, asker?: object|null, chat?: { email: string, workspace: string } }} turn person is whoever sent the thread's first message. job is a kind from usage-log.js
- *   asker: who directed this turn, see askerOfThread. chat: the account and workspace it is in
+ * @param {{ thread: string, person?: string, job?: string, at?: number, asker?: object|null, chat?: { id?: string, email?: string, workspace?: string } }} turn person is whoever sent the thread's first message. job is a kind from usage-log.js
+ *   asker: who directed this turn, see askerOfThread. chat: the saved chat it is in or works for, with its account and workspace
  */
 export async function noteTurn({ thread, person, job, asker, chat, at = Date.now() }) {
   const name = String(person || "").trim().slice(0, 80);
@@ -65,7 +65,7 @@ export async function noteTurn({ thread, person, job, asker, chat, at = Date.now
     return;
   }
   const time = new Date(at).toISOString();
-  const row = { t: "turn", id: `${thread}|${time}`, at: time, thread, person: name, ...(job ? { job: String(job).slice(0, 80) } : {}), ...(asker ? { asker, chat } : {}) };
+  const row = { t: "turn", id: `${thread}|${time}`, at: time, thread, person: name, ...(job ? { job: String(job).slice(0, 80) } : {}), ...(asker ? { asker } : {}), ...(chat ? { chat } : {}) };
   const dir = join(claudeUsageDir(), "rows");
   try {
     await mkdir(dir, { recursive: true });

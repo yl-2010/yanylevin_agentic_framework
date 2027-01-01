@@ -16,6 +16,8 @@ import { appendFile, mkdir, readdir, readFile, rename, writeFile } from "node:fs
 import { basename, join } from "node:path";
 import usagePace from "../usage/pace.js";
 import { claudeCost, claudeModelName } from "./claude-rates.js";
+import { listChatHistoryFiles } from "./home-chat-history.js";
+import { canonicalizeEmail } from "./identity.js";
 import { createJsonlTail } from "./jsonl-tail.js";
 import { beats, promptParts, withSenderName } from "./prompt-parts.js";
 import { CODING, GENERIC_TITLES, JOB_LABELS, JOB_NOTES, jobLabel, kindFromFirstLine, OTHER_JOB, VAGUE_KINDS } from "./usage-jobs.js";
@@ -95,6 +97,8 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
    * @type {Map<string, string|null>}
    */
   const jobByPrompt = new Map();
+  /** The saved chat a T3 thread was in or worked for. @type {Map<string, string>} */
+  const savedChats = new Map();
   /** @type {Promise<unknown>} */
   let chain = Promise.resolve();
 
@@ -124,7 +128,10 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     else if (row?.t === "router") attribution.addRouter(row);
     else if (row?.t === "session") titles.set(row.id, row.title);
     else if (row?.t === "thread") people.addThread(row);
-    else if (row?.t === "turn") people.addTurnRow(row);
+    else if (row?.t === "turn") {
+      people.addTurnRow(row);
+      if (row.chat?.id) savedChats.set(row.thread, row.chat.id);
+    }
     else if (row?.t === "first") people.addFirst(row);
     else if (row?.t === "start") people.addStart(row);
     else if (row?.t === "from") people.addLink(row);
@@ -177,6 +184,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
         people.addTurn(row.conversationId, row.startedAt, row.person);
         people.addJob(row.conversationId, row.startedAt, row.kind);
         attribution.addChat(row.conversationId, row.threadId);
+        if (row.conversationId && row.threadId) savedChats.set(row.conversationId, row.threadId);
         const key = row.conversationId || !row.kind ? "" : promptKey(row.prompt);
         if (key) jobByPrompt.set(key, jobByPrompt.has(key) && jobByPrompt.get(key) !== row.kind ? null : row.kind);
       },
@@ -345,8 +353,12 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
 
   const use = (row) => ({ input: row.in, output: row.out, read: row.read, w5: row.w5, w1: row.w1, fast: row.fast });
 
-  /** Everything the page draws, with names in tables and calls summed per ten minutes. */
-  async function index({ from, now = Date.now() } = {}) {
+  /**
+   * Everything the page draws, with names in tables and calls summed per ten minutes.
+   * @param {{ from?: string, now?: number, chatTitles?: Map<string, string> }} [opts]
+   *   chatTitles: the title of each saved chat the reader may open, by its id
+   */
+  async function index({ from, now = Date.now(), chatTitles = new Map() } = {}) {
     await load();
     nameOldRuns();
     const status = await readStatus();
@@ -406,13 +418,20 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
     const shown = new Set(names.session);
     /** @type {Record<string, string>} */
     const labels = {};
+    /** The agent of each chat that shows its saved title. @type {Record<string, string>} */
+    const agents = {};
+    const topAgent = (id) => [...(agentsIn.get(id) || [])].sort((a, b) => b[1] - a[1])[0]?.[0] || "";
     for (const [id, title] of titles) {
-      if (!shown.has(id)) continue;
-      const [agent] = GENERIC_TITLES.has(title) ? [...(agentsIn.get(id) || [])].sort((a, b) => b[1] - a[1]) : [];
-      labels[id] = agent ? agent[0] : title;
+      if (shown.has(id)) labels[id] = (GENERIC_TITLES.has(title) && topAgent(id)) || title;
     }
     for (const row of prompts.values()) {
       if (shown.has(row.session) && !labels[row.session]) labels[row.session] = row.text.replace(/\s+/g, " ").slice(0, 80);
+    }
+    for (const id of Object.keys(labels)) {
+      const title = chatTitles.get(savedChats.get(people.threadOf(id)));
+      if (!title) continue;
+      labels[id] = title;
+      agents[id] = topAgent(id);
     }
     return {
       ok: true,
@@ -428,6 +447,7 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
       names: { ...names, person: everyone },
       jobNotes: JOB_NOTES,
       titles: labels,
+      agents,
       events: [...slots.values()].map((slot) => ((slot[10] = Math.round(slot[10] * 1e6) / 1e6), slot)).sort((a, b) => a[0] - b[0]),
     };
   }
@@ -584,6 +604,25 @@ export function createClaudeUsage(dir = claudeUsageDir(), turnLogDir = join(dir,
 }
 
 /**
+ * The titles of the saved chats an account can open: its own and the shared
+ * workspace's. Without them the page still has every number.
+ * @param {string} email
+ * @returns {Promise<Map<string, string>>}
+ */
+async function titlesFor(email) {
+  const account = canonicalizeEmail(email);
+  const titles = new Map();
+  for (const workspace of account ? ["", "jype"] : []) {
+    const rows = await listChatHistoryFiles({ email: account, workspace }).catch((err) => {
+      console.error("[usage] chat titles", err);
+      return [];
+    });
+    for (const row of rows) if (row.title) titles.set(row.sessionId, row.title);
+  }
+  return titles;
+}
+
+/**
  * @param {import("express").Express} app
  * @param {{ reader: import("express").RequestHandler, tokenOk: (header: string) => boolean, readWords?: typeof rangeFromWords }} gate
  */
@@ -607,7 +646,7 @@ export function mountClaudeUsage(app, { reader, tokenOk, readWords = rangeFromWo
     },
     answer((req) => usage.ingest(req.body))
   );
-  app.get("/api/usage/claude", reader, answer((req) => usage.index({ from: String(req.query?.from || "") })));
+  app.get("/api/usage/claude", reader, answer(async (req) => usage.index({ from: String(req.query?.from || ""), chatTitles: await titlesFor(req.user?.email) })));
   app.get(
     "/api/usage/claude/prompts",
     reader,

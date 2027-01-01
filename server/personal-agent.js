@@ -4920,7 +4920,7 @@ function askerNote(session) {
   const sender = turnSender(session);
   // A delegate can go on long after this turn, so what others wrote here before counts for it.
   const shared = sender.shared || (session.messages || []).some((row) => isMessageRow(row) && !messageSender(row, senderChat(session))?.owner);
-  return { asker: senderRecord({ ...sender, shared }), chat: { email: session.email, workspace: sessionWorkspace(session) } };
+  return { asker: senderRecord({ ...sender, shared }), chat: { id: session.sid, email: session.email, workspace: sessionWorkspace(session) } };
 }
 
 /** @param {Session} child */

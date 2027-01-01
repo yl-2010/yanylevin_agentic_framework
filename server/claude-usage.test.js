@@ -378,6 +378,31 @@ test("a chat with a title that says nothing has the name of the agent that used 
   assert.deepEqual(titles, { plain: "Chat titles", mixed: "Future agent", real: "Page fix", unknown: "Scheduled agent", typed: "Personal Agent" });
 });
 
+test("an agent's chat goes by its saved title, and only for a reader who can open that chat", async () => {
+  const turnLog = join(dir, "turn-log");
+  await mkdir(turnLog);
+  const finished = { source: "sdk", conversationId: "t-old", threadId: "chat-old", startedAt: ago(4), person: OWNER, kind: "teams-agent" };
+  await appendFile(join(turnLog, "2030-01-10.jsonl"), `${JSON.stringify(finished)}\n`);
+  const run = (id, job, chat) => [
+    thread(id), { ...turn(`t-${id}`, 4, OWNER), job, ...(chat && { chat: { id: chat } }) }, { t: "session", id, title: "Personal Agent" },
+    call(`m-${id}`, { app: "t3-code", session: id, prompt: `p-${id}`, at: ago(3) }),
+  ];
+  const usage = createClaudeUsage(dir, turnLog);
+  await usage.ingest({
+    machine: "studio",
+    rows: [...run("old", "teams-agent"), ...run("running", "personal-chat", "chat-new"), ...run("helper", "chat-title", "chat-new"), ...run("gone", "future-agent", "chat-gone"), ...run("none", "calendar-on-demand")],
+  });
+  const chatTitles = new Map([["chat-old", "Teams: <b>Flights</b>"], ["chat-new", "Packet review"]]);
+  const mine = await usage.index({ now: NOW, chatTitles });
+  assert.deepEqual(mine.titles, { old: "Teams: <b>Flights</b>", running: "Packet review", helper: "Packet review", gone: jobLabel("future-agent"), none: jobLabel("calendar-on-demand") });
+  assert.deepEqual(mine.agents, { old: jobLabel("teams-agent"), running: jobLabel("personal-chat"), helper: jobLabel("chat-title") });
+  // A new title shows at once, and nothing of it stays for someone else.
+  assert.equal((await usage.index({ now: NOW, chatTitles: new Map([["chat-old", "Renamed"]]) })).titles.old, "Renamed");
+  const other = await usage.index({ now: NOW });
+  assert.equal(other.titles.old, jobLabel("teams-agent"));
+  assert.deepEqual(other.agents, {});
+});
+
 test("each effort of a model has its own row, and they add up to the model", async () => {
   const usage = createClaudeUsage(dir);
   await usage.ingest({ rows: [call("m1", { out: 1 }), call("m2", { out: 2 }), call("m3", { out: 4, effort: "medium" }), call("m4", { out: 8, effort: undefined })] });
