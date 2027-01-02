@@ -603,6 +603,12 @@ struct ChatView: View {
                 }
                 .id(resume.id)
             }
+            if let block = msg.blocked {
+                ChatChoiceButtons(store: modelStore, block: block, palette: palette) { choice in
+                    await resumeReply(block.id, answer: choice)
+                }
+                .id(block.id)
+            }
         }
         .opacity(flying ? 0 : 1)
         .animation(nil, value: flying)
@@ -625,10 +631,10 @@ struct ChatView: View {
         titleSlots[ref.sessionId] = nil
     }
 
-    private func resumeReply(_ id: String) async {
+    private func resumeReply(_ id: String, answer: ChatBlock.Choice? = nil) async {
         guard let token = auth.session?.token else { return }
         closeModelTray()
-        await educationStore.resumeAgentReply(id, uiContext: agentUiContext(), token: token)
+        await educationStore.resumeAgentReply(id, answer: answer, uiContext: agentUiContext(), token: token)
     }
 
     /// The screen this person has open, and where the phone is.

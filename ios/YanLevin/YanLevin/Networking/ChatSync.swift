@@ -240,6 +240,7 @@ extension AgentChatWireMessage {
             files: files ?? [],
             mailFrom: mailFrom,
             resume: resume,
+            blocked: blocked,
             subagentResults: subagentResults?.rows ?? []
         )
     }

@@ -114,7 +114,7 @@ final class AgentThreadController: ObservableObject {
     private var startingNewChat = false
     /// Queued bubble held before the server assigned a queueId.
     private var pendingQueueInterruptID: UUID?
-    /// Errors whose reply is being resumed.
+    /// Errors whose reply is being resumed, and stopped messages being answered.
     private var resuming: Set<String> = []
     private var lastIngestedNavigateKey = ""
 
@@ -389,6 +389,7 @@ final class AgentThreadController: ObservableObject {
     private func take(_ next: ChatCopy) {
         // Of the account that was here before. The next call clears the screen.
         guard owner == ChatCopies.owner else { return }
+        let asking = held(next.sessionId)?.rows.compactMap(\.blocked).filter(\.isOpen).map(\.id) ?? []
         copy = next
         lastStateAt = Date()
         if sessionId != next.sessionId {
@@ -399,6 +400,18 @@ final class AgentThreadController: ObservableObject {
         applyRunState(of: next)
         ChatCopies.shared.save(next, base: base)
         settleLostSend(next)
+        if !asking.isEmpty { noteAnswers(in: next, to: asking) }
+    }
+
+    /// Going on after a safeguard moves the chat to another model, whichever device
+    /// it was chosen on.
+    private func noteAnswers(in chat: ChatCopy, to asking: [String]) {
+        let moved = chat.rows.compactMap(\.blocked).filter { block in
+            asking.contains(block.id) && block.choices.contains { $0.id == block.answer && $0.modelChoice != nil }
+        }
+        guard choosesModel, let last = moved.last else { return }
+        modelStore.didAnswer(sessionId: chat.sessionId, last)
+        reloadModelOptions()
     }
 
     /// The send that got no answer did run. Take back its error and the text that
@@ -1123,12 +1136,20 @@ final class AgentThreadController: ObservableObject {
     /// Go on with a reply that was cut off. The server has the message, its files
     /// and what was done so far. What the chat shows of the reply stays. Asking
     /// twice is safe: the error is gone once the first is accepted.
-    func resumeReply(_ id: String, uiContext: AgentUiContext? = nil, token: String) async {
+    ///
+    /// With `answer`, `id` is a message that a safeguard stopped, and this is what the
+    /// person chose. The server picks the model for it.
+    func resumeReply(
+        _ id: String,
+        answer: ChatBlock.Choice? = nil,
+        uiContext: AgentUiContext? = nil,
+        token: String
+    ) async {
         guard noteLiveToken(token) else { return }
         guard let sid = sessionId, !sid.isEmpty, resuming.insert(id).inserted else { return }
         defer { resuming.remove(id) }
         let gen = agentViewGen
-        let choice = choosesModel ? modelStore.choiceToSend : nil
+        let choice = choosesModel && answer == nil ? modelStore.choiceToSend : nil
         messages.removeAll(where: \.notice)
         let asked = held(sid)
         do {
@@ -1142,8 +1163,10 @@ final class AgentThreadController: ObservableObject {
                         attachments: nil,
                         uiContext: uiContext ?? AgentUiContext(client: "ios", view: "chat", title: "Personal Agent"),
                         modelChoice: choice,
-                        resume: id,
-                        clientId: "resume-\(id)"
+                        resume: answer == nil ? id : nil,
+                        block: answer == nil ? nil : id,
+                        answer: answer?.id,
+                        clientId: "\(answer?.id ?? "resume")-\(id)"
                     ),
                     rev: asked?.rev ?? ""
                 ),
@@ -1166,8 +1189,10 @@ final class AgentThreadController: ObservableObject {
             // The server may have taken it and lost the answer, or another device
             // got there first. The error is gone then, and there is nothing to say.
             await refreshAgentState(token: token, sessionId: sid)
+            if case APIError.refused(let refusal) = error, refusal.code == "block_gone" { return }
             guard gen == agentViewGen, sessionId == sid,
-                  messages.contains(where: { $0.resume?.id == id }) else { return }
+                  messages.contains(where: { $0.resume?.id == id || ($0.blocked?.id == id && $0.blocked?.isOpen == true) })
+            else { return }
             var said = Self.failure(for: error)
             said.notice = true
             messages.append(said)

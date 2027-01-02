@@ -211,6 +211,13 @@ struct AgentThreadPane: View {
                 }
                 .id(resume.id)
             }
+            if let block = msg.blocked {
+                ChatChoiceButtons(store: thread.modelStore, block: block, palette: palette) { choice in
+                    guard let token = auth.session?.token else { return }
+                    await thread.resumeReply(block.id, answer: choice, uiContext: uiContext(), token: token)
+                }
+                .id(block.id)
+            }
         }
         .opacity(flying ? 0 : 1)
         .animation(nil, value: flying)

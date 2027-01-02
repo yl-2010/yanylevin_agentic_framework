@@ -384,4 +384,172 @@ final class ModelSelectorTests: XCTestCase {
             XCTAssertEqual(APIRefusal(Data(json.utf8))?.code, code)
         }
     }
+
+    // MARK: a message that a safeguard stopped
+
+    private func blockJSON(_ answer: String = "null", by: String = "me1") -> String {
+        #"{"id":"b-1","by":"\#(by)","reason":"safeguard","model":"opus","choices":[{"id":"continue","label":"Continue on Sonnet","modelChoice":{"model":"sonnet","effort":"high"}},{"id":"stop","label":"Stop"}],"answer":\#(answer)}"#
+    }
+
+    private func block(_ answer: String = "null", by: String = "me1") throws -> ChatBlock {
+        try JSONDecoder().decode(ChatBlock.self, from: Data(blockJSON(answer, by: by).utf8))
+    }
+
+    func testReadsTheChoiceAfterASafeguard() throws {
+        func row(_ blocked: String) throws -> AgentChatWireMessage {
+            let json = #"{"role":"assistant","content":"Stopped.","at":"2027-01-01T00:00:00.000Z","blocked":\#(blocked)}"#
+            return try JSONDecoder().decode(AgentChatWireMessage.self, from: Data(json.utf8))
+        }
+        let open = try row(blockJSON())
+        XCTAssertEqual(open.blocked?.choices.map(\.label), ["Continue on Sonnet", "Stop"])
+        XCTAssertEqual(open.blocked?.choices.map(\.modelChoice), [.init(model: "sonnet", effort: "high"), nil])
+        XCTAssertEqual(open.bubble?.blocked, open.blocked)
+        XCTAssertEqual(open.blocked?.isOpen, true)
+        // The saved copy is what a relaunch draws first.
+        let saved = try JSONDecoder().decode(AgentChatWireMessage.self, from: JSONEncoder().encode(open))
+        XCTAssertEqual(saved.blocked, open.blocked)
+        let kept = try JSONDecoder().decode(ChatMessage.self, from: JSONEncoder().encode(XCTUnwrap(open.bubble)))
+        XCTAssertEqual(kept.blocked, open.blocked)
+        for answer in ["continue", "stop", "skipped"] {
+            XCTAssertEqual(try row(blockJSON("\"\(answer)\"")).blocked?.isOpen, false)
+        }
+        // A bad one costs only its buttons.
+        let bad = try row(#"{"id":7}"#)
+        XCTAssertNil(bad.blocked)
+        XCTAssertEqual(bad.content, "Stopped.")
+    }
+
+    func testWhoSeesTheChoice() throws {
+        let store = store()
+        XCTAssertTrue(store.mayAnswer(try block(by: "them1")), "The server decides until it has said who this is.")
+        var options = options()
+        options.me = "me1"
+        store.apply(options)
+        XCTAssertTrue(store.mayAnswer(try block()))
+        XCTAssertTrue(store.mayAnswer(try block(by: "")), "No account: whoever opens the chat.")
+        XCTAssertFalse(store.mayAnswer(try block(by: "them1")))
+        XCTAssertFalse(store.mayAnswer(try block(#""stop""#)))
+        let none = #"{"id":"b","by":"me1","choices":[],"answer":null}"#
+        XCTAssertFalse(store.mayAnswer(try JSONDecoder().decode(ChatBlock.self, from: Data(none.utf8))))
+    }
+
+    func testAnAnswerCarriesNoTextAndNoModel() throws {
+        let body = AgentMessageBody(
+            sessionId: "s", message: "", attachments: nil, uiContext: nil,
+            block: "b-1", answer: "continue", clientId: "continue-b-1"
+        )
+        let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(body)) as? [String: String])
+        XCTAssertEqual(sent, ["sessionId": "s", "block": "b-1", "answer": "continue", "clientId": "continue-b-1"])
+        for code in ["block_gone", "block_not_yours", "block_files_gone"] {
+            XCTAssertEqual(APIRefusal(Data(#"{"code":"\#(code)","error":"Why."}"#.utf8))?.code, code)
+        }
+    }
+
+    func testTheListSaysNeedsAnswer() throws {
+        func state(_ fields: String) throws -> ChatHistoryRowState {
+            let json = #"{"sessionId":"s","title":"t","updated":"2027-01-01T00:00:00.000Z"\#(fields)}"#
+            let chat = try JSONDecoder().decode(AgentChatListItem.self, from: Data(json.utf8))
+            return try XCTUnwrap(ChatHistoryGrouping.entries(chats: [chat], drafts: [], pending: []).first).state
+        }
+        XCTAssertEqual(try state(#","unread":true,"needsAnswer":true"#), .asks)
+        XCTAssertEqual(try state(#","working":true,"needsAnswer":true"#), .working)
+        XCTAssertEqual(try state(#","unread":true"#), .unread)
+        XCTAssertEqual(ChatHistoryRowState.asks.accessibilityValue, "Needs answer")
+    }
+}
+
+/// Answering a stopped message against a server.
+@MainActor
+final class SafeguardChoiceTests: FakeServerCase {
+    private let email = "choice@example.test"
+
+    override func tearDown() async throws {
+        UserDefaults.standard.removeObject(forKey: AgentModelStore.storageKey(workspace: "", email: email))
+        try await super.tearDown()
+    }
+
+    private func rows(_ answer: String) -> String {
+        #"{"messages":[{"role":"user","content":"go"},{"role":"assistant","content":"Stopped.","blocked":{"id":"b-1","by":"me1","choices":[{"id":"continue","label":"Continue on Sonnet","modelChoice":{"model":"sonnet","effort":"high"}},{"id":"stop","label":"Stop"}],"answer":\#(answer)}}]}"#
+    }
+
+    private func options(_ model: String, _ effort: String) -> String {
+        #"{"models":[{"key":"opus","name":"Opus","efforts":["low","medium","high"]},{"key":"sonnet","name":"Sonnet","efforts":["low","medium","high"]}],"default":{"model":"opus","effort":"high"},"current":{"model":"\#(model)","effort":"\#(effort)"},"me":"me1"}"#
+    }
+
+    /// A chat on Opus with an open choice, and a pick here that nothing sent yet.
+    private func open() async throws -> (AgentThreadController, String) {
+        let token = signIn("choice")
+        server.page = { [options = options("opus", "high")] path, _ in path.hasSuffix("model-options") ? options : nil }
+        server.set(rows("null"), of: "s")
+        let thread = AgentThreadController()
+        thread.setAccountEmail(email)
+        await thread.resumePersistedChat(sessionId: "s", token: token)
+        try await until { thread.modelStore.choiceToSend?.model == "opus" }
+        thread.modelStore.pick(effort: "low")
+        XCTAssertEqual(thread.modelStore.choice, .init(model: "opus", effort: "low"))
+        XCTAssertTrue(thread.modelStore.mayAnswer(try XCTUnwrap(thread.messages.last?.blocked)))
+        return (thread, token)
+    }
+
+    private func until(_ done: () -> Bool) async throws {
+        for _ in 0..<100 where !done() { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(done())
+    }
+
+    private func choice(_ thread: AgentThreadController, _ id: String) throws -> ChatBlock.Choice {
+        try XCTUnwrap(thread.messages.last?.blocked?.choices.first { $0.id == id })
+    }
+
+    func testContinueMovesThePickerToSonnet() async throws {
+        let (thread, token) = try await open()
+        let choice = try choice(thread, "continue")
+        server.onMessage = { [server, rows = rows(#""continue""#)] _ in server.set(rows, of: "s"); return nil }
+        server.page = { [options = options("sonnet", "high")] path, _ in path.hasSuffix("model-options") ? options : nil }
+        await thread.resumeReply("b-1", answer: choice, token: token)
+        let sent = try XCTUnwrap(server.sends.last)
+        XCTAssertEqual(sent["block"] as? String, "b-1")
+        XCTAssertEqual(sent["answer"] as? String, "continue")
+        XCTAssertNil(sent["modelChoice"])
+        XCTAssertNil(sent["message"])
+        XCTAssertEqual(thread.messages.last?.blocked?.isOpen, false)
+        XCTAssertEqual(thread.modelStore.choice, .init(model: "sonnet", effort: "high"))
+    }
+
+    func testAnAnswerFromAnotherDeviceMovesThePicker() async throws {
+        let (thread, token) = try await open()
+        server.set(rows(#""continue""#), of: "s")
+        server.page = { [options = options("sonnet", "high")] path, _ in path.hasSuffix("model-options") ? options : nil }
+        await thread.resumePersistedChat(sessionId: "s", token: token)
+        XCTAssertEqual(thread.messages.last?.blocked?.isOpen, false)
+        XCTAssertEqual(thread.modelStore.choice, .init(model: "sonnet", effort: "high"))
+    }
+
+    func testStopKeepsTheModel() async throws {
+        let (thread, token) = try await open()
+        let choice = try choice(thread, "stop")
+        server.onMessage = { [server, rows = rows(#""stop""#)] _ in server.set(rows, of: "s"); return nil }
+        await thread.resumeReply("b-1", answer: choice, token: token)
+        XCTAssertEqual(thread.messages.last?.blocked?.isOpen, false)
+        XCTAssertEqual(thread.messages.count, 2)
+        XCTAssertEqual(thread.modelStore.choice, .init(model: "opus", effort: "low"))
+    }
+
+    func testARefusalKeepsTheChoiceAndSaysWhy() async throws {
+        let (thread, token) = try await open()
+        let choice = try choice(thread, "continue")
+        for (status, code) in [(429, "model_limit"), (403, "block_not_yours"), (409, "block_files_gone")] {
+            server.onMessage = { _ in (status, #"{"code":"\#(code)","error":"Why \#(code)."}"#) }
+            await thread.resumeReply("b-1", answer: choice, token: token)
+            XCTAssertEqual(texts(thread), ["go", "Stopped.", "Why \(code)."])
+            XCTAssertEqual(thread.messages[1].blocked?.isOpen, true)
+        }
+        // Answered elsewhere in the meantime. The chat says it, so nothing else does.
+        server.onMessage = { [server, rows = rows(#""stop""#)] _ in
+            server.set(rows, of: "s")
+            return (409, #"{"code":"block_gone","error":"That was already answered."}"#)
+        }
+        await thread.resumeReply("b-1", answer: choice, token: token)
+        XCTAssertEqual(texts(thread), ["go", "Stopped."])
+        XCTAssertEqual(thread.messages[1].blocked?.answer, "stop")
+    }
 }

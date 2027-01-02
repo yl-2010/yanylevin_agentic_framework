@@ -95,6 +95,27 @@ struct ChatResume: Codable, Equatable {
     }
 }
 
+/// On the line about a message that a model's safeguard stopped. The line stays in
+/// the chat, and `answer` says what the person chose.
+struct ChatBlock: Codable, Equatable, Sendable {
+    struct Choice: Codable, Equatable, Identifiable, Sendable {
+        /// Goes back to the server as the answer.
+        let id: String
+        let label: String
+        /// What the chat runs on after this choice.
+        var modelChoice: AgentModelChoice? = nil
+    }
+
+    let id: String
+    /// Who sent the message. Empty for a person with no account here.
+    @Lossy var by: String?
+    let choices: [Choice]
+    /// `continue`, `stop`, or `skipped` when they wrote something else.
+    var answer: String? = nil
+
+    var isOpen: Bool { !choices.isEmpty && (answer ?? "").isEmpty }
+}
+
 struct ChatMessage: Identifiable, Equatable, Codable {
     var id = UUID()
     var role: String
@@ -110,6 +131,8 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     var mailFrom: String? = nil
     /// Set on the error under a reply that was cut off.
     var resume: ChatResume? = nil
+    /// Set on the line about a message that a safeguard stopped.
+    var blocked: ChatBlock? = nil
     /// Subagents that ended here. Their gray boxes stand in for the text.
     var subagentResults: [SubagentResult] = []
     /// Local send the server has not accepted yet. Never persisted.
@@ -169,7 +192,7 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case role, content, queued, queueId, widgets, files, mailFrom, resume
+        case role, content, queued, queueId, widgets, files, mailFrom, resume, blocked
     }
 
     init(
@@ -181,6 +204,7 @@ struct ChatMessage: Identifiable, Equatable, Codable {
         files: [ChatMessageFile] = [],
         mailFrom: String? = nil,
         resume: ChatResume? = nil,
+        blocked: ChatBlock? = nil,
         subagentResults: [SubagentResult] = [],
         pending: Bool = false
     ) {
@@ -193,6 +217,7 @@ struct ChatMessage: Identifiable, Equatable, Codable {
         let trimmedMail = mailFrom?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.mailFrom = (trimmedMail?.isEmpty == false) ? trimmedMail : nil
         self.resume = resume
+        self.blocked = blocked
         self.subagentResults = subagentResults
         self.pending = pending
     }
@@ -210,6 +235,7 @@ struct ChatMessage: Identifiable, Equatable, Codable {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         mailFrom = (rawMail?.isEmpty == false) ? rawMail : nil
         resume = try? c.decodeIfPresent(ChatResume.self, forKey: .resume)
+        blocked = try? c.decodeIfPresent(ChatBlock.self, forKey: .blocked)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -226,6 +252,7 @@ struct ChatMessage: Identifiable, Equatable, Codable {
             try c.encode(mailFrom, forKey: .mailFrom)
         }
         try c.encodeIfPresent(resume, forKey: .resume)
+        try c.encodeIfPresent(blocked, forKey: .blocked)
     }
 }
 

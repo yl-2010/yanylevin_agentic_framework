@@ -27,18 +27,23 @@ struct AgentMessageBody: Encodable {
     var modelChoice: AgentModelChoice? = nil
     /// Goes on with the reply above this error id. The server has the message.
     var resume: String? = nil
+    /// Answers the line about a message that a safeguard stopped. `answer` is the choice's id.
+    var block: String? = nil
+    var answer: String? = nil
     /// Names one send, so asking twice runs it once.
     var clientId: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case sessionId, message, attachments, uiContext, interrupt, draftId, modelChoice, resume, clientId
+        case sessionId, message, attachments, uiContext, interrupt, draftId, modelChoice, resume, block, answer, clientId
     }
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(sessionId, forKey: .sessionId)
-        if resume == nil { try c.encode(message, forKey: .message) }
+        if resume == nil, block == nil { try c.encode(message, forKey: .message) }
         try c.encodeIfPresent(resume, forKey: .resume)
+        try c.encodeIfPresent(block, forKey: .block)
+        try c.encodeIfPresent(answer, forKey: .answer)
         try c.encodeIfPresent(clientId, forKey: .clientId)
         try c.encodeIfPresent(attachments, forKey: .attachments)
         try c.encodeIfPresent(uiContext, forKey: .uiContext)
@@ -558,6 +563,8 @@ struct AgentChatWireMessage: Codable {
     let files: [ChatMessageFile]?
     let mailFrom: String?
     var resume: ChatResume? = nil
+    /// Set on the line about a message that a safeguard stopped.
+    @Lossy var blocked: ChatBlock? = nil
     /// Set on the row that says that subagents ended.
     @Lossy var subagentResults: LossyRows<SubagentResult>? = nil
     /// When it was sent. A queued row has none until its turn starts.
@@ -615,6 +622,8 @@ struct AgentChatListItem: Codable, Identifiable, Equatable {
     let started: String?
     var working: Bool
     var unread: Bool
+    /// A safeguard stopped a message here, and nobody has chosen yet.
+    let needsAnswer: Bool
     /// Set on a Write chat. The Chat tab uses it for the Open in Write chip.
     let writePage: String?
     /// The person whose name the server puts in the title.
@@ -639,7 +648,7 @@ struct AgentChatListItem: Codable, Identifiable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case sessionId, title, updated, preview, started, working, unread, writePage, starter
+        case sessionId, title, updated, preview, started, working, unread, needsAnswer, writePage, starter
     }
 
     init(from decoder: Decoder) throws {
@@ -651,6 +660,7 @@ struct AgentChatListItem: Codable, Identifiable, Equatable {
         started = try c.decodeIfPresent(String.self, forKey: .started)
         working = try c.decodeIfPresent(Bool.self, forKey: .working) ?? false
         unread = try c.decodeIfPresent(Bool.self, forKey: .unread) ?? false
+        needsAnswer = try c.decodeIfPresent(Bool.self, forKey: .needsAnswer) ?? false
         let page = try c.decodeIfPresent(String.self, forKey: .writePage)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         writePage = (page?.isEmpty == false) ? page : nil
@@ -1536,9 +1546,14 @@ final class EducationStore: ObservableObject {
         await thread.deliverAgentSend(ticket, uiContext: uiContext, token: token)
     }
 
-    /// Go on with a reply that was cut off.
-    func resumeAgentReply(_ id: String, uiContext: AgentUiContext? = nil, token: String) async {
-        await thread.resumeReply(id, uiContext: uiContext, token: token)
+    /// Go on with a reply that was cut off, or answer a message that a safeguard stopped.
+    func resumeAgentReply(
+        _ id: String,
+        answer: ChatBlock.Choice? = nil,
+        uiContext: AgentUiContext? = nil,
+        token: String
+    ) async {
+        await thread.resumeReply(id, answer: answer, uiContext: uiContext, token: token)
     }
 
     /// Tear down the live agent for this thread. Prefer `startNewChat`

@@ -158,7 +158,6 @@ struct ChatResumeButton: View {
     let resume: ChatResume
     let palette: YLPalette
     let action: () async -> Void
-    @Environment(\.colorScheme) private var scheme
     @State private var sending = false
 
     var body: some View {
@@ -172,20 +171,7 @@ struct ChatResumeButton: View {
                     sending = false
                 }
             } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "play.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(YLTheme.chatSend(scheme, palette: palette))
-                    Text("Resume")
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(YLTheme.fg(scheme))
-                }
-                .padding(.horizontal, 18)
-                .frame(minHeight: 44)
-                .contentShape(Capsule())
-                .ylGlassCapsule(
-                    tint: YLTheme.chatSend(scheme, palette: palette).opacity(scheme == .dark ? 0.26 : 0.16)
-                )
+                ChatActionLabel(title: "Resume", symbol: "play.fill", palette: palette)
             }
             .buttonStyle(.plain)
             .opacity(sending ? 0.5 : 1)
@@ -194,6 +180,76 @@ struct ChatResumeButton: View {
             .accessibilityHint("The agent goes on where it was cut off")
             .chatHistorySwipeBlock()
         }
+    }
+}
+
+/// What the person can do after a safeguard stopped their message. The server names
+/// the choices.
+struct ChatChoiceButtons: View {
+    @ObservedObject var store: AgentModelStore
+    let block: ChatBlock
+    let palette: YLPalette
+    let action: (ChatBlock.Choice) async -> Void
+    @State private var sending = false
+
+    var body: some View {
+        if store.mayAnswer(block) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { buttons }
+                VStack(alignment: .leading, spacing: 8) { buttons }
+            }
+            .opacity(sending ? 0.5 : 1)
+            .disabled(sending)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Choose how to go on")
+            .chatHistorySwipeBlock()
+        }
+    }
+
+    private var buttons: some View {
+        ForEach(block.choices) { choice in
+            Button {
+                guard !sending else { return }
+                sending = true
+                YLHaptics.tap()
+                Task {
+                    await action(choice)
+                    sending = false
+                }
+            } label: {
+                ChatActionLabel(title: choice.label, tinted: choice.modelChoice != nil, palette: palette)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
+/// The glass capsule of a button under a reply.
+private struct ChatActionLabel: View {
+    let title: String
+    var symbol: String? = nil
+    var tinted = true
+    let palette: YLPalette
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: 7) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(YLTheme.chatSend(scheme, palette: palette))
+            }
+            Text(title)
+                .font(.body.weight(.medium))
+                .foregroundStyle(YLTheme.fg(scheme))
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 8)
+        .frame(minHeight: 44)
+        .contentShape(Capsule())
+        .ylGlassCapsule(
+            tint: tinted ? YLTheme.chatSend(scheme, palette: palette).opacity(scheme == .dark ? 0.26 : 0.16) : nil
+        )
     }
 }
 

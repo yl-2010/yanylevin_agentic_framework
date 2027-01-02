@@ -8,12 +8,14 @@ struct ChatHistorySection: Identifiable, Equatable {
     let entries: [ChatHistoryEntry]
 }
 
-/// Priority order, highest last: working > unread > pending > draft > normal.
+/// Priority order, highest last: working > asks > unread > pending > draft > normal.
 enum ChatHistoryRowState: Equatable {
     case normal
     case draft
     case pending
     case unread
+    /// A safeguard stopped a message, and the person has to choose.
+    case asks
     case working
 
     var accessibilityValue: String {
@@ -22,6 +24,7 @@ enum ChatHistoryRowState: Equatable {
         case .draft: return "Draft"
         case .pending: return "Sending"
         case .unread: return "Unread"
+        case .asks: return "Needs answer"
         case .working: return "Working"
         }
     }
@@ -116,6 +119,8 @@ enum ChatHistoryGrouping {
             let state: ChatHistoryRowState
             if chat.isWorking {
                 state = .working
+            } else if chat.needsAnswer {
+                state = .asks
             } else if chat.isUnread {
                 state = .unread
             } else if !sends.isEmpty {
@@ -425,6 +430,7 @@ private final class HistoryScrollClipLockView: UIView {
 private struct ChatHistoryRowLabel: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.ylPalette) private var palette
+    @Environment(\.dynamicTypeSize) private var typeSize
     let entry: ChatHistoryEntry
     let showAge: Bool
 
@@ -432,8 +438,15 @@ private struct ChatHistoryRowLabel: View {
         entry.state == .draft || entry.state == .pending
     }
 
+    /// "Needs answer" is as wide as the row at the accessibility text sizes.
+    private var layout: AnyLayout {
+        entry.state == .asks && typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+    }
+
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        layout {
             entry.title
                 .styled(
                     labelFont: .subheadline.weight(.semibold),
@@ -444,7 +457,13 @@ private struct ChatHistoryRowLabel: View {
                 .opacity(faded ? 0.5 : 1)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if showAge {
+            if entry.state == .asks {
+                Text("Needs answer")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(YLTheme.fg(colorScheme))
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
+            } else if showAge {
                 Text(ChatHistoryGrouping.relativeAge(from: entry.updated))
                     .font(.caption)
                     .foregroundStyle(YLTheme.muted(colorScheme))
@@ -471,8 +490,8 @@ private struct ChatHistoryRowChrome<Label: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.ylPalette) private var palette
 
-    private var unreadTint: Color? {
-        guard state == .unread else { return nil }
+    private var attentionTint: Color? {
+        guard state == .unread || state == .asks else { return nil }
         return YLTheme.chatSend(colorScheme, palette: palette)
             .opacity(colorScheme == .dark ? 0.38 : 0.3)
     }
@@ -483,7 +502,7 @@ private struct ChatHistoryRowChrome<Label: View>: View {
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .ylGlassRounded(cornerRadius: 14, tint: unreadTint, interactive: true)
+            .ylGlassRounded(cornerRadius: 14, tint: attentionTint, interactive: true)
             .ylBorderBeam(cornerRadius: 14, active: state == .working, style: .compact)
     }
 }

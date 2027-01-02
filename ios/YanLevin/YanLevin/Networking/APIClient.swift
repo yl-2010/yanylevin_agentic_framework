@@ -47,6 +47,7 @@ struct APIRefusal: Decodable, Equatable {
     static let codes: Set<String> = [
         "model_limit", "model_not_allowed", "queue_full",
         "resume_gone", "resume_not_yours", "resume_files_gone",
+        "block_gone", "block_not_yours", "block_files_gone",
     ]
 
     let code: String

@@ -140,6 +140,13 @@ final class AgentModelStore: ObservableObject {
     /// Only the sender may resume. The server refuses anyone else, so an unknown
     /// id still offers it.
     func mayResume(_ resume: ChatResume) -> Bool { me == nil || resume.by == me }
+    /// The same for the choice after a safeguard. With no sender id on it, whoever
+    /// opens the chat may choose.
+    func mayAnswer(_ block: ChatBlock) -> Bool { block.isOpen && isMine(block) }
+    private func isMine(_ block: ChatBlock) -> Bool {
+        let by = block.by ?? ""
+        return me == nil || by.isEmpty || by == me
+    }
     /// The open chat's models were asked for and did not arrive.
     var lacksOptions: Bool { failed }
 
@@ -194,6 +201,16 @@ final class AgentModelStore: ObservableObject {
             saved.picks[sid] = nil
             save()
         }
+        refresh()
+    }
+
+    /// A choice after a safeguard, made here or on another device. The server moved the
+    /// chat to that choice's model, and a pick from before it no longer counts.
+    func didAnswer(sessionId sid: String, _ block: ChatBlock) {
+        guard isMine(block),
+              let next = block.choices.first(where: { $0.id == block.answer })?.modelChoice else { return }
+        current[sid] = next
+        if saved.picks.removeValue(forKey: sid) != nil { save() }
         refresh()
     }
 

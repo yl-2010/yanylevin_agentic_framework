@@ -243,6 +243,9 @@ final class FakeChatServer: @unchecked Sendable {
     /// Answers paths that are not about one chat.
     var page: (_ path: String, _ bearer: String) -> String? = { _, _ in nil }
 
+    /// Runs on a post to `/agent/message`, and answers it when not nil.
+    var onMessage: (_ body: [String: Any]) -> (Int, String)? = { _ in nil }
+
     init() throws { listener = try NWListener(using: .tcp, on: .any) }
     deinit { listener.cancel() }
 
@@ -334,6 +337,8 @@ final class FakeChatServer: @unchecked Sendable {
             return (200, chat(sid))
         case "message":
             bodies.append(body)
+            if let answer = onMessage(body) { return answer }
+            if body["block"] != nil { return (200, chat(sid)) }
             let id = body["clientId"] as? String ?? ""
             let text = body["message"] as? String ?? ""
             let attempt = attempts[id, default: 0]
