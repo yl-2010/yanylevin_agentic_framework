@@ -20,7 +20,7 @@ process.env.USAGE_LIVE_DIR = join(ROOT, "usage-live");
 const { setLocalAgentFactoryForTests } = await import("./agent-turns.js");
 const { choiceFromSpec, resolveChoice } = await import("./chat-models.js");
 const { listChatHistory, loadChatHistory } = await import("./home-chat-history.js");
-const { discardAgentSessionForTests, getModelOptions, guestTurnModelSpec, speakVoiceTranscript } = await import("./personal-agent.js");
+const { discardAgentSessionForTests, getModelOptions, guestTurnModelSpec, messageAgent, speakVoiceTranscript } = await import("./personal-agent.js");
 const { setT3OneShotForTests } = await import("./t3-runtime.js");
 const { createVoiceDesk, recordingPayload, wavFromPcm } = await import("./voice-agent.js");
 
@@ -276,14 +276,25 @@ describe("a spoken turn", () => {
     assert.deepEqual(chat.messages.filter((m) => m.role === "user").map((m) => m.content), ["find a cafe", "find a park"]);
   });
 
-  it("without a pick runs on Sonnet, and hard work on Opus, as before", async () => {
-    for (const [hard, model] of [[false, pick("sonnet", "medium")], [true, pick("opus", "high")]]) {
-      route = start({ hard });
-      const { router, thread } = await speak(`what is due ${hard}`, null);
-      assert.deepEqual([router.model, thread.model], [pick("sonnet", "medium"), model]);
-      assert.deepEqual(router.startInputs, ["hard"]);
-      assert.match(router.text, /hard true for harder work/);
-    }
+  it("without a pick runs on Sonnet, whatever the router asks for", async () => {
+    route = start({ hard: true });
+    const { router, thread } = await speak("what is due", null);
+    assert.deepEqual([router.model, thread.model], [pick("sonnet", "medium"), pick("sonnet", "medium")]);
+    assert.deepEqual(router.startInputs, []);
+  });
+
+  it("never hands a recording to a thread that is on another model", async () => {
+    route = start();
+    const first = await speak("plan a trip", pick("sonnet", "low"));
+    const [threadId] = await threadsOf(first.routerId);
+    // Someone opened that thread in the chat and picked another model there.
+    await messageAgent(threadId, YAN, "shorter", [], { client: "ios" }, false, { app: true, modelChoice: pick("opus", "high") });
+    let answer = "";
+    route = async (tools) => live.add((answer = await tools.message_agent.execute({ sessionId: threadId })));
+    const next = await speak("and add a museum", pick("sonnet", "low"), first.routerId);
+    assert.notEqual(answer, "forwarded");
+    assert.deepEqual(next.thread.model, pick("sonnet", "low"));
+    assert.ok((await threadsOf(first.routerId)).includes(answer));
   });
 
   it("lists the threads and hides every router", async () => {

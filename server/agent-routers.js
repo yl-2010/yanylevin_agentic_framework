@@ -10,10 +10,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+/** AGENT_MENTIONS_DIR is for tests. */
 export const ROUTER_INDEX_PATH = join(
-  repoRoot,
-  "data",
-  "agent-mentions",
+  process.env.AGENT_MENTIONS_DIR || join(repoRoot, "data", "agent-mentions"),
   "routers.json"
 );
 

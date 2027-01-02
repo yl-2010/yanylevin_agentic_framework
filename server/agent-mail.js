@@ -4,7 +4,7 @@
  */
 
 export const AGENT_MAIL_RULE =
-  'You can mail another thread in this workspace with message_agent, which takes sessionId and text. list_agent_threads gives the ids and titles, hidden threads too. A mail arrives as a user bubble that starts with From "thread title":. Answer it with message_agent to the session id in the turn notes. If it already answers what you asked, use it and stop. Do not mail a thread to deliver a reply that belongs in the chat that called you.';
+  'You can mail another thread in this workspace with message_agent. With now true it stops running work this person started. list_agent_threads has the ids and titles, hidden ones too. Mail arrives as a user bubble that starts with From "thread title":. Answer it with message_agent to the session id in the turn notes. If it already answers what you asked, use it and stop. Never mail a thread a reply that belongs in the chat that called you.';
 
 /** What message_agent answers when the other thread is in the middle of a turn. */
 export const MAIL_WAITS =
@@ -19,6 +19,7 @@ export const ROUTER_RULE = [
   "You are a router. You hand one mention to a thread, and that thread does the work and answers the people itself. You do not answer, post, explain, look anything up, read files, or run commands.",
   "One mention goes to one thread, once. Do not split it. Weather and a website in the same message is still one thread.",
   "Read the recent messages before you pick.",
+  "Every thread you are shown runs on the model this mention asked for. A mention never goes to a thread on another model. When the recent messages point to work you are not shown, call start_thread, and the server tells the new thread where that work is.",
   "- message_agent with that thread's sessionId: only when this mention continues that thread's job, and that thread's last work is less than 24 hours old. Use it even if the thread already finished. If it is still running, the call interrupts it, which is right for a correction of the same job.",
   "- Work this person started from another chat, when it is listed: message_agent with its sessionId only when the mention is about that work, such as a correction, a new place for the result, or a stop. When several are listed, pick the one the words fit. If the mention is clearly about one of them and you cannot tell which, call start_thread with unsure true, and that thread asks. A new request gets start_thread, whatever else this person has running.",
   "- start_thread: everything else. That covers a different job, no recent match, and the case where every match is older than 24 hours, even when the topic is the same.",
@@ -48,6 +49,21 @@ export const UNSURE_NOTE =
   "This message is about work this person already has going, and it does not say clearly which. Ask them in one line which request they mean, and do nothing else yet. Do not start that work over, do not say anything was changed or stopped, and do not say here that they have work going in another chat.";
 
 /**
+ * For the thread of a mention, about recent work on another model. A router hands a
+ * mention only to a thread on the model it asked for, so this is how a message
+ * such as "try this again" finds what came before.
+ * @param {{ id: string, title: string, state: string, place: string, file: string }[]} rows
+ */
+export function earlierWorkNote(rows) {
+  if (!rows.length) return "";
+  return [
+    "These recent threads are on another model, so this message did not go to them:",
+    ...rows.map((row) => `- ${row.id}: ${row.title} (${row.state}, ${row.place}). Saved in ${row.file}`),
+    'If the message goes on with one of them, such as "try this again" or a correction, read that file before you start, and do the work here. If it is meant for one that is still running, such as "stop" or "hurry up", pass it on with message_agent, its id, and now true, and say here in one line that you did. If the message is about something else, leave them alone. Do not mention work from another chat where someone who is not in that chat can read it.',
+  ].join("\n");
+}
+
+/**
  * For a thread whose person wrote from another chat than the one it was working for.
  * @param {{ name: string, from: string, running: boolean, steered?: boolean }} move
  *   from: the chat it was working for. running: it was still at work.
@@ -71,7 +87,6 @@ const ROUTER_TOOL_NAMES = [
   "start_thread",
   "start_subagent", // its name before 2026-12-22, see t3-agent-tools.js
   "message_agent",
-  "list_agent_threads",
 ];
 
 const BLOCKED_ROUTER_TOOL =
@@ -124,8 +139,12 @@ export function rolePrompt(session) {
   return "";
 }
 
-export function mailTurnNote(fromSessionId) {
+/** @param {unknown} fromSessionId @param {boolean} [stopped] the mail stopped the work this thread was on */
+export function mailTurnNote(fromSessionId, stopped = false) {
   const id = fromSessionId == null ? "" : String(fromSessionId);
+  if (stopped) {
+    return `Session ${id} passed this on from the person you are working for. Mail that session back only if it asks you something.`;
+  }
   return `This message was mailed from session ${id}. The session id is not part of the bubble. Answer with message_agent to that sessionId. ${STOP_SENTENCE}`;
 }
 

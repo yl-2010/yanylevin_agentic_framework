@@ -9,10 +9,9 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
+/** AGENT_MENTIONS_DIR is for tests. */
 export const CALLING_THREAD_PATH = join(
-  repoRoot,
-  "data",
-  "agent-mentions",
+  process.env.AGENT_MENTIONS_DIR || join(repoRoot, "data", "agent-mentions"),
   "calling-threads.json"
 );
 

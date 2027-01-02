@@ -171,7 +171,7 @@ describe("the speaker a turn carries", () => {
   it("follows each message through a router, whoever the thread was talking to before", async () => {
     route = "0b9f6a52-7d0e-4c1c-9a55-5d1f6f0c7e11";
     const router = chat("be-router", { ...teams, role: "router", modelLock: "agent", threadSessionIds: [route] });
-    const thread = chat(route, { ...teams, role: "thread", routerSessionId: "be-router" });
+    const thread = chat(route, { ...teams, role: "thread", modelLock: "agent", routerSessionId: "be-router" });
     for (const speaker of [ADA, OWNER, BEN, NEW, null, ADA]) {
       // The stale guest is what the thread would have to go on without this.
       thread.guestCaller = { displayName: "Ben", slug: "ben-ito", audience: { kind: "group" } };

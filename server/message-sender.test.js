@@ -240,8 +240,8 @@ describe("a thread with two people", () => {
   });
 
   it("passes the sender on when a router forwards a guest into Yan's thread", async () => {
-    const session = thread("two-people-e", { routerSessionId: "two-router-e" });
-    const router = thread("two-router-e", { role: "router", routerSessionId: "", threadSessionIds: ["two-people-e"], guestCaller: caller("Jordan") });
+    const session = thread("two-people-e", { routerSessionId: "two-router-e", modelLock: "agent" });
+    const router = thread("two-router-e", { role: "router", modelLock: "agent", routerSessionId: "", threadSessionIds: ["two-people-e"], guestCaller: caller("Jordan") });
     await say("two-people-e", "do A", null);
     await session.runPromise;
     await messageAgent("two-router-e", YAN, "do B", [], { client: "imessage" }, false, { from: mention(caller("Jordan")) });

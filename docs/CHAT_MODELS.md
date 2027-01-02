@@ -66,8 +66,20 @@ Content-Disposition: form-data; name="modelChoice"
 - The router and the thread it hands the recording to both run on the pick, level included. A follow-up with another level moves its thread to that level. The thread keeps the pick as its `modelChoices`, so the selector shows it when the thread is opened in Chat.
 - The reply cards are one list for all models.
 - The server saves the last pick a person sent, under `lastPick` in the same `desk.json`. The Watch sends `device` as `watch` and no `modelChoice`. Its recording runs on that pick and goes to that model's router. With nothing saved, it runs on Opus, medium. A recording without a pick never changes the saved one.
-- Without the field from any other device, as from an older app, the recording goes to the Sonnet router. That router runs on Sonnet, medium, and starts a thread for hard work on Opus, high. The one router from before 2026-12-29 is now the Sonnet one.
+- Without the field from any other device, as from an older app, the recording goes to the Sonnet router. That router and every thread it uses run on Sonnet, medium. The one router from before 2026-12-29 is now the Sonnet one.
 - A model or level that is not theirs gets the 403 above, and a field that is not JSON gets a 400. The recording is not taken.
+
+## Mentions
+
+`@agent` runs on Haiku, `@agent+` on Sonnet, `@agent!` on Opus, and `@agent$` on Fable. `messageMentionCommand` in `server/imessage-mention.js` reads the command from the message. A plain `@agent` is Haiku, whatever else the text says. Each chat has one hidden router for each command.
+
+A router hands a mention only to a thread on the model of that mention, an existing one or a new one. The same holds for a recording and for an app message typed into a router, where the pick is the model. `runsOnMentionModel` in `server/personal-agent.js` is the rule. The reasoning level does not count.
+
+- The router is shown only the threads that pass, on this chat and from other chats.
+- `deliverMentionForward` checks again when the router names one. A thread on another model never gets the message. It goes to a new thread on the right model, once.
+- A thread's model is its `modelLock`, or the pick of a voice thread. If that is missing or unknown, or someone picked another model in the thread, it does not match.
+- A thread is told about recent work on other models that the message could be about: threads of this chat, and work the same person started in another chat. It gets the title and the chat file, so "try this again" makes sense. An existing thread is told only about work that is still running.
+- A thread can write to a thread on any model with `message_agent`. Mail waits until that thread is done. With `now`, it stops the work and is read at once, if the same person started that work and that person could use its command without a cap.
 
 ## Speed
 
