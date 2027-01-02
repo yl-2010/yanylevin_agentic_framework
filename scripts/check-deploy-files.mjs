@@ -44,6 +44,7 @@ const PRIVATE_TYPE = /\.(log|jsonl|ndjson|sqlite3?|db|env|pem|key|p8|p12|eml|mbo
 
 const gatedDirs = typeof GATED === "undefined" ? [] : GATED;
 const publicIgnored = typeof PUBLIC_IGNORED === "undefined" ? [] : PUBLIC_IGNORED;
+const publicKeys = typeof PUBLIC_KEYS === "undefined" ? [] : PUBLIC_KEYS;
 
 /** Why this path must not be uploaded, or "" when it is fine. */
 export function privateReason(path) {
@@ -54,7 +55,7 @@ export function privateReason(path) {
   if (path !== ".vercelignore" && parts.some((part) => part.startsWith(".") && part !== ".well-known")) {
     return "a hidden file or folder";
   }
-  if (PRIVATE_TYPE.test(name)) return "a log, a database, or a key";
+  if (PRIVATE_TYPE.test(name) && !publicKeys.includes(path)) return "a log, a database, or a key";
   // Vercel never serves a file under api/ as is. Only the code there runs.
   if (parts[0] === "api") return "";
   if (dirs.length && PRIVATE_ROOTS.has(parts[0])) return `${parts[0]}/ is not part of the site`;
