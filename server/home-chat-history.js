@@ -1180,6 +1180,83 @@ function takeResume(body) {
 }
 
 /**
+ * A turn that a model's safeguard stopped. It sits on the chat's line about it.
+ * `id` names the turn, `by` is the sender (senderKey), and empty when they have
+ * no account here. The rest after answer stays on the server.
+ *
+ * model: the one that stopped it. choices: what the person can answer. Empty
+ *   when there is nothing to choose, as after Sonnet.
+ * answer: what the person chose. skipped: they wrote something else instead.
+ * kind, since, threads, ui: as in a ResumeMark. from: who the turn was for.
+ * owed: the reply goes to the chat app the turn came from.
+ * wake: the turn only had results of subagents, under this id.
+ * @typedef {{
+ *   id: string,
+ *   by: string,
+ *   model: string,
+ *   choices: ("continue"|"stop")[],
+ *   answer?: "continue"|"stop"|"skipped",
+ *   kind?: "cut",
+ *   since?: number,
+ *   threads?: string[],
+ *   ui?: Record<string, unknown>,
+ *   from?: import("./message-sender.js").MessageSender,
+ *   owed?: true,
+ *   wake?: string,
+ * }} BlockMark
+ */
+
+const BLOCK_CHOICES = ["continue", "stop"];
+
+/**
+ * @param {unknown} raw
+ * @returns {BlockMark|null}
+ */
+export function sanitizeBlock(raw) {
+  const row = /** @type {any} */ (raw);
+  const id = String(row?.id || "");
+  if (!/^[\w-]{8,80}$/.test(id)) return null;
+  /** @type {BlockMark} */
+  const out = {
+    id,
+    by: /^[a-f0-9]{12}$/.test(row.by) ? row.by : "",
+    model: /^[a-z]{2,20}$/.test(row.model) ? row.model : "",
+    choices: BLOCK_CHOICES.filter((one) => Array.isArray(row.choices) && row.choices.includes(one)),
+  };
+  if ([...BLOCK_CHOICES, "skipped"].includes(row.answer)) out.answer = row.answer;
+  const { kind, since, threads, ui } = sanitizeResume({ ...row, by: "0".repeat(12) }) || {};
+  if (kind === "cut") Object.assign(out, { kind, ...(since ? { since } : {}), ...(threads ? { threads } : {}) });
+  if (ui) out.ui = ui;
+  const from = row.from ? sanitizeSender(row.from) : null;
+  if (from) out.from = from;
+  if (row.owed === true) out.owed = true;
+  if (/^[\w-]{8,80}$/.test(row.wake || "")) out.wake = row.wake;
+  return out;
+}
+
+/** True while the person still has to choose. @param {BlockMark|null|undefined} mark */
+export function blockIsOpen(mark) {
+  return Boolean(mark?.choices?.length && !mark.answer);
+}
+
+/**
+ * blocked sits on the line under an Assistant heading.
+ * @param {string} body
+ * @returns {{ blocked: BlockMark|null, body: string }}
+ */
+function takeBlock(body) {
+  const none = { blocked: null, body };
+  const m = body.match(/^blocked: (\{[^\n]*\})[ \t]*(?:\r?\n)+/);
+  if (!m) return none;
+  try {
+    const blocked = sanitizeBlock(JSON.parse(m[1]));
+    return blocked ? { blocked, body: body.slice(m[0].length) } : none;
+  } catch {
+    return none;
+  }
+}
+
+/**
  * Voice, iMessage, and Teams routers stay on disk and stay off
  * the web and app chat list. A thread they started stays listed. A stale
  * list index can omit role and voice, so the title counts too. Router: alone
@@ -1400,6 +1477,8 @@ export function formatChatHistoryMarkdown(opts) {
     `updated: ${updatedAt}`,
   ];
   if (title) lines.push(`title: ${title}`);
+  // For the chat list, which only reads the top of the file.
+  if (messages.some((m) => blockIsOpen(m?.blocked))) lines.push("needsAnswer: true");
   const workspace = normalizeJypeWorkspace(opts?.workspace);
   if (workspace) lines.push(`workspace: ${workspace}`);
   const starter = String(opts?.starter || "").trim();
@@ -1470,9 +1549,12 @@ export function formatChatHistoryMarkdown(opts) {
       lines.push("");
     }
     const resume = who === "Assistant" ? sanitizeResume(m.resume) : null;
+    const blocked = who === "Assistant" && !resume ? sanitizeBlock(m.blocked) : null;
+    const opening = String(m.content || "").trimStart();
     if (resume) lines.push(resumeLine(resume), "");
+    else if (blocked) lines.push(`blocked: ${JSON.stringify(blocked)}`, "");
     // A reply that opens with such a line starts one row lower, where it is text.
-    else if (who === "Assistant" && takeResume(String(m.content || "").trimStart()).resume) lines.push("");
+    else if (who === "Assistant" && (takeResume(opening).resume || takeBlock(opening).blocked)) lines.push("");
     lines.push(messageBody(m.content));
     const fileFence = m.role === "user" ? formatChatFilesFence(m.files) : "";
     if (fileFence) {
@@ -1576,6 +1658,7 @@ export function parseChatHistoryMeta(markdown) {
     scheduledStatus: field("scheduledStatus"),
     scheduledRan: field("scheduledRan") === "true",
     scheduledEndedAt: field("scheduledEndedAt"),
+    needsAnswer: field("needsAnswer") === "true",
     keepHidden: field("keepHidden") === "true",
     role,
     voice,
@@ -1620,10 +1703,11 @@ export function parseChatHistoryMessages(markdown) {
     const done = role === "user" ? takeSubagentResults(sent.body) : { results: [], body: rawBody };
     const mailed = role === "user" ? takeMailFrom(done.body) : { mailFrom: "", body: rawBody };
     const failed = role === "assistant" ? takeResume(mailed.body) : { resume: null, body: mailed.body };
-    const body = unescapeBody(failed.body.trim());
+    const held = role === "assistant" && !failed.resume ? takeBlock(failed.body) : { blocked: null, body: failed.body };
+    const body = unescapeBody(held.body.trim());
     if (role === "assistant") {
       const parsed = parseAgentReply(body);
-      /** @type {{ role: 'user'|'assistant', content: string, at: string, widgets?: object[], resume?: ResumeMark }} */
+      /** @type {{ role: 'user'|'assistant', content: string, at: string, widgets?: object[], resume?: ResumeMark, blocked?: BlockMark }} */
       const row = {
         role,
         content: stripVoiceRecordingNote(
@@ -1635,6 +1719,7 @@ export function parseChatHistoryMessages(markdown) {
       };
       if (parsed.widgets.length) row.widgets = parsed.widgets;
       if (failed.resume) row.resume = failed.resume;
+      if (held.blocked) row.blocked = held.blocked;
       messages.push(row);
     } else {
       const shown = splitChatMessageFiles(body);
@@ -2927,6 +3012,7 @@ async function scanChatFolder(dir, workspace, state) {
         neverRan: scheduledChatNeverRan(meta),
         scheduledEndedAt: meta.scheduledEndedAt,
         keepHidden: meta.keepHidden,
+        ...(meta.needsAnswer ? { needsAnswer: true } : {}),
         mtimeMs: file.mtimeMs,
       };
       // The fields are slices of the 20 KB head. A copy lets that text go.
@@ -3113,6 +3199,7 @@ export async function listChatHistory(opts) {
       };
       // The apps style a leading "Name: " only when it is this name.
       if (starter) item.starter = starter;
+      if (row.needsAnswer) item.needsAnswer = true;
       if (row.origin) item.origin = row.origin;
       if (row.writePage) item.writePage = row.writePage;
       if (row.writeBatch) item.writeBatch = row.writeBatch;

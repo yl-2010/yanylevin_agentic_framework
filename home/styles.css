@@ -2984,18 +2984,22 @@ html[data-resolved-theme="light"] .yan-chat-history-row {
   box-shadow: inset 0 0 14px -5px var(--lg-shadow-color);
   transition: background-color 0.35s var(--ease), filter 0.2s var(--ease);
 }
+.yan-chat-history-row.is-asking,
 .yan-chat-history-row.is-unread {
   --row-tint-rgb: var(--chat-orange-rgb);
   --row-tint-opacity: 0.2;
 }
 @media (prefers-color-scheme: dark) {
+  html:not([data-resolved-theme="light"]) .yan-chat-history-row.is-asking,
   html:not([data-resolved-theme="light"]) .yan-chat-history-row.is-unread {
     --row-tint-opacity: 0.26;
   }
 }
+html[data-resolved-theme="dark"] .yan-chat-history-row.is-asking,
 html[data-resolved-theme="dark"] .yan-chat-history-row.is-unread {
   --row-tint-opacity: 0.26;
 }
+html[data-resolved-theme="light"] .yan-chat-history-row.is-asking,
 html[data-resolved-theme="light"] .yan-chat-history-row.is-unread {
   --row-tint-opacity: 0.2;
 }
@@ -3036,6 +3040,10 @@ html[data-resolved-theme="light"] .yan-chat-history-row.is-unread {
 .yan-chat-history-modifier {
   font-size: 0.85em; font-weight: 600; color: var(--chat-orange);
 }
+.yan-chat-history-asks {
+  flex: 0 0 auto; font-size: var(--text-caption); font-weight: 600; color: var(--chat-orange);
+}
+.yan-chat-history-row.is-asking .yan-chat-history-age { display: none; }
 .yan-chat-history-age {
   flex: 0 0 auto; font-size: var(--text-caption); font-weight: 400; color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -3291,6 +3299,10 @@ html[data-resolved-theme="light"] .yan-chat-bubble--user {
 .yan-chat .yan-chat-column .yan-chat-resume:active:enabled { --lg-tint-opacity: 0.54; transform: scale(0.97); }
 .yan-chat-resume:disabled { opacity: 0.5; cursor: wait; }
 .yan-chat-resume:focus-visible { outline: 2px solid var(--chat-orange); outline-offset: 2px; }
+/* The two answers after a safeguard stopped a message. */
+.yan-chat-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.yan-chat-choice { padding: 0 0.95rem; }
+.yan-chat-choice.is-plain { --lg-tint-rgb: var(--chat-clear-rgb); --lg-tint-opacity: 0.28; }
 .yan-chat-widget-stack {
   display: flex;
   flex-direction: column;

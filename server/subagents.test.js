@@ -1533,6 +1533,44 @@ describe("a wake that fails", () => {
     await quiet(sid);
   });
 
+  it("is not tried again when a safeguard stopped it", async () => {
+    const { sid, kids } = await launched(["A"]);
+    kids[0].done("A is done");
+    (await turn("A is done")).end({ status: "error", t3Status: "refused", result: "", error: "stopped" });
+    await quiet(sid);
+    assert.match((await shown(sid)).at(-1), /safeguard stopped this request/);
+    assert.ok(subagentTasks((task) => task.parentId === sid).every((task) => task.delivery !== "pending"));
+  });
+
+  it("goes on with the same results on Sonnet when the person chooses that", async () => {
+    const { sid, session, kids } = await launched(["A"]);
+    kids[0].done("A is done");
+    (await turn("A is done")).end({ status: "error", t3Status: "refused", result: "", error: "stopped" });
+    await quiet(sid);
+    const mark = session.messages.at(-1).blocked;
+    assert.ok(mark.wake);
+    mark.model = "opus";
+    mark.choices = ["continue", "stop"];
+    await messageAgent(sid, OWNER, "", [], WHERE, false, { app: true, block: { id: mark.id, answer: "continue" } });
+    const again = await turn("A is done");
+    assert.match(JSON.stringify(again.model), /sonnet-5-6/);
+    again.done("Here is A.");
+    await quiet(sid);
+    assert.equal((await shown(sid)).at(-1), "Here is A.");
+    assert.equal(session.messages.find((m) => m.blocked).blocked.answer, "continue");
+  });
+
+  it("tells the parent when a safeguard stopped a subagent", async () => {
+    const { sid, kids, ids } = await launched(["A"]);
+    kids[0].end({ status: "error", t3Status: "refused", result: "", error: "Claude's safeguard stopped the request" });
+    const wake = await turn("What went wrong: Claude's safeguard stopped the request");
+    assert.equal(latestTask(ids[0]).status, "failed");
+    assert.match((await load(ids[0])).messages.at(-1).content, /safeguard stopped this request/);
+    assert.match(wake.text, /do not send the task again, reword it, or give it to another model on your own/);
+    wake.done("A was stopped");
+    await quiet(sid);
+  });
+
   it("keeps the mention's charge for the next try when the model fails once", async () => {
     const made = chat({ ...TEAMS });
     await mention(made, "Ann asks", ANN);

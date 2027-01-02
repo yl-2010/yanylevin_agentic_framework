@@ -28,7 +28,7 @@ import {
 } from "./t3-agent-tools.js";
 import { saveSubagentLimits } from "./subagent-limits.js";
 import { HAIKU_MEDIUM_SPEC, normalizeClaudeModelSpec } from "./claude-models.js";
-import { isModelRejection, isModelUnavailable, isProviderErrorLine } from "./model-rejection.js";
+import { isModelRejection, isModelUnavailable, isProviderErrorLine, isSafeguardStop } from "./model-rejection.js";
 import { personFromEmail } from "./usage-log.js";
 import { noteTurn } from "./usage-people.js";
 import { askersText } from "./message-sender.js";
@@ -157,11 +157,12 @@ export function t3ModelSelection(model) {
 export class ThreadNeedsInputError extends Error {
   /**
    * @param {string} threadId
+   * @param {boolean} [refused] the question came from a safeguard stop
    */
-  constructor(threadId) {
+  constructor(threadId, refused = false) {
     super(`Thread ${threadId} is waiting for an answer`);
     this.name = "ThreadNeedsInput";
-    this.t3Status = "needs_input";
+    this.t3Status = refused ? "refused" : "needs_input";
   }
 }
 
@@ -543,6 +544,36 @@ function pendingInput(read) {
 }
 
 /**
+ * Claude Code asks this when a safeguard stopped the request: whether to go on
+ * with another model.
+ */
+const SAFEGUARD_QUESTION = '"source":"refusal_fallback_preference"';
+
+/** @param {any} item */
+function isQuestionTool(item) {
+  return item?.type === "dynamic_tool" && item.toolName === "AskUserQuestion";
+}
+
+/**
+ * T3 holds a question, and no chat shows it, so the run would wait forever.
+ * Stop the run, which also takes the question back.
+ * @param {string} threadId
+ * @param {T3Client} t3
+ * @param {any} read the read that has the question
+ * @returns {Promise<{ status: string, refused: boolean }>} refused: a safeguard stopped the request
+ */
+async function stopAtQuestion(threadId, t3, read) {
+  const refused = (read?.items || []).some(
+    (item) => isQuestionTool(item) && item.status === "running" && String(item.text || "").includes(SAFEGUARD_QUESTION)
+  );
+  console.warn(`[t3] stopped at ${refused ? "a safeguard" : "a question nobody can see"}`, threadId);
+  await interruptAndWait(threadId, t3).catch((err) => {
+    console.warn("[t3] stop at a question", err instanceof Error ? err.message : err);
+  });
+  return { status: "needs_input", refused };
+}
+
+/**
  * @param {any} read
  */
 function runIsLive(read) {
@@ -711,6 +742,7 @@ export function resultFromT3(waitResult, items, cancelled) {
   if (pendingInput({ thread: { pendingRequestCount: waitResult?.pendingRequestCount } })) {
     kind = "needs_input";
   }
+  if (waitResult?.refused) kind = "refused";
   if (/resource_exhausted|rate_limited|usage_limit/.test(code) || waitResult?.status === 429) {
     kind = "capacity";
   } else if (/unauth|invalid_api_key/.test(code) || code === "401") {
@@ -794,6 +826,22 @@ export function runDidWork(items) {
  */
 function settleTurnResult(waitResult, items, cancelled, threadId, strictModel = false, sentAt = 0) {
   const result = resultFromT3(waitResult, items, cancelled);
+  if (result.t3Status === "refused") {
+    return { ...result, error: "Claude's safeguard stopped the request" };
+  }
+  if (result.t3Status === "needs_input") {
+    return { ...result, error: "It stopped to ask a question that nobody can see" };
+  }
+  if (result.t3Status === "failed") {
+    const run = (items || []).at(-1)?.runId;
+    const stop = (items || []).findLast(
+      (item) =>
+        item?.runId === run &&
+        isSafeguardStop(item.text) &&
+        (item.type === "error" || (item.type === "assistant_message" && isProviderErrorLine(item.text)))
+    );
+    if (stop) return { ...result, t3Status: "refused", result: "", error: String(stop.text) };
+  }
   if (strictModel && result.status === "error") {
     if (runDidWork(items)) result.started = true;
     if (isProviderErrorLine(result.result)) result.result = "";
@@ -1126,6 +1174,8 @@ function mapActivityItem(item) {
     const status = String(item.status || "").toLowerCase() === "completed" ? "completed" : "running";
     return { type: "tool_call", name: "Shell", status };
   }
+  // The run stops at the question itself, see stopAtQuestion.
+  if (isQuestionTool(item)) return null;
   if (item.type === "dynamic_tool") {
     const status = String(item.status || "").toLowerCase() === "completed" ? "completed" : "running";
     return {
@@ -1229,6 +1279,8 @@ async function steerOrInterrupt(threadId, t3, message, names, stopped = null) {
       const items = read?.items || [];
       const at = items.findIndex((item) => item?.messageId === messageId);
       const status = String(items[at]?.status || "").toLowerCase();
+      // Nobody reads it now. The turn sees the question and says so.
+      if (pendingInput(read)) return { unread: "", before: [] };
       if (status === "pending") waited = true;
       if (status === "cancelled" || status === "failed") break;
       // T3 writes the row as completed, then pending, then completed once it is
@@ -1477,6 +1529,11 @@ async function archiveWhenIdle(threadId, t3, hooks = {}) {
       return "other";
     }
     hooks.onRead?.(read);
+    if (pendingInput(read)) {
+      const stopped = await stopAtQuestion(threadId, t3, read);
+      hooks.onWait?.(stopped);
+      return (await archive(threadId, t3)) === "ok" ? "ok" : "other";
+    }
     if (runIsLive(read)) {
       let waited;
       try {
@@ -1585,7 +1642,11 @@ function createHandle(opts) {
       if (threadIsMissing(read)) {
         throw new Error(`resume failed for ${threadId}`);
       }
-      if (pendingInput(read)) throw new ThreadNeedsInputError(threadId);
+      if (pendingInput(read)) {
+        // This message is not the answer to it. The next one finds the thread free.
+        const { refused } = await stopAtQuestion(threadId, t3, read);
+        throw new ThreadNeedsInputError(threadId, refused);
+      }
       if (t3ThreadNeedsClaudeMigration(read)) {
         throw new Error(
           `resume failed for ${threadId}: provider ${t3ThreadProviderId(read)}`
@@ -1920,7 +1981,7 @@ function createRun(opts) {
     if (await takeActivity(read)) return "stop";
     takeReplies(read);
     if (pendingInput(read)) {
-      finalWait = { ...(finalWait || {}), status: "needs_input" };
+      finalWait = { ...(finalWait || {}), ...(await stopAtQuestion(threadId, t3, read)) };
       return "done";
     }
     if (runIsLive(read)) {
@@ -2035,6 +2096,12 @@ function createRun(opts) {
         try {
           const read = await readActivity();
           if (await takeActivity(read)) return;
+          if (pendingInput(read)) {
+            finalWait = await stopAtQuestion(threadId, t3, read);
+            closed = true;
+            wake();
+            return;
+          }
           waited = await t3.call("t3_thread_wait", { threadId, timeoutMs: 2000 });
           lostSince = 0;
         } catch (err) {
@@ -2097,7 +2164,7 @@ function createRun(opts) {
         // A message followed across a crash is only over when T3 says so.
         finalWait = { status: gaveUp && opts.sentAt && !everHeld ? "failed" : "completed" };
       }
-      if (cancelled || finalWait?.status === "failed") await archiveOrWarn(threadId, t3);
+      if (cancelled || finalWait?.status === "failed" || finalWait?.status === "needs_input") await archiveOrWarn(threadId, t3);
       const result = settleTurnResult(finalWait, lastItems, cancelled, threadId, opts.strictModel, opts.sentAt);
       if (released || cancelled || !opts.sentAt) return result;
       const work = readT3Work(threadId, opts.sentAt);
@@ -2358,6 +2425,7 @@ async function finishOneShot(t3, threadId, strictModel) {
     });
     items = read?.items || items;
     if (pendingInput(read)) {
+      // archiveWhenIdle stops the run.
       waited = { status: "needs_input" };
       break;
     }

@@ -95,11 +95,19 @@ import {
 } from "./delegate-watch.js";
 import {
   BACKGROUND_CUT_REPLY,
+  blockAnswer,
+  blockChoices,
+  blockedNote,
+  blockNotice,
+  blockReport,
   CUT_REPLY,
+  QUESTION_REPLY,
   STOPPED_REPLY,
+  stopReply,
   resumeChoice,
   resumeNote,
   transcriptNote,
+  wireBlock,
 } from "./cut-off.js";
 import { closeOpenTurn, listOpenTurns, noteOpenTurn } from "./open-turns.js";
 import { EARLIER_UPDATE_RULE, REPLY_STYLE_BLOCK, UPDATE_RULE, updatesAreChosen } from "./reply-style.js";
@@ -141,6 +149,7 @@ import {
   isSubagentId,
   newSubagentId,
   listChatHistory,
+  blockIsOpen,
   listChatHistoryFiles,
   loadChatHistory,
   moveChatHistory,
@@ -264,6 +273,7 @@ import {
 } from "./claude-models.js";
 import { deliverGuestRateLimit } from "./guest-agent.js";
 import {
+  AFTER_BLOCK_CHOICE,
   choiceFromLock,
   choiceFromSpec,
   choiceToLock,
@@ -326,12 +336,13 @@ const YAN = promptSender({ email: YAN_EMAIL });
 export const PA_ERROR_REPLY =
   "The personal agent hit an error. Try again in a minute.";
 
-/** @typedef {{ role: 'user'|'assistant', content: string, queued?: boolean, queueId?: string, widgets?: object[], files?: { name: string, mimeType: string }[], at?: string, endOfTurn?: boolean, scratch?: boolean, mailFrom?: string, from?: import("./message-sender.js").MessageSender, resume?: ResumeMark, kept?: boolean, wake?: boolean, subagentResults?: import("./home-chat-history.js").SubagentResult[] }} ChatMessage
+/** @typedef {{ role: 'user'|'assistant', content: string, queued?: boolean, queueId?: string, widgets?: object[], files?: { name: string, mimeType: string }[], at?: string, endOfTurn?: boolean, scratch?: boolean, mailFrom?: string, from?: import("./message-sender.js").MessageSender, resume?: ResumeMark, blocked?: BlockMark, kept?: boolean, wake?: boolean, subagentResults?: import("./home-chat-history.js").SubagentResult[] }} ChatMessage
  * wake: where a turn that a subagent's result started begins. No client gets it.
  * subagentResults: the row says that a subagent finished, see isSubagentRow.
  * from: who the server says sent it, see message-sender.js
  * kept: said before a cut. What comes after the cut does not replace it. */
 /** @typedef {import("./home-chat-history.js").ResumeMark} ResumeMark */
+/** @typedef {import("./home-chat-history.js").BlockMark} BlockMark */
 
 /**
  * Prepared agent turn (active or waiting in turnQueue).
@@ -1124,6 +1135,7 @@ function wireMessage(m, extra) {
       row.retry = row.resume;
     }
   }
+  if (!isUser && m?.blocked) row.blocked = extra?.marks ? m.blocked : wireBlock(m.blocked);
   return row;
 }
 
@@ -1438,6 +1450,10 @@ export function formatVisibleTranscript(session, currentBubble, upTo) {
     if (m?.resume) {
       // Not a reply. Without a word here, the model answers the old message.
       lines.push(transcriptNote(m.resume), "");
+      continue;
+    }
+    if (m?.blocked) {
+      lines.push(blockedNote(m.blocked), "");
       continue;
     }
     const shown = splitChatMessageFiles(m?.content || "");
@@ -1901,7 +1917,7 @@ function noteStreamedAssistant(session, sid, text, at) {
  * @param {'user'|'assistant'} role
  * @param {string} content
  * @param {object[]} [widgets]
- * @param {{ endOfTurn?: boolean, files?: { name: string, mimeType: string }[], scratch?: boolean, wake?: boolean, mailFrom?: string, from?: import("./message-sender.js").MessageSender, at?: string, resume?: ResumeMark }} [extra]
+ * @param {{ endOfTurn?: boolean, files?: { name: string, mimeType: string }[], scratch?: boolean, wake?: boolean, mailFrom?: string, from?: import("./message-sender.js").MessageSender, at?: string, resume?: ResumeMark, blocked?: BlockMark }} [extra]
  */
 export function stampMessage(role, content, widgets, extra) {
   const text =
@@ -1925,6 +1941,7 @@ export function stampMessage(role, content, widgets, extra) {
   }
   if (role === "user" && extra?.from) row.from = extra.from;
   if (role === "assistant" && extra?.resume) row.resume = extra.resume;
+  if (role === "assistant" && extra?.blocked) row.blocked = extra.blocked;
   return row;
 }
 
@@ -3637,7 +3654,7 @@ async function recoverChat(sid, rows) {
   } else if (running) {
     const at = session ? findSent(running) : -1;
     const sent = session?.messages[at];
-    if (!sent || session.messages.some((m) => m.resume?.id === running.id)) await drop(running);
+    if (!sent || session.messages.some((m) => (m.resume || m.blocked)?.id === running.id)) await drop(running);
     else if (running.thread) await followOpenTurn(sid, session, running, sent);
     else if (running.resumes || running.resent) await showError(running, sent);
     else {
@@ -5159,7 +5176,8 @@ function settleSubagent(id, child) {
   const said = sentSince(child, task.startedAt);
   if (child.status === "error") {
     const { content, error } = child.lastResult || {};
-    endSubagent(task, "failed", [...(said.length ? said : [content]), error && `What went wrong: ${error}`].filter(Boolean).join("\n\n"));
+    const blocked = child.messages.findLast((m) => !isSubagentRow(m))?.blocked;
+    endSubagent(task, "failed", [...(said.length ? said : [content]), error && `What went wrong: ${error}`, blocked && blockReport(blocked)].filter(Boolean).join("\n\n"));
   } else endSubagent(task, "completed", child.lastResult?.content || said.pop() || "");
 }
 
@@ -5500,7 +5518,7 @@ async function recoverTask(task, parent, { again = false } = {}) {
   const last = child.messages.findLast((m) => !isSubagentRow(m));
   // No model got it.
   if (last?.role === "user") return runTask(id, child, task, String(last.content || ""), taskNote(task, parent));
-  if (last?.role === "assistant" && [PA_ERROR_REPLY, CUT_REPLY].includes(last.content)) child.status = "error";
+  if (last?.role === "assistant" && (last.blocked || [PA_ERROR_REPLY, CUT_REPLY, QUESTION_REPLY].includes(last.content))) child.status = "error";
   settleSubagent(id, child);
 }
 
@@ -6985,7 +7003,7 @@ function chatUploadDir(email, workspace, id) {
 }
 
 /**
- * @param {{ role?: string, content?: string, at?: string, widgets?: object[], files?: { name: string, mimeType: string }[], resume?: ResumeMark }} m
+ * @param {{ role?: string, content?: string, at?: string, widgets?: object[], files?: { name: string, mimeType: string }[], resume?: ResumeMark, blocked?: BlockMark }} m
  * @returns {ChatMessage}
  */
 function messageFromHistory(m) {
@@ -7002,6 +7020,7 @@ function messageFromHistory(m) {
   if (row.role === "user" && m.from) row.from = m.from;
   if (row.role === "user" && m.subagentResults) row.subagentResults = m.subagentResults;
   if (row.role === "assistant" && m.resume) row.resume = m.resume;
+  if (row.role === "assistant" && m.blocked) row.blocked = m.blocked;
   return row;
 }
 
@@ -8481,6 +8500,8 @@ async function routeChannelMention(platform, message) {
       if (!origin.threadId) origin.threadId = threadId;
     }
   }
+  const answered = await answerBlockFromChat(platform, origin, message, raw);
+  if (answered) return answered;
   if (teams) await attachTeamsThreadPreview(origin);
   else if (tiktok) await attachTikTokThreadPreview(origin);
   else if (instagram) await attachInstagramThreadPreview(origin);
@@ -8607,6 +8628,53 @@ async function routeChannelMention(platform, message) {
       }),
     }
   );
+}
+
+/**
+ * "@agent+ continue" or "@agent+ stop" in a chat where a safeguard stopped
+ * something. The newest one that is this person's takes it. Anything else, or
+ * nothing to answer, is a mention like any other.
+ * @param {'imessage'|'teams'|'tiktok'|'instagram'} platform
+ * @param {any} origin
+ * @param {any} message
+ * @param {string} raw
+ */
+async function answerBlockFromChat(platform, origin, message, raw) {
+  const answer = blockAnswer(raw);
+  if (!answer) return null;
+  const guest = message?.guestCaller || null;
+  const workspace = originIsJypeThread(origin) ? "jype" : "";
+  const email = workspace ? jypeEmailForSlug(guest?.slug) || YAN_EMAIL : YAN_EMAIL;
+  const from = promptSender({ email: YAN_EMAIL, guestCaller: guest, channel: true });
+  const here = replyChat(/** @type {any} */ ({ [`${platform}Origin`]: origin }));
+  // After a restart a chat is only on disk.
+  const files = await listChatHistoryFiles({ email, workspace }).catch((err) => {
+    console.error("[personal-agent] blocked chats", err instanceof Error ? err.message : err);
+    return [];
+  });
+  for (const file of files) {
+    if (file.needsAnswer && file.channelKind === platform) await hydrateAgentSession(file.sessionId, email, { workspace });
+  }
+  /** @type {{ sid: string, session: Session, mark: BlockMark, at: string }[]} */
+  const open = [];
+  for (const [sid, session] of sessions) {
+    if (replyChat(session) !== here) continue;
+    for (const { blocked, at = "" } of session.messages || []) {
+      if (blockIsOpen(blocked) && blocked.owed && mayAnswerBlock(blocked, session, from)) open.push({ sid, session, mark: blocked, at });
+    }
+  }
+  const [newest] = open.sort((a, b) => b.at.localeCompare(a.at));
+  if (!newest) return null;
+  const { sid, session, mark } = newest;
+  const charge = message.guestCharge;
+  const sent = await messageAgent(sid, session.email, "", [], { client: platform, workspace: sessionWorkspace(session) }, false, {
+    block: { id: mark.id, answer, from },
+    ...(charge && answer === "continue" ? { charges: [charge] } : {}),
+  });
+  if (answer === "continue") return sent;
+  await deliverGuestRateLimit({ platform, message: { ...message, ...origin, text: raw }, text: STOPPED_REPLY });
+  await settleCharge(charge, { answered: false });
+  return { ok: true, fixed: true, text: STOPPED_REPLY };
 }
 
 /**
@@ -9166,12 +9234,38 @@ function chatFilesForBubble(staged) {
  * @param {string} [t3Status]
  * @param {string} [said]
  */
-function turnErrorReply(opts, t3Status, said, canResume = false) {
+function turnErrorReply(opts, t3Status, said, canResume = false, model = null) {
   if (isRejectedModel(opts, t3Status, said)) {
     console.error("[personal-agent] model rejected", JSON.stringify(opts.app.choice), said || "");
     return rejectedReply(opts.app, canResume);
   }
+  const stopped = stopReply(t3Status, choiceFromSpec(model)?.model);
+  if (stopped) return stopped;
   return canResume ? CUT_REPLY : PA_ERROR_REPLY;
+}
+
+/**
+ * Whose choice it is, as a senderKey. "" when they have no account here, and
+ * then whoever can open the chat may choose.
+ * @param {string|undefined} asker
+ * @param {import("./message-sender.js").MessageSender|null} from
+ */
+function blockOwner(asker, from) {
+  const email = asker || (from?.owner ? YAN_EMAIL : from?.email);
+  return email ? senderKey(email) : "";
+}
+
+/**
+ * The chat app that waits for the reply hears that a safeguard stopped it.
+ * @param {Session} session
+ * @param {string} said
+ * @param {BlockMark} mark
+ * @param {TurnOpts} opts
+ */
+async function tellBlockedChat(session, said, mark, opts) {
+  if (session.role === "router" || !mark.owed || session.interrupting) return;
+  const sent = await confirmOutboundDelivery(session, blockNotice(said, mark), opts);
+  if (!sent.ok) console.error("[personal-agent] safeguard notice", session.sid, sent.error || sent.skipped);
 }
 
 /** @param {TurnOpts} opts @param {string} [t3Status] @param {string} [said] */
@@ -9317,7 +9411,7 @@ function shownReply(session, sent) {
   if (from < 0) return "";
   const { rows: reply } = replyBlock(rows, from);
   return reply
-    .filter((m) => !m.resume && !isSubagentRow(m))
+    .filter((m) => !m.resume && !m.blocked && !isSubagentRow(m))
     .map((m) => String(m.content || "").trim())
     .filter(Boolean)
     .join("\n\n")
@@ -9444,6 +9538,25 @@ async function executeAgentTurn(sid, session, opts) {
     if (opts.work?.wake) changeSubagentTasks(subagentTasks((task) => task.wakeId === opts.work.wake), { delivery: "delivered" });
   };
   let modelRefused = false;
+  /** The model of the last attempt, and whether any of them got to work. */
+  let ranOn = model;
+  let worked = false;
+  /** The line about a turn that a safeguard stopped. @returns {BlockMark} */
+  const blockMark = () => {
+    const on = choiceFromSpec(ranOn)?.model || "";
+    const from = opts.from || null;
+    return {
+      id: opts.openId || randomUUID(),
+      by: blockOwner(opts.asker, from),
+      model: on,
+      choices: session.role === "router" || session.voiceMode ? [] : blockChoices(on),
+      ...(worked || opts.resume?.kind ? { kind: "cut", since, threads: [...threads] } : {}),
+      ...(opts.ui ? { ui: opts.ui } : {}),
+      ...(from ? { from } : {}),
+      ...(channelProgressKind(opts) ? { owed: true } : {}),
+      ...(opts.work?.wake ? { wake: opts.work.wake } : {}),
+    };
+  };
   /** @param {"cut"|"background"|undefined} kind @returns {ResumeMark} */
   const resumeMark = (kind) => {
     // Nobody goes back to a model that would not take the message.
@@ -9483,12 +9596,13 @@ async function executeAgentTurn(sid, session, opts) {
                 break;
               }
             }
-            if (event?.type === "tool_call") started = true;
+            if (event?.type === "tool_call") started = worked = true;
             if ((event?.type === "assistant" || event?.type === "reply") && event.message?.content) {
               for (const block of event.message.content) {
                 if (block?.type === "text" && typeof block.text === "string") {
                   if (event.type === "assistant") chunks.push(block.text);
                   if (block.text.trim()) started = true;
+                  if (block.text.trim() && !isProviderErrorLine(block.text)) worked = true;
                   if (event.type !== shownEvent) continue;
                   if (opts.app && !opts.app.onFallback && block.text.trim()) opts.app.heard = true;
                   noteStreamedAssistant(session, sid, block.text, event.startedAt);
@@ -9515,7 +9629,8 @@ async function executeAgentTurn(sid, session, opts) {
       prefix: "personal-agent",
       preferredModel: model,
       delaysMs: INTERACTIVE_MODEL_DELAYS_MS,
-      fallbackModel: guestTurnFallback(session),
+      // The person chose the model after a safeguard, so no other one answers.
+      fallbackModel: opts.resume?.chosen ? null : guestTurnFallback(session),
       fallbackDelaysMs: INTERACTIVE_FALLBACK_DELAYS_MS,
       laterDelaysMs: [],
       mayTryAgain: ({ capacityFailed, isFallback, result }) => {
@@ -9550,6 +9665,7 @@ async function executeAgentTurn(sid, session, opts) {
         }
       },
       run: async (nextModel) => {
+        ranOn = nextModel;
         if (opts.follow) {
           reached = true;
           threads.add(opts.follow.thread);
@@ -9633,6 +9749,7 @@ async function executeAgentTurn(sid, session, opts) {
                 current: fresh ? "" : String(session.agent?.agentId || ""),
                 message: owner ? opts.bubble : quoteLines(opts.bubble),
                 partial: shownReply(session, sent),
+                blockedOn: cut.blockedOn,
               });
             const turn = !fresh && cut?.bareTurn ? cut.bareTurn : opts.promptPlan.turn;
             const composed = composeTurnPrompt(
@@ -9712,7 +9829,7 @@ async function executeAgentTurn(sid, session, opts) {
       outcome.capacityFailed &&
       !started &&
       result?.t3Status !== "model_rejected" &&
-      result?.t3Status !== "needs_input"
+      !stopReply(result?.t3Status)
     ) {
       throw Object.assign(new Error(result?.error || "model unavailable"), { t3Status: "capacity" });
     }
@@ -9789,8 +9906,13 @@ async function executeAgentTurn(sid, session, opts) {
       }
     }
 
+    // What it said before a stop is no answer.
     let content =
-      result && typeof result.result === "string" ? result.result.trim() : "";
+      result?.status === "error" && stopReply(result.t3Status)
+        ? turnErrorReply(opts, result.t3Status, result.error, false, ranOn)
+        : result && typeof result.result === "string"
+          ? result.result.trim()
+          : "";
     if (!content) {
       for (let i = chunks.length - 1; i >= 0; i--) {
         const piece = String(chunks[i] || "").trim();
@@ -9834,7 +9956,9 @@ async function executeAgentTurn(sid, session, opts) {
     const routeLine = String(session.voiceRouteReply || "").trim();
     const historyContent = routeLine || content;
     const historyWidgets = routeLine ? undefined : parsed.widgets;
-    const placed = placeWebsiteAssistantBubble(session.messages, historyContent, {
+    const block = result?.status === "error" && result.t3Status === "refused" && !routeLine ? blockMark() : null;
+    if (block) session.messages.push(stampMessage("assistant", content, undefined, { endOfTurn: true, blocked: block }));
+    const placed = block ? "" : placeWebsiteAssistantBubble(session.messages, historyContent, {
       widgets: historyWidgets,
       endOfTurn: true,
       channel: sessionHasChannel(session),
@@ -9856,6 +9980,7 @@ async function executeAgentTurn(sid, session, opts) {
     } else {
       session.lastSentContext = null;
     }
+    if (block) await tellBlockedChat(session, content, block, opts);
     const finishedStatus = result?.status === "error" ? "error" : "idle";
     if (finishedStatus === "idle" && !session.interrupting) {
       content = await settleOutboundSend(
@@ -9879,7 +10004,7 @@ async function executeAgentTurn(sid, session, opts) {
     }
     const projected = syncProjectedTail(session);
     if (projected) {
-      content = projected;
+      if (!block) content = projected;
       await persistSessionHistory(sid, session);
     }
     session.projectedTailSynced = true;
@@ -9963,8 +10088,10 @@ async function executeAgentTurn(sid, session, opts) {
     }
     await ensureMentionRouted(sid, session);
     // Before the charges. A mention that is answered after the next try is not over.
+    // One that a safeguard or a question stopped is not sent again.
+    const stopped = stopReply(err?.t3Status);
     const wakesAgain =
-      opts.work?.wake && !started && dropWake(session, opts.work.wake, { failed: !opts.follow });
+      opts.work?.wake && !started && !stopped && dropWake(session, opts.work.wake, { failed: !opts.follow });
     await closeTurnCharges(sid, session, opts);
     session.lastSentContext = null;
     if (opts.scheduledKickoff) {
@@ -9994,16 +10121,21 @@ async function executeAgentTurn(sid, session, opts) {
       session.voiceRouteReply ||
       (unavailable
         ? unavailableReply(opts.app, model)
-        : turnErrorReply(opts, err?.t3Status, err?.message, canResume));
+        : turnErrorReply(opts, err?.t3Status, err?.message, canResume, ranOn));
     if (session.voiceRouteReply) {
       applyVoiceRouterHistoryReply(session);
     } else if (!wakesAgain) {
+      const block = err?.t3Status === "refused" ? blockMark() : null;
       session.messages.push(
         stampMessage("assistant", fallback, undefined, {
           endOfTurn: true,
-          ...(canResume ? { resume: resumeMark(kind) } : {}),
+          ...(block ? { blocked: block } : canResume ? { resume: resumeMark(kind) } : {}),
         })
       );
+      if (block) {
+        await persistSessionHistory(sid, session);
+        await tellBlockedChat(session, fallback, block, opts);
+      }
     }
     await persistSessionHistory(sid, session);
     session.lastUsedAt = Date.now();
@@ -10078,6 +10210,7 @@ async function executeAgentTurn(sid, session, opts) {
  *   modelChoice?: unknown,
  *   appTurn?: import("./chat-models.js").AppTurn|null,
  *   resume?: unknown,
+ *   block?: { id?: unknown, answer?: unknown, from?: import("./subagent-rules.js").PromptSender },
  *   resend?: { files: StagedFile[] },
  *   asker?: string,
  *   openId?: string,
@@ -10088,6 +10221,8 @@ async function executeAgentTurn(sid, session, opts) {
  *   app: the API sets this for a signed-in web or app send, and only those use
  *   the selector and its limits. appTurn: an app send already charged.
  *   resume: go on with a turn that was cut off, by the id on its error. Only with app.
+ *   block: the answer to a turn that a safeguard stopped, by the id on its line.
+ *   from: who answered in a chat app, where the server checked them.
  *   resend, asker, openId: a message that a crash caught before the model had it.
  *   sender: the verified email of whoever sent this, from a caller that checked
  *   it. An app send uses email. Mail, wakes and restarts leave it out.
@@ -10105,6 +10240,19 @@ export async function messageAgent(
 ) {
   const sid = String(sessionId || "").trim();
   const send = async () => {
+    if (opts.block) {
+      const again = await claimBlock(sid, email, opts.block, uiContextRaw, opts);
+      if (again.state) return again.state;
+      try {
+        message = again.text;
+        uiContextRaw = again.ui || uiContextRaw;
+        attachmentsRaw = [];
+        interruptRaw = false;
+        return await charged({ ...opts, ...again.turn, block: undefined, files: [], resume: again });
+      } finally {
+        again.release();
+      }
+    }
     if (!opts.app || !opts.resume) return charged({ ...opts, resume: undefined });
     const again = await claimResume(sid, email, opts.resume, uiContextRaw, opts.modelChoice);
     try {
@@ -10290,16 +10438,7 @@ function resumeError(status, code, message) {
 async function claimResume(sid, email, idRaw, uiContextRaw, asked) {
   const normalized = canonicalizeEmail(email);
   const id = String(idRaw);
-  const session =
-    sessions.get(sid) ||
-    (await hydrateAgentSession(sid, normalized, {
-      workspace: focusWorkspace(normalizeUiContext(uiContextRaw)?.workspace),
-    }));
-  if (!session) throw Object.assign(new Error("session not found"), { status: 404 });
-  if (!canAccessSession(session, normalized)) {
-    throw Object.assign(new Error("forbidden"), { status: 403 });
-  }
-  await hydrateUploads(session);
+  const session = await openStoppedChat(sid, normalized, uiContextRaw);
   const found = findCutTurn(session, id);
   const mark = found?.failed.resume;
   if (!found || mark.closed || session.resuming?.has(id)) {
@@ -10336,6 +10475,138 @@ async function claimResume(sid, email, idRaw, uiContextRaw, asked) {
     keepChoice: modelChoice === mark.choice,
     release: () => held.delete(id),
   };
+}
+
+/** The chat of a turn that did not finish. @param {string} sid @param {string} normalized @param {unknown} uiContextRaw */
+async function openStoppedChat(sid, normalized, uiContextRaw) {
+  const session =
+    sessions.get(sid) ||
+    (await hydrateAgentSession(sid, normalized, {
+      workspace: focusWorkspace(normalizeUiContext(uiContextRaw)?.workspace),
+    }));
+  if (!session) throw Object.assign(new Error("session not found"), { status: 404 });
+  if (!canAccessSession(session, normalized)) {
+    throw Object.assign(new Error("forbidden"), { status: 403 });
+  }
+  await hydrateUploads(session);
+  return session;
+}
+
+/** @param {Session} session @param {string} id @param {NonNullable<BlockMark["answer"]>} answer */
+function answerBlock(session, id, answer) {
+  for (const row of session.messages || []) {
+    // A new object, because clients are told about changes by comparing it.
+    if (row.blocked?.id === id) row.blocked = { ...row.blocked, answer };
+  }
+}
+
+/**
+ * What the chat runs on from here, until someone picks another model.
+ * @param {Session} session
+ * @param {string} [email] whose pick it is, when they chose in the app
+ */
+function keepBlockChoice(session, email) {
+  // A Write chat goes back to its one model after this message.
+  if (isWriteSession(session)) return;
+  session.modelLock = choiceToLock(AFTER_BLOCK_CHOICE);
+  if (session.voiceModelSpec) session.voiceModelSpec = specForChoice(AFTER_BLOCK_CHOICE);
+  const voice = session.voiceHistory === "thread" ? session.email : "";
+  for (const one of [email, voice]) {
+    if (one) session.modelChoices = { ...session.modelChoices, [one]: AFTER_BLOCK_CHOICE };
+  }
+}
+
+/**
+ * Take the person's answer to a turn that a safeguard stopped. "stop" ends it
+ * here. "continue" holds the turn for the same message on Sonnet, and nothing
+ * ever does that without this answer.
+ * @param {string} sid
+ * @param {string} email
+ * @param {{ id?: unknown, answer?: unknown, from?: import("./subagent-rules.js").PromptSender }} block
+ * @param {unknown} uiContextRaw
+ * @param {{ app?: boolean, sync?: any }} opts
+ */
+async function claimBlock(sid, email, block, uiContextRaw, opts) {
+  const normalized = canonicalizeEmail(email);
+  const id = String(block.id || "");
+  const answer = block.answer === "continue" || block.answer === "stop" ? block.answer : "";
+  if (!answer) throw Object.assign(new Error("answer must be continue or stop"), { status: 400 });
+  const session = await openStoppedChat(sid, normalized, uiContextRaw);
+  const rows = session.messages || [];
+  const at = rows.findIndex((m) => m?.blocked?.id === id);
+  const mark = rows[at]?.blocked;
+  const state = () =>
+    opts.sync
+      ? { ...syncedState(sid, session, opts.sync, { always: true }), queued: false }
+      : { ok: true, sessionId: sid, status: shownStatus(session), messages: snapshotMessages(session), queued: false };
+  if (mark?.answer === "stop" && answer === "stop") return { state: state() };
+  if (!blockIsOpen(mark) || session.resuming?.has(id)) throw resumeError(409, "block_gone", "That was already answered.");
+  const asked = senderFromRecord(mark.from, session.guestCaller);
+  const mine = opts.app ? !mark.by || mark.by === senderKey(normalized) : mayAnswerBlock(mark, session, block.from);
+  if (!mine) throw resumeError(403, "block_not_yours", "Only the person who sent this can choose.");
+  if (answer === "stop") {
+    answerBlock(session, id, "stop");
+    if (session.status === "error") session.status = "idle";
+    await persistSessionHistory(sid, session, { quiet: true });
+    notifyHomeClients(session.email, "change", { source: "agent", sessionId: sid, status: shownStatus(session) });
+    return { state: state() };
+  }
+  if (mark.wake) {
+    // Nobody wrote this turn. The same results wake the chat again.
+    const tasks = subagentTasks((task) => task.parentId === sid && task.wakeId === mark.wake && task.delivery === "delivered");
+    if (!tasks.length) throw resumeError(409, "block_gone", "Its results are gone. Ask again in the chat.");
+    answerBlock(session, id, "continue");
+    keepBlockChoice(session, opts.app ? normalized : "");
+    for (const task of tasks) task.tries = 0;
+    changeSubagentTasks(tasks, { delivery: "pending", wakeId: "", model: modelSelection(specForChoice(AFTER_BLOCK_CHOICE)) });
+    await persistSessionHistory(sid, session);
+    goOnSoon(sid, session);
+    return { state: state() };
+  }
+  const sent = rows.slice(0, at).findLast(opensTurn);
+  if (!sent) throw resumeError(409, "block_gone", "The message is gone. Send it again.");
+  const wanted = normalizeChatFiles(sent.files);
+  const files = uploadsNamed(session, wanted);
+  if (files.length < wanted.length && !mark.kind) {
+    throw resumeError(409, "block_files_gone", "A file on that message is gone. Attach it and send again.");
+  }
+  const held = (session.resuming ||= new Set());
+  held.add(id);
+  const text = String(sent.content || "").trim();
+  // Typed in the app: charged and answered like any app message. Any other
+  // turn keeps the person it was for, and its reply goes where it was owed.
+  const own = opts.app && !mark.owed && mark.by === senderKey(normalized);
+  if (!own && session.status !== "running") session.ownerWork = mark.from?.duringOwnerWork === true;
+  return {
+    id,
+    text: text === "(attachment)" ? "" : text,
+    files,
+    sent,
+    kind: mark.kind,
+    since: mark.since,
+    threads: mark.threads,
+    blockedOn: mark.model,
+    chosen: true,
+    owed: mark.owed === true,
+    ui: own ? mark.ui : { client: originKind(session) || "agent", workspace: sessionWorkspace(session) },
+    turn: own
+      ? { app: true, modelChoice: AFTER_BLOCK_CHOICE }
+      : { app: false, modelChoice: undefined, ...(asked ? { from: asked } : {}) },
+    release: () => held.delete(id),
+  };
+}
+
+/** In a chat app, the person it was for and Yan may answer. @param {BlockMark} mark @param {Session} session @param {import("./subagent-rules.js").PromptSender|undefined} who */
+function mayAnswerBlock(mark, session, who) {
+  if (!who) return false;
+  return who.operator || samePerson(who, senderFromRecord(mark.from, session.guestCaller));
+}
+
+/** Somebody who writes something else has moved on. @param {Session} session @param {import("./subagent-rules.js").PromptSender} who */
+function closeOldBlocks(session, who) {
+  for (const { blocked } of session.messages || []) {
+    if (blockIsOpen(blocked) && samePerson(who, senderFromRecord(blocked.from, session.guestCaller))) answerBlock(session, blocked.id, "skipped");
+  }
 }
 
 /** @param {Session} session @param {{ name: string }[]} files */
@@ -10459,6 +10730,7 @@ async function acceptMessage(
     if (isSubagentId(sid)) session.modelLock = choiceToLock(appTurn.choice);
     else session.modelChoices = { ...session.modelChoices, [appTurn.email]: appTurn.choice };
   }
+  if (again?.chosen && !appTurn) keepBlockChoice(session);
   const newest = session.messages?.findLast((m) => !isSubagentRow(m));
   const reuseLastUser =
     opts?.reuseLastUser === true &&
@@ -10604,7 +10876,9 @@ async function acceptMessage(
 
   let model;
   try {
-    model = modelSelection(appTurn?.spec || work?.model || guestTurnModelSpec(session, hasSessionFiles));
+    model = modelSelection(
+      appTurn?.spec || (again?.chosen && specForChoice(AFTER_BLOCK_CHOICE)) || work?.model || guestTurnModelSpec(session, hasSessionFiles)
+    );
   } catch (err) {
     giveBack();
     throw err;
@@ -10697,7 +10971,7 @@ async function acceptMessage(
     }
     promptParts.push("");
   }
-  if (work?.owed) armThreadDelivery(session);
+  if (work?.owed || again?.owed) armThreadDelivery(session);
   const imessageBlock = router
     ? ""
     : formatIMessageOriginBlock(session.imessageOrigin, {
@@ -10880,7 +11154,8 @@ async function acceptMessage(
             since: again.since,
             threads: again.threads,
             sent: again.sent,
-            bareTurn,
+            // After a safeguard, the other model gets the whole message again.
+            ...(again.chosen ? { chosen: true, blockedOn: again.blockedOn } : { bareTurn }),
           },
         }
       : {}),
@@ -10910,10 +11185,12 @@ async function acceptMessage(
   }
 
   if (again) {
-    takeCutError(session, again.id);
+    if (again.chosen) answerBlock(session, again.id, "continue");
+    else takeCutError(session, again.id);
     // It opens the session that did the work, not a new one.
     if (again.kind && session.cursorAgentId) session.freshAgent = false;
   } else if (asker && !opts?.resend) closeOldErrors(session, asker);
+  if (!again && !mail && !work && !opts?.resend && !reuseLastUser) closeOldBlocks(session, sentBy);
   if (isSubagentId(sid) && !work && !(opts?.resend && latestTask(sid)?.status === "running")) {
     noteTypedToSubagent(sid, session, { sentBy, from, person, live: !claimedIdleSlot && !claim, model: appTurn?.spec, text: text || files.map((f) => f.name).join(", ") });
   }

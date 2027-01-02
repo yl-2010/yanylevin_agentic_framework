@@ -34,6 +34,15 @@ export function isModelOverloaded(text) {
   return /overloaded|high (?:load|demand)|\b529\b/i.test(String(text || ""));
 }
 
+/**
+ * Claude Code's own line when Claude's safeguard stopped a request. Only trust
+ * this on a run that failed. A model can quote such a line.
+ * @param {unknown} text
+ */
+export function isSafeguardStop(text) {
+  return /\bsafeguards flagged\b/i.test(String(text || ""));
+}
+
 const ERROR_LINE_RE =
   /^\s*(?:api error\b|repeated \d+ |you['’]ve (?:hit|reached) your\b.*\b(?:limit|cap)\b|you['’]re out of (?:extra usage|usage credits)|claude (?:ai )?usage limit|credit balance is too low|server is temporarily limiting|(?:claude )?\w+ is experiencing high load|request rejected \(\d+\)|there['’]s an issue with the selected model)/i;
 

@@ -1077,6 +1077,7 @@ describe("t3 runtime", () => {
         fake.calls.some((call) => call.name === "t3_thread_send"),
         false
       );
+      assert.ok(fake.calls.some((call) => call.name === "t3_thread_interrupt"), "the next message finds it free");
     });
   });
 
@@ -1114,6 +1115,43 @@ describe("t3 runtime", () => {
       assert.equal(launch.args.modelSelection.model, "claude-opus-5-6");
     });
   });
+
+  for (const [source, t3Status] of [["refusal_fallback_preference", "refused"], ["skill", "needs_input"]]) {
+    it(`ends a one-shot at a question from ${source}, and does not try again`, async () => {
+      await withT3(async (fake) => {
+        const call = fake.call;
+        fake.call = async (name, args) => {
+          const out = await call(name, args);
+          const thread = fake.threads.get(out?.threadId || args.threadId);
+          if (name === "t3_thread_launch") {
+            const text = JSON.stringify({ toolName: "AskUserQuestion", input: { metadata: { source } } });
+            Object.assign(thread, {
+              running: true,
+              pending: 1,
+              items: [{ id: "ask", type: "dynamic_tool", toolName: "AskUserQuestion", status: "running", text }],
+            });
+          }
+          if (name === "t3_thread_interrupt") thread.pending = 0;
+          return out;
+        };
+        const packet = await promptWithAuthRetry({
+          prefix: "test",
+          prompt: "packet",
+          model: { id: "claude-opus-5-6", params: [] },
+          cwd: "/tmp",
+          delaysMs: [0, 0],
+          laterDelaysMs: [],
+          fallbackModel: { id: "claude-sonnet-5-6", params: [] },
+        });
+        assert.equal(packet.result.t3Status, t3Status);
+        assert.equal(packet.usedFallback, false);
+        const names = fake.calls.map((row) => row.name);
+        assert.equal(names.filter((name) => name === "t3_thread_launch").length, 1);
+        assert.ok(names.includes("t3_thread_interrupt"));
+        assert.equal(fake.calls.at(-1).args.action, "archive");
+      });
+    });
+  }
 
   it("starts no real thread from a test that set no fake T3", async () => {
     setT3ClientForTests(null);

@@ -173,6 +173,59 @@ A refused resume, such as a used-up model, leaves the error and its button where
 - When T3 goes down under a live worker, the turn waits up to five minutes for it.
 - The yanylevin tools of a followed turn (`send_chat_message` and the like) belong to the worker that died, so they fail until the next message. The agent sees that they failed.
 
+## A safeguard stopped the message
+
+A model's safeguard can stop a message, either as an error or as a "Model switch" question that no chat shows. The turn ends, the use comes back, and the person chooses. Yan, 2027-01-01.
+
+- **Continue on Sonnet** sends the same message, in the same words, in the same chat, on Sonnet at high effort.
+- **Stop** leaves it. Nothing runs, and the chat goes on as before.
+
+Nothing switches, tries again or rewords by itself. There is a choice only after Opus or Fable. When Sonnet stops it too, the chat says so and that is the end.
+
+The line in the chat is an ordinary assistant message with one more field, and it stays there:
+
+```json
+{
+  "role": "assistant",
+  "content": "Opus 5.6's safeguard stopped this request.",
+  "at": "…",
+  "blocked": {
+    "id": "…",
+    "by": "3f9a1c0b7d52",
+    "reason": "safeguard",
+    "model": "opus",
+    "choices": [
+      { "id": "continue", "label": "Continue on Sonnet", "modelChoice": { "model": "sonnet", "effort": "high" } },
+      { "id": "stop", "label": "Stop" }
+    ],
+    "answer": null
+  }
+}
+```
+
+- Show the buttons when `choices` is not empty, `answer` is null, and `by` is empty or is `me`. `by` is empty for a person with no account here, and then whoever can open the chat may choose.
+- `answer` becomes `continue`, `stop`, or `skipped` when the same person wrote something else instead.
+- A row of `/agent/chats` has `needsAnswer: true` while a choice is open. Show that in place of unread. `working` is false then, unless something else in the chat still runs.
+- To answer, post `/agent/message` with `{ sessionId, block: "<id>", answer: "continue" | "stop" }` and no text, files or `modelChoice`. Add `clientId`, `rev` and `uiContext` as for any send. The answer is the same as for a send. `continue` is checked, charged and queued like one. `stop` costs nothing, and sending it twice is fine.
+- After `continue` the chat stays on Sonnet at high effort until the person picks another model, because the stopped message is still in its context. A Write chat has one model, so there only this message runs on Sonnet.
+
+| Status | Body | Meaning |
+|---|---|---|
+| 409 | `{ code: "block_gone" }` | Already answered. Read the state again and show nothing. |
+| 403 | `{ code: "block_not_yours", error }` | Somebody else's message. |
+| 409 | `{ code: "block_files_gone", error }` | Nothing ran yet, and an attachment is no longer on disk. |
+| 429 | `{ code: "model_limit", error }` | Their Sonnet messages are used up. The choice stays open. |
+
+In the chat file it is a `blocked:` line under the Assistant heading (`BlockMark` in `server/home-chat-history.js`), and `needsAnswer: true` at the top while it is open. So it survives a reload and a worker restart.
+
+**When the model had begun.** The message goes out in full again, with a note that says what stopped, and to check what is done before doing the rest.
+
+**In iMessage, Teams, TikTok and Instagram.** The server posts the line in the chat that asked, with the signature, and says how to answer: "@agent+ continue" or "@agent+ stop". It is `@agent+` because that counts as a Sonnet message. Other short answers work too, such as "@agent yes please" or "@agent no" (`blockAnswer` in `server/cut-off.js`). Only the person who asked, or Yan, can answer, and a message that says anything more is a new mention. The choice can also be made in the web app, and the reply still goes to that chat. Later `@agent+` messages can go to that thread. `@agent!` starts a new one on Opus, as for any thread whose model was changed.
+
+**Runs nobody watches.** A scheduled run ends as failed, and its chat shows the line and the choice. If it reports to a chat app, that chat gets the line too. A subagent ends as failed and keeps the line in its own chat. Its parent is told to tell the person, and to go on with Sonnet only when the person says so. When the turn only had the results of subagents, `continue` brings the same results again, on Sonnet.
+
+There is no push notification for any chat, so there is none for this.
+
 ## A model with no capacity
 
 No other model answers in its place. The chat shows "Opus 5.6 isn't available right now." with the Resume button, and the use comes back. Yan, 2026-12-21. Nothing ran, so Resume sends the message as it was, on the model picked now.

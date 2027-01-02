@@ -774,7 +774,7 @@ async function earlierRun(job, deps) {
   const result = await resume(job.t3Thread, { strictModel: true });
   if (!result) return null;
   const capacityFailed = isCapacityFailure(null, result);
-  if (result.status === "finished" || capacityFailed || result.t3Status === "needs_input") {
+  if (result.status === "finished" || capacityFailed || result.t3Status === "needs_input" || result.t3Status === "refused") {
     return { result, capacityFailed };
   }
   job.cutOffs += 1;

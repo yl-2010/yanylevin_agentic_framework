@@ -1,4 +1,4 @@
-import "./fake-senders.js";
+import { fakeIMessageBodies, fakeIMessages } from "./fake-senders.js";
 import { after, afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -21,7 +21,7 @@ const { setT3AtWorkForTests, setT3ClientForTests, setT3DelegatePollForTests, set
 const { JYPE_ACCESS_EMAILS } = await import("./identity.js");
 const { chatHistoryFileRel, loadChatHistory } = await import("./home-chat-history.js");
 const { listOpenTurns } = await import("./open-turns.js");
-const { resumeChoice, resumeNote } = await import("./cut-off.js");
+const { blockAnswer, QUESTION_REPLY, resumeChoice, resumeNote } = await import("./cut-off.js");
 const { senderKey } = await import("./chat-models.js");
 const {
   discardAgentSessionForTests,
@@ -34,6 +34,7 @@ const {
   recoverOpenTurns,
   resumeUnansweredChannelThreads,
   sendChatMessageToolForTests,
+  startAgentFromIMessageMention,
   stopAgent,
 } = await import("./personal-agent.js");
 
@@ -43,6 +44,7 @@ after(() => rm(ROOT, { recursive: true, force: true }));
 const [OWNER, FRIEND] = [...JYPE_ACCESS_EMAILS].slice(-2);
 const GUESTS = { skip: FRIEND ? false : "needs two accounts with a limit" };
 const OPUS = { model: "opus", effort: "medium" };
+const SAFEGUARD_REPLY = "Opus 5.6's safeguard stopped this request.";
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, what = "timed out") {
   for (let i = 0; i < 600; i += 1) {
@@ -70,7 +72,7 @@ function fakeT3() {
   let n = 0;
   const t3 = {
     threads: new Map(),
-    /** Every message a thread got. @type {{ thread: string, message: string }[]} */
+    /** Every message a thread got, and the model it was on. @type {{ thread: string, message: string, model: any }[]} */
     sends: [],
     /** Threads whose session cannot be opened any more. */
     gone: new Set(),
@@ -120,6 +122,13 @@ function fakeT3() {
       t3.thread(run.threadId).tasks.delete(sub.item.title);
       t3.save();
     },
+    /** Claude Code asks something, and the run waits for the answer. */
+    ask(run, source) {
+      const input = { questions: [{ question: "Which one?" }], metadata: { source } };
+      t3.add(run, { type: "dynamic_tool", toolName: "AskUserQuestion", status: "running", input, text: JSON.stringify({ toolName: "AskUserQuestion", input }) });
+      t3.add(run, { type: "user_input_request", status: "waiting", text: JSON.stringify(input.questions) });
+      t3.thread(run.threadId).pending = 1;
+    },
     finish(run, text, status = "completed") {
       if (text) t3.say(run, text);
       Object.assign(run, { status, completedAt: now() });
@@ -161,16 +170,19 @@ function fakeT3() {
   async function answer(name, args) {
     if (name === "t3_project_list") return { projects: [{ projectId: "p", workspaceRoot: args.cwd || "/tmp" }] };
     if (name === "t3_project_create") return { projectId: "p" };
-    if (name === "t3_thread_configure") return { ok: true };
+    if (name === "t3_thread_configure") {
+      if (args.modelSelection) t3.thread(args.threadId).model = args.modelSelection;
+      return { ok: true };
+    }
     if (name === "t3_thread_launch") {
       const id = `thread-${++n}`;
-      t3.thread(id);
+      t3.thread(id).model = args.modelSelection;
       return { threadId: id };
     }
     if (t3.gone.has(args.threadId)) throw Object.assign(new Error("Thread not found"), { t3Status: "failed" });
     const thread = t3.thread(args.threadId);
     if (name === "t3_thread_send") {
-      t3.sends.push({ thread: args.threadId, message: String(args.message) });
+      t3.sends.push({ thread: args.threadId, message: String(args.message), model: thread.model });
       if (args.mode === "steer") {
         const live = thread.runs.at(-1);
         const messageId = `message-${++n}`;
@@ -187,7 +199,7 @@ function fakeT3() {
       const ids = new Set(recent.map((run) => run.runId));
       return {
         thread: {
-          threadId: args.threadId, pendingRequestCount: 0, providerInstanceId: "claudeAgent",
+          threadId: args.threadId, pendingRequestCount: thread.pending || 0, providerInstanceId: "claudeAgent",
           pendingBackgroundTasks: [...thread.tasks.values()],
         },
         recentRuns: [...recent].reverse().map((run) => ({ ...run })),
@@ -206,6 +218,8 @@ function fakeT3() {
       return out;
     }
     if (name === "t3_thread_interrupt") {
+      thread.pending = 0;
+      for (const item of thread.items) if (item.toolName === "AskUserQuestion") item.status = "cancelled";
       for (const run of thread.runs) {
         if (run.status !== "running") continue;
         t3.add(run, { type: "run_interrupt_request", message: "Stopped by an agent" });
@@ -596,6 +610,306 @@ describe("a reply that is not lost", GUESTS, () => {
     // It did not start over in another session.
     assert.equal(t3.sends.length, 1);
     assert.equal(await used(), 0);
+  });
+});
+
+const SAFEGUARD = "refusal_fallback_preference";
+const SAFEGUARD_LINE = "API Error: Opus 5.6's safeguards flagged this message. Try rephrasing the request in a new session or change your model.";
+
+describe("a turn that stops at a safeguard, or at a question no chat shows", GUESTS, () => {
+  const live = (sid) => t3.thread(sid).runs.filter((run) => run.status === "running");
+  /** The turn ended by itself, in the chat's own words, and T3 waits for nothing. */
+  async function ended(id, reply) {
+    await idle(id);
+    const { messages, status } = await state(id);
+    assert.equal(messages.at(-1).content, reply);
+    assert.equal(status, "error");
+    assert.deepEqual([...t3.threads.values()].map((thread) => thread.pending || 0).filter(Boolean), []);
+    assert.deepEqual([...t3.threads.keys()].flatMap(live), []);
+    assert.equal(await used(), 0);
+    assert.deepEqual(listOpenTurns(), []);
+    return messages;
+  }
+
+  for (const [name, source, reply] of [["a safeguard", SAFEGUARD, SAFEGUARD_REPLY], ["any other question", "skill", QUESTION_REPLY]]) {
+    it(`ends at ${name}, keeps what it said, and takes the next message`, async () => {
+      const id = `cut-off-ask-${source}`;
+      chat(id);
+      t3.onSend = (run) => {
+        t3.say(run, "Let me look.");
+        t3.ask(run, source);
+      };
+      await app(id, "go");
+      const messages = await ended(id, reply);
+      assert.deepEqual(texts(messages), ["go", "Let me look.", reply]);
+      // Nobody is offered the same request again after a safeguard.
+      assert.equal(Boolean(messages.at(-1).resume), source !== SAFEGUARD);
+      assert.equal(t3.sends.length, 1);
+      assert.equal((await load(id)).messages.at(-1).content, reply);
+      t3.onSend = (run) => t3.finish(run, "Hello.");
+      await app(id, "hi");
+      await idle(id);
+      assert.equal((await state(id)).messages.at(-1).content, "Hello.");
+    });
+  }
+
+  it("says so once when the safeguard comes back as an error, and tries nothing else", async () => {
+    chat("cut-off-flagged");
+    t3.onSend = (run) => {
+      t3.add(run, { type: "assistant_message", text: SAFEGUARD_LINE });
+      t3.add(run, { type: "error", status: "failed", title: "Provider error", text: `Claude Code: ${SAFEGUARD_LINE}` });
+      t3.finish(run, "", "failed");
+    };
+    await app("cut-off-flagged", "go");
+    assert.deepEqual(texts(await ended("cut-off-flagged", SAFEGUARD_REPLY)), ["go", SAFEGUARD_REPLY]);
+    assert.equal(t3.sends.length, 1);
+  });
+
+  it("does not take a reply that only quotes the safeguard for a stop", async () => {
+    chat("cut-off-quote");
+    t3.onSend = (run) => t3.finish(run, SAFEGUARD_LINE);
+    await app("cut-off-quote", "go");
+    await idle("cut-off-quote");
+    assert.equal((await state("cut-off-quote")).messages.at(-1).content, SAFEGUARD_LINE);
+    assert.equal((await state("cut-off-quote")).status, "idle");
+  });
+
+  it("ends a turn that a new worker follows after a restart", async () => {
+    chat("cut-off-ask-restart");
+    let run;
+    t3.onSend = (started) => (run = started);
+    await app("cut-off-ask-restart", "go");
+    await until(() => run);
+    killWorker();
+    t3.ask(run, SAFEGUARD);
+    await startWorker();
+    await ended("cut-off-ask-restart", SAFEGUARD_REPLY);
+    assert.equal(t3.sends.length, 1);
+  });
+});
+
+describe("the choice after a safeguard", GUESTS, () => {
+  const blockOf = (rows) => rows.findLast((m) => m.blocked)?.blocked;
+  const answer = (sid, id, what, opts = {}) => app(sid, "", { block: { id, answer: what }, modelChoice: undefined, ...opts });
+  const row = async (sid) => (await listAgentChats(OWNER, { workspace: "jype", root: ROOT })).chats.find((one) => one.sessionId === sid);
+  const SONNET = /sonnet-5-6/;
+  const model = (send) => JSON.stringify(send.model);
+  const stopAt = (run) => t3.ask(run, SAFEGUARD);
+  /** A message that Opus stopped at. @returns {Promise<any>} the block its sender sees */
+  async function blocked(sid, text = "Write the report, please") {
+    t3.onSend = stopAt;
+    await app(sid, text);
+    await idle(sid);
+    return blockOf((await state(sid)).messages);
+  }
+
+  it("is saved on the chat's line, and listed as waiting for an answer", async () => {
+    const id = "block-state";
+    chat(id);
+    const block = await blocked(id);
+    assert.deepEqual(block, {
+      id: block.id,
+      by: senderKey(OWNER),
+      reason: "safeguard",
+      model: "opus",
+      choices: [{ id: "continue", label: "Continue on Sonnet", modelChoice: { model: "sonnet", effort: "high" } }, { id: "stop", label: "Stop" }],
+      answer: null,
+    });
+    assert.equal((await state(id)).messages.at(-1).content, SAFEGUARD_REPLY);
+    assert.deepEqual([(await row(id)).needsAnswer, (await row(id)).working], [true, false]);
+    killWorker();
+    await startWorker();
+    assert.deepEqual(blockOf((await state(id)).messages), block);
+    assert.equal(t3.sends.length, 1);
+  });
+
+  it("goes on with the same words on Sonnet at high effort, and stays there", async () => {
+    const id = "block-continue";
+    chat(id);
+    const text = "Write the report, please.\n\n  Two pages.";
+    const block = await blocked(id, text);
+    t3.onSend = (run) => t3.finish(run, "Here it is.");
+    await answer(id, block.id, "continue");
+    await idle(id);
+    assert.equal(t3.sends.length, 2);
+    assert.match(model(t3.sends[0]), /opus-5-6/);
+    assert.match(model(t3.sends[1]), SONNET);
+    assert.match(model(t3.sends[1]), /high/);
+    for (const send of t3.sends) assert.ok(send.message.split("> ").join("").includes(text));
+    assert.ok(!t3.sends[1].message.includes("[Resume]"), "nothing ran, so there is nothing to say about it");
+    const { messages, status } = await state(id);
+    assert.deepEqual(texts(messages), [text, SAFEGUARD_REPLY, "Here it is."]);
+    assert.equal(blockOf(messages).answer, "continue");
+    assert.equal(status, "idle");
+    assert.equal((await row(id)).needsAnswer, undefined);
+    assert.equal(await used(), 0, "the Opus use came back");
+    await app(id, "Shorter", { modelChoice: undefined });
+    await idle(id);
+    assert.match(model(t3.sends[2]), SONNET);
+    await app(id, "Shorter still", { modelChoice: OPUS });
+    await idle(id);
+    assert.match(model(t3.sends[3]), /opus-5-6/);
+  });
+
+  it("tells Sonnet when some of the work was done", async () => {
+    const id = "block-partway";
+    chat(id);
+    t3.onSend = (run) => {
+      t3.tool(run, "touch step-one");
+      t3.ask(run, SAFEGUARD);
+    };
+    await app(id, "Do both steps");
+    await idle(id);
+    t3.onSend = (run) => t3.finish(run, "Both are done.");
+    await answer(id, blockOf((await state(id)).messages).id, "continue");
+    await idle(id);
+    assert.match(t3.sends[1].message, /> Do both steps|User:\nDo both steps/);
+    assert.match(t3.sends[1].message, /Opus 5\.6 worked on the message (above|below) until its safeguard stopped it/);
+    assert.ok(!t3.sends[1].message.includes("crash"));
+  });
+
+  it("offers nothing after Sonnet, and asks no other model", async () => {
+    const id = "block-twice";
+    chat(id);
+    const block = await blocked(id);
+    await answer(id, block.id, "continue");
+    await idle(id);
+    const { messages } = await state(id);
+    assert.equal(messages.at(-1).content, "Sonnet 5.6's safeguard stopped this request.");
+    assert.deepEqual(messages.at(-1).blocked.choices, []);
+    assert.equal(t3.sends.length, 2);
+    assert.equal((await row(id)).needsAnswer, undefined);
+    await assert.rejects(answer(id, messages.at(-1).blocked.id, "continue"), { code: "block_gone" });
+  });
+
+  it("stops without a run, and the chat goes on", async () => {
+    const id = "block-stop";
+    chat(id);
+    const block = await blocked(id);
+    await answer(id, block.id, "stop");
+    await answer(id, block.id, "stop");
+    assert.equal(t3.sends.length, 1);
+    const { messages, status } = await state(id);
+    assert.equal(blockOf(messages).answer, "stop");
+    assert.equal(status, "idle");
+    assert.equal(blockOf((await load(id)).messages).answer, "stop");
+    assert.equal((await row(id)).needsAnswer, undefined);
+    await assert.rejects(answer(id, block.id, "continue"), { code: "block_gone" });
+    t3.onSend = (run) => t3.finish(run, "Hello.");
+    await app(id, "hi");
+    await idle(id);
+    assert.match(model(t3.sends[1]), /opus-5-6/);
+    assert.equal((await state(id)).messages.at(-1).content, "Hello.");
+  });
+
+  it("is the sender's, counts one tap, and goes when they write something else", async () => {
+    const id = "block-whose";
+    chat(id);
+    const block = await blocked(id);
+    await assert.rejects(answer(id, block.id, "continue", { email: FRIEND }), { code: "block_not_yours" });
+    await assert.rejects(answer(id, block.id, "maybe"), { status: 400 });
+    t3.onSend = (run) => t3.finish(run, "Here it is.");
+    const taps = await Promise.allSettled([answer(id, block.id, "continue"), answer(id, block.id, "continue")]);
+    assert.deepEqual(taps.map((tap) => tap.status).sort(), ["fulfilled", "rejected"]);
+    await idle(id);
+    assert.equal(t3.sends.length, 2);
+    const other = "block-moved-on";
+    chat(other);
+    await blocked(other);
+    t3.onSend = (run) => t3.finish(run, "Hello.");
+    await app(other, "never mind, hi");
+    await idle(other);
+    assert.equal(blockOf((await state(other)).messages).answer, "skipped");
+    assert.equal((await row(other)).needsAnswer, undefined);
+  });
+
+  it("keeps the buttons when Sonnet is used up", async () => {
+    const id = "block-used-up";
+    chat(id);
+    const block = await blocked(id);
+    chat("block-used-up-other");
+    t3.onSend = (run) => t3.finish(run, "Hello.");
+    let refused = null;
+    for (let i = 0; i < 30 && !refused; i += 1) {
+      await app("block-used-up-other", `more ${i}`, { modelChoice: { model: "sonnet", effort: "low" } }).catch((err) => (refused = err));
+      await idle("block-used-up-other");
+    }
+    assert.equal(refused?.code, "model_limit");
+    const sends = t3.sends.length;
+    await assert.rejects(answer(id, block.id, "continue"), { status: 429, code: "model_limit" });
+    assert.equal(blockOf((await state(id)).messages).answer, null);
+    assert.equal(t3.sends.length, sends);
+    await answer(id, block.id, "stop");
+    assert.equal(blockOf((await state(id)).messages).answer, "stop");
+  });
+
+  describe("in a chat app", () => {
+    const ORIGIN = { chat: "Friend", chatId: "900001", to: "+15550100", handle: "+15550100", key: "imessage:900001" };
+    const ANN = { displayName: "Ann", slug: "ann-test", account: "imessage:+15550100" };
+    const said = (text, guest = ANN) => startAgentFromIMessageMention({ ...ORIGIN, chat: "JYPE", text, guid: text, guestCaller: guest, fromMe: !guest });
+    /** Ann's @agent! message, which Opus stopped at. */
+    async function mention(id) {
+      const session = chat(id, {
+        createdAt: Date.now(), role: "thread", modelLock: "agent!", imessageOrigin: ORIGIN, guestCaller: ANN, imessageDeliverFinal: true,
+      });
+      t3.onSend = stopAt;
+      const { promptSender } = await import("./subagent-rules.js");
+      await messageAgent(id, OWNER, "@agent! write the report", [], { client: "imessage", workspace: "jype" }, false, {
+        from: promptSender({ email: OWNER, guestCaller: ANN, channel: true }),
+      });
+      await idle(id);
+      return session;
+    }
+
+    it("asks there with the signature, and takes the answer in plain words", async () => {
+      const id = "block-mention";
+      const before = fakeIMessageBodies().length;
+      const session = await mention(id);
+      assert.deepEqual(fakeIMessageBodies().slice(before), [
+        `${SAFEGUARD_REPLY} Reply "@agent+ continue" to go on with Sonnet, or "@agent+ stop" to leave it.\n\n// Sent by Yan's Personal Agent`,
+      ]);
+      assert.match(fakeIMessages().at(-1), /5550100|900001/);
+      t3.onSend = (run) => t3.finish(run, "Here it is.");
+      assert.equal((await said("@agent+ yes, go ahead please")).sessionId, id);
+      await idle(id);
+      // This agent never posts its reply, so the server reminds it. That stays on Sonnet too.
+      for (const send of t3.sends.slice(1)) assert.match(model(send), SONNET);
+      assert.match(model(t3.sends[1]), /high/);
+      assert.match(t3.sends[1].message, /@agent! write the report/);
+      assert.match(t3.sends[1].message, /Ann/);
+      assert.equal(session.modelLock, "sonnet:high");
+      assert.equal(blockOf((await state(id)).messages).answer, "continue");
+    });
+
+    it("leaves it on stop, says so, and runs nothing", async () => {
+      const id = "block-mention-stop";
+      await mention(id);
+      const before = fakeIMessageBodies().length;
+      assert.equal((await said("@agent stop")).fixed, true);
+      assert.deepEqual(fakeIMessageBodies().slice(before), ["Stopped.\n\n// Sent by Yan's Personal Agent"]);
+      assert.equal(t3.sends.length, 1);
+      assert.equal(blockOf((await state(id)).messages).answer, "stop");
+    });
+
+    it("keeps who asked and where the reply goes when it is answered in the app", async () => {
+      const id = "block-mention-app";
+      const session = await mention(id);
+      const { block } = { block: blockOf((await state(id)).messages) };
+      assert.equal(block.by, "");
+      t3.onSend = (run) => t3.finish(run, "Here it is.");
+      await answer(id, block.id, "continue");
+      assert.equal(session.promptSender.guest?.displayName, "Ann");
+      assert.equal(session.promptSender.operator, false);
+      await idle(id);
+      assert.match(t3.sends[1].message, /final|--reply/i);
+      assert.match(model(t3.sends[1]), SONNET);
+    });
+
+    it("reads short answers only", () => {
+      for (const text of ["@agent+ continue", "@agent yes", "sure, go ahead", "@agent! continue on sonnet please", "OK"]) assert.equal(blockAnswer(text), "continue", text);
+      for (const text of ["@agent+ stop", "no", "nah ignore it", "don\u2019t continue", "never mind"]) assert.equal(blockAnswer(text), "stop", text);
+      for (const text of ["@agent", "don't stop", "continue my essay", "stop the music", "@agent please", ""]) assert.equal(blockAnswer(text), "", text);
+    });
   });
 });
 

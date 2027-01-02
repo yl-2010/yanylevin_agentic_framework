@@ -1189,7 +1189,7 @@
         modelOptions.set(id, { models, fallback: cleanChoice(data.default) });
         if (data.me && data.me !== myKey) {
           myKey = String(data.me);
-          if (messages.some((m) => m?.resume)) renderMessagesDom();
+          if (messages.some((m) => m?.resume || m?.blocked)) renderMessagesDom();
         }
         // Limits belong to the person, so every other chat's list has them too.
         for (const other of allModels()) {
@@ -2839,7 +2839,7 @@
 
   /**
    * @typedef {{ key: string, title: string, starter?: string, updated: string, sessionId: string, draftId: string,
-   *   working: boolean, unread: boolean, pending: boolean, draft: boolean }} HistoryEntry
+   *   working: boolean, asks?: boolean, unread: boolean, pending: boolean, draft: boolean }} HistoryEntry
    */
 
   /** Chats, new-chat drafts, and local pending sends, newest first. */
@@ -2873,6 +2873,7 @@
         sessionId: sid,
         draftId: "",
         working: Boolean(chat.working) || (sending && sid === sessionId),
+        asks: Boolean(chat.needsAnswer),
         unread: Boolean(chat.unread),
         pending: false,
         draft: false,
@@ -2890,6 +2891,7 @@
         sessionId: sid,
         draftId: sid ? "" : p.draftId,
         working: Boolean(prev?.working) || (Boolean(sid) && sending && sid === sessionId),
+        asks: Boolean(prev?.asks),
         unread: Boolean(prev?.unread),
         pending: p.pending,
         draft: false,
@@ -2940,13 +2942,14 @@
   }
 
   /**
-   * One state per row, highest first: working > unread > pending > draft.
+   * One state per row, highest first: working > asks > unread > pending > draft.
    * @param {HTMLElement} row
    * @param {HistoryEntry} entry
    */
   function applyRowState(row, entry) {
     const sig = [
       entry.working ? 1 : 0,
+      entry.asks ? 1 : 0,
       entry.unread ? 1 : 0,
       entry.pending ? 1 : 0,
       entry.draft ? 1 : 0,
@@ -2958,10 +2961,20 @@
     if (row._ylRowSig === sig) return;
     row._ylRowSig = sig;
     const working = entry.working;
-    const unread = !working && entry.unread;
-    const pending = !working && !unread && entry.pending;
-    const draft = !working && !unread && !pending && entry.draft;
+    const asks = !working && Boolean(entry.asks);
+    const unread = !working && !asks && entry.unread;
+    const pending = !working && !asks && !unread && entry.pending;
+    const draft = !working && !asks && !unread && !pending && entry.draft;
     row.classList.toggle("is-working", working);
+    row.classList.toggle("is-asking", asks);
+    const mark = row.querySelector(".yan-chat-history-asks");
+    if (!asks) mark?.remove();
+    else if (!mark) {
+      const word = document.createElement("span");
+      word.className = "yan-chat-history-asks";
+      word.textContent = "Needs answer";
+      row.querySelector(".yan-chat-history-title")?.after(word);
+    }
     row.classList.toggle("is-unread", unread);
     row.classList.toggle("is-pending", pending);
     row.classList.toggle("is-draft", draft);
@@ -2978,6 +2991,8 @@
     const { label, rest } = splitChatTitle(entry.title || "Chat", entry.starter);
     const suffix = working
       ? ", working"
+      : asks
+        ? ", needs an answer"
       : unread
         ? ", unread"
         : pending
@@ -3168,7 +3183,7 @@
       lastChats.some((c) => c && c.sessionId === rootOf(sessionId));
     window.YLTabIcon?.set({
       working: (sending && !listed) || lastChats.some((c) => c && c.working),
-      unread: lastChats.some((c) => c && c.unread && !c.working),
+      unread: lastChats.some((c) => c && (c.unread || c.needsAnswer) && !c.working),
     });
   }
 
@@ -3911,6 +3926,7 @@
       widgets: msg.widgets || null,
       mailFrom: agentMailId(msg),
       resume: resumeId(msg),
+      blocked: blockedId(msg),
     });
   }
 
@@ -3918,6 +3934,12 @@
   function resumeId(msg) {
     const mark = msg?.resume;
     return mark && (!myKey || mark.by === myKey) ? mark.id : "";
+  }
+
+  /** The id to answer a turn with that a safeguard stopped, or "" when there is nothing for this person to choose. */
+  function blockedId(msg) {
+    const mark = msg?.blocked;
+    return mark?.choices?.length && !mark.answer && (!myKey || !mark.by || mark.by === myKey) ? mark.id : "";
   }
 
   function messagesFingerprint(list) {
@@ -3934,6 +3956,7 @@
           widgets: m.widgets || null,
           mailFrom: agentMailId(m),
           resume: resumeId(m),
+          blocked: blockedId(m),
           results: m.subagentResults || null,
         };
       })
@@ -4233,8 +4256,30 @@
   }
 
   function syncResume(turn, msg) {
-    const button = turn.querySelector(":scope > .yan-chat-resume");
-    if (button) button.disabled = resuming.has(resumeId(msg));
+    const held = resuming.has(resumeId(msg) || blockedId(msg));
+    for (const button of turn.querySelectorAll(".yan-chat-resume")) button.disabled = held;
+  }
+
+  /** What the person can do after a safeguard stopped their message. */
+  function buildChoices(msg) {
+    const row = document.createElement("div");
+    row.className = "yan-chat-choices";
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", "Choose how to go on");
+    for (const choice of msg.blocked.choices) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `yan-chat-resume yan-chat-choice${choice.id === "stop" ? " is-plain" : ""}`;
+      button.dataset.liquidGlass = "rounded";
+      button.dataset.lgRadius = "17";
+      button.dataset.filterId = `lg-home-chat-choice-${++bubbleSeq}`;
+      const label = document.createElement("span");
+      label.textContent = choice.label;
+      button.appendChild(label);
+      button.addEventListener("click", () => resumeReply(msg.blocked.id, choice));
+      row.appendChild(button);
+    }
+    return row;
   }
 
   /** A row of ended subagents that a message came after. syncSubBoxes fills it. */
@@ -4280,6 +4325,7 @@
       if (row) turn.appendChild(row);
       const cut = resumeId(msg);
       if (cut) turn.appendChild(buildResume(cut));
+      if (blockedId(msg)) turn.appendChild(buildChoices(msg));
       syncResume(turn, msg);
     }
     return turn;
@@ -4522,6 +4568,7 @@
         const mailFrom = agentMailId(m);
         if (mailFrom) out.mailFrom = mailFrom;
         if (m.resume?.id) out.resume = { id: String(m.resume.id), by: String(m.resume.by || "") };
+        if (m.blocked?.id) out.blocked = m.blocked;
         const results = (Array.isArray(m.subagentResults) ? m.subagentResults : []).filter(
           (r) => r?.sessionId
         );
@@ -5304,18 +5351,21 @@
    * and what was done so far. What the chat shows of the reply stays.
    * Asking twice is safe: the error is gone once the first one is accepted.
    * @param {string} id from the error row
+   * @param {{ id: string, modelChoice?: ModelChoice }} [answer] the choice after a safeguard, when that is what the row is about
    */
-  async function resumeReply(id) {
+  async function resumeReply(id, answer) {
     const sid = sessionId;
     if (!sid || !window.YanMacApi || resuming.has(id)) return;
-    const choice = choiceToSend("thread");
+    const choice = answer ? cleanChoice(answer.modelChoice) : choiceToSend("thread");
     closeModelBoards();
     resuming.add(id);
     messages = messages.filter((m) => m && !m.notice);
     renderMessagesDom();
     /** @type {Record<string, unknown>} */
-    const body = { sessionId: sid, resume: id, clientId: `resume-${id}` };
-    if (choice) body.modelChoice = choice;
+    const body = answer
+      ? { sessionId: sid, block: id, answer: answer.id, clientId: `${answer.id}-${id}` }
+      : { sessionId: sid, resume: id, clientId: `resume-${id}` };
+    if (choice && !answer) body.modelChoice = choice;
     try {
       const ui = window.__homeUiContext?.();
       if (ui && typeof ui === "object") body.uiContext = ui;
@@ -5339,6 +5389,11 @@
           if (/** @type {any} */ (err)?.status) throw err;
         }
         if (res?.ok && data) {
+          if (answer && choice) {
+            const picks = savedPicks();
+            delete picks.chats[sid];
+            writePicks();
+          }
           noteChoiceSent(sid, choice);
           stateEpoch += 1;
           const fits = Array.isArray(data.messages) && takeChatReply(sid, data, rev);
@@ -5350,7 +5405,7 @@
           break;
         }
         // Another tab or device resumed it already, or this tab did and lost the answer.
-        if (data?.code === "resume_gone") {
+        if (data?.code === "resume_gone" || data?.code === "block_gone") {
           if (sid === sessionId) await pollState().catch(() => {});
           break;
         }

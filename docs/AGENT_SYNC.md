@@ -55,7 +55,7 @@ Something changed:
 
 **The apply rule.** Keep the first `keep` messages of your copy, drop the rest, and add `messages` after them. Replace every other field. A field that is missing now has no value. `keep: 0` is the whole transcript.
 
-- Messages have the same shape as before. A queued message has `queued` and `queueId`, and comes back changed when its turn starts. An error under a cut-off reply has `resume` (`docs/CHAT_MODELS.md`), and goes away when the person resumes it.
+- Messages have the same shape as before. A queued message has `queued` and `queueId`, and comes back changed when its turn starts. An error under a cut-off reply has `resume` (`docs/CHAT_MODELS.md`), and goes away when the person resumes it. The line about a message that a safeguard stopped has `blocked`, and stays (`docs/CHAT_MODELS.md`).
 - `navigate` appears as before. Write chats also carry `origin`, `workspace`, `modelLock`, `writePage`, `writeBatch`, `notebookId` and `sectionId`.
 - The old `content` field is not sent. It repeated the last message.
 - Send and interrupt replies are never "unchanged". They add `queued`, and a send adds `attachmentCount`.

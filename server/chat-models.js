@@ -72,6 +72,9 @@ const MODELS = {
 /** @type {ModelKey[]} */
 const MODEL_KEYS = /** @type {any} */ (Object.keys(MODELS));
 
+/** What a person can go on with when the safeguard of another model stopped their request. */
+export const AFTER_BLOCK_CHOICE = { model: "sonnet", effort: "high" };
+
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const EFFORT_NAMES = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra High", max: "Max" };
 
@@ -115,8 +118,8 @@ function modelLabel(key) {
   };
 }
 
-/** @param {ModelKey} key */
-function fullName(key) {
+/** "Opus 5.6" @param {ModelKey} key */
+export function fullName(key) {
   const { name, version } = modelLabel(key);
   return `${name} ${version}`;
 }

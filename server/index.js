@@ -606,6 +606,8 @@ async function postAgentMessage(req, workspace = "") {
       clientId: req.body?.clientId,
       // Apps built before 2026-12-22 call it retry.
       resume: req.body?.resume || req.body?.retry,
+      // "continue" or "stop", for a turn that a safeguard stopped.
+      ...(req.body?.block ? { block: { id: req.body.block, answer: req.body.answer } } : {}),
       app: true,
       modelChoice: req.body?.modelChoice,
       ...syncOpts(req.body),
